@@ -8,6 +8,9 @@
     "type": "git",
     "url": "git+https://github.com/watany-dev/cdk-likec4.git"
   },
+  "bin": {
+    "cdk-likec4": "bin/cdk-likec4.ts"
+  },
   "type": "module",
   "scripts": {
     "dev": "vp dev",
@@ -21,8 +24,8 @@
     "test:watch": "vp test watch",
     "test:pbt": "vp test run pbt",
     "synth": "cdk synth --no-lookups --quiet",
-    "diagram:validate": "likec4 validate architecture",
-    "diagram:export": "likec4 gen dot architecture -o diagrams && node scripts/export-svg.mjs",
+    "diagram:validate": "likec4 validate fixtures/artifact-store/expected",
+    "diagram:export": "likec4 gen dot fixtures/artifact-store/expected -o diagrams && node scripts/export-svg.mjs",
     "formal:install": "npm --prefix formal ci",
     "formal:check": "npm --prefix formal test",
     "trace": "node scripts/check-invariants.mjs",
