@@ -29,7 +29,7 @@ S3 の管理対象からの削除は SSM が存在しないときだけ許可す
 - 全状態に有効な action があるため deadlock 検査は無効化しない。
 - liveness/fairness は主張しない。無限の作成/削除を許容する安全性モデル。
 
-CDK の synth PBT が実際の CloudFormation Ref と図の向きを検査し、
+CDK の synth PBT が実際の CloudFormation Ref の向きを検査し、
 この抽象モデルに接続する。ただしプログラムと仕様の refinement 証明ではない。
 S3 の Retain により実物は残る。`deleteBucket` は物理削除のモデルではない。
 AWS 障害・IAM・並行デプロイ・データ保存・任意サイズの依存グラフは対象外。

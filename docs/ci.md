@@ -24,6 +24,6 @@ FC_RUNS=100 FC_SEED=42 npm run mutation
 npm run diagram:export
 ```
 
-カバレッジは `src/` 全体95%以上、mutation は `src/` 全体90%以上を要求する。
+カバレッジは `src/`（生成器）全体95%以上、mutation は `src/` 全体90%以上を要求する。サンプルの `fixtures/` は対象外。
 formal は別プロジェクトで検査し、通常の Vitest や Stryker の対象に混ぜない。
 図 SVG は Graphviz の表現であり LikeC4 UI の screenshot ではない。

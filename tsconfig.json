@@ -16,5 +16,12 @@
     "noEmit": true,
     "types": ["node"]
   },
-  "include": ["bin/**/*.ts", "src/**/*.ts", "tests/**/*.ts", "web/**/*.ts", "vite.config.ts"]
+  "include": [
+    "bin/**/*.ts",
+    "src/**/*.ts",
+    "fixtures/**/*.ts",
+    "tests/**/*.ts",
+    "web/**/*.ts",
+    "vite.config.ts"
+  ]
 }

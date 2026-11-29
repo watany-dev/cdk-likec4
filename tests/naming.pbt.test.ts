@@ -1,6 +1,6 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
-import { resourcePrefix } from "../src/naming.js";
+import { resourcePrefix } from "../fixtures/artifact-store/naming.js";
 
 // Independent reference grammar: length, alphabet and first-character rules.
 function validProject(value: string): boolean {
