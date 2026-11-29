@@ -11,4 +11,12 @@ describe("invariant trace gate", () => {
     expect(() => checkTrace("INV-1", 'it("INV-10: other", () => {})')).toThrow(/Missing/);
     expect(() => checkTrace("no IDs", "")).toThrow(/No invariants/);
   });
+  it("skips retired rows but still checks the IDs they name", () => {
+    const doc = "| INV-1 | 廃止。INV-2 に置き換え。 | - |\n| INV-2 | active | x |";
+    expect(checkTrace(doc, 'it("INV-2: contract", () => {})')).toBe(1);
+    expect(() => checkTrace(doc, 'it("INV-1: old", () => {})')).toThrow(
+      /Missing PBT test titles: INV-2$/,
+    );
+    expect(() => checkTrace("| INV-1 | active, not 廃止 | x |", "")).toThrow(/INV-1/);
+  });
 });
