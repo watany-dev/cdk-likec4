@@ -22,21 +22,21 @@ const edit = (text: string) =>
     .filter((edited) => edited !== text);
 
 describe("check command invariants", () => {
-  it("INV-11: check exits 0 right after gen, 1 after any edit to model.c4, and never writes", () => {
+  it("INV-11: check exits 0 right after gen, 1 after any edit to model.c4, and never writes", async () => {
     const assemblies = inject("assemblies");
-    fc.assert(
-      fc.property(
+    await fc.assert(
+      fc.asyncProperty(
         fc.constantFrom(...FIXTURE_NAMES).chain((name) => {
           const golden = readFileSync(join("fixtures", name, "expected", "model.c4"), "utf8");
           return fc.tuple(fc.constant(name), edit(golden));
         }),
-        ([name, edited]) => {
+        async ([name, edited]) => {
           const args = ["--assembly", join(assemblies, name), "--out", join(dir, name)];
           const file = join(dir, name, "model.c4");
-          expect(main(["gen", ...args], quiet)).toBe(0);
-          expect(main(["check", ...args], quiet)).toBe(0);
+          expect(await main(["gen", ...args], quiet)).toBe(0);
+          expect(await main(["check", ...args], quiet)).toBe(0);
           writeFileSync(file, edited);
-          expect(main(["check", ...args], quiet)).toBe(1);
+          expect(await main(["check", ...args], quiet)).toBe(1);
           expect(readFileSync(file, "utf8")).toBe(edited);
           expect(readdirSync(join(dir, name))).toEqual(["model.c4"]);
         },

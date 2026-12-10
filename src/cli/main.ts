@@ -63,7 +63,11 @@ function check(io: Io, model: string, out: string, shown: Paths): number {
 }
 
 /** `cwd` resolves relative --assembly and --out; messages show the paths as given. */
-export function main(argv: readonly string[], io: Io = processIo, cwd = process.cwd()): number {
+export async function main(
+  argv: readonly string[],
+  io: Io = processIo,
+  cwd = process.cwd(),
+): Promise<number> {
   let parsed;
   try {
     parsed = parseArgs({
