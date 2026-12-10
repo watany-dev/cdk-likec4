@@ -1,0 +1,37 @@
+/** Golden-test sample apps. Each one is defined in-process and synthesized without AWS access. */
+import { App } from "aws-cdk-lib";
+import { defineApp as artifactStore } from "./artifact-store/app.js";
+
+export const FIXTURES = {
+  "artifact-store": artifactStore,
+} as const satisfies Record<string, (app: App) => void>;
+
+export type FixtureName = keyof typeof FIXTURES;
+
+export const FIXTURE_NAMES = Object.keys(FIXTURES).sort() as FixtureName[];
+
+/**
+ * Synthesizes a fixture into `outdir`. An App created in code does not write `aws:cdk:path`
+ * metadata unless `aws:cdk:enable-path-metadata` is set; the CDK CLI sets it by default.
+ */
+export function synthFixture(name: FixtureName, outdir: string): void {
+  const app = new App({
+    outdir,
+    analyticsReporting: false,
+    // Same feature flags as cdk.json, plus the path metadata the CDK CLI enables by default.
+    context: { "@aws-cdk/core:checkSecretUsage": true, "aws:cdk:enable-path-metadata": true },
+  });
+  FIXTURES[name](app);
+  app.synth();
+}
+
+/** Entry point for the CDK CLI (`cdk.json`): FIXTURE selects the app, default artifact-store. */
+export function defineCliApp(): void {
+  const name = (process.env.FIXTURE ?? "artifact-store") as FixtureName;
+  const define = FIXTURES[name] as ((app: App) => void) | undefined;
+  if (define === undefined)
+    throw new Error(`Unknown FIXTURE ${name}; use one of ${FIXTURE_NAMES.join(", ")}`);
+  const app = new App({ analyticsReporting: false });
+  define(app);
+  app.synth();
+}

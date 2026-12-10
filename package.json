@@ -21,13 +21,14 @@
     "test:watch": "vp test watch",
     "test:pbt": "vp test run pbt",
     "synth": "cdk synth --no-lookups --quiet",
-    "diagram:validate": "likec4 validate architecture",
-    "diagram:export": "likec4 gen dot architecture -o diagrams && node scripts/export-svg.mjs",
+    "diagram:validate": "likec4 validate fixtures/artifact-store/expected",
+    "diagram:export": "likec4 gen dot fixtures/artifact-store/expected -o diagrams && node scripts/export-svg.mjs",
     "formal:install": "npm --prefix formal ci",
     "formal:check": "npm --prefix formal test",
     "trace": "node scripts/check-invariants.mjs",
     "mutation": "stryker run",
-    "check": "npm run typecheck && npm run lint && npm run format:check && npm run trace && npm test && npm run synth && npm run diagram:validate && npm run formal:check && npm run build"
+    "check": "npm run typecheck && npm run lint && npm run format:check && npm run trace && npm test && npm run synth && npm run diagram:validate && npm run formal:check && npm run build",
+    "golden:update": "tsx scripts/update-goldens.ts"
   },
   "dependencies": {
     "aws-cdk-lib": "2.278.0",

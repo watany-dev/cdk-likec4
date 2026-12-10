@@ -6,8 +6,8 @@ import { Template } from "aws-cdk-lib/assertions";
 import fc from "fast-check";
 import { LikeC4 } from "likec4";
 import { beforeAll, describe, expect, it } from "vite-plus/test";
-import { SampleStack } from "../src/sample-stack.js";
-import type { Stage } from "../src/naming.js";
+import { SampleStack } from "../fixtures/artifact-store/sample-stack.js";
+import type { Stage } from "../fixtures/artifact-store/naming.js";
 
 interface Resource {
   Type: string;
@@ -19,11 +19,15 @@ interface Resource {
 const projectArb = fc.stringMatching(/^[a-z][a-z0-9-]{0,19}$/);
 const stageArb = fc.constantFrom<Stage>("dev", "test", "prod");
 let relations: { source: string; target: string }[];
+let paths: Record<string, unknown>;
 
 beforeAll(async () => {
-  const workspace = await LikeC4.fromWorkspace("architecture");
+  const workspace = await LikeC4.fromWorkspace("fixtures/artifact-store/expected");
   try {
     const model = await workspace.computedModel();
+    paths = Object.fromEntries(
+      [...model.elements()].map((element) => [element.id, element.getMetadata("cdkPath")]),
+    );
     relations = [...model.relationships()].map((relation) => ({
       source: relation.source.id,
       target: relation.target.id,
@@ -81,9 +85,15 @@ function checkStack(project: string, stage: Stage) {
   const catalog = all.find((r) => r.Type === "AWS::SSM::Parameter");
   // INV-4: the SSM name carries the validated prefix without truncation.
   expect(catalog?.Properties.Name).toBe(`/${project}-${stage}/bucket-name`);
-  // INV-5: real Ref matches the documented direction and formal abstraction.
+  // INV-5: the SSM value is a real Ref to the bucket (the formal model's dependency). P0 infers
+  // relations from IAM only, so the generated diagram has both elements and no arrow between them.
   expect(catalog?.Properties.Value).toEqual({ Ref: bucketId });
-  expect(relations).toEqual([{ source: "sample.catalog", target: "sample.bucket" }]);
+  expect(paths).toEqual({
+    cdkLikec4Sample: "CdkLikec4Sample",
+    "cdkLikec4Sample.artifactsBucket": "CdkLikec4Sample/Artifacts/Bucket",
+    "cdkLikec4Sample.artifactsCatalog": "CdkLikec4Sample/Artifacts/Catalog",
+  });
+  expect(relations).toEqual([]);
 }
 
 describe("synth / diagram contract", () => {

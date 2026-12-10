@@ -1,5 +1,5 @@
 {
-  "app": "npx --no-install tsx bin/app.ts",
+  "app": "npx --no-install tsx fixtures/cdk-app.ts",
   "versionReporting": false,
   "context": { "@aws-cdk/core:checkSecretUsage": true }
 }
