@@ -355,6 +355,17 @@ describe("cdk-likec4 check with hand-written files in the parent of --out", () =
     expect(err[0]).toMatch(/^cdk-likec4: \.\.\/views\.c4:3: /);
     expect([...out, ...err].join("\n")).not.toContain(dir);
   });
+  it("shows workspace paths inside LikeC4 messages relative to the working directory", async () => {
+    await workspace({
+      "hand.c4":
+        "specification {\n  element actor\n}\nmodel {\n  u = actor 'U' {\n    descriptionFile ./missing.md\n  }\n}\n",
+    });
+    expect(await main(["check"], io, dir)).toBe(1);
+    expect(err.join("\n").split("\n")).toEqual([
+      "cdk-likec4: architecture/hand.c4:6: ENOENT: no such file or directory, open 'architecture/missing.md'",
+      "Fix: Update the listed lines so the hand-written files reference only ids in architecture/generated/model.c4.",
+    ]);
+  });
   it("checks the workspace only after model.c4 matches", async () => {
     await workspace({ "views.c4": "views {\n  view v {\n    include s.gone\n  }\n}\n" });
     writeFileSync(join(dir, generated, "model.c4"), "stale");
