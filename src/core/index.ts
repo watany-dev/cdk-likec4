@@ -1,4 +1,5 @@
 import { manifestWarnings, parseTemplate, parseTree, stackLayouts } from "./assembly.js";
+import { attach } from "./attach.js";
 import { resolveStacks } from "./cross-stack.js";
 import { emit } from "./emit.js";
 import { extract } from "./extract.js";
@@ -45,7 +46,7 @@ export function generate(input: GenerateInput): GenerateResult {
   const tree = parseTree(input.tree);
   const stacks = layouts.map((layout) => {
     const template = parseTemplate(input.templates[layout.templateFile], layout.templateFile);
-    return { template, folded: fold(extract(layout, tree, template)) };
+    return { template, folded: attach(fold(extract(layout, tree, template)), template) };
   });
   const resolved = resolveStacks(stacks);
   // For one direction, event sources win over integrations, and both over IAM.

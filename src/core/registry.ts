@@ -100,6 +100,39 @@ export const AUXILIARY_TYPES: readonly string[] = [
   "Custom::*",
 ];
 
+/**
+ * An element whose kind comes from an `accessory` type folds into the one element whose kind
+ * comes from an `owners` type and that a reference connects to it: a property of the accessory
+ * named in `outgoing` references the owner, or a property of the owner named in `incoming`
+ * references the accessory. The name is the nearest property above the `Ref`/`Fn::GetAtt`.
+ */
+export interface AttachRule {
+  readonly accessory: string;
+  readonly owners: readonly string[];
+  readonly outgoing?: readonly string[];
+  readonly incoming?: readonly string[];
+}
+
+export const ATTACH_RULES: readonly AttachRule[] = [
+  {
+    accessory: "AWS::EC2::SecurityGroup",
+    owners: ["*"],
+    incoming: ["SecurityGroups", "SecurityGroupIds", "VpcSecurityGroupIds"],
+  },
+  {
+    accessory: "AWS::ECS::TaskDefinition",
+    owners: ["AWS::ECS::Service"],
+    incoming: ["TaskDefinition"],
+  },
+  { accessory: "AWS::SNS::Subscription", owners: ["AWS::SNS::Topic"], outgoing: ["TopicArn"] },
+  { accessory: "AWS::EC2::NetworkAcl", owners: ["AWS::EC2::VPC"], outgoing: ["VpcId"] },
+  {
+    accessory: "AWS::ApplicationAutoScaling::ScalableTarget",
+    owners: ["AWS::ECS::Service", "AWS::DynamoDB::*", "AWS::Lambda::*", "AWS::RDS::*"],
+    outgoing: ["ResourceId"],
+  },
+];
+
 export function matches(pattern: string, type: string): boolean {
   return pattern.endsWith("*") ? type.startsWith(pattern.slice(0, -1)) : type === pattern;
 }
@@ -110,6 +143,10 @@ export function kindOf(type: string): ElementKind {
 
 export function iconOf(type: string): AwsIcon | undefined {
   return ICON_RULES.find(([pattern]) => matches(pattern, type))?.[1];
+}
+
+export function attachRuleOf(type: string): AttachRule | undefined {
+  return ATTACH_RULES.find((rule) => matches(rule.accessory, type));
 }
 
 export function isAuxiliary(type: string): boolean {

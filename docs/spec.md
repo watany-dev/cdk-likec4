@@ -167,6 +167,23 @@ L2/L3 constructを論理モデルの要素に、StageとStackをデプロイモ�
 - 規則1の葉要素の外にある補助リソース以外のリソースは、それ自体を葉要素にし、配下のリソースを吸収する。葉要素は入れ子にしない
 - 規則2(コンテナ要素)を入れるまでは、葉要素はスタックの `module` の直下に平らに並ぶ
 
+**付属物の畳み込み**
+
+construct の木で決めた要素のうち、単独では構成を説明しない付属物は、参照でつながる所有者の要素に畳む。規則は `src/core/registry.ts` の `ATTACH_RULES`。
+
+| 付属物(kind を決めた型)                       | 所有者の型                                                               | つなぐ参照                                                                        |
+| --------------------------------------------- | ------------------------------------------------------------------------ | --------------------------------------------------------------------------------- |
+| `AWS::EC2::SecurityGroup`                     | 付属物以外すべて                                                         | 所有者の `SecurityGroups`・`SecurityGroupIds`・`VpcSecurityGroupIds` が SG を指す |
+| `AWS::ECS::TaskDefinition`                    | `AWS::ECS::Service`                                                      | Service の `TaskDefinition` がタスク定義を指す                                    |
+| `AWS::SNS::Subscription`                      | `AWS::SNS::Topic`                                                        | Subscription の `TopicArn` が Topic を指す                                        |
+| `AWS::EC2::NetworkAcl`                        | `AWS::EC2::VPC`                                                          | NetworkAcl の `VpcId` が VPC を指す                                               |
+| `AWS::ApplicationAutoScaling::ScalableTarget` | `AWS::ECS::Service`、`AWS::DynamoDB::*`、`AWS::Lambda::*`、`AWS::RDS::*` | ScalableTarget の `ResourceId` が対象を指す(Cluster は所有者にしない)             |
+
+- 参照のプロパティ名は、`Ref`・`Fn::GetAtt` などの組み込み関数のすぐ上にあるプロパティ名で見る(`NetworkConfiguration.AwsvpcConfiguration.SecurityGroups` は `SecurityGroups`)。SG ingress・egress の `SourceSecurityGroupId` などは使う側の参照に数えない
+- 所有者の候補がちょうど1つのときだけ畳む。0個(使う要素がない)か2個以上(SG の共有など)なら要素のまま残す。付属物を付属物に畳まない
+- 畳んだ要素の吸収リソースは所有者の要素に移り、関係もそこに付け替わる。所有者の kind・icon は変えない
+- `ApplicationLoadBalancedFargateService` では、タスク定義とサービスの SG がサービスの要素に入り、タスクロールの IAM 関係はサービスから出る
+
 **アイコンの既定対応**
 
 - kindを決めたリソース(主リソース、なければ要素自身のリソース)のCloudFormation種別から、LikeC4同梱のAWSアイコン(`aws:` で始まるもの)を1つ選び、要素に `icon aws:<名前>` を出力する。表は `src/core/registry.ts` の `ICON_RULES` で、先に合った規則を使う
@@ -205,7 +222,7 @@ L2/L3 constructを論理モデルの要素に、StageとStackをデプロイモ�
 
 - 対象は `AWS::IAM::Policy`、`AWS::IAM::ManagedPolicy`(`Roles` か、ロールの `ManagedPolicyArns` で付いたもの)、`AWS::IAM::Role` の `Policies`(インラインポリシー)の `Effect: Allow` の文。`NotAction`・`NotResource` の文は警告して飛ばす
 - 根拠は `<ポリシーのlogicalId>: <アクション>`。インラインポリシーは `<ロールのlogicalId>/<PolicyName>` を使う
-- 呼び出す側は、ポリシーの `Roles` が参照するロールを、トップレベルのプロパティ名が `Role` または `RoleArn` で終わるプロパティ(Lambdaの `Role`、ECSタスク定義の `TaskRoleArn`・`ExecutionRoleArn` など)で参照するリソースの要素。ECSでは関係の起点はタスク定義の要素になる。該当がなければロールを吸収した要素、それもなければ警告する
+- 呼び出す側は、ポリシーの `Roles` が参照するロールを、トップレベルのプロパティ名が `Role` または `RoleArn` で終わるプロパティ(Lambdaの `Role`、ECSタスク定義の `TaskRoleArn`・`ExecutionRoleArn` など)で参照するリソースの要素。ECSでは関係の起点はタスク定義の要素で、タスク定義がサービスに畳まれていればサービスの要素になる。該当がなければロールを吸収した要素、それもなければ警告する
 - 呼び出される側は、Resourceの `Ref`・`Fn::GetAtt`・`Fn::Join`・`Fn::Sub` が指すlogicalIdを吸収した要素と、`Fn::ImportValue` が指す他スタックの要素(後述の解決の規則)。スタック外のARNは警告して飛ばす
 - 根拠は `<ポリシーのlogicalId>: <アクション, ...>` の形で、ポリシーごとに1件
 

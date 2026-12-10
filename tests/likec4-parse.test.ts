@@ -38,6 +38,7 @@ describe("emitted model.c4 is accepted by the LikeC4 parser", () => {
       stackPath: constructPath("Stack"),
       elements: paths.map((path) => ({
         path,
+        primaryType: "T",
         kind: "function",
         icon: "aws:lambda",
         cfnTypes: ["AWS::Lambda::Function"],
@@ -60,7 +61,15 @@ describe("emitted model.c4 is accepted by the LikeC4 parser", () => {
     for (const word of ["Model", "View", "Tag", "Title"]) {
       const folded: Folded = {
         stackPath: constructPath(word),
-        elements: [{ path: constructPath("Fn"), kind: "function", icon: undefined, cfnTypes: [] }],
+        elements: [
+          {
+            path: constructPath("Fn"),
+            primaryType: "T",
+            kind: "function",
+            icon: undefined,
+            cfnTypes: [],
+          },
+        ],
         absorbedBy: new Map(),
       };
       expect(await errorsOf(emit([folded], []))).toEqual([]);
@@ -72,8 +81,20 @@ describe("emitted model.c4 is accepted by the LikeC4 parser", () => {
     const folded: Folded = {
       stackPath: constructPath("Stack"),
       elements: [
-        { path: constructPath(`A ${odd}`), kind: "function", icon: undefined, cfnTypes: [odd] },
-        { path: constructPath("B"), kind: "bucket", icon: undefined, cfnTypes: [] },
+        {
+          path: constructPath(`A ${odd}`),
+          primaryType: "T",
+          kind: "function",
+          icon: undefined,
+          cfnTypes: [odd],
+        },
+        {
+          path: constructPath("B"),
+          primaryType: "T",
+          kind: "bucket",
+          icon: undefined,
+          cfnTypes: [],
+        },
       ],
       absorbedBy: new Map(),
     };
@@ -100,6 +121,7 @@ describe("emitted model.c4 is accepted by the LikeC4 parser", () => {
       stackPath: constructPath("Stack"),
       elements: list.map((icon, index) => ({
         path: constructPath(`E${index}`),
+        primaryType: "T",
         kind: "resource",
         icon,
         cfnTypes: [],
@@ -117,6 +139,7 @@ describe("emitted model.c4 is accepted by the LikeC4 parser", () => {
       stackPath: constructPath(stackPath),
       elements: paths.map((path) => ({
         path: constructPath(path),
+        primaryType: "T",
         kind: "function",
         icon: "aws:lambda",
         cfnTypes: ["AWS::Lambda::Function"],
