@@ -1,9 +1,8 @@
-import { parseTemplate, parseTree, stackLayout } from "../src/core/assembly.js";
 import { extract } from "../src/core/extract.js";
 import { fold } from "../src/core/fold.js";
 import type { Folded } from "../src/core/fold.js";
 import { isAuxiliary } from "../src/core/registry.js";
-import { assembly } from "./helpers.js";
+import { assembly, onlyStack } from "./helpers.js";
 
 /** A template resource by stack-relative construct path. Its logical id is `R<index>`. */
 export interface PlacedResource {
@@ -22,10 +21,10 @@ const covers = (ancestor: string, path: string) =>
   path === ancestor || path.startsWith(`${ancestor}/`);
 
 export function foldPlaced(resources: readonly PlacedResource[], foldImpl = fold): Folded {
-  const input = assembly(Object.fromEntries(resources.map((resource, i) => [`R${i}`, resource])));
-  return foldImpl(
-    extract(stackLayout(input.manifest), parseTree(input.tree), parseTemplate(input.template, "t")),
+  const { layout, tree, template } = onlyStack(
+    assembly(Object.fromEntries(resources.map((resource, i) => [`R${i}`, resource]))),
   );
+  return foldImpl(extract(layout, tree, template));
 }
 
 export function foldViolations(resources: readonly PlacedResource[], folded: Folded): Violation[] {

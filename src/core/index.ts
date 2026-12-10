@@ -1,4 +1,5 @@
-import { manifestWarnings, parseTemplate, parseTree, stackLayout } from "./assembly.js";
+import { manifestWarnings, parseTemplate, parseTree, stackLayouts } from "./assembly.js";
+import type { StackLayout } from "./assembly.js";
 import { emit } from "./emit.js";
 import { extract } from "./extract.js";
 import { fold } from "./fold.js";
@@ -8,7 +9,7 @@ import { inferIntegrations } from "./infer-integrations.js";
 import type { Edge, Json } from "./ir.js";
 import { maskAccountIds } from "./mask.js";
 
-export { parseJson, stackLayout } from "./assembly.js";
+export { parseJson, stackLayouts } from "./assembly.js";
 export type { StackLayout } from "./assembly.js";
 export { firstDifferentLine } from "./diff.js";
 export { compare } from "./emit.js";
@@ -19,7 +20,8 @@ export { oneLine } from "./one-line.js";
 export interface GenerateInput {
   readonly manifest: Json;
   readonly tree: Json;
-  readonly template: Json;
+  /** Templates by `templateFile`, relative to the assembly directory. */
+  readonly templates: Readonly<Record<string, Json>>;
 }
 
 export interface GenerateResult {
@@ -39,8 +41,8 @@ function firstPerDirection(...groups: readonly (readonly Edge[])[]): Edge[] {
 
 export function generate(input: GenerateInput): GenerateResult {
   const warnings = manifestWarnings(input.manifest);
-  const layout = stackLayout(input.manifest);
-  const template = parseTemplate(input.template, layout.templateFile);
+  const [layout] = stackLayouts(input.manifest) as [StackLayout];
+  const template = parseTemplate(input.templates[layout.templateFile], layout.templateFile);
   const folded = fold(extract(layout, parseTree(input.tree), template));
   const iam = inferIam(template, folded.absorbedBy);
   const events = inferEvents(template, folded.absorbedBy);

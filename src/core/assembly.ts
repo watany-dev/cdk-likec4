@@ -77,8 +77,8 @@ function artifacts(manifest: Json): [string, JsonObject][] {
     .sort(([a], [b]) => (a < b ? -1 : 1));
 }
 
-/** Finds the single stack, its template and tree.json. P0 handles one stage with one stack. */
-export function stackLayout(manifest: Json): StackLayout {
+/** Finds every stack with its template, and tree.json, sorted by stack path. P0 handles one stack. */
+export function stackLayouts(manifest: Json): readonly StackLayout[] {
   const all = artifacts(manifest);
   const stages = all.filter(([, artifact]) => artifact.type === "cdk:cloud-assembly");
   if (stages.length > 0)
@@ -94,26 +94,30 @@ export function stackLayout(manifest: Json): StackLayout {
         : `manifest.json has ${stacks.length} stacks (${stacks.map(([id]) => id).join(", ")}).`,
       "Pass an assembly that contains exactly one stack; multiple stacks are not supported yet.",
     );
-  const [artifactId, stack] = stacks[0] as [string, JsonObject];
   const tree = all.find(([, artifact]) => artifact.type === "cdk:tree");
   if (tree === undefined)
     throw new InputError(
       "manifest.json has no cdk:tree artifact (tree.json).",
       "Do not disable tree metadata (App `treeMetadata: false`) and re-run `cdk synth`.",
     );
-  const what = `manifest.json artifact ${artifactId}`;
-  return {
-    artifactId,
-    stackPath: constructPath(optionalString(stack.displayName) ?? artifactId),
-    templateFile: relativeFile(
-      expectObject(stack.properties, `${what} properties`).templateFile,
-      `${what} properties.templateFile`,
-    ),
-    treeFile: relativeFile(
-      expectObject(tree[1].properties, `manifest.json artifact ${tree[0]} properties`).file,
-      `manifest.json artifact ${tree[0]} properties.file`,
-    ),
-  };
+  const treeFile = relativeFile(
+    expectObject(tree[1].properties, `manifest.json artifact ${tree[0]} properties`).file,
+    `manifest.json artifact ${tree[0]} properties.file`,
+  );
+  return stacks
+    .map(([artifactId, stack]): StackLayout => {
+      const what = `manifest.json artifact ${artifactId}`;
+      return {
+        artifactId,
+        stackPath: constructPath(optionalString(stack.displayName) ?? artifactId),
+        templateFile: relativeFile(
+          expectObject(stack.properties, `${what} properties`).templateFile,
+          `${what} properties.templateFile`,
+        ),
+        treeFile,
+      };
+    })
+    .sort((a, b) => (a.stackPath < b.stackPath ? -1 : 1));
 }
 
 export function manifestWarnings(manifest: Json): string[] {
@@ -157,7 +161,7 @@ export function parseTree(tree: Json): TreeNode {
   return treeNode(expectObject(tree, "tree.json").tree, "root");
 }
 
-export function parseTemplate(template: Json, file: string): Template {
+export function parseTemplate(template: Json | undefined, file: string): Template {
   const resources = expectObject(expectObject(template, file).Resources, `${file} Resources`);
   return {
     resources: Object.entries(resources)

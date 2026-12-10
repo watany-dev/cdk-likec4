@@ -37,7 +37,9 @@ function writeTestAssembly(manifest?: unknown, bucketPath = "B/Resource"): strin
   return writeAssembly({
     "manifest.json": JSON.stringify(manifest ?? input.manifest),
     "tree.json": JSON.stringify(input.tree),
-    "S.template.json": JSON.stringify(input.template),
+    ...Object.fromEntries(
+      Object.entries(input.templates).map(([file, template]) => [file, JSON.stringify(template)]),
+    ),
   });
 }
 

@@ -1,18 +1,15 @@
 import { describe, expect, it } from "vite-plus/test";
-import { parseTemplate, parseTree, stackLayout } from "../src/core/assembly.js";
+import { parseTemplate, parseTree } from "../src/core/assembly.js";
 import { InputError } from "../src/core/errors.js";
 import { extract } from "../src/core/extract.js";
 import type { Json } from "../src/core/ir.js";
-import { assembly } from "./helpers.js";
+import { assembly, onlyStack } from "./helpers.js";
 import type { TestResource } from "./helpers.js";
 
 function run(resources: Record<string, TestResource>, tree?: Json) {
   const input = assembly(resources);
-  return extract(
-    stackLayout(input.manifest),
-    parseTree(tree ?? input.tree),
-    parseTemplate(input.template, "S.template.json"),
-  );
+  const { layout, template } = onlyStack(input);
+  return extract(layout, parseTree(tree ?? input.tree), template);
 }
 
 function message(action: () => unknown): string {
@@ -136,8 +133,7 @@ describe("extract", () => {
   });
   it("rejects resources outside the stack or missing from tree.json", () => {
     const input = assembly({ Bucket: { type: "AWS::S3::Bucket", path: "B/Resource" } });
-    const layout = stackLayout(input.manifest);
-    const tree = parseTree(input.tree);
+    const { layout, tree } = onlyStack(input);
     const template = (path: string) =>
       parseTemplate(
         { Resources: { X: { Type: "AWS::SNS::Topic", Metadata: { "aws:cdk:path": path } } } },

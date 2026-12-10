@@ -6,7 +6,6 @@ import { LikeC4 } from "likec4";
 import { describe, expect, inject, it } from "vite-plus/test";
 import { FIXTURE_NAMES } from "../fixtures/fixtures.js";
 import { loadAssembly } from "../src/cli/load.js";
-import { parseTemplate, parseTree, stackLayout } from "../src/core/assembly.js";
 import { emit, RESERVED_IDS, toId } from "../src/core/emit.js";
 import { InputError } from "../src/core/errors.js";
 import { extract } from "../src/core/extract.js";
@@ -20,7 +19,7 @@ import { constructPath, isJsonObject } from "../src/core/ir.js";
 import type { Json } from "../src/core/ir.js";
 import { foldPlaced, foldViolations } from "./fold-contract.js";
 import type { PlacedResource, Violation } from "./fold-contract.js";
-import { assembly } from "./helpers.js";
+import { assembly, onlyStack } from "./helpers.js";
 import type { TestResource } from "./helpers.js";
 
 function shuffleKeys(value: Json, seed: number): Json {
@@ -66,7 +65,7 @@ describe("generator invariants", () => {
         const shuffled: GenerateInput = {
           manifest: shuffleKeys(input.manifest, seed),
           tree: shuffleKeys(input.tree, seed + 1),
-          template: shuffleKeys(input.template, seed + 2),
+          templates: shuffleKeys(input.templates, seed + 2) as GenerateInput["templates"],
         };
         expect(generate(shuffled).model).toBe(golden);
       }),
@@ -226,9 +225,8 @@ describe("generator invariants", () => {
             },
           };
         });
-        const input = assembly(resources);
-        const template = parseTemplate(input.template, "t");
-        const folded = fold(extract(stackLayout(input.manifest), parseTree(input.tree), template));
+        const { layout, tree, template } = onlyStack(assembly(resources));
+        const folded = fold(extract(layout, tree, template));
         const { edges } = inferIam(template, folded.absorbedBy);
         const expected = new Map<string, Set<string>>();
         grants.forEach((grant, g) => {
@@ -319,9 +317,8 @@ describe("generator invariants", () => {
           const key = `${from}->${source.to}`;
           expected.set(key, [...(expected.get(key) ?? []), `${id}: ${type}`].sort());
         });
-        const input = assembly(resources);
-        const template = parseTemplate(input.template, "t");
-        const folded = fold(extract(stackLayout(input.manifest), parseTree(input.tree), template));
+        const { layout, tree, template } = onlyStack(assembly(resources));
+        const folded = fold(extract(layout, tree, template));
         const { edges, warnings } = inferEvents(template, folded.absorbedBy);
         expect(new Map(edges.map((e) => [`${e.from}->${e.to}`, [...e.evidence]]))).toEqual(
           expected,
@@ -465,9 +462,8 @@ describe("generator invariants", () => {
           const key = `${from}->${to}`;
           expected.set(key, [...(expected.get(key) ?? []), `${id}: ${type}`].sort());
         });
-        const input = assembly(resources);
-        const template = parseTemplate(input.template, "t");
-        const folded = fold(extract(stackLayout(input.manifest), parseTree(input.tree), template));
+        const { layout, tree, template } = onlyStack(assembly(resources));
+        const folded = fold(extract(layout, tree, template));
         const { edges, warnings } = inferIntegrations(template, folded.absorbedBy);
         expect(new Map(edges.map((e) => [`${e.from}->${e.to}`, [...e.evidence]]))).toEqual(
           expected,
