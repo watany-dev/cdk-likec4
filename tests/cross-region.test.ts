@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { App, Stack, Stage } from "aws-cdk-lib";
+import { App, NestedStack, Stack, Stage } from "aws-cdk-lib";
 import type { Construct } from "constructs";
 import { Distribution } from "aws-cdk-lib/aws-cloudfront";
 import { FunctionUrlOrigin } from "aws-cdk-lib/aws-cloudfront-origins";
@@ -25,7 +25,8 @@ afterAll(() => {
 
 /**
  * An app in two regions, as CDK synthesizes `crossRegionReferences`: SSM parameters, no exports.
- * With `stages`, the same stacks in each Stage; their stack names, and so the SSM paths, differ.
+ * With `stages`, the same stacks in each Stage, all with the same stack names, so every Stage
+ * writes the same SSM paths. The canary sits in a nested stack, whose reader CDK puts in the parent.
  */
 function synthCrossRegion(stages: readonly string[] = []): string {
   const outdir = mkdtempSync(join(tmpdir(), "cdk-likec4-cross-region-"));
@@ -33,7 +34,7 @@ function synthCrossRegion(stages: readonly string[] = []): string {
   const app = new App({
     outdir,
     analyticsReporting: false,
-    context: { "aws:cdk:enable-path-metadata": true },
+    context: { "aws:cdk:enable-path-metadata": true, "aws:cdk:enable-asset-metadata": true },
   });
   for (const scope of stages.length === 0 ? [app] : stages.map((name) => new Stage(app, name)))
     defineStacks(scope);
@@ -42,26 +43,24 @@ function synthCrossRegion(stages: readonly string[] = []): string {
 }
 
 function defineStacks(app: Construct): void {
-  const crossRegionReferences = true;
-  const origin = new Stack(app, "Origin", {
-    env: { region: "ap-northeast-1" },
-    crossRegionReferences,
+  const props = (stackName: string, region: string) => ({
+    stackName,
+    env: { region },
+    crossRegionReferences: true,
   });
+  const origin = new Stack(app, "Origin", props("Origin", "ap-northeast-1"));
   const site = new Function(origin, "Site", {
     runtime: Runtime.NODEJS_22_X,
     handler: "index.handler",
     code: Code.fromInline("exports.handler = async () => ({ statusCode: 200, body: '' });"),
   });
   const url = site.addFunctionUrl({ authType: FunctionUrlAuthType.NONE });
-  const edge = new Stack(app, "Edge", { env: { region: "us-east-1" }, crossRegionReferences });
+  const edge = new Stack(app, "Edge", props("Edge", "us-east-1"));
   const cdn = new Distribution(edge, "Cdn", {
     defaultBehavior: { origin: new FunctionUrlOrigin(url) },
   });
-  const watch = new Stack(app, "Watch", {
-    env: { region: "ap-northeast-1" },
-    crossRegionReferences,
-  });
-  new Canary(watch, "Probe", {
+  const watch = new Stack(app, "Watch", props("Watch", "ap-northeast-1"));
+  new Canary(new NestedStack(watch, "Checks"), "Probe", {
     runtime: CanaryRuntime.SYNTHETICS_NODEJS_PUPPETEER_9_1,
     test: Test.custom({
       code: CanaryCode.fromInline("exports.handler = async () => {};"),
@@ -80,15 +79,15 @@ describe("crossRegionReferences", () => {
     expect(warnings.filter((warning) => !warning.includes("/canaryPolicy:"))).toEqual([]);
     expect(crossArrows(model)).toEqual([
       "  edge.cdn -[route]-> origin.site {",
-      "  watch.probe -[uses]-> edge.cdn {",
+      "  watch.checksProbe -[uses]-> edge.cdn {",
     ]);
     expect(model).toContain(
-      "  watch.probe -[uses]-> edge.cdn {\n    metadata {\n      via 'env'\n" +
+      "  watch.checksProbe -[uses]-> edge.cdn {\n    metadata {\n      via 'env'\n" +
         "      confidence 'medium'\n      evidence 'ProbeB22986FB: AWS::Synthetics::Canary'\n    }\n  }\n",
     );
   });
 
-  it("resolves each Stage's readers within that Stage, giving the same diagram as without Stages", () => {
+  it("resolves a path that every Stage writes within the reader's Stage, giving the same diagram as without Stages", () => {
     const plain = generate(loadAssembly(synthCrossRegion()));
     const staged = generate(loadAssembly(synthCrossRegion(["Dev", "Prod"])));
     expect(staged.model).toBe(plain.model);

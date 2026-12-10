@@ -1,7 +1,6 @@
 import type { CfnResource, Template } from "./assembly.js";
-import { at, inferFromEnds, self } from "./infer-ends.js";
+import { at, inferFromEnds, namesStackResource, self } from "./infer-ends.js";
 import type { End, Ends } from "./infer-ends.js";
-import { referencedIds } from "./infer-iam.js";
 import type { InferResult } from "./infer-iam.js";
 import { isJsonObject } from "./ir.js";
 import type { ConstructPath, EdgeKind, Json } from "./ir.js";
@@ -81,9 +80,7 @@ const ENV: Readonly<Record<string, Ends>> = {
     self(r),
     {
       name: "RunConfig.EnvironmentVariables",
-      values: at(r, "RunConfig.EnvironmentVariables").values.filter((variables) =>
-        referencedIds(variables).some((id) => !id.startsWith("AWS::")),
-      ),
+      values: at(r, "RunConfig.EnvironmentVariables").values.filter(namesStackResource),
     },
   ],
 };

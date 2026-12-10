@@ -506,7 +506,7 @@ v1.0まで準備 + 5フェーズ、合計約21週を見込みます。期間は1
 **P1 v0.1 MVP(約4週)**
 
 - `gen` と `check`、決定的な出力、ゴールデンテスト
-- 畳み込みの既定規則すべて。IAM、イベントソース、統合設定、プロパティの参照(表)からの推論
+- 畳み込みの既定規則すべて。IAM、イベントソース、統合設定、プロパティの参照(表)、Canaryの環境変数からの推論。`crossRegionReferences` を含むスタック間参照の解決
 - CDKが足す内部のハンドラ(LogRetention、S3通知、`AwsCustomResource`、`CustomResourceProvider`)を図から隠す(5章「CDK内部リソースを隠す規則」)
 - npm公開とREADME
 - kindを決めたCloudFormationの種別からLikeC4同梱のAWSアイコン(`aws:` で始まるもの)を割り当てて出力する(5章「アイコンの既定対応」)。`diagram:export` はGraphviz経由のSVGでアイコンを描かないため、`diagram:png` でLikeC4のUIを描画して確かめる

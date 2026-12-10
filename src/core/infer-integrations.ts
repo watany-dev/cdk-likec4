@@ -1,12 +1,8 @@
 import type { CfnResource, Template } from "./assembly.js";
-import { at, inferFromEnds, self } from "./infer-ends.js";
+import { at, inferFromEnds, namesStackResource, self } from "./infer-ends.js";
 import type { End, Ends } from "./infer-ends.js";
-import { referencedIds } from "./infer-iam.js";
 import type { InferResult } from "./infer-iam.js";
 import type { ConstructPath } from "./ir.js";
-
-const namesStackResource = (end: End) =>
-  referencedIds(end.values).some((id) => !id.startsWith("AWS::"));
 
 /**
  * AWS service integrations (`AwsIntegration`, `StepFunctionsRestApi`) build the Uri from pseudo
@@ -14,9 +10,9 @@ const namesStackResource = (end: End) =>
  */
 function restTarget(method: CfnResource): End {
   const uri = at(method, "Integration.Uri");
-  if (namesStackResource(uri)) return uri;
+  if (namesStackResource(uri.values)) return uri;
   const request = at(method, "Integration.RequestTemplates");
-  return namesStackResource(request) ? request : uri;
+  return namesStackResource(request.values) ? request : uri;
 }
 
 const INTEGRATIONS: Readonly<Record<string, Ends>> = {
