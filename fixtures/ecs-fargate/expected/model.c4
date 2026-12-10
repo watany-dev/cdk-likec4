@@ -5,6 +5,7 @@ specification {
   element resource
   element service
   relationship readwrite
+  relationship route
   tag generated
 }
 
@@ -71,6 +72,13 @@ model {
       }
     }
 
+    webLB -[route]-> webServiceService {
+      metadata {
+        via 'integration'
+        confidence 'high'
+        evidence 'WebServiceD04B5F3E: AWS::ECS::Service'
+      }
+    }
     webTaskDef -[readwrite]-> uploads {
       metadata {
         via 'iam'

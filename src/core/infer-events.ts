@@ -4,64 +4,76 @@ import { isJsonObject } from "./ir.js";
 import type { ConstructPath, Edge, Json } from "./ir.js";
 import type { InferResult } from "./infer-iam.js";
 
-interface End {
+export interface End {
   /** Property name used in warnings. */
   readonly name: string;
-  readonly value: Json | undefined;
+  readonly values: Json[];
 }
 
-type Ends = (resource: CfnResource) => readonly [from: End, to: End];
+export type Ends = (resource: CfnResource) => readonly [from: End, to: End];
 
-const self = (resource: CfnResource): End => ({ name: "self", value: { Ref: resource.logicalId } });
+export const self = (resource: CfnResource): End => ({
+  name: "self",
+  values: [{ Ref: resource.logicalId }],
+});
 
-function field(items: Json | undefined, keys: readonly string[]): Json[] {
-  return (Array.isArray(items) ? items : [])
-    .filter(isJsonObject)
-    .flatMap((item) => keys.flatMap((key) => item[key] ?? []));
+/** Values under `keys`, stepping into every item of an array on the way. */
+function dig(value: Json | undefined, keys: readonly string[]): Json[] {
+  if (Array.isArray(value)) return value.flatMap((item) => dig(item, keys));
+  if (keys.length === 0) return value === undefined ? [] : [value];
+  const [key, ...rest] = keys;
+  return isJsonObject(value) ? dig(value[key as string], rest) : [];
 }
 
-/** CloudFormation spells the destination `Function`; the S3 API used by CDK's custom resource spells it `LambdaFunctionArn`. */
-function notificationTargets(configuration: Json | undefined): End {
-  const value = isJsonObject(configuration)
-    ? [
-        ...field(configuration.LambdaFunctionConfigurations, ["Function", "LambdaFunctionArn"]),
-        ...field(configuration.QueueConfigurations, ["Queue", "QueueArn"]),
-        ...field(configuration.TopicConfigurations, ["Topic", "TopicArn"]),
-      ]
-    : [];
-  return { name: "NotificationConfiguration", value };
-}
-
-const prop = (resource: CfnResource, name: string): End => ({
-  name,
-  value: resource.properties[name],
+/** One end named after its first key, read from each dotted property path. */
+export const at = (resource: CfnResource, ...paths: readonly string[]): End => ({
+  name: (paths[0] as string).split(".")[0] as string,
+  values: paths.flatMap((path) => dig(resource.properties, path.split("."))),
 });
 
 /** Event emitter → receiver, per CloudFormation type. */
 const EVENT_SOURCES: Readonly<Record<string, Ends>> = {
-  "AWS::Lambda::EventSourceMapping": (r) => [prop(r, "EventSourceArn"), prop(r, "FunctionName")],
-  "AWS::SNS::Subscription": (r) => [prop(r, "TopicArn"), prop(r, "Endpoint")],
-  "AWS::S3::Bucket": (r) => [self(r), notificationTargets(r.properties.NotificationConfiguration)],
-  "Custom::S3BucketNotifications": (r) => [
-    prop(r, "BucketName"),
-    notificationTargets(r.properties.NotificationConfiguration),
-  ],
-  "AWS::Events::Rule": (r) => [
+  "AWS::Lambda::EventSourceMapping": (r) => [at(r, "EventSourceArn"), at(r, "FunctionName")],
+  "AWS::SNS::Subscription": (r) => [at(r, "TopicArn"), at(r, "Endpoint")],
+  // CloudFormation spells the destination `Function`; the S3 API used by CDK's custom resource spells it `LambdaFunctionArn`.
+  "AWS::S3::Bucket": (r) => [
     self(r),
-    { name: "Targets", value: field(r.properties.Targets, ["Arn"]) },
+    at(
+      r,
+      "NotificationConfiguration.LambdaFunctionConfigurations.Function",
+      "NotificationConfiguration.QueueConfigurations.Queue",
+      "NotificationConfiguration.TopicConfigurations.Topic",
+    ),
   ],
+  "Custom::S3BucketNotifications": (r) => [
+    at(r, "BucketName"),
+    at(
+      r,
+      "NotificationConfiguration.LambdaFunctionConfigurations.LambdaFunctionArn",
+      "NotificationConfiguration.QueueConfigurations.QueueArn",
+      "NotificationConfiguration.TopicConfigurations.TopicArn",
+    ),
+  ],
+  "AWS::Events::Rule": (r) => [self(r), at(r, "Targets.Arn")],
 };
 
-const declaresNothing = (end: End) =>
-  end.value === undefined || (Array.isArray(end.value) && end.value.length === 0);
+export interface Relation {
+  readonly kind: Edge["kind"];
+  readonly via: Edge["via"];
+  /** Names the resource in warnings, e.g. `Event source`. */
+  readonly label: string;
+}
 
-export function inferEvents(
+/** One edge per pair of elements that some resource's ends join, with every such resource as evidence. */
+export function inferFromEnds(
+  table: Readonly<Record<string, Ends>>,
+  relation: Relation,
   template: Template,
   absorbedBy: ReadonlyMap<string, ConstructPath>,
 ): InferResult {
   const elementsOf = (end: End): ConstructPath[] => [
     ...new Set(
-      referencedIds(end.value)
+      referencedIds(end.values)
         .map((id) => absorbedBy.get(id))
         .filter((element) => element !== undefined),
     ),
@@ -74,15 +86,15 @@ export function inferEvents(
   >();
 
   for (const resource of template.resources) {
-    const ends = EVENT_SOURCES[resource.type]?.(resource);
-    if (ends === undefined || ends.some(declaresNothing)) continue;
+    const ends = table[resource.type]?.(resource);
+    if (ends === undefined || ends.some((end) => end.values.length === 0)) continue;
     const [source, target] = ends;
     const sources = elementsOf(source);
     const targets = elementsOf(target);
     const missing = sources.length === 0 ? source : targets.length === 0 ? target : undefined;
     if (missing !== undefined) {
       warnings.push(
-        `Event source ${resource.logicalId} (${resource.type}): ${missing.name} is not in this stack; no relation inferred.`,
+        `${relation.label} ${resource.logicalId} (${resource.type}): ${missing.name} is not in this stack; no relation inferred.`,
       );
       continue;
     }
@@ -99,10 +111,22 @@ export function inferEvents(
   const edges = [...evidenceByPair.values()].map(({ from, to, evidence }): Edge => ({
     from,
     to,
-    kind: "trigger",
-    via: "event-source",
+    kind: relation.kind,
+    via: relation.via,
     confidence: "high",
     evidence: [...evidence],
   }));
   return { edges, warnings };
+}
+
+export function inferEvents(
+  template: Template,
+  absorbedBy: ReadonlyMap<string, ConstructPath>,
+): InferResult {
+  return inferFromEnds(
+    EVENT_SOURCES,
+    { kind: "trigger", via: "event-source", label: "Event source" },
+    template,
+    absorbedBy,
+  );
 }

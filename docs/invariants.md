@@ -5,7 +5,7 @@
 これは意味の証明ではない。PBT のアサーションとモデル検査は別途実行する。
 
 INV-2〜5 は、ゴールデンテスト用サンプル 1 号 `fixtures/artifact-store/`（S3 + SSM）とその生成済み期待図 `expected/model.c4` の性質。INV-1 は廃止した。
-INV-6〜10 と INV-13 は生成器（`src/`）の性質で、4 つの fixture と fast-check が生成する最小の assembly で検査する。
+INV-6〜10、INV-13、INV-14 は生成器（`src/`）の性質で、4 つの fixture と fast-check が生成する最小の assembly で検査する。
 INV-11 と INV-12 は CLI（`src/cli/`）の `check` の性質で、4 つの fixture の期待図に fast-check で編集を加えたり、期待図の要素を参照する手書きビューを置いたりして検査する。
 INV-7 と INV-10 は、小さい construct ツリーの全通りでも `npm run verify:fold` で検査する。
 [仕様](spec.md) を参照。
@@ -25,6 +25,7 @@ INV-7 と INV-10 は、小さい construct ツリーの全通りでも `npm run 
 | INV-11 | `check` は `gen` と同じ生成結果をコミット済みの `model.c4` とバイト単位で比べる。`gen` 直後は終了コード0、`model.c4` が1バイトでも違えば（欠落を含む）1、入力エラーは2。`check` は何も書き込まない。                                                                                                                                                                                                                                                                                                                                                                                                                                                     | cli.pbt.test.ts、cli.test.ts                   |
 | INV-12 | `check` は `model.c4` が一致したあと、`--out` の親ディレクトリを LikeC4 のワークスペースとして読む。手書きファイルが生成要素にない ID を参照するなど LikeC4 のエラーが1件でもあれば終了コード1で、各エラーを `<ファイル>:<1始まりの行>: <メッセージ>` の1行で（ファイル, 行, メッセージ）順・重複なしで stderr に出す。複数行のメッセージは、空でない最初の行と最後の行をそれぞれ前後の空白を除いてから、前後に空白を置いた `...` でつなぐ。生成要素だけを参照していれば0。ファイルは `--out` の指定から作るパスで、メッセージ中のワークスペースの絶対パスもそのパスに置き換え、LikeC4 が返す絶対パスを出さない。LikeC4 自身はコンソールに何も出さない。 | cli.pbt.test.ts、cli.test.ts、one-line.test.ts |
 | INV-13 | イベントソース（EventSourceMapping、SNS サブスクリプション、S3 通知、EventBridge ルールのターゲット）から推論する関係は via `event-source`・kind `trigger`・confidence `high` で、イベントを出す側の要素 → 受け取る側の要素を向き、evidence は `<logicalId>: <CloudFormation 型>` を両端ごとにまとめたもの。自分自身への関係と、端点がスタック外の関係は出さず、警告に値を出さない。生成図では同じ向きの両端に関係は1本だけで、IAM 由来の関係と重なれば event-source を残す。                                                                                                                                                                            | generator.pbt.test.ts、infer-events.test.ts    |
+| INV-14 | 統合設定（API Gateway の Method と Integration、CloudFront の Origin、ALB の Listener・ListenerRule・TargetGroup、ECS サービスの LoadBalancers）から推論する関係は via `integration`・kind `route`・confidence `high` で、振り分ける側の要素 → 振り分け先の要素を向き、evidence は `<logicalId>: <CloudFormation 型>` を両端ごとにまとめたもの。自分自身への関係と、端点がスタック外の関係は出さず、警告に値を出さない。生成図では同じ向きの両端に関係は1本だけで、IAM 由来の関係と重なれば integration を残す。                                                                                                                                         |
 
 ## 範囲と再現
 

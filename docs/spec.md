@@ -212,11 +212,25 @@ L2/L3 constructを論理モデルの要素に、StageとStackをデプロイモ�
 - 根拠は `<logicalId>: <CloudFormationの型>`。同じ両端の根拠は1本の関係にまとめる
 - 端点がスタック外なら警告して飛ばす。警告にはプロパティ名だけを出し、値(メールアドレスやARN)は出さない。宛先を書いていないバケットとルールは警告しない
 
+**統合設定からの推論(P1の実装)**
+
+- 関係はリクエストを振り分ける側の要素 → 振り分け先の要素を向き、kindは `route`、確度はhigh
+- 端点の読み方、根拠の形、両端ごとのまとめ方、スタック外の端点の警告はイベントソースと同じ。端点は型ごとに次のとおり
+  - `AWS::ApiGateway::Method`: `RestApiId` → `Integration.Uri`
+  - `AWS::ApiGatewayV2::Integration`: `ApiId` → `IntegrationUri`
+  - `AWS::CloudFront::Distribution`: ディストリビューション自身 → `DistributionConfig.Origins[].DomainName`
+  - `AWS::ElasticLoadBalancingV2::Listener`: `LoadBalancerArn` → `DefaultActions[]` の `TargetGroupArn`・`ForwardConfig.TargetGroups[].TargetGroupArn`
+  - `AWS::ElasticLoadBalancingV2::ListenerRule`: `ListenerArn` → `Actions[]` の同じ2か所
+  - `AWS::ElasticLoadBalancingV2::TargetGroup`: ターゲットグループ自身 → `Targets[].Id`
+  - `AWS::ECS::Service`: `LoadBalancers[].TargetGroupArn` → サービス自身
+- ロードバランサ → ターゲットグループ → サービスの2段は、ターゲットグループがロードバランサの要素に吸収されていれば(`ApplicationLoadBalancedFargateService` など)1本の関係になる
+- MOCKのように振り分け先を書いていない統合は警告しない。`Integration.Uri` に組み込み関数のないHTTPのURLや、IPアドレスのターゲットはスタック外として警告する
+
 **解決と整理の規則**
 
 - ポリシーのResourceが `*` の場合は関係を作らず、警告を出す
 - スタック間の参照は、`Fn::ImportValue` と相手スタックの `Outputs.Export` を名前で照合して解決する
-- 同じ両端の関係は1本にまとめ、確度の高い根拠を優先する。向きは区別する。確度が同じなら、イベントソースの関係をIAMの関係より優先する(EventBridgeルールがStep Functionsを起動する権限は、起動そのものを表すルールの関係に含める)
+- 同じ両端の関係は1本にまとめ、確度の高い根拠を優先する。向きは区別する。確度が同じなら、イベントソースと統合設定の関係をIAMの関係より優先する(EventBridgeルールがStep Functionsを起動する権限は、起動そのものを表すルールの関係に含める)
 - 既定では確度medium以上だけを出力する。`depends` は出力しない
 - SDK経由の実行時呼び出しのうちIAMにも環境変数にも現れないものは検出できない。ヒントで補う
 
