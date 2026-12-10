@@ -18,25 +18,33 @@ async function loadLikeC4() {
   }
 }
 
+const LIKEC4_CONSOLE_METHODS = ["debug", "error", "info", "log", "warn"] as const;
+
 export async function validateWorkspace(
   root: string,
   shown: string,
 ): Promise<readonly WorkspaceError[]> {
   const LikeC4 = await loadLikeC4();
-  const workspace = await LikeC4.fromWorkspace(root, { logger: false });
+  const silenced = LIKEC4_CONSOLE_METHODS.map((method) => [method, console[method]] as const);
+  for (const [method] of silenced) console[method] = () => {};
   try {
-    const errors = workspace.getErrors().map((error) => ({
-      file: join(shown, relative(root, error.sourceFsPath)).replaceAll(sep, "/"),
-      line: error.line + 1,
-      message: oneLine(error.message.replaceAll(root, shown)),
-    }));
-    const unique = new Map(
-      errors.map((error) => [`${error.file}:${error.line}:${error.message}`, error]),
-    );
-    return [...unique.values()].sort(
-      (a, b) => compare(a.file, b.file) || a.line - b.line || compare(a.message, b.message),
-    );
+    const workspace = await LikeC4.fromWorkspace(root, { logger: false });
+    try {
+      const errors = workspace.getErrors().map((error) => ({
+        file: join(shown, relative(root, error.sourceFsPath)).replaceAll(sep, "/"),
+        line: error.line + 1,
+        message: oneLine(error.message.replaceAll(root, shown)),
+      }));
+      const unique = new Map(
+        errors.map((error) => [`${error.file}:${error.line}:${error.message}`, error]),
+      );
+      return [...unique.values()].sort(
+        (a, b) => compare(a.file, b.file) || a.line - b.line || compare(a.message, b.message),
+      );
+    } finally {
+      await workspace.dispose();
+    }
   } finally {
-    await workspace.dispose();
+    for (const [method, write] of silenced) console[method] = write;
   }
 }

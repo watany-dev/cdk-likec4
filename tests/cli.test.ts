@@ -278,13 +278,16 @@ describe("cdk-likec4 check", () => {
 describe("cdk-likec4 check with hand-written files in the parent of --out", () => {
   const generated = join("architecture", "generated");
 
-  async function expectNoConsoleOutput(run: () => Promise<void>): Promise<void> {
-    const consoles = (["log", "info", "warn", "error", "debug"] as const).map((method) =>
+  async function expectSilentConsoleDuring(run: () => Promise<void>): Promise<void> {
+    const methods = ["log", "info", "warn", "error", "debug"] as const;
+    const consoles = methods.map((method) =>
       vi.spyOn(console, method).mockImplementation(() => {}),
     );
     try {
       await run();
       for (const spy of consoles) expect(spy).not.toHaveBeenCalled();
+      for (const method of methods) console[method]("after check");
+      for (const spy of consoles) expect(spy).toHaveBeenCalledExactlyOnceWith("after check");
     } finally {
       for (const spy of consoles) spy.mockRestore();
     }
@@ -356,7 +359,7 @@ describe("cdk-likec4 check with hand-written files in the parent of --out", () =
   it("shows file paths relative to the working directory, never absolute", async () => {
     await workspace({ "views.c4": "views {\n  view v {\n    include s.gone\n  }\n}\n" });
     const cwd = join(dir, generated);
-    await expectNoConsoleOutput(async () => {
+    await expectSilentConsoleDuring(async () => {
       expect(await main(["check", "--assembly", "../../cdk.out", "--out", "."], io, cwd)).toBe(1);
     });
     expect(err[0]).toMatch(/^cdk-likec4: \.\.\/views\.c4:3: /);
@@ -379,7 +382,7 @@ describe("cdk-likec4 check with hand-written files in the parent of --out", () =
       "views.c4":
         "import { payments } from 'acct-123456789012'\nviews {\n  view a {\n    include payments\n  }\n}\n",
     });
-    await expectNoConsoleOutput(async () => {
+    await expectSilentConsoleDuring(async () => {
       expect(await main(["check"], io, dir)).toBe(1);
     });
     expect(err.join("\n").split("\n")).toEqual([
