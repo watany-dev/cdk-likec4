@@ -28,7 +28,7 @@ export async function validateWorkspace(
   const silenced = LIKEC4_CONSOLE_METHODS.map((method) => [method, console[method]] as const);
   for (const [method] of silenced) console[method] = () => {};
   try {
-    const workspace = await LikeC4.fromWorkspace(root, { logger: false });
+    const workspace = await LikeC4.fromWorkspace(root);
     try {
       const errors = workspace.getErrors().map((error) => ({
         file: join(shown, relative(root, error.sourceFsPath)).replaceAll(sep, "/"),
