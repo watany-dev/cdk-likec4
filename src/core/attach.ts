@@ -32,18 +32,34 @@ const ownsFor = (rule: AttachRule, element: Element) =>
   attachRuleOf(element.primaryType) === undefined &&
   rule.owners.some((pattern) => matches(pattern, element.primaryType));
 
+export interface TemplatePaths {
+  readonly template: Template;
+  /** Construct path of each resource node of the template, by logical id. */
+  readonly paths: ReadonlyMap<string, ConstructPath>;
+}
+
 /**
  * Folds each accessory element into its one owner by `ATTACH_RULES`. Every decision reads the
- * folded elements as they came in, so the result does not depend on resource order.
+ * folded elements as they came in, so the result does not depend on resource order. References
+ * count within one template; a reference that crosses into a nested stack makes no user.
  */
-export function attach(folded: Folded, template: Template): Folded {
+export function attach(folded: Folded, templates: readonly TemplatePaths[]): Folded {
   const elementOf = folded.absorbedBy;
   const references: Reference[] = [];
-  for (const resource of template.resources)
-    keyedIds(resource.properties, "", references, resource.logicalId);
+  for (const { template, paths } of templates) {
+    const found: Reference[] = [];
+    for (const resource of template.resources)
+      keyedIds(resource.properties, "", found, resource.logicalId);
+    for (const { from, key, to } of found) {
+      const [fromPath, toPath] = [paths.get(from), paths.get(to)];
+      if (fromPath !== undefined && toPath !== undefined)
+        references.push({ from: fromPath, key, to: toPath });
+    }
+  }
 
   const byPath = new Map(folded.elements.map((element) => [element.path, element]));
-  const elementAt = (id: string) => byPath.get(elementOf.get(id) as ConstructPath);
+  const elementAt = (path: string) =>
+    byPath.get(elementOf.get(path as ConstructPath) as ConstructPath);
   const ownerOf = new Map<ConstructPath, ConstructPath>();
   for (const accessory of folded.elements) {
     const rule = attachRuleOf(accessory.primaryType);
@@ -62,7 +78,7 @@ export function attach(folded: Folded, template: Template): Folded {
       ownerOf.set(accessory.path, owner.path);
   }
 
-  const absorbedBy = new Map<string, ConstructPath>();
+  const absorbedBy = new Map<ConstructPath, ConstructPath>();
   for (const [id, path] of elementOf) absorbedBy.set(id, ownerOf.get(path) ?? path);
   const elements = folded.elements
     .filter((element) => !ownerOf.has(element.path))

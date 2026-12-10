@@ -58,6 +58,7 @@ construct木のノードが持つ項目は、[toolkit-libの型定義](https://c
 - テンプレートの各リソースは、`Metadata` の `aws:cdk:path` でconstruct木のノードに紐づける
 - `aws:cdk:path` のないリソースは、`tree.json` のノードの `attributes` にある `aws:cdk:cloudformation:logicalId` で探す(`CfnInclude` のリソースや、`cfnOptions.metadata` を置き換えたL1はパスを持たない)。どちらにもなければエラーで停止し、有効化の方法を案内する
 - Stageはネストしたcloud assemblyとして現れる。Stageがないアプリは `default` という1つのStageとして扱う
+- `NestedStack` のテンプレートは、親テンプレートの `AWS::CloudFormation::Stack` の `Metadata` にある `aws:asset:path`(`aws:asset:property` が `TemplateURL`)で探す。ネストしたスタックのリソースは、`tree.json` の `aws-cdk-lib.NestedStack` のノード(`P/X`)の下にあり、そのスタックのリソースは親テンプレートの `P/X.NestedStack/X.NestedStackResource` にある。logicalIdはテンプレートごとの名前空間なので、logicalIdからのパスの探索はテンプレートの範囲(ネストしたスタックの中に入らない部分木)に限る
 - 未解決のTokenはテンプレート上で `Ref`、`Fn::GetAtt`、`Fn::ImportValue` などの組み込み関数になっている。これを参照として解析する
 - `manifest.json` のスキーマバージョンを検査し、未対応のバージョンは警告する
 
@@ -68,7 +69,7 @@ construct木のノードが持つ項目は、[toolkit-libの型定義](https://c
 - `manifest.json` のスタックは `type: aws:cloudformation:stack` のartifactで、`displayName` がスタックのconstruct path、`properties.templateFile` がテンプレートのファイル名。construct木は `type: cdk:tree` のartifactの `properties.file`(既定 `tree.json`)
 - `tree.json` のノードは `id`、`path`(Appは空文字)、子のidをキーにした `children`、`constructInfo.fqn` を持つ。L1のノードは `attributes` に `aws:cdk:cloudformation:type` と `aws:cdk:cloudformation:logicalId` を持つ
 - `*.metadata.json` は `aws:cdk:creationStack` に絶対パスを含むため読まない
-- 現在の実装(P0)は既存の `cdk.out` だけを `node:fs` で読む。Appの直下(Stageの外)にある2つ以上のスタックは、全スタックのテンプレートを読み、スタックごとに処理する(§6のスタック間の参照、§7の `model.c4` の形)。Stage(ネストしたassembly)、`NestedStack`(`aws-cdk-lib.NestedStack`)を含むスタック、パスを特定できないリソース、`tree.json` とテンプレートの不一致は、原因と直し方を示して終了コード2で止める。manifestのメジャーバージョンが55以外なら警告する。`--out` に書き込めない場合も終了コード2で止める。`check` は同じ生成を行い、`--out` の `model.c4` とバイト単位で比べる。違うか存在しなければ最初に違う行番号と `gen` の実行例を示して1、`model.c4` を読めなければ2。一致したら `--out` の親ディレクトリ(§7の `architecture/`)をLikeC4のAPIでワークスペースとして読み、手書きファイルが消えたIDを参照しているなどエラーが1件でもあれば、`<ファイル>:<行>: <メッセージ>` を(ファイル, 行, メッセージ)の順に重複なく示して1、なければ0。各エラーは1行で、複数行のメッセージは空でない最初と最後の行を前後に空白を置いた `...` でつなぎ、メッセージ中のワークスペースの絶対パスは `--out` から作るパスに置き換える。LikeC4自身のコンソール出力は抑える。`likec4`(peerDependency)を読み込めなければ2。どの場合も何も書き込まない。警告とエラーはstderrに出す。12桁のaccount IDは、`model.c4`(ID、タイトル、`description`、`cdkPath`、根拠)と警告・エラーのどれでも `************` にマスクする
+- 現在の実装(P0)は既存の `cdk.out` だけを `node:fs` で読む。ルートの `manifest.json` から、Stage(`cdk:cloud-assembly` の `properties.directoryName` にあるネストしたassembly、入れ子も含む)の `manifest.json`、各スタックのテンプレート、`NestedStack` のテンプレートをたどって読み、スタックごとに処理する(§6のスタック間の参照、§7の `model.c4` の形)。Stageごとのスタックは論理モデルで1つにまとめる(§5「論理要素の同一性」)。テンプレートを特定できない `NestedStack`(`aws:asset:path` がない)、パスを特定できないリソース、`tree.json` とテンプレートの不一致、Stageによって種別かアイコンが変わる要素は、原因と直し方を示して終了コード2で止める。manifestのメジャーバージョンが55以外なら警告する。`--out` に書き込めない場合も終了コード2で止める。`check` は同じ生成を行い、`--out` の `model.c4` とバイト単位で比べる。違うか存在しなければ最初に違う行番号と `gen` の実行例を示して1、`model.c4` を読めなければ2。一致したら `--out` の親ディレクトリ(§7の `architecture/`)をLikeC4のAPIでワークスペースとして読み、手書きファイルが消えたIDを参照しているなどエラーが1件でもあれば、`<ファイル>:<行>: <メッセージ>` を(ファイル, 行, メッセージ)の順に重複なく示して1、なければ0。各エラーは1行で、複数行のメッセージは空でない最初と最後の行を前後に空白を置いた `...` でつなぎ、メッセージ中のワークスペースの絶対パスは `--out` から作るパスに置き換える。LikeC4自身のコンソール出力は抑える。`likec4`(peerDependency)を読み込めなければ2。どの場合も何も書き込まない。警告とエラーはstderrに出す。12桁のaccount IDは、`model.c4`(ID、タイトル、`description`、`cdkPath`、根拠)と警告・エラーのどれでも `************` にマスクする
 
 ## 4. 中間モデル(IR)
 
@@ -89,6 +90,7 @@ interface Node {
   fqn?: string; // constructInfo.fqn
   cfnType?: string; // 例: 'AWS::Lambda::Function'
   logicalId?: string;
+  templateFile?: string; // リソースを宣言したテンプレート。NestedStackは親と別のファイル
   env?: { account?: string; region?: string };
   hints?: Hints; // CDK側ヒント
   props?: Record<string, unknown>; // 許可リストにある項目だけ
@@ -136,6 +138,9 @@ L2/L3 constructを論理モデルの要素に、StageとStackをデプロイモ�
 
 - 論理要素のIDは、construct pathからStageの部分を除いたもの。`Dev/ApiStack/Handler` と `Prod/ApiStack/Handler` は同じ要素 `apiStack.handler` になる
 - Stageによって存在しないconstructは、論理モデルには載せ、そのStageのデプロイモデルには置かない
+- 同じ論理要素の `cfnTypes` はStageの和集合。kindかアイコンがStageによって変わる場合はエラーで止める。`cdkPath` もStageを除いたパスにする
+- 同じ両端の関係がStageごとにあれば、Stageのconstruct path順で最初のものを残す。両端がStageを除くと同じ要素になる関係は出さない
+- `NestedStack` は親スタックの中のconstructとして扱い、そのリソースは親スタックの `module` に入る。ネストしたスタック自身の `AWS::CloudFormation::Stack` は要素にしない
 
 **畳み込みの既定規則**
 
@@ -213,7 +218,7 @@ construct の木で決めた要素のうち、単独では構成を説明しな�
 - 付属物を指す側のプロパティ(SG、TaskDefinition)では、指す要素を型を問わずすべて数える。付属物から指す側のプロパティ(Subscription、NetworkAcl、ScalableTarget、WebACLAssociation)では、所有者になれる型の要素だけを数える
 - プロパティ名は `Ref`・`Fn::GetAtt`・`Fn::Sub` のすぐ上の名前で見る(`NetworkConfiguration.AwsvpcConfiguration.SecurityGroups` は `SecurityGroups`)。`Fn::Join`・`Fn::If` などは、それを持つプロパティの名前を引き継ぐ。SG ingress・egress の `SourceSecurityGroupId` などは使う側に数えない
 - 使う要素がちょうど1つで、それが所有者になれる型のときだけ畳む。0個か2個以上(SG の共有、サービスとスケジュール実行の両方が使うタスク定義など)なら要素のまま残す。付属物を付属物に畳まない
-- 判定はスタックごとに行う。他スタックが `Fn::ImportValue` で使っていても数えない
+- 判定はスタックごとに行う。他スタックが `Fn::ImportValue` で使っていても数えない。NestedStack を含むスタックでは、参照はテンプレートの中だけで数える(`Parameters`・`Outputs` を通る参照は使う要素にならない)。Stage ごとのスタックは Stage ごとに畳んでから統合する
 - 畳んだ要素の吸収リソースは所有者の要素に移り、関係もそこに付け替わる。所有者の kind・icon は変えない
 - `ApplicationLoadBalancedFargateService` では、タスク定義とサービスの SG がサービスの要素に入り、タスクロールの IAM 関係はサービスから出る
 
@@ -303,6 +308,9 @@ construct の木で決めた要素のうち、単独では構成を説明しな�
 
 - ポリシーのResourceが `*` の場合は関係を作らず、警告を出す
 - スタック間の参照は、リテラルの `Fn::ImportValue` の名前を、assemblyの全スタックの `Outputs.<キー>.Export.Name`(リテラルの文字列だけ)と照合して解決する。その名前のexportがassembly全体でちょうど1つあり、その `Value` の `Ref`・`Fn::GetAtt`・`Fn::Join`・`Fn::Sub` が出力元スタックのちょうど1つの要素を指すときだけ、importはその要素を指す(`AWS::Region` などの疑似パラメータは数えない)。IAMのResource、イベントソースと統合設定の端点は、どれもこの1つの規則で解決する(`src/core/cross-stack.ts`)
+- Stageを含むassemblyでは、exportの名前はまず参照するテンプレートと同じStage(ネストしたassembly)の中で照合する。そのStageにその名前のexportがなければassembly全体で照合する。StageごとにaccountかStack名が違えば同じexport名を使えるため
+- Parameters・Outputs・exportが互いを循環して参照する壊れたassemblyは、原因を示して終了コード2で止める
+- ネストしたスタックとの参照も同じ「ちょうど1つの要素を指すときだけ」の規則で解決する。ネストしたスタックの `Ref` のパラメータは、親の `AWS::CloudFormation::Stack` の `Parameters` にある同名の値を指し、親の `Fn::GetAtt: [<スタック>, "Outputs.<名前>"]` は、ネストしたスタックの `Outputs.<名前>.Value` を指す。兄弟のネストしたスタックの間の参照(片方のOutputsを親が読み、もう片方のParametersに渡す)は、変化がなくなるまで解決を繰り返してたどる
 - 解決しないimportは関係を作らず、スタック外の参照と同じ警告を出す。どのスタックもexportしていない名前、同じ名前のexportが2つ以上(同じスタックの中でも)、`Value` が要素を指さない(リテラルや捨てた補助リソース)か2つ以上の要素を指す場合がこれに当たる。名前を組み込み関数(`Fn::Sub` など)で作るimportはexportと照合しない
 - ポリシーの呼び出す側(ロールを使う要素)は、ポリシーと同じスタックのロールだけで決める。他スタックからimportしたロールに付けたポリシーは、使う要素がないと警告する
 - リージョンをまたぐ参照(SSMパラメータ経由の `crossRegionReferences`)は解決しない

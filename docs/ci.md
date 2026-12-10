@@ -2,11 +2,11 @@
 
 **ローカルでの検証成功と GitHub Actions 上の成功は別物。** 実行結果は Actions タブで確認する。
 
-| Workflow     | trigger               | 実行                                                                                                                                                                                                                                   |
-| ------------ | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| ci.yml       | main push / PR / 手動 | 両 npm lock の install、typecheck、lint、format、INV trace、unit+ゴールデン+PBT+coverage、fold の有界全探索+negative control、既定 fixture の synth、全 fixture の LikeC4 validate、formal 型+モデル検査+negative control、Vite+ build |
-| mutation.yml | 手動 / 日曜04:17 UTC  | src 全体の Stryker（`--force` で incremental の結果を使わない）、HTML/JSON report artifact                                                                                                                                             |
-| diagram.yml  | main push / PR / 手動 | 全 fixture の validate、LikeC4 DOT → 同梱 Graphviz WASM SVG、LikeC4 UI → AWS アイコン付き PNG、artifact                                                                                                                                |
+| Workflow     | trigger               | 実行                                                                                                                                                                                                                                                                                                          |
+| ------------ | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| ci.yml       | main push / PR / 手動 | 両 npm lock の install、typecheck、lint、format、INV trace、unit+ゴールデン+PBT+coverage、fold の有界全探索+negative control、既定 fixture の synth、全 fixture の LikeC4 validate、formal 型+モデル検査+negative control、Vite+ build、公開用 CLI の build、npm pack の tarball を repo 外に入れた gen/check |
+| mutation.yml | 手動 / 日曜04:17 UTC  | src 全体の Stryker（`--force` で incremental の結果を使わない）、HTML/JSON report artifact                                                                                                                                                                                                                    |
+| diagram.yml  | main push / PR / 手動 | 全 fixture の validate、LikeC4 DOT → 同梱 Graphviz WASM SVG、LikeC4 UI → AWS アイコン付き PNG、artifact                                                                                                                                                                                                       |
 
 いずれも timeout / concurrency を設定し、権限は job の contents:read のみ。
 Actions は commit SHA 固定、checkout の資格情報永続化は無効。
@@ -20,6 +20,7 @@ Vite+ 関連は group 化するが、core alias / Vitest pin の整合性は更�
 npm ci
 npm run formal:install
 FC_RUNS=100 FC_SEED=42 npm run check
+npm run pack:smoke
 FC_RUNS=100 FC_SEED=42 npm run mutation -- --force
 npm run diagram:export
 npx playwright install chromium   # 初回のみ

@@ -35,11 +35,10 @@ function writeAssembly(files: Record<string, string>): string {
 function writeTestAssembly(manifest?: unknown, bucketPath = "B/Resource"): string {
   const input = assembly({ B: { type: "AWS::S3::Bucket", path: bucketPath } });
   return writeAssembly({
-    "manifest.json": JSON.stringify(manifest ?? input.manifest),
-    "tree.json": JSON.stringify(input.tree),
     ...Object.fromEntries(
-      Object.entries(input.templates).map(([file, template]) => [file, JSON.stringify(template)]),
+      Object.entries(input.files).map(([file, json]) => [file, JSON.stringify(json)]),
     ),
+    "manifest.json": JSON.stringify(manifest ?? input.files["manifest.json"]),
   });
 }
 
@@ -60,13 +59,11 @@ describe("cdk-likec4 gen", () => {
       Data: { resources: { Q: { type: "AWS::SQS::Queue", path: "Q/Resource" } } },
       Api: { resources: { B: { type: "AWS::S3::Bucket", path: "B/Resource" } } },
     });
-    const assemblyDir = writeAssembly({
-      "manifest.json": JSON.stringify(input.manifest),
-      "tree.json": JSON.stringify(input.tree),
-      ...Object.fromEntries(
-        Object.entries(input.templates).map(([file, template]) => [file, JSON.stringify(template)]),
+    const assemblyDir = writeAssembly(
+      Object.fromEntries(
+        Object.entries(input.files).map(([file, json]) => [file, JSON.stringify(json)]),
       ),
-    });
+    );
     expect(await main(["gen", "--assembly", assemblyDir, "--out", join(dir, "o")], io)).toBe(0);
     expect(err).toEqual([]);
     const model = readFileSync(join(dir, "o", "model.c4"), "utf8");
@@ -75,7 +72,10 @@ describe("cdk-likec4 gen", () => {
   });
   it("prints warnings on stderr, not in the output", async () => {
     const input = assembly({ B: { type: "AWS::S3::Bucket", path: "B/Resource" } });
-    const assemblyDir = writeTestAssembly({ ...(input.manifest as object), version: "99.0.0" });
+    const assemblyDir = writeTestAssembly({
+      ...(input.files["manifest.json"] as object),
+      version: "99.0.0",
+    });
     expect(await main(["gen", "--assembly", assemblyDir, "--out", join(dir, "o")], io)).toBe(0);
     expect(err).toEqual([
       expect.stringMatching(/^cdk-likec4: warning: manifest\.json schema version 99\.0\.0/),
@@ -98,7 +98,7 @@ describe("cdk-likec4 gen", () => {
     );
     expect(out).toEqual([]);
   });
-  it("exits 2 for malformed JSON, Stages and a missing template", async () => {
+  it("exits 2 for malformed JSON, a missing Stage manifest and a missing template", async () => {
     const bad = writeAssembly({ "manifest.json": "{" });
     expect(await main(["gen", "--assembly", bad], io)).toBe(2);
     expect(err.at(-1)).toMatch(/manifest\.json is not valid JSON/);
@@ -108,11 +108,15 @@ describe("cdk-likec4 gen", () => {
     writeAssembly({
       "manifest.json": JSON.stringify({
         version: "55.0.0",
-        artifacts: { A: stack, Dev: { type: "cdk:cloud-assembly" }, T: tree },
+        artifacts: {
+          A: stack,
+          Dev: { type: "cdk:cloud-assembly", properties: { directoryName: "assembly-Dev" } },
+          T: tree,
+        },
       }),
     });
     expect(await main(["gen", "--assembly", bad], io)).toBe(2);
-    expect(err.at(-1)).toMatch(/nested assemblies \(Stages: Dev\)/);
+    expect(err.at(-1)).toMatch(/Cannot read assembly-Dev\/manifest\.json/);
 
     writeAssembly({
       "manifest.json": JSON.stringify({ version: "55.0.0", artifacts: { A: stack, T: tree } }),
@@ -163,7 +167,7 @@ describe("cdk-likec4 gen", () => {
   });
   it("masks account ids in error messages", async () => {
     const input = assembly({ B: { type: "AWS::S3::Bucket", path: "B/Resource" } });
-    const manifest = input.manifest as { artifacts: Record<string, unknown> };
+    const manifest = input.files["manifest.json"] as { artifacts: Record<string, unknown> };
     const assemblyDir = writeTestAssembly({
       ...manifest,
       artifacts: {
@@ -275,7 +279,10 @@ describe("cdk-likec4 check", () => {
   });
   it("prints warnings on stderr and still compares", async () => {
     const input = assembly({ B: { type: "AWS::S3::Bucket", path: "B/Resource" } });
-    const assemblyDir = writeTestAssembly({ ...(input.manifest as object), version: "99.0.0" });
+    const assemblyDir = writeTestAssembly({
+      ...(input.files["manifest.json"] as object),
+      version: "99.0.0",
+    });
     await generateInto("o", assemblyDir);
     expect(await main(["check", "--assembly", assemblyDir, "--out", "o"], io, dir)).toBe(0);
     expect(err).toEqual([expect.stringMatching(/^cdk-likec4: warning: manifest\.json schema/)]);

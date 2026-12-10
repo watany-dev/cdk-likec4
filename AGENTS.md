@@ -39,7 +39,8 @@ git clone https://github.com/watany-dev/cdk-likec4.git
 cd cdk-likec4
 npm ci
 npm run formal:install
-npm run check        # typecheck/lint/format/trace/unit+PBT/verify:fold/synth/validate/formal/build
+npm run check        # typecheck/lint/format/trace/unit+PBT/verify:fold/synth/validate/formal/build/build:cli
+npm run pack:smoke   # npm pack の tarball を別ディレクトリに入れて gen/check（check の synth の後）
 npm run diagram:export
 npm run diagram:png    # AWS アイコン付き PNG（初回は npx playwright install chromium）
 FC_RUNS=1000 FC_SEED=42 npm run test:pbt
@@ -64,6 +65,8 @@ CI は `docs/ci.md` を参照。ローカル成功と GitHub Actions 実行を�
 
 ```text
 bin/cdk-likec4.ts             CLI の薄い入口
+lib/                          build:cli の出力 (npm に載せる CLI、コミットしない)
+tsconfig.build.json           build:cli 用。bin と src だけを lib/ に出力
 src/core/                     I/O なしの生成器 (assembly 解析、CDK 内部リソースの除去、IR、extract、fold、付属物の畳み込み、スタック間参照の解決、IAM・イベントソース・統合設定・プロパティ参照の推論、emit)
 src/cli/                      Loader (cdk.out 読み込み)、model.c4 の読み書き、LikeC4 ワークスペースの検証、gen と check コマンド
 fixtures/<name>/app.ts        環境に依存しないサンプル CDK app (インラインコード、lookup なし)
@@ -71,7 +74,7 @@ fixtures/<name>/expected/     生成済み期待図 model.c4 (1 fixture = 1 Like
 fixtures/fixtures.ts          fixture 一覧と in-process synth
 fixtures/cdk-app.ts           cdk.json 用の入口 (FIXTURE で選択、既定 artifact-store)
 tests/                        unit + ゴールデン + fast-check PBT
-scripts/                      INV trace、fold の有界全探索、ゴールデン再生成、fixture ごとの LikeC4 validate/DOT、SVG/PNG export
+scripts/                      INV trace、fold の有界全探索、ゴールデン再生成、fixture ごとの LikeC4 validate/DOT、SVG/PNG export、npm pack の smoke test
 formal/                       別 npm/lock/tsconfig の tla-ts 仕様
 web/                          Vite+ の最小説明ページ
 docs/spec.md                  CLI の仕様とロードマップ
@@ -89,6 +92,8 @@ CLAUDE.md                     Claude Code 用。AGENTS.md の import と pstack 
 | ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
 | `npm run dev`                                           | `vp dev`、説明ページの dev server                                                                                                               |
 | `npm run build` / `npm run preview`                     | `vp build` / `vp preview`、説明ページを dist に生成/表示                                                                                        |
+| `npm run build:cli`                                     | 公開用の CLI を `lib/` に出力（`tsc -p tsconfig.build.json`、前回の `lib/` は消す）                                                             |
+| `npm run pack:smoke`                                    | `npm pack` の tarball を repo 外の空アプリに入れ、`npx cdk-likec4 gen`/`check` を実行（先に `npm run synth`、npm registry から likec4 を取得）  |
 | `npm run cli -- gen [--assembly <dir>] [--out <dir>]`   | `cdk-likec4 gen`。既定は `cdk.out` → `architecture/generated/model.c4`                                                                          |
 | `npm run cli -- check [--assembly <dir>] [--out <dir>]` | `cdk-likec4 check`。再生成して `model.c4` と比べ、一致したら `--out` の親を LikeC4 で検証する。差分かエラーがあれば終了コード 1（書き込まない） |
 | `npm run golden:update`                                 | 全 fixture を in-process synth し、CLI で `expected/model.c4` を再生成                                                                          |
@@ -106,10 +111,11 @@ CLAUDE.md                     Claude Code 用。AGENTS.md の import と pstack 
 | `npm run formal:install`                                | 独立 formal の `npm ci`                                                                                                                         |
 | `npm run formal:check`                                  | formal の型検査 + 全状態モデル検査 + negative control                                                                                           |
 | `npm run mutation`                                      | Stryker（既定は src 全体、incremental）、90%以上、reports/mutation に HTML/JSON。`--mutate <files>` で絞り、`--force` で全 mutant を測り直す    |
-| `npm run check`                                         | typecheck → lint → format → trace → test → verify:fold → synth → validate → formal → build                                                      |
+| `npm run check`                                         | typecheck → lint → format → trace → test → verify:fold → synth → validate → formal → build → build:cli                                          |
 
 formal だけを独立で回すときは `cd formal && npm ci && npm test`。
-npm には未公開のため `package.json` に `bin` はまだなく、`npm run cli` が `bin/cdk-likec4.ts` を `tsx` でそのまま実行する。
+開発中は `npm run cli` が `bin/cdk-likec4.ts` を `tsx` でそのまま実行する。npm に載せる CLI は `npm run build:cli` が `tsc -p tsconfig.build.json` で `lib/` に出力する JS で、`package.json` の `bin` と `files` はそこを指す。
+`npm pack`・`npm publish` は `prepack` で `build:cli` を実行する。実行時の依存はなく、`likec4` は `check` だけが使う peerDependency にする。
 
 ## テストと検証の範囲
 
@@ -117,7 +123,8 @@ npm には未公開のため `package.json` に `bin` はまだなく、`npm run
 バイト単位で比べます。生成器の PBT は、JSON のキー順・リソース順を入れ替えても出力が変わらないこと、
 補助型でないリソースがちょうど1つの葉要素に入ること、ID 衝突がエラーになること、関係がすべて根拠と確度を持ち
 IAM の関係は principal → 対象、イベントソースの関係はイベントを出す側 → 受け取る側、統合設定の関係は振り分ける側 → 振り分け先を向くこと、プロパティ参照の関係は表に載ったプロパティからだけ作られること、
-スタックが2つ以上なら要素が自分のスタックの module にだけ入り、import がちょうど1つの export の要素にだけ解決されることを検査します。artifact-store の PBT は、生成した project/stage ごとに synth し、
+スタックが2つ以上なら要素が自分のスタックの module にだけ入り、import がちょうど1つの export の要素にだけ解決されること、
+Stage ごとのスタックが Stage なしの和集合と同じ図になり、NestedStack が普通の construct と同じ図になる（Parameters・Outputs 経由の参照も直接参照と同じ関係になる）ことを検査します。artifact-store の PBT は、生成した project/stage ごとに synth し、
 タグ、S3 の保護設定、SSM 名、CloudFormation Ref と生成図の関係を検査します。
 fold の性質（INV-7 と、主リソースを持つ construct を分割しない INV-10）は、5ノードまでの construct ツリーとリソース配置の
 全通り（777,105 通り）でも `npm run verify:fold` が実際の `extract`/`fold` を通して検査し、fold を壊した変種で反例が出ることも確かめます。
@@ -135,5 +142,5 @@ diagram（PR/main/手動、図の artifact）。デプロイ資格情報が要�
 3つの workflow は `.github/workflows/` にあります。実行結果は GitHub Actions を確認してください。
 Dependabot の設定は公開し、npm ルート・formal・Actions を週次更新します。
 
-Vite+ は npm の安定版1.8.0を採用し、Vite/Vitest の alias/pin を公式手順に合わせています。
+Vite+ は npm の安定版1.9.0を採用し、Vite/Vitest の alias/pin を公式手順に合わせています。
 更新時は `npm exec -- vp toolchain` と overrides の整合性を確認してください。

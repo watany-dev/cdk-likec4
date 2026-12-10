@@ -251,9 +251,9 @@ describe("generate with several stacks", () => {
     expect(run).toThrow(/^Stacks API and Api both normalize to the LikeC4 module id api\./);
   });
 
-  it("still stops on a nested stack in any of the stacks", () => {
+  it("stops on a nested stack whose template no stack names", () => {
     const input = multiStackAssembly({ Api: { resources: handler() }, Data: data });
-    const tree = input.tree as unknown as {
+    const tree = input.files["tree.json"] as unknown as {
       tree: { children: { Data: { children: Record<string, Json> } } };
     };
     tree.tree.children.Data.children.Inner = {
@@ -261,6 +261,8 @@ describe("generate with several stacks", () => {
       path: "Data/Inner",
       constructInfo: { fqn: "aws-cdk-lib.NestedStack" },
     };
-    expect(() => generate(input)).toThrow(/^Stack Data contains the nested stack Data\/Inner;/);
+    expect(() => generate(input)).toThrow(
+      /^Stack Data contains the nested stack Data\/Inner, but no template names its template file in aws:asset:path metadata\.\nFix: .*enable-asset-metadata/,
+    );
   });
 });

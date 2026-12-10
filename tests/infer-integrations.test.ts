@@ -1,10 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
-import { extract } from "../src/core/extract.js";
-import { fold } from "../src/core/fold.js";
 import { inferIntegrations } from "../src/core/infer-integrations.js";
 import { generate } from "../src/core/index.js";
 import type { Json } from "../src/core/ir.js";
-import { assembly, onlyStack } from "./helpers.js";
+import { assembly, foldOnly } from "./helpers.js";
 import type { TestResource } from "./helpers.js";
 
 const arn = (id: string): Json => ({ "Fn::GetAtt": [id, "Arn"] });
@@ -25,9 +23,8 @@ const lambdaUri = (id: string): Json => ({
 });
 
 function infer(resources: Record<string, TestResource>) {
-  const { layout, tree, template } = onlyStack(assembly(resources));
-  const folded = fold(extract(layout, tree, template));
-  return inferIntegrations(template, folded.absorbedBy);
+  const { template, absorbedBy } = foldOnly(assembly(resources));
+  return inferIntegrations(template, absorbedBy);
 }
 
 const route = (from: string, to: string, ...evidence: string[]) => ({
