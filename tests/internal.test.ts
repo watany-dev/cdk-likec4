@@ -274,6 +274,24 @@ describe("hiding CDK internal handlers", () => {
       }),
     );
     expect(warnings).toEqual([]);
+
+    const mixed = {
+      Value: { "Fn::Join": [",", [getAtt("LrFn"), getAtt("Bucket"), getAtt("Fn")]] },
+      Export: { Name: "Lr:Arn" },
+    };
+    const both = generate(
+      multiStackAssembly({
+        Prov: {
+          resources: { ...user, ...handler("Lr", `LogRetention${HEX}`) },
+          fqns: FQNS,
+          outputs: { HandlerArn: mixed },
+        },
+        Use: consumer,
+      }),
+    );
+    expect(both.warnings).toEqual([
+      'IAM policy grant: resource {"Fn::ImportValue":"Lr:Arn"} is not in this stack; no relation inferred.',
+    ]);
   });
 
   it("finds a handler without path metadata by its logical id in tree.json", () => {
