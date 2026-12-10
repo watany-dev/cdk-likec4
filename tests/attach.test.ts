@@ -59,7 +59,7 @@ describe("attach: accessories", () => {
       elements: [
         {
           path: "Web/LB",
-          kind: "resource",
+          kind: "loadbalancer",
           cfnTypes: [
             "AWS::EC2::SecurityGroup",
             "AWS::EC2::SecurityGroupEgress",
