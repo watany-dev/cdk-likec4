@@ -110,8 +110,8 @@ export const CDK_PROVIDER_FQN = "aws-cdk-lib.CustomResourceProviderBase";
  * `Trigger`, `CfnJson` and so on.
  */
 export const INTERNAL_CONSTRUCT_RULES: readonly (readonly [id: RegExp, fqn?: string])[] = [
-  [/^LogRetention[0-9a-f]{32}$/],
-  [/^BucketNotificationsHandler[0-9a-f]{32}$/],
+  [/^LogRetention[0-9a-f]{32}$/, "constructs.Construct"],
+  [/^BucketNotificationsHandler[0-9a-f]{32}$/, "constructs.Construct"],
   [/^AWS679f53fac002430cb0da5b7982bd2287$/],
   [/CustomResourceProvider$/, CDK_PROVIDER_FQN],
 ];

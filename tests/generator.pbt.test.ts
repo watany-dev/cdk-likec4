@@ -756,7 +756,10 @@ describe("generator invariants", () => {
                 );
             });
             const fqns = Object.fromEntries(
-              handlers.map(({ id }, i) => [rename(id, i), CDK_PROVIDER_FQN]),
+              handlers.map(({ id }, i) => [
+                rename(id, i),
+                id.endsWith("CustomResourceProvider") ? CDK_PROVIDER_FQN : "constructs.Construct",
+              ]),
             );
             return generate(assembly(resources, "S", fqns));
           };

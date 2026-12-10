@@ -3,6 +3,8 @@ import { PRINCIPAL_PROPERTY, referencedIds } from "./infer-iam.js";
 import type { ConstructPath } from "./ir.js";
 import { isInternalConstruct } from "./registry.js";
 
+const POLICY_TYPES: readonly string[] = ["AWS::IAM::Policy", "AWS::IAM::ManagedPolicy"];
+
 function nodes(node: TreeNode): TreeNode[] {
   return [node, ...node.children.flatMap(nodes)];
 }
@@ -28,24 +30,21 @@ export function hideInternal(
       .map((resource) => resource.logicalId),
   );
 
-  const kept = template.resources.filter((resource) => !hidden.has(resource.logicalId));
   const usersOf = (role: string) =>
     template.resources.filter((resource) =>
       Object.entries(resource.properties).some(
         ([key, value]) => PRINCIPAL_PROPERTY.test(key) && referencedIds(value).includes(role),
       ),
     );
-  // A user's role that only hidden handlers run with is theirs too.
-  const hiddenRoles = new Set([
-    ...hidden,
-    ...kept
-      .filter((role) => {
-        const users = usersOf(role.logicalId);
-        return users.length > 0 && users.every((user) => hidden.has(user.logicalId));
-      })
-      .map((role) => role.logicalId),
-  ]);
+  // A user's role that only hidden handlers run with goes too, inline policies included.
+  for (const role of template.resources) {
+    if (role.type !== "AWS::IAM::Role") continue;
+    const users = usersOf(role.logicalId);
+    if (users.length > 0 && users.every((user) => hidden.has(user.logicalId)))
+      hidden.add(role.logicalId);
+  }
   const attachedOnlyToHidden = (resource: CfnResource) => {
+    if (!POLICY_TYPES.includes(resource.type)) return false;
     const roles = [
       ...referencedIds(resource.properties.Roles),
       ...template.resources
@@ -54,7 +53,12 @@ export function hideInternal(
         )
         .map((role) => role.logicalId),
     ];
-    return roles.length > 0 && roles.every((role) => hiddenRoles.has(role));
+    return roles.length > 0 && roles.every((role) => hidden.has(role));
   };
-  return { ...template, resources: kept.filter((resource) => !attachedOnlyToHidden(resource)) };
+  return {
+    ...template,
+    resources: template.resources.filter(
+      (resource) => !hidden.has(resource.logicalId) && !attachedOnlyToHidden(resource),
+    ),
+  };
 }
