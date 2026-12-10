@@ -29,7 +29,6 @@ export function defineApp(app: App): void {
     },
   });
   uploads.grantReadWrite(web.taskDefinition.taskRole);
-  // The service reaches the database only through an SG-to-SG ingress rule, with no IAM grant.
   const database = new DatabaseCluster(stack, "Database", {
     engine: DatabaseClusterEngine.auroraPostgres({ version: AuroraPostgresEngineVersion.VER_16_4 }),
     writer: ClusterInstance.serverlessV2("Writer"),

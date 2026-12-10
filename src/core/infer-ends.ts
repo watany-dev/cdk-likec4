@@ -37,7 +37,7 @@ export interface Relation {
 }
 
 export function inferFromEnds(
-  table: Readonly<Record<string, Ends>>,
+  table: Readonly<Record<string, Ends | readonly Ends[]>>,
   relation: Relation,
   template: Template,
   absorbedBy: ReadonlyMap<string, ConstructPath>,
@@ -56,28 +56,29 @@ export function inferFromEnds(
     { from: ConstructPath; to: ConstructPath; evidence: Set<string> }
   >();
 
-  for (const resource of template.resources) {
-    const ends = table[resource.type]?.(resource);
-    if (ends === undefined || ends.some((end) => end.values.length === 0)) continue;
-    const [source, target] = ends;
-    const sources = elementsOf(source);
-    const targets = elementsOf(target);
-    const missing = sources.length === 0 ? source : targets.length === 0 ? target : undefined;
-    if (missing !== undefined) {
-      warnings.push(
-        `${relation.warningSubject} ${resource.logicalId} (${resource.type}): ${missing.name} is not in this stack; no relation inferred.`,
-      );
-      continue;
-    }
-    for (const from of sources) {
-      for (const to of targets.filter((target) => target !== from)) {
-        const key = JSON.stringify([from, to]);
-        const pair = evidenceByPair.get(key) ?? { from, to, evidence: new Set<string>() };
-        pair.evidence.add(`${resource.logicalId}: ${resource.type}`);
-        evidenceByPair.set(key, pair);
+  for (const resource of template.resources)
+    for (const endsOf of [table[resource.type] ?? []].flat()) {
+      const ends = endsOf(resource);
+      if (ends.some((end) => end.values.length === 0)) continue;
+      const [source, target] = ends;
+      const sources = elementsOf(source);
+      const targets = elementsOf(target);
+      const missing = sources.length === 0 ? source : targets.length === 0 ? target : undefined;
+      if (missing !== undefined) {
+        warnings.push(
+          `${relation.warningSubject} ${resource.logicalId} (${resource.type}): ${missing.name} is not in this stack; no relation inferred.`,
+        );
+        continue;
+      }
+      for (const from of sources) {
+        for (const to of targets.filter((target) => target !== from)) {
+          const key = JSON.stringify([from, to]);
+          const pair = evidenceByPair.get(key) ?? { from, to, evidence: new Set<string>() };
+          pair.evidence.add(`${resource.logicalId}: ${resource.type}`);
+          evidenceByPair.set(key, pair);
+        }
       }
     }
-  }
 
   const edges = [...evidenceByPair.values()].map(({ from, to, evidence }): Edge => ({
     from,

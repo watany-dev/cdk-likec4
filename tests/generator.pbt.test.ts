@@ -1030,25 +1030,25 @@ describe("generator invariants", () => {
     );
   });
   const sgRuleArb = fc.record({
-    form: fc.constantFrom("ingress", "egress", "inlineIn", "inlineOut", "cidr", "prefix", "vpc"),
+    form: fc.constantFrom("ingress", "egress", "inlineIn", "inlineOut", "cidr", "prefix"),
     group: fc.nat({ max: 2 }),
     peer: fc.nat({ max: 2 }),
+    defaultSg: fc.constantFrom(undefined, "peer", "group"),
   });
   const sgStackArb = fc.record({
-    // Index of the SG each service uses, or none.
-    services: fc.array(fc.option(fc.nat({ max: 2 }), { nil: undefined }), { maxLength: 4 }),
+    serviceGroups: fc.array(fc.option(fc.nat({ max: 2 }), { nil: undefined }), { maxLength: 4 }),
     rules: fc.array(sgRuleArb, { maxLength: 6 }),
   });
 
   it("INV-24: SG-to-SG rules connect the source group's element → the opened group's element with medium confidence; CIDR, prefix list and non-SG peers make nothing", () => {
     fc.assert(
-      fc.property(sgStackArb, ({ services, rules }) => {
+      fc.property(sgStackArb, ({ serviceGroups, rules }) => {
         const groupId = (i: number): Json => ({ "Fn::GetAtt": [`Sg${i}`, "GroupId"] });
         const inline: Record<string, Json[]>[] = [{}, {}, {}];
         const resources: Record<string, TestResource> = {
           Vpc: { type: "AWS::EC2::VPC", path: "Vpc/Resource" },
         };
-        services.forEach((group, j) => {
+        serviceGroups.forEach((group, j) => {
           resources[`Svc${j}`] = {
             type: "AWS::ECS::Service",
             path: `Svc${j}/Resource`,
@@ -1062,16 +1062,25 @@ describe("generator invariants", () => {
                   },
           };
         });
-        // [caller SG, callee SG, evidence id] for each rule whose peer is an SG of this stack.
         const expected: (readonly [number, number, string])[] = [];
-        rules.forEach(({ form, group, peer }, r) => {
+        const defaultSgId: Json = { "Fn::GetAtt": ["Vpc", "DefaultSecurityGroup"] };
+        rules.forEach(({ form, group, peer, defaultSg }, r) => {
           const id = `Rule${r}`;
           const path = `Sg${group}/Rule${r}`;
+          const inlineForm = form === "inlineIn" || form === "inlineOut";
+          const peerId =
+            defaultSg === "peer" || (inlineForm && defaultSg !== undefined)
+              ? defaultSgId
+              : groupId(peer);
+          const ownId = defaultSg === "group" && !inlineForm ? defaultSgId : groupId(group);
+          const expectRule = (...rule: readonly [number, number, string]) => {
+            if (defaultSg === undefined) expected.push(rule);
+          };
           const ingress = (source: Record<string, Json>) => {
             resources[id] = {
               type: "AWS::EC2::SecurityGroupIngress",
               path,
-              properties: { GroupId: groupId(group), IpProtocol: "tcp", ...source },
+              properties: { GroupId: ownId, IpProtocol: "tcp", ...source },
             };
           };
           const push = (key: string, rule: Json) => {
@@ -1081,31 +1090,29 @@ describe("generator invariants", () => {
             ];
           };
           if (form === "ingress") {
-            ingress({ SourceSecurityGroupId: groupId(peer) });
-            expected.push([peer, group, id]);
+            ingress({ SourceSecurityGroupId: peerId });
+            expectRule(peer, group, id);
           } else if (form === "egress") {
             resources[id] = {
               type: "AWS::EC2::SecurityGroupEgress",
               path,
-              properties: { GroupId: groupId(group), DestinationSecurityGroupId: groupId(peer) },
+              properties: { GroupId: ownId, DestinationSecurityGroupId: peerId },
             };
-            expected.push([group, peer, id]);
+            expectRule(group, peer, id);
           } else if (form === "inlineIn") {
             push("SecurityGroupIngress", {
-              SourceSecurityGroupId: groupId(peer),
+              SourceSecurityGroupId: peerId,
               IpProtocol: "tcp",
             });
-            expected.push([peer, group, `Sg${group}`]);
+            expectRule(peer, group, `Sg${group}`);
           } else if (form === "inlineOut") {
             push("SecurityGroupEgress", {
-              DestinationSecurityGroupId: groupId(peer),
+              DestinationSecurityGroupId: peerId,
               IpProtocol: "tcp",
             });
-            expected.push([group, peer, `Sg${group}`]);
+            expectRule(group, peer, `Sg${group}`);
           } else if (form === "cidr") ingress({ CidrIp: "10.0.0.0/16" });
-          else if (form === "prefix") ingress({ SourcePrefixListId: "pl-1234" });
-          else
-            ingress({ SourceSecurityGroupId: { "Fn::GetAtt": ["Vpc", "DefaultSecurityGroup"] } });
+          else ingress({ SourcePrefixListId: "pl-1234" });
         });
         for (const i of [0, 1, 2])
           resources[`Sg${i}`] = {
@@ -1117,9 +1124,8 @@ describe("generator invariants", () => {
         const { template, after } = attachOnly(assembly(resources));
         const { edges, warnings } = inferNetwork(template, after.absorbedBy);
 
-        // An SG used by exactly one service stands for that service; any other SG for itself.
         const elementOf = (i: number) => {
-          const users = services.flatMap((group, j) => (group === i ? [`Svc${j}`] : []));
+          const users = serviceGroups.flatMap((group, j) => (group === i ? [`Svc${j}`] : []));
           return users.length === 1 ? (users[0] as string) : `Sg${i}`;
         };
         const want = new Map<string, Set<string>>();

@@ -29,7 +29,6 @@ const ingress = (path: string, properties: Record<string, Json>): TestResource =
   properties: { IpProtocol: "tcp", FromPort: 5432, ToPort: 5432, ...properties },
 });
 
-/** A service in `AppSg` and an Aurora cluster in `DbSg`, each SG folded into its user. */
 const app: Record<string, TestResource> = {
   AppSg: sg("App/Sg/Resource"),
   Service: service("App/Service/Resource", "AppSg"),
@@ -136,6 +135,23 @@ describe("security group inference", () => {
     ]);
   });
 
+  it("ends the relation at the element whose construct holds an SG that another element reuses", () => {
+    const { edges } = infer({
+      AppSg: sg("App/Service/Sg/Resource"),
+      Service: service("App/Service/Resource", "AppSg"),
+      Worker: service("Worker/Service/Resource", "AppSg"),
+      DbSg: app.DbSg as TestResource,
+      Db: app.Db as TestResource,
+      DbSgFromApp: ingress("Db/Sg/from App", {
+        GroupId: groupId("DbSg"),
+        SourceSecurityGroupId: groupId("AppSg"),
+      }),
+    });
+    expect(edges).toEqual([
+      connect("App/Service", "Db/Cluster", "DbSgFromApp: AWS::EC2::SecurityGroupIngress"),
+    ]);
+  });
+
   it("warns, without the value, about an SG id that is not in this stack", () => {
     const { edges, warnings } = infer({
       ...app,
@@ -210,7 +226,106 @@ describe("security group inference", () => {
     expect(warnings).toEqual([]);
   });
 
-  it("keeps a stronger relation in the same direction and adds the SG one only where none exists", () => {
+  it("draws nothing from a non-SG value that reaches the rule from another template", () => {
+    const defaultSg: Json = { "Fn::GetAtt": ["Vpc", "DefaultSecurityGroup"] };
+    const vpc: TestResource = { type: "AWS::EC2::VPC", path: "Vpc/Resource" };
+    const db = { DbSg: app.DbSg as TestResource, Db: app.Db as TestResource };
+    const imported = generate(
+      multiStackAssembly({
+        Net: {
+          resources: { Vpc: vpc },
+          outputs: { DefSg: { Value: defaultSg, Export: { Name: "Net:DefSg" } } },
+        },
+        App: {
+          resources: {
+            ...db,
+            FromDefault: ingress("Db/Sg/from default", {
+              GroupId: groupId("DbSg"),
+              SourceSecurityGroupId: { "Fn::ImportValue": "Net:DefSg" },
+            }),
+          },
+        },
+      }),
+    );
+    const nested = generate(
+      multiStackAssembly({
+        Api: {
+          resources: {
+            Vpc: vpc,
+            ...db,
+            FromDefault: ingress("Db/Sg/from default", {
+              GroupId: groupId("DbSg"),
+              SourceSecurityGroupId: {
+                "Fn::GetAtt": [nestedStackId("Net"), "Outputs.DefSg"],
+              },
+            }),
+          },
+          nested: {
+            Net: {
+              resources: { Bucket: { type: "AWS::S3::Bucket", path: "Bucket/Resource" } },
+              outputs: { DefSg: { Value: { Ref: "Bucket" } } },
+            },
+            Data: {
+              parameters: { DefSgId: defaultSg },
+              resources: {
+                ...db,
+                FromDefault: ingress("Db/Sg/from default", {
+                  GroupId: groupId("DbSg"),
+                  SourceSecurityGroupId: { Ref: "DefSgId" },
+                }),
+              },
+            },
+          },
+        },
+      }),
+    );
+    expect(imported.model).not.toContain("-[connect]->");
+    expect(nested.model).not.toContain("-[connect]->");
+    for (const { warnings } of [imported, nested])
+      expect(warnings.join("\n")).toContain(
+        "Security group rule FromDefault (AWS::EC2::SecurityGroupIngress): SourceSecurityGroupId is not in this stack",
+      );
+  });
+
+  it("keeps the evidence of both halves of an egress/ingress pair split across templates", () => {
+    const { model } = generate(
+      multiStackAssembly({
+        Api: {
+          resources: {
+            AppSg: sg("App/Sg/Resource", {
+              SecurityGroupEgress: [
+                {
+                  DestinationSecurityGroupId: {
+                    "Fn::GetAtt": [nestedStackId("Data"), "Outputs.DbSgId"],
+                  },
+                  IpProtocol: "tcp",
+                },
+              ],
+            }),
+            Service: app.Service as TestResource,
+          },
+          nested: {
+            Data: {
+              parameters: { AppSgId: groupId("AppSg") },
+              outputs: { DbSgId: { Value: groupId("DbSg") } },
+              resources: {
+                DbSg: app.DbSg as TestResource,
+                Db: app.Db as TestResource,
+                DbFromApp: ingress("Db/Sg/from App", {
+                  GroupId: groupId("DbSg"),
+                  SourceSecurityGroupId: { Ref: "AppSgId" },
+                }),
+              },
+            },
+          },
+        },
+      }),
+    );
+    expect(model).toContain("        evidence 'AppSg: AWS::EC2::SecurityGroup'\n");
+    expect(model).toContain("        evidence 'DbFromApp: AWS::EC2::SecurityGroupIngress'\n");
+  });
+
+  it("keeps a stronger relation in the same direction instead of the SG one", () => {
     const { model } = generate(
       assembly({
         ...app,
