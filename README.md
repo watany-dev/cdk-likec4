@@ -95,7 +95,7 @@ Fix: Update the listed lines so the hand-written files reference only ids in /pa
 
 L2 construct（主リソースを持つ construct）が 1 つの要素になり、スタックごとに `module` の下に並びます。
 IAM ロール、ロググループ、`Lambda::Permission` などの補助リソースは単独の要素にせず、それを使う要素に含めます。
-要素の kind は主リソースの種別から決まります（Lambda → `function`、DynamoDB・RDS → `database`、S3 → `bucket`、SQS → `queue`、SNS・EventBridge のバス → `topic`、API Gateway → `api`、ECS Service → `service`、Step Functions → `workflow`、その他 → `resource`）。
+要素の kind は主リソースの種別から決まります（Lambda → `function`、DynamoDB・RDS → `database`、S3 → `bucket`、SQS → `queue`、SNS・EventBridge のバス → `topic`、API Gateway → `api`、ECS Service → `service`、Step Functions → `workflow`、CloudWatch の Alarm → `alarm`、その他 → `resource`）。
 
 関係は次の 3 つから推論します。
 
@@ -104,6 +104,10 @@ IAM ロール、ロググループ、`Lambda::Permission` などの補助リソ�
 | IAM ポリシー   | Lambda のロールにテーブルへの `dynamodb:PutItem`                         | `read` / `write` / `readwrite` / `publish` / `invoke` / `uses` |
 | イベントソース | EventSourceMapping、S3 通知、SNS サブスクリプション、EventBridge ルール  | `trigger`（イベントを出す側 → 受け取る側）                     |
 | 統合設定       | API Gateway の統合、CloudFront のオリジン、ALB・NLB のターゲットグループ | `route`（リクエストを振り分ける側 → 振り分け先）               |
+
+IAM の `Describe*`・`GetQueueUrl`・`GetQueueAttributes` はメタデータの取得なので read に数えません。書き込み用の grant は `write` に、KMS キーだけへの権限は `uses` になります。
+
+ビューはスタックごとの `index` です。CloudWatch の Alarm は監視するリソースの数だけ増えるので、`index` から外して `alarms` ビューにまとめます（Alarm がなければ `alarms` は出しません）。Alarm はモデルには残るので、手書きのビューから参照できます。
 
 出力の例（API Gateway + Lambda + DynamoDB、抜粋）:
 
@@ -129,6 +133,8 @@ model {
         evidence 'ApiproxyANY4946669B: AWS::ApiGateway::Method'
       }
     }
+    handlerErrors = alarm 'HandlerErrors' { ... }
+
     handler -[readwrite]-> orders {
       metadata {
         via 'iam'
@@ -141,6 +147,12 @@ model {
 views {
   view index of ordersApi {
     include *
+    exclude ordersApi.* where kind is alarm
+  }
+
+  view alarms of ordersApi {
+    title 'Alarms'
+    include ordersApi.* where kind is alarm
   }
 }
 ```

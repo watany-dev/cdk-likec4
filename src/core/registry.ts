@@ -7,6 +7,7 @@ export type ElementKind =
   | "api"
   | "service"
   | "workflow"
+  | "alarm"
   | "resource";
 
 type Rule<T> = readonly [pattern: string, value: T];
@@ -24,6 +25,8 @@ export const KIND_RULES: readonly Rule<ElementKind>[] = [
   ["AWS::ApiGatewayV2::*", "api"],
   ["AWS::ECS::Service", "service"],
   ["AWS::StepFunctions::StateMachine", "workflow"],
+  ["AWS::CloudWatch::Alarm", "alarm"],
+  ["AWS::CloudWatch::CompositeAlarm", "alarm"],
 ];
 
 /** An icon bundled with LikeC4 (`@likec4/icons/aws`). */
