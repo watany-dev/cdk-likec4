@@ -8,7 +8,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, inject, it, vi } from "vite-plus/test";
 import { main, USAGE } from "../src/cli/main.js";
 import { assembly } from "./helpers.js";
@@ -278,11 +278,25 @@ describe("cdk-likec4 check", () => {
 describe("cdk-likec4 check with hand-written files in the parent of --out", () => {
   const generated = join("architecture", "generated");
 
+  async function expectNoConsoleOutput(run: () => Promise<void>): Promise<void> {
+    const consoles = (["log", "info", "warn", "error", "debug"] as const).map((method) =>
+      vi.spyOn(console, method).mockImplementation(() => {}),
+    );
+    try {
+      await run();
+      for (const spy of consoles) expect(spy).not.toHaveBeenCalled();
+    } finally {
+      for (const spy of consoles) spy.mockRestore();
+    }
+  }
+
   async function workspace(files: Record<string, string>): Promise<void> {
     writeTestAssembly();
     expect(await main(["gen"], io, dir)).toBe(0);
-    for (const [file, text] of Object.entries(files))
+    for (const [file, text] of Object.entries(files)) {
+      mkdirSync(dirname(join(dir, "architecture", file)), { recursive: true });
       writeFileSync(join(dir, "architecture", file), text);
+    }
     out = [];
     err = [];
   }
@@ -342,16 +356,9 @@ describe("cdk-likec4 check with hand-written files in the parent of --out", () =
   it("shows file paths relative to the working directory, never absolute", async () => {
     await workspace({ "views.c4": "views {\n  view v {\n    include s.gone\n  }\n}\n" });
     const cwd = join(dir, generated);
-    // LikeC4's own report names files by absolute path; it must stay silent.
-    const consoles = (["log", "info", "warn", "error", "debug"] as const).map((method) =>
-      vi.spyOn(console, method).mockImplementation(() => {}),
-    );
-    try {
+    await expectNoConsoleOutput(async () => {
       expect(await main(["check", "--assembly", "../../cdk.out", "--out", "."], io, cwd)).toBe(1);
-      for (const spy of consoles) expect(spy).not.toHaveBeenCalled();
-    } finally {
-      for (const spy of consoles) spy.mockRestore();
-    }
+    });
     expect(err[0]).toMatch(/^cdk-likec4: \.\.\/views\.c4:3: /);
     expect([...out, ...err].join("\n")).not.toContain(dir);
   });
@@ -363,6 +370,22 @@ describe("cdk-likec4 check with hand-written files in the parent of --out", () =
     expect(await main(["check"], io, dir)).toBe(1);
     expect(err.join("\n").split("\n")).toEqual([
       "cdk-likec4: architecture/hand.c4:6: ENOENT: no such file or directory, open 'architecture/missing.md'",
+      "Fix: Update the listed lines so the hand-written files reference only ids in architecture/generated/model.c4.",
+    ]);
+  });
+  it("keeps LikeC4 off the console and reports what it would print as errors", async () => {
+    await workspace({
+      "sub/likec4.config.json": '{"name":"sub"}',
+      "views.c4":
+        "import { payments } from 'acct-123456789012'\nviews {\n  view a {\n    include payments\n  }\n}\n",
+    });
+    await expectNoConsoleOutput(async () => {
+      expect(await main(["check"], io, dir)).toBe(1);
+    });
+    expect(err.join("\n").split("\n")).toEqual([
+      "cdk-likec4: architecture/views.c4:1: An error occurred while resolving reference to 'payments': Project acct-************ not found",
+      "cdk-likec4: architecture/views.c4:1: Imported project not found",
+      'cdk-likec4: architecture/views.c4:4: Validation failed: Imported "payments" is not resolved',
       "Fix: Update the listed lines so the hand-written files reference only ids in architecture/generated/model.c4.",
     ]);
   });
