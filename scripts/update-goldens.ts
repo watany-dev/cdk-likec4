@@ -9,7 +9,7 @@ try {
   for (const name of FIXTURE_NAMES) {
     synthFixture(name, join(dir, name));
     const out = join("fixtures", name, "expected");
-    if (main(["gen", "--assembly", join(dir, name), "--out", out]) !== 0)
+    if ((await main(["gen", "--assembly", join(dir, name), "--out", out])) !== 0)
       throw new Error(`gen failed for ${name}`);
   }
 } finally {

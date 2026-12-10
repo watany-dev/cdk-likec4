@@ -1,13 +1,17 @@
-/** `cdk-likec4 gen`: exit 0 on success, 2 on input or usage errors (spec §8). */
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { generate, InputError, maskAccountIds } from "../core/index.js";
+import { firstDifferentLine, generate, InputError, maskAccountIds } from "../core/index.js";
 import { loadAssembly } from "./load.js";
+import { readModel } from "./read-model.js";
+import { validateWorkspace } from "./validate-workspace.js";
 import { writeModel } from "./write.js";
 
 export const USAGE = [
-  "Usage: cdk-likec4 gen [--assembly <dir>] [--out <dir>]",
+  "Usage: cdk-likec4 <gen|check> [--assembly <dir>] [--out <dir>]",
   "",
+  "  gen               write model.c4 from the cloud assembly",
+  "  check             exit 1 if model.c4 differs from what gen would write, or if a .c4 file",
+  "                    in the parent of --out has LikeC4 errors; writes nothing",
   "  --assembly <dir>  cloud assembly to read (default: cdk.out)",
   "  --out <dir>       directory for model.c4 (default: architecture/generated)",
 ].join("\n");
@@ -22,13 +26,64 @@ const processIo: Io = {
   stderr: (line) => process.stderr.write(`${line}\n`),
 };
 
+const COMMANDS = ["gen", "check"] as const;
+type Command = (typeof COMMANDS)[number];
+
 function usageError(io: Io, message: string): number {
   io.stderr(`cdk-likec4: error: ${message}\n${USAGE}`);
   return 2;
 }
 
+function isCommand(value: string | undefined): value is Command {
+  return COMMANDS.some((command) => command === value);
+}
+
+interface Paths {
+  readonly assembly: string;
+  readonly out: string;
+}
+
+async function check(io: Io, model: string, out: string, shown: Paths): Promise<number> {
+  const file = join(shown.out, "model.c4");
+  const committed = readModel(out, shown.out);
+  const generated = Buffer.from(model);
+  if (committed?.equals(generated)) {
+    const workspaceRoot = dirname(out);
+    const shownWorkspaceRoot = join(shown.out, "..");
+    const errors = await validateWorkspace(workspaceRoot, shownWorkspaceRoot);
+    if (errors.length === 0) {
+      io.stdout(`${file} is up to date`);
+      return 0;
+    }
+    io.stderr(
+      maskAccountIds(
+        [
+          ...errors.map((error) => `cdk-likec4: ${error.file}:${error.line}: ${error.message}`),
+          `Fix: Update the listed lines so the hand-written files reference only ids in ${file}.`,
+        ].join("\n"),
+      ),
+    );
+    return 1;
+  }
+  const cause =
+    committed === undefined
+      ? "does not exist."
+      : `is out of date (first difference at line ${firstDifferentLine(committed.toString("latin1"), generated.toString("latin1"))}).`;
+  io.stderr(
+    maskAccountIds(
+      `cdk-likec4: ${file} ${cause}\n` +
+        `Fix: Run \`cdk-likec4 gen --assembly ${shown.assembly} --out ${shown.out}\` and commit the result.`,
+    ),
+  );
+  return 1;
+}
+
 /** `cwd` resolves relative --assembly and --out; messages show the paths as given. */
-export function main(argv: readonly string[], io: Io = processIo, cwd = process.cwd()): number {
+export async function main(
+  argv: readonly string[],
+  io: Io = processIo,
+  cwd = process.cwd(),
+): Promise<number> {
   let parsed;
   try {
     parsed = parseArgs({
@@ -48,12 +103,18 @@ export function main(argv: readonly string[], io: Io = processIo, cwd = process.
     io.stdout(USAGE);
     return 0;
   }
-  if (positionals.length !== 1 || positionals[0] !== "gen")
-    return usageError(io, `expected the command gen, got ${JSON.stringify(positionals.join(" "))}`);
+  const [command] = positionals;
+  if (positionals.length !== 1 || !isCommand(command))
+    return usageError(
+      io,
+      `expected the command gen or check, got ${JSON.stringify(positionals.join(" "))}`,
+    );
   try {
     const result = generate(loadAssembly(resolve(cwd, values.assembly), values.assembly));
     for (const warning of result.warnings) io.stderr(`cdk-likec4: warning: ${warning}`);
-    writeModel(resolve(cwd, values.out), result.model, values.out);
+    const out = resolve(cwd, values.out);
+    if (command === "check") return await check(io, result.model, out, values);
+    writeModel(out, result.model, values.out);
     io.stdout(`Wrote ${join(values.out, "model.c4")}`);
     return 0;
   } catch (error) {
