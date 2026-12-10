@@ -1,0 +1,322 @@
+import { describe, expect, it } from "vite-plus/test";
+import { generate } from "../src/core/index.js";
+import { inferRefs } from "../src/core/infer-refs.js";
+import type { Json } from "../src/core/ir.js";
+import { assembly, foldOnly, multiStackAssembly } from "./helpers.js";
+import type { TestResource } from "./helpers.js";
+
+const arn = (id: string): Json => ({ "Fn::GetAtt": [id, "Arn"] });
+const key: TestResource = { type: "AWS::KMS::Key", path: "Key/Resource" };
+const topic: TestResource = { type: "AWS::SNS::Topic", path: "Topic/Resource" };
+const bucket = (path: string, properties?: Record<string, Json>): TestResource => ({
+  type: "AWS::S3::Bucket",
+  path,
+  ...(properties === undefined ? {} : { properties }),
+});
+
+function infer(resources: Record<string, TestResource>) {
+  const { template, absorbedBy } = foldOnly(assembly(resources));
+  return inferRefs(template, absorbedBy);
+}
+
+const ref = (kind: string, from: string, to: string, ...evidence: string[]) => ({
+  from,
+  to,
+  kind,
+  via: "ref",
+  confidence: "high",
+  evidence,
+});
+
+describe("property reference inference", () => {
+  it("points an alarm at every action it fires", () => {
+    const { edges, warnings } = infer({
+      Topic: topic,
+      Fn: { type: "AWS::Lambda::Function", path: "Fn/Resource" },
+      Errors: {
+        type: "AWS::CloudWatch::Alarm",
+        path: "Errors/Resource",
+        properties: { AlarmActions: [{ Ref: "Topic" }], OKActions: [arn("Fn")] },
+      },
+    });
+    expect(edges).toEqual([
+      ref("trigger", "Errors", "Topic", "Errors: AWS::CloudWatch::Alarm"),
+      ref("trigger", "Errors", "Fn", "Errors: AWS::CloudWatch::Alarm"),
+    ]);
+    expect(warnings).toEqual([]);
+  });
+
+  it("points a topic at the chat channel that subscribes to it", () => {
+    const { edges } = infer({
+      Topic: topic,
+      Chat: {
+        type: "AWS::Chatbot::SlackChannelConfiguration",
+        path: "Chat/Resource",
+        properties: { SnsTopicArns: [{ Ref: "Topic" }] },
+      },
+    });
+    expect(edges).toEqual([
+      ref("trigger", "Topic", "Chat", "Chat: AWS::Chatbot::SlackChannelConfiguration"),
+    ]);
+  });
+
+  it("points a resource at the KMS key that encrypts it, wherever its type names the key", () => {
+    const { edges } = infer({
+      Key: key,
+      Table: {
+        type: "AWS::DynamoDB::Table",
+        path: "Table/Resource",
+        properties: { SSESpecification: { SSEEnabled: true, KMSMasterKeyId: arn("Key") } },
+      },
+      Data: bucket("Data/Resource", {
+        BucketEncryption: {
+          ServerSideEncryptionConfiguration: [
+            {
+              ServerSideEncryptionByDefault: {
+                SSEAlgorithm: "aws:kms",
+                KMSMasterKeyID: arn("Key"),
+              },
+            },
+          ],
+        },
+      }),
+      Db: {
+        type: "AWS::RDS::DBCluster",
+        path: "Db/Resource",
+        properties: { KmsKeyId: arn("Key") },
+      },
+    });
+    expect(edges).toEqual([
+      ref("uses", "Data", "Key", "Data: AWS::S3::Bucket"),
+      ref("uses", "Db", "Key", "Db: AWS::RDS::DBCluster"),
+      ref("uses", "Table", "Key", "Table: AWS::DynamoDB::Table"),
+    ]);
+  });
+
+  it("points a distribution at its web ACL and the bucket it logs to", () => {
+    const { edges } = infer({
+      Acl: { type: "AWS::WAFv2::WebACL", path: "Acl/Resource" },
+      Logs: bucket("Logs/Resource"),
+      Cdn: {
+        type: "AWS::CloudFront::Distribution",
+        path: "Cdn/Resource",
+        properties: {
+          DistributionConfig: {
+            WebACLId: arn("Acl"),
+            Logging: { Bucket: { "Fn::GetAtt": ["Logs", "RegionalDomainName"] } },
+          },
+        },
+      },
+    });
+    expect(edges).toEqual([
+      ref("uses", "Cdn", "Acl", "Cdn: AWS::CloudFront::Distribution"),
+      ref("write", "Cdn", "Logs", "Cdn: AWS::CloudFront::Distribution"),
+    ]);
+  });
+
+  it("points log producers at the bucket they write to", () => {
+    const { edges, warnings } = infer({
+      Logs: bucket("Logs/Resource"),
+      Data: bucket("Data/Resource", {
+        LoggingConfiguration: { DestinationBucketName: { Ref: "Logs" } },
+      }),
+      Alb: {
+        type: "AWS::ElasticLoadBalancingV2::LoadBalancer",
+        path: "Alb/Resource",
+        properties: {
+          LoadBalancerAttributes: [
+            { Key: "deletion_protection.enabled", Value: "false" },
+            { Key: "access_logs.s3.enabled", Value: "true" },
+            { Key: "access_logs.s3.bucket", Value: { Ref: "Logs" } },
+            null,
+            { Key: 1, Value: "1" },
+          ],
+        },
+      },
+      Flow: {
+        type: "AWS::EC2::FlowLog",
+        path: "Flow/Resource",
+        properties: { LogDestination: arn("Logs"), LogDestinationType: "s3" },
+      },
+    });
+    expect(edges).toEqual([
+      ref("write", "Alb", "Logs", "Alb: AWS::ElasticLoadBalancingV2::LoadBalancer"),
+      ref("write", "Data", "Logs", "Data: AWS::S3::Bucket"),
+      ref("write", "Flow", "Logs", "Flow: AWS::EC2::FlowLog"),
+    ]);
+    expect(warnings).toEqual([]);
+  });
+
+  const LISTED: readonly [string, Record<string, Json>, string, "self" | "other"][] = [
+    [
+      "AWS::CloudWatch::CompositeAlarm",
+      { InsufficientDataActions: [{ Ref: "Other" }] },
+      "trigger",
+      "self",
+    ],
+    ["AWS::RDS::EventSubscription", { SnsTopicArn: { Ref: "Other" } }, "trigger", "self"],
+    [
+      "AWS::Chatbot::MicrosoftTeamsChannelConfiguration",
+      { SnsTopicArns: [{ Ref: "Other" }] },
+      "trigger",
+      "other",
+    ],
+    ["AWS::ECR::Repository", { EncryptionConfiguration: { KmsKey: arn("Other") } }, "uses", "self"],
+    ["AWS::EFS::FileSystem", { KmsKeyId: arn("Other") }, "uses", "self"],
+    ["AWS::Kinesis::Stream", { StreamEncryption: { KeyId: arn("Other") } }, "uses", "self"],
+    ["AWS::Lambda::Function", { KmsKeyArn: arn("Other") }, "uses", "self"],
+    ["AWS::RDS::DBCluster", { PerformanceInsightsKmsKeyId: arn("Other") }, "uses", "self"],
+    ["AWS::RDS::DBInstance", { KmsKeyId: arn("Other") }, "uses", "self"],
+    ["AWS::RDS::DBInstance", { PerformanceInsightsKMSKeyId: arn("Other") }, "uses", "self"],
+    ["AWS::SNS::Topic", { KmsMasterKeyId: arn("Other") }, "uses", "self"],
+    ["AWS::SQS::Queue", { KmsMasterKeyId: arn("Other") }, "uses", "self"],
+    ["AWS::SecretsManager::Secret", { KmsKeyId: arn("Other") }, "uses", "self"],
+    [
+      "AWS::StepFunctions::StateMachine",
+      { EncryptionConfiguration: { KmsKeyId: arn("Other") } },
+      "uses",
+      "self",
+    ],
+  ];
+
+  it.each(LISTED)("reads %s %j as %s", (type, properties, kind, owner) => {
+    const { edges, warnings } = infer({
+      Other: { type: "AWS::KMS::Key", path: "Other/Resource" },
+      Owner: { type, path: "Owner/Resource", properties },
+    });
+    const [from, to] = owner === "self" ? ["Owner", "Other"] : ["Other", "Owner"];
+    expect(edges).toEqual([ref(kind, from, to, `Owner: ${type}`)]);
+    expect(warnings).toEqual([]);
+  });
+
+  it("points a resource at the web ACL that a WAF association attaches to it", () => {
+    const { edges } = infer({
+      Acl: { type: "AWS::WAFv2::WebACL", path: "Acl/Resource" },
+      Alb: { type: "AWS::ElasticLoadBalancingV2::LoadBalancer", path: "Alb/Resource" },
+      Assoc: {
+        type: "AWS::WAFv2::WebACLAssociation",
+        path: "Assoc/Resource",
+        properties: { ResourceArn: { Ref: "Alb" }, WebACLArn: arn("Acl") },
+      },
+    });
+    expect(edges).toEqual([ref("uses", "Alb", "Acl", "Assoc: AWS::WAFv2::WebACLAssociation")]);
+  });
+
+  it("ignores properties that the table does not list, such as an SSM parameter's value", () => {
+    const { edges, warnings } = infer({
+      Data: bucket("Data/Resource"),
+      Name: {
+        type: "AWS::SSM::Parameter",
+        path: "Name/Resource",
+        properties: { Type: "String", Value: { Ref: "Data" } },
+      },
+    });
+    expect(edges).toEqual([]);
+    expect(warnings).toEqual([]);
+  });
+
+  it("names the full property path, without the value, when the referenced resource is outside the stack", () => {
+    const { edges, warnings } = infer({
+      Logs: bucket("Logs/Resource"),
+      Cdn: {
+        type: "AWS::CloudFront::Distribution",
+        path: "Cdn/Resource",
+        properties: {
+          DistributionConfig: {
+            WebACLId: "arn:aws:wafv2:us-east-1:123456789012:global/webacl/edge/abc",
+            Logging: { Bucket: { "Fn::GetAtt": ["Logs", "RegionalDomainName"] } },
+          },
+        },
+      },
+    });
+    expect(edges).toEqual([ref("write", "Cdn", "Logs", "Cdn: AWS::CloudFront::Distribution")]);
+    expect(warnings).toEqual([
+      "Reference Cdn (AWS::CloudFront::Distribution): DistributionConfig.WebACLId is not in this stack; no relation inferred.",
+    ]);
+  });
+
+  it("stays quiet about AWS managed keys, which no stack can hold", () => {
+    const { edges, warnings } = infer({
+      Jobs: {
+        type: "AWS::SQS::Queue",
+        path: "Jobs/Resource",
+        properties: { KmsMasterKeyId: "alias/aws/sqs" },
+      },
+      Feed: {
+        type: "AWS::Kinesis::Stream",
+        path: "Feed/Resource",
+        properties: { StreamEncryption: { EncryptionType: "KMS", KeyId: "alias/aws/kinesis" } },
+      },
+    });
+    expect(edges).toEqual([]);
+    expect(warnings).toEqual([]);
+  });
+
+  it("follows an import to the alarm topic that another stack exports", () => {
+    const { model, warnings } = generate(
+      multiStackAssembly({
+        Ops: {
+          resources: { Alerts: { type: "AWS::SNS::Topic", path: "Alerts/Resource" } },
+          outputs: { AlertsArn: { Value: { Ref: "Alerts" }, Export: { Name: "Ops:Alerts" } } },
+        },
+        Api: {
+          resources: {
+            Errors: {
+              type: "AWS::CloudWatch::Alarm",
+              path: "Errors/Resource",
+              properties: { AlarmActions: [{ "Fn::ImportValue": "Ops:Alerts" }] },
+            },
+          },
+        },
+      }),
+    );
+    expect(model).toContain("  api.errors -[trigger]-> ops.alerts {");
+    expect(warnings).toEqual([]);
+  });
+
+  it("warns about a load balancer's log bucket that only its name gives", () => {
+    const { edges, warnings } = infer({
+      Alb: {
+        type: "AWS::ElasticLoadBalancingV2::LoadBalancer",
+        path: "Alb/Resource",
+        properties: {
+          LoadBalancerAttributes: [
+            { Key: "idle_timeout.timeout_seconds", Value: "60" },
+            { Key: "access_logs.s3.bucket", Value: "shared-logs" },
+          ],
+        },
+      },
+    });
+    expect(edges).toEqual([]);
+    expect(warnings).toEqual([
+      "Reference Alb (AWS::ElasticLoadBalancingV2::LoadBalancer): LoadBalancerAttributes is not in this stack; no relation inferred.",
+    ]);
+  });
+
+  it("loses to IAM for the same direction in the generated model", () => {
+    const { model } = generate(
+      assembly({
+        Key: key,
+        Fn: {
+          type: "AWS::Lambda::Function",
+          path: "Fn/Resource",
+          properties: { Role: arn("FnRole"), KmsKeyArn: arn("Key") },
+        },
+        FnRole: { type: "AWS::IAM::Role", path: "Fn/Role/Resource" },
+        Policy: {
+          type: "AWS::IAM::Policy",
+          path: "Fn/Role/Policy/Resource",
+          properties: {
+            Roles: [{ Ref: "FnRole" }],
+            PolicyDocument: {
+              Statement: [{ Effect: "Allow", Action: "kms:Decrypt", Resource: arn("Key") }],
+            },
+          },
+        },
+      }),
+    );
+    expect(model).toContain("fn -[uses]-> key {");
+    expect(model).toContain("via 'iam'");
+    expect(model).not.toContain("via 'ref'");
+  });
+});

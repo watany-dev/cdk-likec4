@@ -184,5 +184,6 @@ views {
   view alarms {
     title 'Alarms'
     include api.* where kind is alarm
+    include api.* -> * where source.kind is alarm
   }
 }

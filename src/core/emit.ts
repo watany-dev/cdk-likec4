@@ -320,7 +320,13 @@ export function emit(
       : [
           {
             head: several ? "alarms" : `alarms of ${(withAlarms[0] as { id: string }).id}`,
-            body: ["title 'Alarms'", ...withAlarms.map((module) => `include ${alarmsOf(module)}`)],
+            body: [
+              "title 'Alarms'",
+              ...withAlarms.flatMap((module) => [
+                `include ${alarmsOf(module)}`,
+                `include ${module.id}.* -> * where source.kind is alarm`,
+              ]),
+            ],
           },
         ]),
   ];

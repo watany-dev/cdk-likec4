@@ -9,6 +9,7 @@ import type { Element, Folded } from "./fold.js";
 import { inferEvents } from "./infer-events.js";
 import { inferIam } from "./infer-iam.js";
 import { inferIntegrations } from "./infer-integrations.js";
+import { inferRefs } from "./infer-refs.js";
 import { hideInternal } from "./internal.js";
 import { constructPath } from "./ir.js";
 import type { ConstructPath, Edge } from "./ir.js";
@@ -106,8 +107,9 @@ export function generate(input: GenerateInput): GenerateResult {
     return { stack: { layout, templates: visible }, model, folded };
   });
   const resolved = resolveStacks(stacks);
-  // For one direction, event sources win over integrations, and both over IAM.
-  const results = [inferEvents, inferIntegrations, inferIam].flatMap((infer) =>
+  // For one direction, event sources win over integrations, integrations over IAM, and IAM over
+  // property references.
+  const results = [inferEvents, inferIntegrations, inferIam, inferRefs].flatMap((infer) =>
     resolved.map(({ template, absorbedBy }) => infer(template, absorbedBy)),
   );
   const merged = mergeStages(

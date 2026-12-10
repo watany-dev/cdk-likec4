@@ -165,6 +165,37 @@ describe("nested stacks", () => {
     expect(model.match(/cfnTypes 'AWS::SNS::Subscription, AWS::SNS::Topic'/g)).toHaveLength(2);
     expect(model).toContain("        cdkPath 'S/Inner/Topic'");
   });
+  it("draws property references across nested stacks and merges them across Stages", () => {
+    const arn = (id: string): Json => ({ "Fn::GetAtt": [id, "Arn"] });
+    const stack: TestStack = {
+      resources: {
+        Key: { type: "AWS::KMS::Key", path: "Key/Resource" },
+        Topic: { type: "AWS::SNS::Topic", path: "Topic/Resource" },
+      },
+      nested: {
+        Inner: {
+          parameters: { KeyArn: arn("Key"), TopicRef: { Ref: "Topic" } },
+          resources: {
+            Q: {
+              type: "AWS::SQS::Queue",
+              path: "Q/Resource",
+              properties: { KmsMasterKeyId: { Ref: "KeyArn" } },
+            },
+            A: {
+              type: "AWS::CloudWatch::Alarm",
+              path: "A/Resource",
+              properties: { AlarmActions: [{ Ref: "TopicRef" }] },
+            },
+          },
+        },
+      },
+    };
+    const result = generate(stagedAssembly({ Dev: { S: stack }, Prod: { S: stack } }));
+    expect(result.warnings).toEqual([]);
+    expect(result.model).toContain("    innerQ -[uses]-> key {");
+    expect(result.model).toContain("    innerA -[trigger]-> topic {");
+    expect(result.model.match(/-\[uses\]->/g)).toHaveLength(1);
+  });
   it("leaves an unresolved parameter as a reference out of the stack", () => {
     const input = multiStackAssembly({
       S: {
