@@ -8,32 +8,29 @@ AWS CDK アプリの cloud assembly（`cdk.out`）から [LikeC4](https://likec4
 - **矢印には根拠があります**。リソース間の関係は IAM ポリシー、イベントソース、統合設定、プロパティの参照、セキュリティグループの規則から推論し、根拠（evidence）と確度を metadata に残します。
 - 人が書くのはビューや説明文、外部システムなどだけです。手書きのファイルは生成した要素を ID で参照します。
 
-> **開発中です（v0.1 MVP の途中）。npm にはまだ公開していません。**
-> 下の「導入」のとおり、リポジトリを clone して使ってください。開発に参加する場合は [AGENTS.md](AGENTS.md) を参照してください。
+> **開発中です（v0.1 MVP）。** 開発に参加する場合は [AGENTS.md](AGENTS.md) を参照してください。
 
 ## 導入
 
-Node.js 24（24.11 以上）と npm が必要です。
+Node.js 24（24.11 以上）と npm が必要です。CDK アプリのディレクトリで、開発用の依存として入れます。
 
 ```sh
-git clone https://github.com/watany-dev/cdk-likec4.git
-cd cdk-likec4
-npm ci
+npm i -D cdk-likec4
 ```
 
-コマンドは clone したディレクトリで `npm run cli -- <command>` として実行します。
-`npm run` はこのディレクトリをカレントディレクトリにするため、自分の CDK アプリの `cdk.out` と出力先は**絶対パスで**渡してください。
-CDK アプリのディレクトリから実行する場合は、`npm --prefix` で clone 先を指定すると便利です。
+`check` が手書きのファイルを読むのに使う [likec4](https://www.npmjs.com/package/likec4) は peerDependency です。npm 7 以降は自動で一緒に入ります。
+`--omit=peer` などで入れなかった場合、`gen` は動き、`check` は `npm i -D likec4` を促して終了コード 2 で止まります。
+cdk-likec4 自身は実行時の依存を持たず、`aws-cdk-lib` も読み込みません。
 
 ```sh
-# 自分の CDK アプリのディレクトリで
 npx cdk synth
-CDK_LIKEC4=~/src/cdk-likec4   # clone した場所
-npm --prefix "$CDK_LIKEC4" run --silent cli -- gen \
-  --assembly "$PWD/cdk.out" --out "$PWD/architecture/generated"
+npx cdk-likec4 gen     # cdk.out → architecture/generated/model.c4
+npx cdk-likec4 check   # CI 向け。差分か LikeC4 のエラーがあれば終了コード 1
 ```
 
-以降の例では `cdk-likec4 <command>` と書きます。上の `npm ... run --silent cli --` に読み替えてください。
+`--assembly` と `--out` の相対パスはカレントディレクトリから解決します。
+入れていないディレクトリでも、`npx cdk-likec4 gen` は一時的に取得して（likec4 も含めて）動きます。
+以降の例では `cdk-likec4 <command>` と書きます。`npx cdk-likec4 <command>` か、package.json の scripts から呼んでください。
 
 ## 使い方
 
@@ -48,8 +45,8 @@ cdk-likec4 <gen|check> [--assembly <dir>] [--out <dir>]
 ### `gen`: 図のモデルを生成する
 
 ```sh
-cdk-likec4 gen --assembly "$PWD/cdk.out" --out "$PWD/architecture/generated"
-# Wrote /path/to/app/architecture/generated/model.c4
+cdk-likec4 gen
+# Wrote architecture/generated/model.c4
 ```
 
 `--out` に `model.c4` を書きます。再生成のたびに上書きするので、このファイルは手で編集しないでください。
@@ -67,7 +64,7 @@ LikeC4 の CLI でそのまま描画できます（例: `npx likec4 start archit
 ### `check`: 図が CDK と揃っているか確かめる
 
 ```sh
-cdk-likec4 check --assembly "$PWD/cdk.out" --out "$PWD/architecture/generated"
+cdk-likec4 check
 ```
 
 CI で `cdk synth` の後に実行する想定のコマンドです。何も書き込みません。
@@ -77,8 +74,8 @@ CI で `cdk synth` の後に実行する想定のコマンドです。何も書�
    手書きのファイルが、CDK から消えた要素の ID を参照しているなどのエラーがあれば、ファイルと行を示して失敗します。
 
 ```text
-cdk-likec4: /path/to/app/architecture/views.c4:2: Could not resolve reference to Referenceable named 'gone'.
-Fix: Update the listed lines so the hand-written files reference only ids in /path/to/app/architecture/generated/model.c4.
+cdk-likec4: architecture/views.c4:2: Could not resolve reference to Referenceable named 'gone'.
+Fix: Update the listed lines so the hand-written files reference only ids in architecture/generated/model.c4.
 ```
 
 ### 終了コード
