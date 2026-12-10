@@ -1,9 +1,15 @@
 /** Golden-test sample apps. Each one is defined in-process and synthesized without AWS access. */
 import { App } from "aws-cdk-lib";
+import { defineApp as apiLambdaDynamodb } from "./api-lambda-dynamodb/app.js";
 import { defineApp as artifactStore } from "./artifact-store/app.js";
+import { defineApp as ecsFargate } from "./ecs-fargate/app.js";
+import { defineApp as eventDriven } from "./event-driven/app.js";
 
 export const FIXTURES = {
+  "api-lambda-dynamodb": apiLambdaDynamodb,
   "artifact-store": artifactStore,
+  "ecs-fargate": ecsFargate,
+  "event-driven": eventDriven,
 } as const satisfies Record<string, (app: App) => void>;
 
 export type FixtureName = keyof typeof FIXTURES;
