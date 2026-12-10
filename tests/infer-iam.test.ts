@@ -49,7 +49,6 @@ describe("IAM action classification", () => {
     ["dynamodb:GetItem", ["read"]],
     ["s3:GetObject*", ["read"]],
     ["s3:List*", ["read"]],
-    ["dynamodb:DescribeTable", ["read"]],
     ["dynamodb:Query", ["read"]],
     ["dynamodb:Scan", ["read"]],
     ["sqs:ReceiveMessage", ["read"]],
@@ -65,6 +64,10 @@ describe("IAM action classification", () => {
     ["*", ["read", "write"]],
     ["s3:*", ["read", "write"]],
     ["kms:Decrypt", []],
+    ["kms:Describe*", []],
+    ["dynamodb:DescribeTable", []],
+    ["sqs:GetQueueUrl", []],
+    ["sqs:GetQueueAttributes", []],
     ["dynamodb:BatchGetItem", []],
     ["dynamodb:QueryX", []],
     ["s3:Abort*", []],
@@ -80,6 +83,13 @@ describe("IAM action classification", () => {
     [["sns:Publish", "sns:GetTopicAttributes"], "publish"],
     [["lambda:InvokeFunction", "lambda:GetFunction", "sns:Publish"], "invoke"],
     [["kms:Decrypt", "kms:GenerateDataKey*"], "uses"],
+    [
+      ["kms:Decrypt*", "kms:Describe*", "kms:Encrypt*", "kms:GenerateDataKey*", "kms:ReEncrypt*"],
+      "uses",
+    ],
+    [["dynamodb:DescribeTable", "dynamodb:PutItem", "dynamodb:DeleteItem"], "write"],
+    [["sqs:GetQueueAttributes", "sqs:GetQueueUrl", "sqs:SendMessage"], "write"],
+    [["dynamodb:DescribeTable", "dynamodb:GetItem"], "read"],
     [[], "uses"],
   ])("%j → %s", (actions, kind) => {
     expect(kindFor(actions)).toBe(kind);
@@ -119,7 +129,7 @@ describe("IAM policy inference", () => {
         {
           from: "Fn",
           to: "Table",
-          kind: "readwrite",
+          kind: "write",
           via: "iam",
           confidence: "high",
           evidence: ["FnPolicy: dynamodb:DescribeTable, dynamodb:PutItem"],

@@ -106,7 +106,7 @@ model {
         evidence 'AuditQueueEventPipelineNotificationsAD673A58924501D6: AWS::SNS::Subscription'
       }
     }
-    producer -[readwrite]-> jobs {
+    producer -[write]-> jobs {
       metadata {
         via 'iam'
         confidence 'high'
@@ -134,7 +134,7 @@ model {
         evidence 'WorkerServiceRoleDefaultPolicyAE71B5FA: sns:Publish'
       }
     }
-    worker -[readwrite]-> results {
+    worker -[write]-> results {
       metadata {
         via 'iam'
         confidence 'high'

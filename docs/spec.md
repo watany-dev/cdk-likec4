@@ -183,7 +183,7 @@ L2/L3 constructを論理モデルの要素に、StageとStackをデプロイモ�
 
 **IAMアクションの分類**
 
-- read: `Get*`、`List*`、`Describe*`、`Query`、`Scan`、`Receive*`
+- read: `Get*`、`List*`、`Query`、`Scan`、`Receive*`
 - write: `Put*`、`Update*`、`Delete*`、`Send*`
 - publish: `Publish`、`PutEvents`
 - invoke: `InvokeFunction`、`StartExecution`
@@ -191,6 +191,7 @@ L2/L3 constructを論理モデルの要素に、StageとStackをデプロイモ�
 - 1つの関係にinvokeがあれば `invoke`、なければpublishがあれば `publish` を優先する
 - `*` と `<service>:*` はreadとwriteの両方として扱う
 - どの分類にも当たらないアクション(`kms:Decrypt`、`dynamodb:BatchGetItem`、`s3:Abort*` など)はkindを決めないが、根拠には残す。当たらないアクションだけの関係は `uses` にする
+- メタデータ取得の `Describe*`、`GetQueueUrl`、`GetQueueAttributes` は、grantが書き込み権限にも付けるためどの分類にも数えない。`grantWriteData` は `write`、`grantSendMessages` は `write`、KMSキーだけへの権限(`kms:Describe*` を含む)は `uses` になる
 
 **IAMポリシーからの推論(P0の実装)**
 
@@ -468,7 +469,7 @@ v1.0まで準備 + 5フェーズ、合計約21週を見込みます。期間は1
 - [ ] `extend` で説明文を上書きできるか(LikeC4のドキュメントでは未確認)
 - [ ] DSLテキストを直接出力するか、LikeC4のBuilder APIを経由するか
 - [ ] LikeC4同梱のAWSアイコンとkindの対応表(P1で決める)
-- [ ] `DescribeTable`、`GetQueueUrl`、`GetQueueAttributes` のようなメタデータ取得のアクションもreadに数えるか。現在の規則では `grantWriteData` や `grantSendMessages` の関係が `readwrite` になる
+- [x] `DescribeTable`、`GetQueueUrl`、`GetQueueAttributes` のようなメタデータ取得のアクションもreadに数えるか。数えない(6章のIAMアクションの分類)
 - [ ] ECSのサービス(子ID `Service`)を主リソースとして扱う慣例を足すか
 - [ ] Mermaidなど他形式のEmitterをどのフェーズで入れるか
 
