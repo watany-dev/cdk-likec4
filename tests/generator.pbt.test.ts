@@ -861,7 +861,7 @@ describe("generator invariants", () => {
     );
   });
 
-  it("INV-15: alarms stay out of each module's default view and fill one view of their own with what their actions reach, which exists only when there are alarms", async () => {
+  it("INV-15: alarms and their relations stay out of each module's default view and the index, and fill one view of their own with what their actions reach, which exists only when there are alarms", async () => {
     const numRuns = Math.ceil((fc.readConfigureGlobal().numRuns ?? 100) / 10);
     await fc.assert(
       fc.asyncProperty(
@@ -882,10 +882,10 @@ describe("generator invariants", () => {
         ),
         async (list) => {
           const stacks = [...new Set(list.map(({ stack }) => stack))].sort();
-          const actionOf = ({ name, stack, type, action }: (typeof list)[number]) =>
-            type.endsWith("Alarm") &&
-            action !== name &&
-            list.some((other) => other.name === action && other.stack === stack)
+          const stackOf = (name: string) => list.find((other) => other.name === name)?.stack;
+          // An action may name a resource of another stack through its export.
+          const actionOf = ({ name, type, action }: (typeof list)[number]) =>
+            type.endsWith("Alarm") && action !== name && action !== undefined && stackOf(action)
               ? action
               : undefined;
           const resourcesOf = (stack: string): Record<string, TestResource> =>
@@ -894,29 +894,44 @@ describe("generator invariants", () => {
                 .filter((resource) => resource.stack === stack)
                 .map((resource) => {
                   const action = actionOf(resource);
+                  const to: Json | undefined =
+                    action === undefined
+                      ? undefined
+                      : stackOf(action) === stack
+                        ? { Ref: action }
+                        : { "Fn::ImportValue": `X:${action}` };
                   return [
                     resource.name,
                     {
                       type: resource.type,
                       path: `${resource.name}/Resource`,
-                      ...(action === undefined
-                        ? {}
-                        : { properties: { AlarmActions: [{ Ref: action }] } }),
+                      ...(to === undefined ? {} : { properties: { AlarmActions: [to] } }),
                     },
                   ];
                 }),
             );
+          const outputsOf = (stack: string) =>
+            Object.fromEntries(
+              list
+                .filter((resource) => resource.stack === stack)
+                .map(({ name }) => [name, { Value: { Ref: name }, Export: { Name: `X:${name}` } }]),
+            );
           const input = multiStackAssembly(
-            Object.fromEntries(stacks.map((stack) => [stack, { resources: resourcesOf(stack) }])),
+            Object.fromEntries(
+              stacks.map((stack) => [
+                stack,
+                { resources: resourcesOf(stack), outputs: outputsOf(stack) },
+              ]),
+            ),
           );
           const likec4 = await LikeC4.fromSource(generate(input).model);
           try {
             expect(likec4.getErrors()).toEqual([]);
             const model = await likec4.computedModel();
-            const nodes = (id: string) =>
+            const nodes = (id: string, scope?: string) =>
               [...(model.findView(id)?.nodes() ?? [])]
                 .map((node) => node.id)
-                .filter((node) => node.includes("."))
+                .filter((node) => node !== scope && (scope !== undefined || node.includes(".")))
                 .sort();
             const ids = (alarm: boolean, stack?: string) =>
               list
@@ -925,10 +940,17 @@ describe("generator invariants", () => {
                 .map(({ name, stack: own }) => `${toId(own)}.${toId(name)}`)
                 .sort();
             for (const stack of stacks)
-              expect(nodes(stacks.length === 1 ? "index" : toId(stack))).toEqual(ids(false, stack));
+              expect(nodes(stacks.length === 1 ? "index" : toId(stack), toId(stack))).toEqual(
+                ids(false, stack),
+              );
+            // Only alarms have relations here, so the index of several stacks has none.
+            if (stacks.length > 1)
+              expect([...(model.findView("index")?.edges() ?? [])]).toEqual([]);
             const reached = list.flatMap((resource) => {
               const action = actionOf(resource);
-              return action === undefined ? [] : [`${toId(resource.stack)}.${toId(action)}`];
+              return action === undefined
+                ? []
+                : [`${toId(stackOf(action) as string)}.${toId(action)}`];
             });
             expect(nodes("alarms")).toEqual([...new Set([...ids(true), ...reached])].sort());
             expect(model.findView("alarms") !== null).toBe(ids(true).length > 0);
@@ -937,7 +959,18 @@ describe("generator invariants", () => {
           }
         },
       ),
-      { numRuns },
+      {
+        numRuns,
+        // An alarm whose action names another stack's resource, the case few random runs reach.
+        examples: [
+          [
+            [
+              { name: "C", stack: "S", type: "AWS::CloudWatch::Alarm", action: "A" },
+              { name: "A", stack: "T", type: "AWS::SQS::Queue", action: undefined },
+            ],
+          ],
+        ],
+      },
     );
   }, 120000);
 
