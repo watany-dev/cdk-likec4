@@ -252,6 +252,7 @@ describe("parseTemplate", () => {
           Computed: { Value: "x", Export: { Name: { "Fn::Sub": "${AWS::StackName}-x" } } },
           NoValue: { Export: { Name: "S:NoValue" } },
           Odd: 3,
+          Null: null,
           OddExport: { Value: "y", Export: "S:Odd" },
           Name: { Value: "literal", Export: { Name: "S:Name" } },
         },

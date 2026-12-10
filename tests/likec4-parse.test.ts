@@ -113,13 +113,14 @@ describe("emitted model.c4 is accepted by the LikeC4 parser", () => {
     const text = emit(
       [
         stack("Api", "Data", "Handler", "View"),
-        stack("Data", "Orders"),
+        stack("Data", "Orders", "Task_1"),
         stack("9", "Model", "1st"),
       ],
       [
         relation("Api/Handler", "Api/Data"),
         relation("Api/Handler", "Data/Orders"),
         relation("Data/Orders", "Api/View"),
+        relation("Api/Handler", "Data/Task_1"),
         relation("9/Model", "Api/Handler"),
         relation("9/1st", "9/Model"),
       ],
@@ -135,6 +136,7 @@ describe("emitted model.c4 is accepted by the LikeC4 parser", () => {
         "_9.model -> api.handler",
         "api.handler -> api.data",
         "api.handler -> data.orders",
+        "api.handler -> data.task_1",
         "data.orders -> api._view",
       ]);
       expect([...model.views()].map((view) => view.id).sort()).toEqual([

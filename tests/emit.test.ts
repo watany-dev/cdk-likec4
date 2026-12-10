@@ -408,10 +408,16 @@ describe("emit", () => {
         emit(stacks, [edge(from, to, "write", ["P: sqs:SendMessage"])]);
       expect(run("Api/Fn", "Data/1st")).toThrow(InputError);
       expect(run("Api/Fn", "Data/1st")).toThrow(
-        /^Construct Data\/1st has the LikeC4 id _1st, which a relation from another stack cannot reference\.\nFix: Rename the construct/,
+        /^Construct Data\/1st has the LikeC4 id _1st, which a relation from another stack cannot reference\.\nFix: Rename the construct so that its stack-relative path starts with a letter; LikeC4 does not resolve an id that starts with _ and a digit after a dot\.$/,
       );
       expect(run("Data/2nd", "Api/Fn")).toThrow(/^Construct Data\/2nd has the LikeC4 id _2nd/);
       expect(run("Data/2nd", "Data/1st")()).toContain("    _2nd -[write]-> _1st {");
+      expect(
+        emit(
+          [folded([["Fn", "function"]], "Api"), folded([["Task_1", "queue"]], "Data")],
+          [edge("Api/Fn", "Data/Task_1", "write", ["P: sqs:SendMessage"])],
+        ),
+      ).toContain("  api.fn -[write]-> data.task_1 {");
     });
     it("masks account ids in module ids and cross-module references", () => {
       const text = emit(
