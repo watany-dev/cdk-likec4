@@ -4,13 +4,13 @@
 `npm run trace` は各 ID が `tests/*.pbt.test.ts` のテスト名に存在することを検査する。
 これは意味の証明ではない。PBT のアサーションとモデル検査は別途実行する。
 
-INV-1〜5 は、ゴールデンテスト用サンプル 1 号（S3 + SSM）とその期待図 `architecture/model.c4` の性質。
+INV-2〜5 は、ゴールデンテスト用サンプル 1 号（S3 + SSM）とその期待図 `architecture/model.c4` の性質。INV-1 は廃止した。
 生成器の不変条件（決定性、関係の向きと根拠、ID 正規化の衝突検出など）は、実装とテストを足す PR で
 次の番号から追加する。[仕様](spec.md) を参照。
 
 | ID    | 守る条件                                                                                                                                                                           | 検証                                        |
 | ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
-| INV-1 | synth の全リソースの型の多重集合と construct 相対パスが `.c4` の resource metadata と一致する。追加・削除・同型リソースの増加も検出する。                                          | stack.pbt.test.ts、LikeC4 parser API        |
+| INV-1 | 廃止。手書きの期待図とリソースの照合は、生成した期待図とのゴールデンテストに置き換えた。番号は再利用しない。                                                                       | なし                                        |
 | INV-2 | 全リソースに入力どおりの Project / Stage タグが付く。                                                                                                                              | stack.pbt.test.ts                           |
 | INV-3 | S3 は public access 全遮断・AES256・versioning 有効・削除/置換時 Retain。                                                                                                          | stack.pbt.test.ts                           |
 | INV-4 | project は英小文字で始まる1–20文字の英小文字/数字/ハイフン。stage は dev/test/prod。SSM 名は `/<project>-<stage>/bucket-name`。不正 project は拒否し、切り詰め・暗黙正規化しない。 | naming.pbt.test.ts、stack.pbt.test.ts       |

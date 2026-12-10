@@ -18,22 +18,12 @@ interface Resource {
 
 const projectArb = fc.stringMatching(/^[a-z][a-z0-9-]{0,19}$/);
 const stageArb = fc.constantFrom<Stage>("dev", "test", "prod");
-let documented: { type: string; path: string }[];
 let relations: { source: string; target: string }[];
 
 beforeAll(async () => {
   const workspace = await LikeC4.fromWorkspace("architecture");
   try {
     const model = await workspace.computedModel();
-    documented = [...model.elements()]
-      .filter((element) => element.kind === "resource")
-      .map((element) => {
-        const type = element.getMetadata("awsType");
-        const path = element.getMetadata("constructPath");
-        if (typeof type !== "string" || typeof path !== "string")
-          throw new Error(`Missing resource metadata: ${element.id}`);
-        return { type, path };
-      });
     relations = [...model.relationships()].map((relation) => ({
       source: relation.source.id,
       target: relation.target.id,
@@ -49,25 +39,16 @@ function synth(project: string, stage: Stage) {
     const app = new App({ outdir, analyticsReporting: false });
     const stack = new SampleStack(app, "Test", { project, stage });
     const resources = Template.fromStack(stack).toJSON().Resources as Record<string, Resource>;
-    const paths = stack.node
-      .findAll()
-      .filter((node): node is CfnResource => node instanceof CfnResource)
-      .map((node) => ({ type: node.cfnResourceType, path: node.node.path.slice("Test/".length) }));
     const bucketId = stack.getLogicalId(stack.store.bucket.node.defaultChild as CfnResource);
-    return { resources, paths, bucketId };
+    return { resources, bucketId };
   } finally {
     rmSync(outdir, { recursive: true, force: true });
   }
 }
 
 function checkStack(project: string, stage: Stage) {
-  const { resources, paths, bucketId } = synth(project, stage);
+  const { resources, bucketId } = synth(project, stage);
   const all = Object.values(resources);
-  // INV-1: compare the real parsed .c4 metadata with ALL synthesized resources.
-  expect(all.map((r) => r.Type).sort()).toEqual(documented.map((e) => e.type).sort());
-  expect(paths.sort((a, b) => a.path.localeCompare(b.path))).toEqual(
-    [...documented].sort((a, b) => a.path.localeCompare(b.path)),
-  );
   // INV-2: every resource has both tags, for arbitrary valid project/stage values.
   for (const resource of all) {
     const tags = resource.Properties.Tags;
@@ -106,7 +87,7 @@ function checkStack(project: string, stage: Stage) {
 }
 
 describe("synth / diagram contract", () => {
-  it("INV-1 INV-2 INV-3 INV-4 INV-5: hold for every valid project and stage", () => {
+  it("INV-2 INV-3 INV-4 INV-5: hold for every valid project and stage", () => {
     fc.assert(fc.property(projectArb, stageArb, checkStack));
   });
 });
