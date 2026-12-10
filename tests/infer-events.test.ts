@@ -180,7 +180,7 @@ describe("event-source inference", () => {
   });
 
   it.each(["email", "email-json", "sms", "http", "https"])(
-    "neither warns nor relates a %s subscription, whose endpoint is an address",
+    "does not warn about the address of a %s subscription, and relates an endpoint in the stack",
     (protocol) => {
       const subscription = (endpoint: Json) => ({
         Topic: { type: "AWS::SNS::Topic", path: "Topic/Resource" },
@@ -193,7 +193,7 @@ describe("event-source inference", () => {
       });
       expect(infer(subscription("ops@example.com"))).toEqual({ edges: [], warnings: [] });
       expect(infer(subscription({ "Fn::GetAtt": ["Fn", "Url"] }))).toEqual({
-        edges: [],
+        edges: [trigger("Topic", "Fn", "Sub: AWS::SNS::Subscription")],
         warnings: [],
       });
     },

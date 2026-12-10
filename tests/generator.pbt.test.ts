@@ -782,11 +782,13 @@ describe("generator invariants", () => {
         },
       },
     });
-    // A user's rule or grant that points at handler `i`, or the same resource pointing nowhere.
-    const pointers = (handlers: readonly { pointer: string | undefined }[], at: boolean) =>
+    const pointers = (
+      handlers: readonly { pointer: string | undefined }[],
+      targetsOf: (i: number) => Json[],
+    ) =>
       Object.fromEntries(
         handlers.flatMap(({ pointer }, i): [string, TestResource][] => {
-          const to = at ? [getAtt(`H${i}Fn`)] : [];
+          const to = targetsOf(i);
           if (pointer === "rule")
             return [
               [
@@ -822,7 +824,7 @@ describe("generator invariants", () => {
               : { FnPolicy: policy("Fn/ServiceRole/DefaultPolicy/Resource", "FnRole", userGrant) }),
           };
           const withHandlers = (rename: (id: string, i: number) => string) => {
-            const resources = { ...user, ...pointers(handlers, true) };
+            const resources = { ...user, ...pointers(handlers, (i) => [getAtt(`H${i}Fn`)]) };
             handlers.forEach(({ id, target: to, userPolicy, primary }, i) => {
               const at = rename(id, i);
               resources[`H${i}Fn`] = {
@@ -852,7 +854,7 @@ describe("generator invariants", () => {
             return generate(assembly(resources, "S", fqns));
           };
           expect(withHandlers((id) => id)).toEqual(
-            generate(assembly({ ...user, ...pointers(handlers, false) })),
+            generate(assembly({ ...user, ...pointers(handlers, () => []) })),
           );
           const shown = withHandlers((_, i) => `Shown${i}`).model;
           handlers.forEach((_, i) => expect(shown).toContain(`'Shown${i}`));
@@ -863,113 +865,142 @@ describe("generator invariants", () => {
 
   it("INV-15: alarms and their relations stay out of each module's default view and the index, and fill one view of their own with what their actions reach, which exists only when there are alarms", async () => {
     const numRuns = Math.ceil((fc.readConfigureGlobal().numRuns ?? 100) / 10);
-    await fc.assert(
-      fc.asyncProperty(
-        fc.uniqueArray(
-          fc.record({
-            name: fc.constantFrom("A", "B", "C", "D", "E"),
-            stack: fc.constantFrom("S", "T"),
-            type: fc.constantFrom(
-              "AWS::CloudWatch::Alarm",
-              "AWS::CloudWatch::CompositeAlarm",
-              "AWS::CloudWatch::Dashboard",
-              "AWS::Lambda::Function",
-              "AWS::SQS::Queue",
-            ),
-            action: fc.option(fc.constantFrom("A", "B", "C", "D", "E"), { nil: undefined }),
-          }),
-          { selector: (resource) => resource.name, minLength: 1, maxLength: 5 },
+    const listArb = fc.uniqueArray(
+      fc.record({
+        name: fc.constantFrom("A", "B", "C", "D", "E"),
+        stack: fc.constantFrom("S", "T"),
+        type: fc.constantFrom(
+          "AWS::CloudWatch::Alarm",
+          "AWS::CloudWatch::CompositeAlarm",
+          "AWS::CloudWatch::Dashboard",
+          "AWS::Lambda::Function",
+          "AWS::SQS::Queue",
         ),
-        async (list) => {
-          const stacks = [...new Set(list.map(({ stack }) => stack))].sort();
-          const stackOf = (name: string) => list.find((other) => other.name === name)?.stack;
-          // An action may name a resource of another stack through its export.
-          const actionOf = ({ name, type, action }: (typeof list)[number]) =>
-            type.endsWith("Alarm") && action !== name && action !== undefined && stackOf(action)
-              ? action
-              : undefined;
-          const resourcesOf = (stack: string): Record<string, TestResource> =>
-            Object.fromEntries(
-              list
-                .filter((resource) => resource.stack === stack)
-                .map((resource) => {
-                  const action = actionOf(resource);
-                  const to: Json | undefined =
-                    action === undefined
-                      ? undefined
-                      : stackOf(action) === stack
-                        ? { Ref: action }
-                        : { "Fn::ImportValue": `X:${action}` };
-                  return [
-                    resource.name,
-                    {
-                      type: resource.type,
-                      path: `${resource.name}/Resource`,
-                      ...(to === undefined ? {} : { properties: { AlarmActions: [to] } }),
-                    },
-                  ];
-                }),
-            );
-          const outputsOf = (stack: string) =>
-            Object.fromEntries(
-              list
-                .filter((resource) => resource.stack === stack)
-                .map(({ name }) => [name, { Value: { Ref: name }, Export: { Name: `X:${name}` } }]),
-            );
-          const input = multiStackAssembly(
-            Object.fromEntries(
-              stacks.map((stack) => [
-                stack,
-                { resources: resourcesOf(stack), outputs: outputsOf(stack) },
-              ]),
-            ),
+        action: fc.option(fc.constantFrom("A", "B", "C", "D", "E"), { nil: undefined }),
+      }),
+      { selector: (resource) => resource.name, minLength: 1, maxLength: 5 },
+    );
+    type List = typeof listArb extends fc.Arbitrary<infer T> ? T : never;
+    const alarmActionInAnotherStack: [List] = [
+      [
+        { name: "C", stack: "S", type: "AWS::CloudWatch::Alarm", action: "A" },
+        { name: "A", stack: "T", type: "AWS::SQS::Queue", action: undefined },
+      ],
+    ];
+    const alarmBesideAKeyInAnotherStack: [List] = [
+      [
+        { name: "C", stack: "S", type: "AWS::CloudWatch::Alarm", action: "A" },
+        { name: "A", stack: "T", type: "AWS::SQS::Queue", action: "B" },
+        { name: "B", stack: "S", type: "AWS::Lambda::Function", action: undefined },
+      ],
+    ];
+    await fc.assert(
+      fc.asyncProperty(listArb, async (list) => {
+        const stacks = [...new Set(list.map(({ stack }) => stack))].sort();
+        const stackOf = (name: string) => list.find((other) => other.name === name)?.stack;
+        const isAlarm = (name: string) =>
+          list.find((other) => other.name === name)?.type.endsWith("Alarm") === true;
+        const actionOf = ({ name, type, action }: (typeof list)[number]) =>
+          type.endsWith("Alarm") && action !== name && action !== undefined && stackOf(action)
+            ? action
+            : undefined;
+        const keyOf = ({ name, type, action }: (typeof list)[number]) =>
+          type === "AWS::SQS::Queue" &&
+          action !== name &&
+          action !== undefined &&
+          stackOf(action) &&
+          !isAlarm(action)
+            ? action
+            : undefined;
+        const resourcesOf = (stack: string): Record<string, TestResource> =>
+          Object.fromEntries(
+            list
+              .filter((resource) => resource.stack === stack)
+              .map((resource) => {
+                const refTo = (name: string): Json =>
+                  stackOf(name) === stack ? { Ref: name } : { "Fn::ImportValue": `X:${name}` };
+                const action = actionOf(resource);
+                const key = keyOf(resource);
+                const properties =
+                  action !== undefined
+                    ? { AlarmActions: [refTo(action)] }
+                    : key !== undefined
+                      ? { KmsMasterKeyId: refTo(key) }
+                      : undefined;
+                return [
+                  resource.name,
+                  {
+                    type: resource.type,
+                    path: `${resource.name}/Resource`,
+                    ...(properties === undefined ? {} : { properties }),
+                  },
+                ];
+              }),
           );
-          const likec4 = await LikeC4.fromSource(generate(input).model);
-          try {
-            expect(likec4.getErrors()).toEqual([]);
-            const model = await likec4.computedModel();
-            const nodes = (id: string, scope?: string) =>
-              [...(model.findView(id)?.nodes() ?? [])]
-                .map((node) => node.id)
-                .filter((node) => node !== scope && (scope !== undefined || node.includes(".")))
-                .sort();
-            const ids = (alarm: boolean, stack?: string) =>
-              list
-                .filter((resource) => stack === undefined || resource.stack === stack)
-                .filter(({ type }) => type.endsWith("Alarm") === alarm)
-                .map(({ name, stack: own }) => `${toId(own)}.${toId(name)}`)
-                .sort();
-            for (const stack of stacks)
-              expect(nodes(stacks.length === 1 ? "index" : toId(stack), toId(stack))).toEqual(
-                ids(false, stack),
-              );
-            // Only alarms have relations here, so the index of several stacks has none.
-            if (stacks.length > 1)
-              expect([...(model.findView("index")?.edges() ?? [])]).toEqual([]);
-            const reached = list.flatMap((resource) => {
-              const action = actionOf(resource);
-              return action === undefined
-                ? []
-                : [`${toId(stackOf(action) as string)}.${toId(action)}`];
-            });
-            expect(nodes("alarms")).toEqual([...new Set([...ids(true), ...reached])].sort());
-            expect(model.findView("alarms") !== null).toBe(ids(true).length > 0);
-          } finally {
-            await likec4.dispose();
+        const outputsOf = (stack: string) =>
+          Object.fromEntries(
+            list
+              .filter((resource) => resource.stack === stack)
+              .map(({ name }) => [name, { Value: { Ref: name }, Export: { Name: `X:${name}` } }]),
+          );
+        const input = multiStackAssembly(
+          Object.fromEntries(
+            stacks.map((stack) => [
+              stack,
+              { resources: resourcesOf(stack), outputs: outputsOf(stack) },
+            ]),
+          ),
+        );
+        const likec4 = await LikeC4.fromSource(generate(input).model);
+        try {
+          expect(likec4.getErrors()).toEqual([]);
+          const model = await likec4.computedModel();
+          const nodes = (id: string, scope?: string) =>
+            [...(model.findView(id)?.nodes() ?? [])]
+              .map((node) => node.id)
+              .filter((node) => node !== scope && (scope !== undefined || node.includes(".")))
+              .sort();
+          const ids = (alarm: boolean, stack?: string) =>
+            list
+              .filter((resource) => stack === undefined || resource.stack === stack)
+              .filter(({ type }) => type.endsWith("Alarm") === alarm)
+              .map(({ name, stack: own }) => `${toId(own)}.${toId(name)}`)
+              .sort();
+          const keyed = list.flatMap((resource) => {
+            const key = keyOf(resource);
+            return key === undefined || stackOf(key) === resource.stack
+              ? []
+              : [[resource.stack, stackOf(key) as string] as const];
+          });
+          for (const stack of stacks) {
+            const linked = keyed.flatMap(([from, to]) =>
+              from === stack ? [toId(to)] : to === stack ? [toId(from)] : [],
+            );
+            expect(nodes(stacks.length === 1 ? "index" : toId(stack), toId(stack))).toEqual(
+              [...new Set([...ids(false, stack), ...linked])].sort(),
+            );
           }
-        },
-      ),
+          if (stacks.length > 1)
+            expect(
+              [...(model.findView("index")?.edges() ?? [])]
+                .map((edge) => `${edge.source.id}->${edge.target.id}`)
+                .sort(),
+            ).toEqual([...new Set(keyed.map(([from, to]) => `${toId(from)}->${toId(to)}`))].sort());
+          const reached = list.flatMap((resource) => {
+            const action = actionOf(resource);
+            return action === undefined
+              ? []
+              : [`${toId(stackOf(action) as string)}.${toId(action)}`];
+          });
+          expect(nodes("alarms")).toEqual([...new Set([...ids(true), ...reached])].sort());
+          expect(model.findView("alarms") !== null).toBe(ids(true).length > 0);
+        } finally {
+          await likec4.dispose();
+        }
+      }),
       {
         numRuns,
-        // An alarm whose action names another stack's resource, the case few random runs reach.
-        examples: [
-          [
-            [
-              { name: "C", stack: "S", type: "AWS::CloudWatch::Alarm", action: "A" },
-              { name: "A", stack: "T", type: "AWS::SQS::Queue", action: undefined },
-            ],
-          ],
-        ],
+        examples: [alarmActionInAnotherStack, alarmBesideAKeyInAnotherStack],
       },
     );
   }, 120000);

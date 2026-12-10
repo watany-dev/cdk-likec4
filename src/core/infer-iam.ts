@@ -220,7 +220,8 @@ export function inferIam(
           (id) => ids.has(id) || absorbedBy.has(id),
         );
         if (targets.length === 0) {
-          if (referencedIds(resource).some((id) => hidden.has(id))) continue;
+          const ids = referencedIds(resource);
+          if (ids.length > 0 && ids.every((id) => hidden.has(id))) continue;
           warnings.push(
             `IAM policy ${policy.logicalId}: resource ${JSON.stringify(resource)} is not in this stack; no relation inferred.`,
           );

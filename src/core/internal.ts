@@ -11,7 +11,6 @@ function nodes(node: TreeNode): TreeNode[] {
 
 export interface Hidden {
   readonly template: Template;
-  /** Logical ids of the removed resources. */
   readonly hidden: ReadonlySet<string>;
 }
 

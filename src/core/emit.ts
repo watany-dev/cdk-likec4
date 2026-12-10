@@ -302,23 +302,21 @@ export function emit(
   const hasAlarms = (module: (typeof modules)[number]) =>
     module.elements.some((element) => element.kind === "alarm");
   const withAlarms = modules.filter(hasAlarms);
-  // An alarm in another module still reaches this one through its relations.
-  const alarmRelations =
+  const crossModuleAlarmRelations =
     several && withAlarms.length > 0 ? ["exclude * -> * where source.kind is alarm"] : [];
   const moduleView = (name: string, module: (typeof modules)[number]) => ({
     head: `${name} of ${module.id}`,
     body: [
       "include *",
       ...(hasAlarms(module) ? [`exclude ${alarmsOf(module)}`] : []),
-      ...alarmRelations,
+      ...crossModuleAlarmRelations,
     ],
   });
   // One stack: its module. Several: the modules and the relations between them, then each module.
-  // Alarms and their relations go to their own view either way.
   const views = [
     ...(several
       ? [
-          { head: "index", body: ["include *", ...alarmRelations] },
+          { head: "index", body: ["include *", ...crossModuleAlarmRelations] },
           ...modules.map((module) => moduleView(module.id, module)),
         ]
       : modules.map((module) => moduleView("index", module))),

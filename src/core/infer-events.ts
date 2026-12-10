@@ -1,10 +1,9 @@
 import type { Template } from "./assembly.js";
-import { at, inferFromEnds, none, self } from "./infer-ends.js";
+import { at, inferFromEnds, quiet, self } from "./infer-ends.js";
 import type { Ends } from "./infer-ends.js";
 import type { InferResult } from "./infer-iam.js";
 import type { ConstructPath, Json } from "./ir.js";
 
-/** SNS protocols whose endpoint is an address, never a resource. */
 const ADDRESS_PROTOCOLS: readonly (Json | undefined)[] = [
   "email",
   "email-json",
@@ -18,7 +17,9 @@ const EVENT_SOURCES: Readonly<Record<string, Ends>> = {
   "AWS::Lambda::EventSourceMapping": (r) => [at(r, "EventSourceArn"), at(r, "FunctionName")],
   "AWS::SNS::Subscription": (r) => [
     at(r, "TopicArn"),
-    ADDRESS_PROTOCOLS.includes(r.properties.Protocol) ? none("Endpoint") : at(r, "Endpoint"),
+    ADDRESS_PROTOCOLS.includes(r.properties.Protocol)
+      ? quiet(at(r, "Endpoint"))
+      : at(r, "Endpoint"),
   ],
   "AWS::S3::Bucket": (r) => [
     self(r),

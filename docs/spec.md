@@ -197,7 +197,7 @@ L2/L3 constructを論理モデルの要素に、StageとStackをデプロイモ�
 - 照合するのはスタックの直下のconstructだけ。同じIDでも、ほかのconstructの下にあれば隠さない
 - 隠したロールを `Roles` で指すか、`ManagedPolicyArns` で付けられたIAMポリシー(`AWS::IAM::Policy`・`AWS::IAM::ManagedPolicy`)のうち、付いた先がすべて隠したロールのものも取り除く(`addEventNotification` がバケットの下に置く `HandlerPolicy`、`AwsCustomResource` の `CustomResourcePolicy` など)。利用者のロールにも付いたポリシーは残す
 - 利用者が作ったロールでも、`Role`・`RoleArn` で終わるプロパティでそれを使うリソースがすべて隠したリソースなら、そのロールもインラインポリシーごと取り除く(`AwsCustomResource` の `role`、`logRetentionRole`、`notificationsHandlerRole`)
-- 利用者のリソースが隠したリソースを指す場合(隠したLambdaへの `grantInvoke`、EventBridgeルールのターゲット、隠したリソースだけを指すexportの `Fn::ImportValue` など)は、関係も警告も出さずに参照を捨てる。端点のほかの値がスタック内の要素を指せば、その関係は作る
+- 利用者のリソースが隠したリソースを指す場合(隠したLambdaへの `grantInvoke`、EventBridgeルールのターゲット、隠したリソースだけを指すexportの `Fn::ImportValue` など)は、関係も警告も出さずにその値を捨てる。exportはimporterのStageでの解決の規則(Stageに同名があればそれ、なければassembly全体で1つ)で選んだものを見る。端点のほかの値は今までどおり解決し、スタック内の要素を指せば関係を作り、どれも解決しなければ警告する。NestedStackのParameters・Outputsを経由した隠したリソースへの参照はスタック外として警告する(CDKはハンドラのシングルトンを使うスタック自身に置くため、まれ)
 - 範囲外: `BucketDeployment` と `custom_resources.Provider` のLambdaは隠さない
 - パスはテンプレートの `aws:cdk:path` を使い、なければtree.jsonのlogicalIdから引く(要素への対応づけと同じ)
 - 利用者が書いたリソースから隠したリソースへの関係(`Custom::S3BucketNotifications` の `ServiceToken` など)は、もともと推論の根拠にしない
@@ -270,7 +270,7 @@ construct の木で決めた要素のうち、単独では構成を説明しな�
 - 関係はイベントを出す側の要素 → 受け取る側の要素を向き、kindは `trigger`、確度はhigh
 - 端点は型ごとに次のプロパティの `Ref`・`Fn::GetAtt`・`Fn::Join`・`Fn::Sub` が指すlogicalIdを吸収した要素
   - `AWS::Lambda::EventSourceMapping`: `EventSourceArn` → `FunctionName`
-  - `AWS::SNS::Subscription`: `TopicArn` → `Endpoint`。`Protocol` が `email`・`email-json`・`sms`・`http`・`https` なら Endpoint は宛先のアドレスなので、関係も警告も出さない
+  - `AWS::SNS::Subscription`: `TopicArn` → `Endpoint`。`Protocol` が `email`・`email-json`・`sms`・`http`・`https` なら Endpoint はふつう宛先のアドレスなので、スタック外でも警告しない。Endpoint がスタック内の要素を指せば(API Gateway のURLなど)関係を作る
   - `AWS::S3::Bucket`: バケット自身 → `NotificationConfiguration` の `LambdaFunctionConfigurations[].Function`・`QueueConfigurations[].Queue`・`TopicConfigurations[].Topic`
   - `Custom::S3BucketNotifications`(CDKの `addEventNotification`): `BucketName` → `NotificationConfiguration` の `LambdaFunctionArn`・`QueueArn`・`TopicArn`。`ServiceToken` のハンドラは端点にしない
   - `AWS::Events::Rule`: ルール自身 → `Targets[].Arn`。`DeadLetterConfig` と `RoleArn` は端点にしない

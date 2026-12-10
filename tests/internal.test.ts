@@ -2,7 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { generate, InputError } from "../src/core/index.js";
 import type { Json } from "../src/core/ir.js";
 import { CDK_PROVIDER_FQN, isInternalConstruct } from "../src/core/registry.js";
-import { assembly, multiStackAssembly } from "./helpers.js";
+import { assembly, multiStackAssembly, stagedAssembly } from "./helpers.js";
 import type { TestResource } from "./helpers.js";
 
 const HEX = "aae0aa3c5b4d4f87b02d85b201efdd8a";
@@ -291,6 +291,48 @@ describe("hiding CDK internal handlers", () => {
     );
     expect(both.warnings).toEqual([
       'IAM policy grant: resource {"Fn::ImportValue":"Lr:Arn"} is not in this stack; no relation inferred.',
+    ]);
+  });
+
+  it("hides an import only when the export its Stage resolves it to names hidden resources", () => {
+    const literal = { HandlerArn: { Value: "arn:aws:s3:::literal", Export: { Name: "Lr:Arn" } } };
+    const hiddenExport = { HandlerArn: { Value: getAtt("LrFn"), Export: { Name: "Lr:Arn" } } };
+    const consumer = {
+      resources: {
+        ...user,
+        grant: policy("Fn/ServiceRole/DefaultPolicy/Resource", ["FnRole"], {
+          "Fn::ImportValue": "Lr:Arn",
+        }),
+      },
+    };
+    const warning =
+      'IAM policy grant: resource {"Fn::ImportValue":"Lr:Arn"} is not in this stack; no relation inferred.';
+    const b = { Prov: { resources: {}, outputs: literal }, Use: consumer };
+    expect(generate(stagedAssembly({ B: b })).warnings).toEqual([warning]);
+    const a = {
+      Prov: { resources: handler("Lr", `LogRetention${HEX}`), fqns: FQNS, outputs: hiddenExport },
+      Use: consumer,
+    };
+    expect(generate(stagedAssembly({ A: a, B: b })).warnings).toEqual([warning]);
+  });
+
+  it("still warns about the other values beside a reference to a hidden handler", () => {
+    const rule: TestResource = {
+      type: "AWS::Events::Rule",
+      path: "Rule/Resource",
+      properties: {
+        Targets: [
+          { Id: "a", Arn: getAtt("LrFn") },
+          { Id: "b", Arn: { "Fn::ImportValue": "Nowhere" } },
+        ],
+      },
+    };
+    const join = { "Fn::Join": [",", [getAtt("LrFn"), { "Fn::ImportValue": "Nowhere" }]] };
+    const grant = policy("Fn/ServiceRole/DefaultPolicy/Resource", ["FnRole"], join);
+    const input = asm({ ...user, ...handler("Lr", `LogRetention${HEX}`), Rule: rule, grant });
+    expect(generate(input).warnings).toEqual([
+      "Event source Rule (AWS::Events::Rule): Targets is not in this stack; no relation inferred.",
+      `IAM policy grant: resource ${JSON.stringify(join)} is not in this stack; no relation inferred.`,
     ]);
   });
 

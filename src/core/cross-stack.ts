@@ -10,7 +10,6 @@ export interface FoldedStack {
   readonly stack: StackInput;
   readonly model: Model;
   readonly folded: Folded;
-  /** Logical ids that `hideInternal` removed, by template file. */
   readonly hidden: ReadonlyMap<string, ReadonlySet<string>>;
 }
 
@@ -18,7 +17,6 @@ export interface ResolvedTemplate {
   readonly template: Template;
   /** Reference → full construct path of the element that inference attaches relations to. */
   readonly absorbedBy: ReadonlyMap<string, ConstructPath>;
-  /** References to removed resources: this template's own, and imports of exports that name only those. */
   readonly hidden: ReadonlySet<string>;
 }
 
@@ -51,8 +49,7 @@ function sameRefs(a: ReadonlyMap<string, Refs>, b: ReadonlyMap<string, Refs>): b
  * - a nested stack's parameter, to the value its parent passes in `Parameters`;
  * - the `outputKey` of a parent's `Fn::GetAtt` of a nested stack's output, to the output's value.
  * Chains, such as one nested stack's output passed to a sibling's parameter, resolve by repeating
- * until nothing changes. Every other reference stays unresolved. An export whose value names only
- * hidden resources hides its import in every template.
+ * until nothing changes. Every other reference stays unresolved.
  */
 export function resolveStacks(stacks: readonly FoldedStack[]): ResolvedTemplate[] {
   const templates = stacks.flatMap(({ stack, model, folded, hidden }) =>
@@ -137,17 +134,29 @@ export function resolveStacks(stacks: readonly FoldedStack[]): ResolvedTemplate[
     if (sameRefs(next, derived)) break;
     derived = next;
   }
-  const hiddenImports = templates.flatMap(({ template, hidden }) =>
-    template.exports
-      .filter(([, value]) => {
-        const ids = referencedIds(value);
-        return ids.length > 0 && ids.every((id) => hidden.has(id));
-      })
-      .map(([name]) => importKey(name)),
+  const hiddenExports = new Set<string>();
+  for (const { stage, template, hidden } of templates)
+    for (const [name, value] of template.exports) {
+      const ids = referencedIds(value);
+      if (ids.length === 0 || !ids.every((id) => hidden.has(id))) continue;
+      hiddenExports.add(JSON.stringify([stage, name]));
+      hiddenExports.add(JSON.stringify([null, name]));
+    }
+  const names = new Set(
+    templates.flatMap(({ template }) => template.exports.map(([name]) => name)),
   );
-  return templates.map(({ file, template, local, hidden }) => ({
+  return templates.map(({ file, stage, template, local, hidden }) => ({
     template,
     absorbedBy: refsOf(file, local),
-    hidden: new Set([...hidden, ...hiddenImports]),
+    hidden: new Set([
+      ...hidden,
+      ...[...names]
+        .filter((name) => {
+          const inStage = exporters.has(JSON.stringify([stage, name]));
+          const key = JSON.stringify([inStage ? stage : null, name]);
+          return exporters.get(key) === 1 && hiddenExports.has(key);
+        })
+        .map(importKey),
+    ]),
   }));
 }
