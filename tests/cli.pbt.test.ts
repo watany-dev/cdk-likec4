@@ -32,19 +32,24 @@ function elementIds(model: string): string[] {
 
 const view = (id: string) => `views {\n  view v {\n    include ${id}\n  }\n}\n`;
 
+const editArgs = (name: string) => [
+  "--assembly",
+  join(inject("assemblies"), name),
+  "--out",
+  join(dir, "edit", name, "generated"),
+];
+
+const LIKEC4_RUNS_DIVISOR = 10;
+
 describe("check command invariants", () => {
-  it("INV-11: check exits 0 right after gen, 1 after any edit to model.c4, and never writes", async () => {
-    const assemblies = inject("assemblies");
-    const argsOf = (name: string) => [
-      "--assembly",
-      join(assemblies, name),
-      "--out",
-      join(dir, "edit", name, "generated"),
-    ];
+  it("INV-11: check exits 0 right after gen, once per fixture because gen is deterministic", async () => {
     for (const name of FIXTURE_NAMES) {
-      expect(await main(["gen", ...argsOf(name)], quiet)).toBe(0);
-      expect(await main(["check", ...argsOf(name)], quiet)).toBe(0);
+      expect(await main(["gen", ...editArgs(name)], quiet)).toBe(0);
+      expect(await main(["check", ...editArgs(name)], quiet)).toBe(0);
     }
+  });
+
+  it("INV-11: check exits 1 after any edit to model.c4, and never writes", async () => {
     await fc.assert(
       fc.asyncProperty(
         fc.constantFrom(...FIXTURE_NAMES).chain((name) => {
@@ -53,9 +58,9 @@ describe("check command invariants", () => {
         }),
         async ([name, edited]) => {
           const generated = join(dir, "edit", name, "generated");
-          expect(await main(["gen", ...argsOf(name)], quiet)).toBe(0);
+          expect(await main(["gen", ...editArgs(name)], quiet)).toBe(0);
           writeFileSync(join(generated, "model.c4"), edited);
-          expect(await main(["check", ...argsOf(name)], quiet)).toBe(1);
+          expect(await main(["check", ...editArgs(name)], quiet)).toBe(1);
           expect(readFileSync(join(generated, "model.c4"), "utf8")).toBe(edited);
           expect(readdirSync(generated)).toEqual(["model.c4"]);
         },
@@ -65,7 +70,7 @@ describe("check command invariants", () => {
 
   it("INV-12: check exits 0 when a hand-written view includes a generated id, 1 with file:line when the id is not in the model", async () => {
     const assemblies = inject("assemblies");
-    const numRuns = Math.ceil((fc.readConfigureGlobal().numRuns ?? 100) / 10);
+    const numRuns = Math.ceil((fc.readConfigureGlobal().numRuns ?? 100) / LIKEC4_RUNS_DIVISOR);
     await fc.assert(
       fc.asyncProperty(
         fc.constantFrom(...FIXTURE_NAMES).chain((name) => {

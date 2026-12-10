@@ -47,7 +47,9 @@ async function check(io: Io, model: string, out: string, shown: Paths): Promise<
   const file = join(shown.out, "model.c4");
   const committed = readModel(out, shown.out);
   if (committed === model) {
-    const errors = await validateWorkspace(dirname(out), join(shown.out, ".."));
+    const workspaceRoot = dirname(out);
+    const shownWorkspaceRoot = join(shown.out, "..");
+    const errors = await validateWorkspace(workspaceRoot, shownWorkspaceRoot);
     if (errors.length === 0) {
       io.stdout(`${file} is up to date`);
       return 0;
