@@ -392,6 +392,25 @@ describe("cdk-likec4 check with hand-written files in the parent of --out", () =
       "Fix: Update the listed lines so the hand-written files reference only ids in architecture/generated/model.c4.",
     ]);
   });
+  it("keeps every console method LikeC4 calls silent while check runs", async () => {
+    await workspace({});
+    vi.doMock("likec4", () => ({
+      LikeC4: {
+        fromWorkspace: async () => {
+          for (const method of ["log", "info", "warn", "error", "debug"] as const)
+            console[method]("from LikeC4");
+          return { getErrors: () => [], dispose: async () => {} };
+        },
+      },
+    }));
+    try {
+      await expectSilentConsoleDuring(async () => {
+        expect(await main(["check"], io, dir)).toBe(0);
+      });
+    } finally {
+      vi.doUnmock("likec4");
+    }
+  });
   it("checks the workspace only after model.c4 matches", async () => {
     await workspace({ "views.c4": "views {\n  view v {\n    include s.gone\n  }\n}\n" });
     writeFileSync(join(dir, generated, "model.c4"), "stale");
