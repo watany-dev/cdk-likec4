@@ -8,6 +8,8 @@ export const PRIMARY_CHILD_IDS: readonly string[] = ["Resource", "Default"];
 export interface Element {
   /** Stack-relative construct path, e.g. `Artifacts/Bucket`. */
   readonly path: ConstructPath;
+  /** CloudFormation type of the resource that decides `kind` and `icon`. */
+  readonly primaryType: string;
   readonly kind: ElementKind;
   /** Decided by the same resource as `kind`; absent when no bundled icon fits. */
   readonly icon: AwsIcon | undefined;
@@ -76,6 +78,7 @@ export function fold(model: Model): Folded {
       const kindSource = primaryOf(path) ?? (byPath.get(path) as Resource);
       return {
         path: constructPath(path),
+        primaryType: kindSource.type,
         kind: kindOf(kindSource.type),
         icon: iconOf(kindSource.type),
         cfnTypes: [...new Set(absorbed.map((resource) => resource.type))].sort(),
