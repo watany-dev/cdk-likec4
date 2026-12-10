@@ -24,7 +24,19 @@ specification {
       shape rectangle
     }
   }
+  element key {
+    style {
+      color slate
+      shape rectangle
+    }
+  }
   element module
+  element topic {
+    style {
+      color secondary
+      shape rectangle
+    }
+  }
   relationship readwrite {
     technology 'reads/writes'
     color blue
@@ -35,6 +47,16 @@ specification {
     color indigo
     line solid
   }
+  relationship trigger {
+    technology 'triggers'
+    color secondary
+    line dashed
+  }
+  relationship uses {
+    technology 'uses'
+    color gray
+    line dotted
+  }
   tag generated
 }
 
@@ -43,6 +65,15 @@ model {
     #generated
     metadata {
       cdkPath 'OrdersApi'
+    }
+
+    alerts = topic 'Alerts' {
+      #generated
+      icon aws:simple-notification-service
+      metadata {
+        cdkPath 'OrdersApi/Alerts'
+        cfnTypes 'AWS::SNS::Topic'
+      }
     }
 
     api = api 'Api' {
@@ -81,6 +112,15 @@ model {
       }
     }
 
+    ordersKey = key 'OrdersKey' {
+      #generated
+      icon aws:key-management-service
+      metadata {
+        cdkPath 'OrdersApi/OrdersKey'
+        cfnTypes 'AWS::KMS::Key'
+      }
+    }
+
     api -[route]-> handler {
       metadata {
         via 'integration'
@@ -96,6 +136,27 @@ model {
         evidence 'HandlerServiceRoleDefaultPolicyCBD0CC91: dynamodb:BatchGetItem, dynamodb:BatchWriteItem, dynamodb:ConditionCheckItem, dynamodb:DeleteItem, dynamodb:DescribeTable, dynamodb:GetItem, dynamodb:GetRecords, dynamodb:GetShardIterator, dynamodb:PutItem, dynamodb:Query, dynamodb:Scan, dynamodb:UpdateItem'
       }
     }
+    handler -[uses]-> ordersKey {
+      metadata {
+        via 'iam'
+        confidence 'high'
+        evidence 'HandlerServiceRoleDefaultPolicyCBD0CC91: kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ReEncrypt*'
+      }
+    }
+    handlerErrors -[trigger]-> alerts {
+      metadata {
+        via 'ref'
+        confidence 'high'
+        evidence 'HandlerErrors75967D15: AWS::CloudWatch::Alarm'
+      }
+    }
+    orders -[uses]-> ordersKey {
+      metadata {
+        via 'ref'
+        confidence 'high'
+        evidence 'OrdersA9B65338: AWS::DynamoDB::Table'
+      }
+    }
   }
 }
 
@@ -108,5 +169,6 @@ views {
   view alarms of ordersApi {
     title 'Alarms'
     include ordersApi.* where kind is alarm
+    include ordersApi.* -> * where source.kind is alarm
   }
 }

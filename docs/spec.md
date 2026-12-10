@@ -233,8 +233,9 @@ construct の木で決めた要素のうち、単独では構成を説明しな�
 | リソースポリシー         | `AWS::Lambda::Permission` のPrincipalがAPI Gateway                       | api -\[invoke\]-> function     | high   |
 | イベントソース           | EventSourceMapping、S3通知、SNSサブスクリプション、EventsルールのTargets | queue -\[trigger\]-> function  | high   |
 | 統合設定                 | API GatewayのIntegration、CloudFrontのOrigin、ALBのTargetGroup           | api -\[route\]-> function      | high   |
+| プロパティの参照(表)     | Alarmの `AlarmActions`、テーブルの `KMSMasterKeyId`                      | alarm -\[trigger\]-> topic     | high   |
 | 環境変数の参照           | Lambdaの環境変数がテーブル名を参照(IAMの裏付けなし)                      | function -\[uses\]-> database  | medium |
-| その他の `Ref`・`GetAtt` | セキュリティグループの参照など                                           | depends                        | low    |
+| 表にない `Ref`・`GetAtt` | セキュリティグループの参照など                                           | depends                        | low    |
 | ヒント                   | `Diagram.relate(a, b, 'calls')`                                          | 指定どおり                     | high   |
 
 **IAMアクションの分類**
@@ -286,6 +287,16 @@ construct の木で決めた要素のうち、単独では構成を説明しな�
 - MOCKのように振り分け先を書いていない統合は警告しない。組み込み関数のないHTTPのURL(`Integration.Uri`、`IntegrationUri`)や、IPアドレスのターゲットはスタック外として警告する
 - 1つの端点に複数の値があり、一部だけがスタック内なら、スタック内の値への関係だけを作り、警告しない(イベントソースと同じ)
 
+**プロパティの参照からの推論(P1の実装)**
+
+- 型ごとに「このプロパティは別のリソースを指す」と決めた表(`src/core/infer-refs.ts` の `REFS`)に載ったプロパティだけを読む。表にないプロパティの参照(SSMパラメータの `Value`、セキュリティグループの参照など)からは関係を作らない
+- via は `ref`、確度はhigh。kindと向きは表の行ごとに次のとおり。端点の読み方、根拠の形(`<logicalId>: <CloudFormationの型>`)、両端ごとのまとめ方、スタック外の端点の警告はイベントソースと同じで、警告の主語は `Reference`
+  - `trigger`(状態の変化を知らせる側 → 受け取る側): `AWS::CloudWatch::Alarm`・`CompositeAlarm` 自身 → `AlarmActions`・`OKActions`・`InsufficientDataActions`。`AWS::RDS::EventSubscription` 自身 → `SnsTopicArn`。`AWS::Chatbot::SlackChannelConfiguration`・`MicrosoftTeamsChannelConfiguration` の `SnsTopicArns` → 自身
+  - `uses`(使う側 → KMSキーやWeb ACL): リソース自身 → DynamoDBの `SSESpecification.KMSMasterKeyId`、S3の `BucketEncryption` の `KMSMasterKeyID`、SQS・SNSの `KmsMasterKeyId`、RDSの `KmsKeyId`・`PerformanceInsightsKmsKeyId`(DBInstanceは `PerformanceInsightsKMSKeyId`)、Lambdaの `KmsKeyArn`、Secrets Manager・EFSの `KmsKeyId`、Kinesisの `StreamEncryption.KeyId`、ECRの `EncryptionConfiguration.KmsKey`、Step Functionsの `EncryptionConfiguration.KmsKeyId`、CloudFrontの `DistributionConfig.WebACLId`。`AWS::WAFv2::WebACLAssociation` の `ResourceArn` → `WebACLArn`
+  - `write`(ログを書く側 → 書き込み先): リソース自身 → CloudFrontの `DistributionConfig.Logging.Bucket`、`AWS::EC2::FlowLog` の `LogDestination`、S3の `LoggingConfiguration.DestinationBucketName`、ELBv2のロードバランサの `LoadBalancerAttributes` のうちキーが `.s3.bucket` で終わるものの `Value`
+- `Fn::ImportValue` の端点はほかの推論と同じ規則でスタックをまたぐ。AWS管理キーのエイリアス(`alias/aws/` で始まるリテラル)はスタックに置けないため、関係も警告も出さない。それ以外のリテラルはスタック外として警告し、警告には `DistributionConfig.WebACLId` のように点区切りのプロパティのパスを出す
+- 補助リソース(`AWS::Logs::LogGroup` など)は表に載せない。単独のロググループは要素にならず、起点がないため
+
 **解決と整理の規則**
 
 - ポリシーのResourceが `*` の場合は関係を作らず、警告を出す
@@ -293,7 +304,7 @@ construct の木で決めた要素のうち、単独では構成を説明しな�
 - 解決しないimportは関係を作らず、スタック外の参照と同じ警告を出す。どのスタックもexportしていない名前、同じ名前のexportが2つ以上(同じスタックの中でも)、`Value` が要素を指さない(リテラルや捨てた補助リソース)か2つ以上の要素を指す場合がこれに当たる。名前を組み込み関数(`Fn::Sub` など)で作るimportはexportと照合しない
 - ポリシーの呼び出す側(ロールを使う要素)は、ポリシーと同じスタックのロールだけで決める。他スタックからimportしたロールに付けたポリシーは、使う要素がないと警告する
 - リージョンをまたぐ参照(SSMパラメータ経由の `crossRegionReferences`)は解決しない
-- 同じ両端の関係は1本にまとめ、確度の高い根拠を優先する。向きは区別する。確度が同じなら、イベントソース、統合設定、IAMの順に優先する(EventBridgeルールがStep Functionsを起動する権限は、起動そのものを表すルールの関係に含める)
+- 同じ両端の関係は1本にまとめ、確度の高い根拠を優先する。向きは区別する。確度が同じなら、イベントソース、統合設定、IAM、プロパティの参照の順に優先する(EventBridgeルールがStep Functionsを起動する権限は、起動そのものを表すルールの関係に含める)
 - 既定では確度medium以上だけを出力する。`depends` は出力しない
 - SDK経由の実行時呼び出しのうちIAMにも環境変数にも現れないものは検出できない。ヒントで補う
 
@@ -368,7 +379,7 @@ views {
 - 同じスタックの要素どうしの関係は `module` のブロックの中に短いIDで書き、metadataに `via`・`confidence`・`evidence` を持たせる。根拠が複数あれば `evidence` を1件1行で繰り返す(LikeC4は配列として読む)
 - スタックをまたぐ関係は、すべての `module` の後ろ、`model` の直下に `<moduleのID>.<要素のID>` の点区切りで書く。metadataは同じスタックの関係と同じ
 - スタックが1つなら、ビューは `view index of <module> { include * }` を1つだけ出す。最上位の `include *` はmoduleしか描かないため。2つ以上なら、moduleとmodule間の関係を描く `view index { include * }` と、moduleごとの `view <moduleのID> of <moduleのID> { include * }` を出す
-- kind `alarm` の要素があれば、moduleのビュー(スタックが1つなら `index`)からは `exclude <module>.* where kind is alarm` で外し、Alarmだけを集めた `alarms` ビューを出す。スタックが1つなら `view alarms of <module>`、2つ以上なら全moduleのAlarmを `include` する `view alarms`。Alarmは監視対象の数だけ増えて既定ビューを埋めるため、モデルには残したままビューを分ける。Alarmがなければ `alarms` ビューは出さない。スタックが2つ以上でmoduleのIDが `index` か `alarms` になる場合は、ビュー名と重なるため生成時に終了コード2で止める
+- kind `alarm` の要素があれば、moduleのビュー(スタックが1つなら `index`)からは `exclude <module>.* where kind is alarm` で外し、Alarmだけを集めた `alarms` ビューを出す。スタックが1つなら `view alarms of <module>`、2つ以上なら全moduleのAlarmを `include` する `view alarms`。`alarms` ビューはmoduleごとに `include <module>.* -> * where source.kind is alarm` も持ち、Alarmから出る関係の先(通知先のトピックなど、他のmoduleの要素を含む)も描く。Alarmは監視対象の数だけ増えて既定ビューを埋めるため、モデルには残したままビューを分ける。Alarmがなければ `alarms` ビューは出さない。スタックが2つ以上でmoduleのIDが `index` か `alarms` になる場合は、ビュー名と重なるため生成時に終了コード2で止める
 - `module.child` のような点区切りの参照は、`_` と数字で始まるID(`_1abc`)を解決できない。手書きファイルからそのような要素を参照する場合はconstructの名前を変える。スタックをまたぐ関係の端点がそのようなIDになる場合は、生成時に原因と直し方を示して終了コード2で止める
 - 環境変数の値、account ID、時刻、絶対パスは出力しない。P0はデプロイモデルを出さない。construct IDやARNに含まれる12桁の数字はaccount IDとみなしてマスクする
 
@@ -486,7 +497,7 @@ v1.0まで準備 + 5フェーズ、合計約21週を見込みます。期間は1
 **P1 v0.1 MVP(約4週)**
 
 - `gen` と `check`、決定的な出力、ゴールデンテスト
-- 畳み込みの既定規則すべて。IAM、イベントソース、統合設定からの推論
+- 畳み込みの既定規則すべて。IAM、イベントソース、統合設定、プロパティの参照(表)からの推論
 - CDKが足す内部のハンドラ(LogRetention、S3通知、`AwsCustomResource`、`CustomResourceProvider`)を図から隠す(5章「CDK内部リソースを隠す規則」)
 - npm公開とREADME
 - kindを決めたCloudFormationの種別からLikeC4同梱のAWSアイコン(`aws:` で始まるもの)を割り当てて出力する(5章「アイコンの既定対応」)。`diagram:export` はGraphviz経由のSVGでアイコンを描かないため、`diagram:png` でLikeC4のUIを描画して確かめる
