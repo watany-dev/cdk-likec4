@@ -184,6 +184,34 @@ describe("emit", () => {
       ].join("\n"),
     );
   });
+  it("leaves alarms out of the index view and gives them a view of their own", () => {
+    const text = emit(
+      [
+        folded([
+          ["Fn", "function"],
+          ["Errors", "alarm"],
+        ]),
+      ],
+      [],
+    );
+    expect(text).toContain("  element alarm\n");
+    expect(text.slice(text.indexOf("views {"))).toBe(
+      [
+        "views {",
+        "  view index of stack {",
+        "    include *",
+        "    exclude stack.* where kind is alarm",
+        "  }",
+        "",
+        "  view alarms of stack {",
+        "    title 'Alarms'",
+        "    include stack.* where kind is alarm",
+        "  }",
+        "}",
+        "",
+      ].join("\n"),
+    );
+  });
   it("quotes backslashes and single quotes, and takes the module id from the last stack path segment", () => {
     const text = emit([folded([["It's\\x", "resource"]], "Stage/My-Stack")], []);
     expect(text).toContain("  myStack = module 'My-Stack' {");
@@ -384,13 +412,60 @@ describe("emit", () => {
       );
       expect(run("Api", "Team/Api")).toThrow(/^Stacks Api and Team\/Api both normalize/);
     });
-    it("stops on a stack whose module id is index, which names the overview of several stacks", () => {
-      const run = () =>
-        emit([folded([["A", "resource"]], "Data"), folded([["B", "resource"]], "Index")], []);
-      expect(run).toThrow(InputError);
-      expect(run).toThrow(/^Stack Index has the LikeC4 module id index.*\nFix: Rename the stack/);
-      expect(emit([folded([["B", "resource"]], "Index")], [])).toContain(
-        "  view index of index {\n",
+    it.each(["Index", "Alarms"])(
+      "stops on a stack whose module id names a view of several stacks (%s)",
+      (stack) => {
+        const id = stack.toLowerCase();
+        const run = () =>
+          emit([folded([["A", "resource"]], "Data"), folded([["B", "resource"]], stack)], []);
+        expect(run).toThrow(InputError);
+        expect(run).toThrow(
+          new RegExp(`^Stack ${stack} has the LikeC4 module id ${id}, .*\\nFix: Rename the stack`),
+        );
+        expect(emit([folded([["B", "resource"]], stack)], [])).toContain(
+          `  view index of ${id} {\n`,
+        );
+      },
+    );
+    it("gathers the alarms of several stacks into one view", () => {
+      const model = emit(
+        [
+          folded(
+            [
+              ["Fn", "function"],
+              ["Alarm", "alarm"],
+            ],
+            "Api",
+          ),
+          folded([["Table", "database"]], "Data"),
+          folded([["Alarm", "alarm"]], "Ops"),
+        ],
+        [],
+      );
+      expect(model).toContain(
+        [
+          "  view api of api {",
+          "    include *",
+          "    exclude api.* where kind is alarm",
+          "  }",
+          "",
+          "  view data of data {",
+          "    include *",
+          "  }",
+          "",
+          "  view ops of ops {",
+          "    include *",
+          "    exclude ops.* where kind is alarm",
+          "  }",
+          "",
+          "  view alarms {",
+          "    title 'Alarms'",
+          "    include api.* where kind is alarm",
+          "    include ops.* where kind is alarm",
+          "  }",
+          "}",
+          "",
+        ].join("\n"),
       );
     });
     it("stops on a cross-module relation to an id that LikeC4 cannot resolve after a dot", () => {

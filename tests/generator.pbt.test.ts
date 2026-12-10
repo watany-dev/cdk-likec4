@@ -508,7 +508,7 @@ describe("generator invariants", () => {
     name: fc.constantFrom(...EXPORT_NAMES, "Missing"),
   });
 
-  it("INV-15: one module per stack holding only its own elements; an import resolves only to the one element exactly one export names", () => {
+  it("INV-16: one module per stack holding only its own elements; an import resolves only to the one element exactly one export names", () => {
     fc.assert(
       fc.property(
         fc.uniqueArray(fc.constantFrom(...STACK_NAMES), { minLength: 2, maxLength: 3 }),
@@ -654,4 +654,61 @@ describe("generator invariants", () => {
       }
     }
   });
+
+  it("INV-15: alarms stay out of each module's default view and fill one view of their own, which exists only when there are alarms", async () => {
+    const numRuns = Math.ceil((fc.readConfigureGlobal().numRuns ?? 100) / 10);
+    await fc.assert(
+      fc.asyncProperty(
+        fc.uniqueArray(
+          fc.record({
+            name: fc.constantFrom("A", "B", "C", "D", "E"),
+            stack: fc.constantFrom("S", "T"),
+            type: fc.constantFrom(
+              "AWS::CloudWatch::Alarm",
+              "AWS::CloudWatch::CompositeAlarm",
+              "AWS::CloudWatch::Dashboard",
+              "AWS::Lambda::Function",
+              "AWS::SQS::Queue",
+            ),
+          }),
+          { selector: (resource) => resource.name, minLength: 1, maxLength: 5 },
+        ),
+        async (list) => {
+          const stacks = [...new Set(list.map(({ stack }) => stack))].sort();
+          const resourcesOf = (stack: string): Record<string, TestResource> =>
+            Object.fromEntries(
+              list
+                .filter((resource) => resource.stack === stack)
+                .map(({ name, type }) => [name, { type, path: `${name}/Resource` }]),
+            );
+          const input = multiStackAssembly(
+            Object.fromEntries(stacks.map((stack) => [stack, { resources: resourcesOf(stack) }])),
+          );
+          const likec4 = await LikeC4.fromSource(generate(input).model);
+          try {
+            expect(likec4.getErrors()).toEqual([]);
+            const model = await likec4.computedModel();
+            const nodes = (id: string) =>
+              [...(model.findView(id)?.nodes() ?? [])]
+                .map((node) => node.id)
+                .filter((node) => node.includes("."))
+                .sort();
+            const ids = (alarm: boolean, stack?: string) =>
+              list
+                .filter((resource) => stack === undefined || resource.stack === stack)
+                .filter(({ type }) => type.endsWith("Alarm") === alarm)
+                .map(({ name, stack: own }) => `${toId(own)}.${toId(name)}`)
+                .sort();
+            for (const stack of stacks)
+              expect(nodes(stacks.length === 1 ? "index" : toId(stack))).toEqual(ids(false, stack));
+            expect(nodes("alarms")).toEqual(ids(true));
+            expect(model.findView("alarms") !== null).toBe(ids(true).length > 0);
+          } finally {
+            await likec4.dispose();
+          }
+        },
+      ),
+      { numRuns },
+    );
+  }, 120000);
 });

@@ -18,4 +18,7 @@ export function defineApp(app: App): void {
   });
   orders.grantReadWriteData(handler);
   new LambdaRestApi(stack, "Api", { handler });
+  handler
+    .metricErrors()
+    .createAlarm(stack, "HandlerErrors", { threshold: 1, evaluationPeriods: 1 });
 }

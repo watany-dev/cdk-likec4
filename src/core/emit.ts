@@ -104,6 +104,9 @@ export function toId(path: string): string {
   return /^[0-9]/.test(id) || RESERVED_IDS.has(id) ? `_${id}` : id;
 }
 
+/** View names that `emit` writes beside one view per module when there are several stacks. */
+const SEVERAL_STACK_VIEWS: readonly string[] = ["index", "alarms"];
+
 function quote(value: string): string {
   const escaped = Array.from(value, (char) => (char < " " || char === "\u007f" ? " " : char))
     .join("")
@@ -165,9 +168,9 @@ export function emit(unmaskedStacks: readonly Folded[], unmaskedEdges: readonly 
         `Stacks ${other} and ${stackPath} both normalize to the LikeC4 module id ${moduleId}.`,
         "Rename one of the stacks; ids are never numbered because numbering would change with stack order.",
       );
-    if (several && moduleId === "index")
+    if (several && SEVERAL_STACK_VIEWS.includes(moduleId))
       throw new InputError(
-        `Stack ${stackPath} has the LikeC4 module id index, which names the overview view of several stacks.`,
+        `Stack ${stackPath} has the LikeC4 module id ${moduleId}, which names a view of several stacks.`,
         "Rename the stack.",
       );
     stackOfModule.set(moduleId, stackPath);
@@ -261,13 +264,35 @@ export function emit(unmaskedStacks: readonly Folded[], unmaskedEdges: readonly 
   if (between.length > 0) lines.push("");
   for (const relation of between) lines.push(...relationLines("  ", relation));
   lines.push("}", "", "views {");
+  const alarmsOf = (module: { id: string }) => `${module.id}.* where kind is alarm`;
+  const hasAlarms = (module: (typeof modules)[number]) =>
+    module.elements.some((element) => element.kind === "alarm");
+  const moduleView = (name: string, module: (typeof modules)[number]) => ({
+    head: `${name} of ${module.id}`,
+    body: ["include *", ...(hasAlarms(module) ? [`exclude ${alarmsOf(module)}`] : [])],
+  });
+  const withAlarms = modules.filter(hasAlarms);
   // One stack: its module. Several: the modules and the relations between them, then each module.
-  const views = several
-    ? [["index"], ...modules.map((module) => [module.id, module.id])]
-    : modules.map((module) => ["index", module.id]);
-  views.forEach(([name, of], index) => {
+  // Alarms go to their own view either way.
+  const views = [
+    ...(several
+      ? [
+          { head: "index", body: ["include *"] },
+          ...modules.map((module) => moduleView(module.id, module)),
+        ]
+      : modules.map((module) => moduleView("index", module))),
+    ...(withAlarms.length === 0
+      ? []
+      : [
+          {
+            head: several ? "alarms" : `alarms of ${(withAlarms[0] as { id: string }).id}`,
+            body: ["title 'Alarms'", ...withAlarms.map((module) => `include ${alarmsOf(module)}`)],
+          },
+        ]),
+  ];
+  views.forEach(({ head, body }, index) => {
     if (index > 0) lines.push("");
-    lines.push(`  view ${name}${of === undefined ? "" : ` of ${of}`} {`, "    include *", "  }");
+    lines.push(`  view ${head} {`, ...body.map((line) => `    ${line}`), "  }");
   });
   lines.push("}", "");
   return lines.join("\n");

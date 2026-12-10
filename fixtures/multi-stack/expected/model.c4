@@ -8,6 +8,7 @@ specification {
   relationship readwrite
   relationship route
   relationship trigger
+  relationship write
   tag generated
 }
 
@@ -75,14 +76,14 @@ model {
     }
   }
 
-  api.handler -[readwrite]-> data.jobs {
+  api.handler -[write]-> data.jobs {
     metadata {
       via 'iam'
       confidence 'high'
       evidence 'HandlerServiceRoleDefaultPolicyCBD0CC91: sqs:GetQueueAttributes, sqs:GetQueueUrl, sqs:SendMessage'
     }
   }
-  api.handler -[readwrite]-> data.orders {
+  api.handler -[write]-> data.orders {
     metadata {
       via 'iam'
       confidence 'high'

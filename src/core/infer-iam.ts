@@ -13,6 +13,10 @@ export const ACTION_RULES: readonly (readonly [
   ["putevents", ["publish"]],
   ["invokefunction", ["invoke"]],
   ["startexecution", ["invoke"]],
+  // Metadata lookups that every grant adds next to its data actions; they read no data.
+  ["describe*", []],
+  ["getqueueurl", []],
+  ["getqueueattributes", []],
   ["get*", ["read"]],
   ["list*", ["read"]],
   ["describe*", ["read"]],

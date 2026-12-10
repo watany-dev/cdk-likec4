@@ -157,6 +157,7 @@ L2/L3 constructを論理モデルの要素に、StageとStackをデプロイモ�
 | `AWS::ApiGateway::*`、`AWS::ApiGatewayV2::*` | `api`      |
 | `AWS::ECS::Service`                          | `service`  |
 | `AWS::StepFunctions::StateMachine`           | `workflow` |
+| `AWS::CloudWatch::Alarm`、`CompositeAlarm`   | `alarm`    |
 | その他                                       | `resource` |
 
 **PoCで確定した畳み込みの挙動**
@@ -183,13 +184,14 @@ L2/L3 constructを論理モデルの要素に、StageとStackをデプロイモ�
 
 **IAMアクションの分類**
 
-- read: `Get*`、`List*`、`Describe*`、`Query`、`Scan`、`Receive*`
+- read: `Get*`、`List*`、`Query`、`Scan`、`Receive*`
 - write: `Put*`、`Update*`、`Delete*`、`Send*`
 - publish: `Publish`、`PutEvents`
 - invoke: `InvokeFunction`、`StartExecution`
 - readとwriteの両方があれば `readwrite` にまとめる
 - 1つの関係にinvokeがあれば `invoke`、なければpublishがあれば `publish` を優先する
 - `*` と `<service>:*` はreadとwriteの両方として扱う
+- メタデータ取得の `Describe*`、`GetQueueUrl`、`GetQueueAttributes` は、grantが書き込み権限にも付けるためどの分類にも数えない。`grantWriteData` は `write`、`grantSendMessages` は `write`、KMSキーだけへの権限(`kms:Describe*` を含む)は `uses` になる
 - どの分類にも当たらないアクション(`kms:Decrypt`、`dynamodb:BatchGetItem`、`s3:Abort*` など)はkindを決めないが、根拠には残す。当たらないアクションだけの関係は `uses` にする
 
 **IAMポリシーからの推論(P0の実装)**
@@ -311,6 +313,7 @@ views {
 - 同じスタックの要素どうしの関係は `module` のブロックの中に短いIDで書き、metadataに `via`・`confidence`・`evidence` を持たせる。根拠が複数あれば `evidence` を1件1行で繰り返す(LikeC4は配列として読む)
 - スタックをまたぐ関係は、すべての `module` の後ろ、`model` の直下に `<moduleのID>.<要素のID>` の点区切りで書く。metadataは同じスタックの関係と同じ
 - スタックが1つなら、ビューは `view index of <module> { include * }` を1つだけ出す。最上位の `include *` はmoduleしか描かないため。2つ以上なら、moduleとmodule間の関係を描く `view index { include * }` と、moduleごとの `view <moduleのID> of <moduleのID> { include * }` を出す
+- kind `alarm` の要素があれば、moduleのビュー(スタックが1つなら `index`)からは `exclude <module>.* where kind is alarm` で外し、Alarmだけを集めた `alarms` ビューを出す。スタックが1つなら `view alarms of <module>`、2つ以上なら全moduleのAlarmを `include` する `view alarms`。Alarmは監視対象の数だけ増えて既定ビューを埋めるため、モデルには残したままビューを分ける。Alarmがなければ `alarms` ビューは出さない。スタックが2つ以上でmoduleのIDが `index` か `alarms` になる場合は、ビュー名と重なるため生成時に終了コード2で止める
 - `module.child` のような点区切りの参照は、`_` と数字で始まるID(`_1abc`)を解決できない。手書きファイルからそのような要素を参照する場合はconstructの名前を変える。スタックをまたぐ関係の端点がそのようなIDになる場合は、生成時に原因と直し方を示して終了コード2で止める
 - 環境変数の値、account ID、時刻、絶対パスは出力しない。P0はデプロイモデルを出さない。construct IDやARNに含まれる12桁の数字はaccount IDとみなしてマスクする
 
@@ -472,7 +475,7 @@ v1.0まで準備 + 5フェーズ、合計約21週を見込みます。期間は1
 - [ ] `extend` で説明文を上書きできるか(LikeC4のドキュメントでは未確認)
 - [ ] DSLテキストを直接出力するか、LikeC4のBuilder APIを経由するか
 - [ ] LikeC4同梱のAWSアイコンとkindの対応表(P1で決める)
-- [ ] `DescribeTable`、`GetQueueUrl`、`GetQueueAttributes` のようなメタデータ取得のアクションもreadに数えるか。現在の規則では `grantWriteData` や `grantSendMessages` の関係が `readwrite` になる
+- [x] `DescribeTable`、`GetQueueUrl`、`GetQueueAttributes` のようなメタデータ取得のアクションもreadに数えるか。数えない(6章のIAMアクションの分類)
 - [ ] ECSのサービス(子ID `Service`)を主リソースとして扱う慣例を足すか
 - [ ] Mermaidなど他形式のEmitterをどのフェーズで入れるか
 
