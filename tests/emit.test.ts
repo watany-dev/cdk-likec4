@@ -51,7 +51,6 @@ const folded = (paths: [string, string][], stackPath = "Stack"): Folded => ({
   absorbedBy: new Map(),
 });
 
-/** The kinds that the specification block declares, in order. */
 const declarations = (text: string) =>
   [...text.matchAll(/^ {2}((?:element|relationship) \w+)/gm)].map((match) => match[1] as string);
 
@@ -274,12 +273,13 @@ describe("emit", () => {
     expect(text).toContain("    itSX = resource 'It\\'s\\\\x' {");
     expect(text).toContain("        cdkPath 'Stage/My-Stack/It\\'s\\\\x'");
   });
-  it("masks account ids in ids, titles, paths and evidence", () => {
+  it("masks account ids in ids, titles, descriptions, paths and evidence", () => {
     const text = emit(
       [
         folded(
           [
             ["Logs-123456789012", "bucket"],
+            ["Env-123456789012/Queue", "queue"],
             ["Fn", "function"],
           ],
           "Prod-123456789012",
@@ -294,6 +294,7 @@ describe("emit", () => {
     expect(text).not.toMatch(/[0-9]{12}/);
     expect(text).toContain("  prod = module 'Prod-************' {");
     expect(text).toContain("    logs = bucket 'Logs-************' {");
+    expect(text).toContain("      description 'Env-************'");
     expect(text).toContain("    fn -[read]-> logs {");
     expect(text).toContain("        evidence 'P: arn:aws:s3:::logs-************'");
   });

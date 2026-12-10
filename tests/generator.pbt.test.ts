@@ -669,7 +669,7 @@ describe("generator invariants", () => {
           expect(metadata.confidence).toBe("high");
           expect([metadata.evidence].flat().length).toBeGreaterThan(0);
           if (metadata.via === "iam") {
-            expect(relation.source.kind).toMatch(/^(function|container|service)$/);
+            expect(relation.source.kind).toMatch(/^(function|ecs|service)$/);
           } else {
             expect([metadata.via, relation.kind].join(" ")).toMatch(
               /^(event-source trigger|integration route)$/,

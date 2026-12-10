@@ -12,7 +12,8 @@ export type ElementKind =
   | "rule"
   | "loadbalancer"
   | "cdn"
-  | "container"
+  | "ecs"
+  | "registry"
   | "key"
   | "alarm"
   | "resource";
@@ -25,7 +26,6 @@ export const KIND_RULES: readonly Rule<ElementKind>[] = [
   ["AWS::DynamoDB::Table", "database"],
   ["AWS::RDS::DBCluster", "database"],
   ["AWS::RDS::DBInstance", "database"],
-  ["AWS::RDS::DBProxy", "database"],
   ["AWS::RDS::GlobalCluster", "database"],
   ["AWS::S3::Bucket", "bucket"],
   ["AWS::SQS::Queue", "queue"],
@@ -40,16 +40,15 @@ export const KIND_RULES: readonly Rule<ElementKind>[] = [
   ["AWS::ElasticLoadBalancingV2::LoadBalancer", "loadbalancer"],
   ["AWS::ElasticLoadBalancing::LoadBalancer", "loadbalancer"],
   ["AWS::CloudFront::Distribution", "cdn"],
-  ["AWS::ECS::Cluster", "container"],
-  ["AWS::ECS::TaskDefinition", "container"],
-  ["AWS::ECR::Repository", "container"],
+  ["AWS::ECS::Cluster", "ecs"],
+  ["AWS::ECS::TaskDefinition", "ecs"],
+  ["AWS::ECR::Repository", "registry"],
   ["AWS::KMS::Key", "key"],
   ["AWS::CloudWatch::Alarm", "alarm"],
   ["AWS::CloudWatch::CompositeAlarm", "alarm"],
 ];
 
-/** A LikeC4 theme color. */
-type Color =
+type LikeC4Color =
   | "amber"
   | "blue"
   | "green"
@@ -61,14 +60,15 @@ type Color =
   | "sky"
   | "muted";
 
-/** A LikeC4 element shape. */
-type Shape = "rectangle" | "storage" | "bucket" | "queue";
+type LikeC4Shape = "rectangle" | "storage" | "bucket" | "queue";
 
-/** Color and shape per kind, so that a diagram tells kinds apart without reading titles. */
-export const KIND_STYLES: { readonly [kind in ElementKind]: { color: Color; shape: Shape } } = {
+export const KIND_STYLES: {
+  readonly [kind in ElementKind]: { color: LikeC4Color; shape: LikeC4Shape };
+} = {
   function: { color: "amber", shape: "rectangle" },
   service: { color: "amber", shape: "rectangle" },
-  container: { color: "amber", shape: "rectangle" },
+  ecs: { color: "amber", shape: "rectangle" },
+  registry: { color: "green", shape: "rectangle" },
   database: { color: "blue", shape: "storage" },
   bucket: { color: "green", shape: "bucket" },
   queue: { color: "secondary", shape: "queue" },
@@ -83,14 +83,10 @@ export const KIND_STYLES: { readonly [kind in ElementKind]: { color: Color; shap
   resource: { color: "gray", shape: "rectangle" },
 };
 
-/**
- * Label, color and line per relationship kind. Data access is solid, events are dashed, and
- * relations that only say "uses" are dotted, so the kinds read apart without a legend.
- */
 export const RELATION_STYLES: {
   readonly [kind in EdgeKind]: {
     title: string;
-    color: Color;
+    color: LikeC4Color;
     line: "solid" | "dashed" | "dotted";
   };
 } = {

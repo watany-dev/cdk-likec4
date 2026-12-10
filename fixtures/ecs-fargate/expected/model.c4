@@ -6,7 +6,7 @@ specification {
       shape bucket
     }
   }
-  element container {
+  element ecs {
     style {
       color amber
       shape rectangle
@@ -51,7 +51,7 @@ model {
       cdkPath 'WebService'
     }
 
-    cluster = container 'Cluster' {
+    cluster = ecs 'Cluster' {
       #generated
       icon aws:elastic-container-service
       metadata {
@@ -107,7 +107,7 @@ model {
       }
     }
 
-    webTaskDef = container 'TaskDef' {
+    webTaskDef = ecs 'TaskDef' {
       #generated
       description 'Web'
       icon aws:elastic-container-service
