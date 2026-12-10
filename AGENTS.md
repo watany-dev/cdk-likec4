@@ -141,5 +141,5 @@ diagram（PR/main/手動、図の artifact）。デプロイ資格情報が要�
 3つの workflow は `.github/workflows/` にあります。実行結果は GitHub Actions を確認してください。
 Dependabot の設定は公開し、npm ルート・formal・Actions を週次更新します。
 
-Vite+ は npm の安定版1.8.0を採用し、Vite/Vitest の alias/pin を公式手順に合わせています。
+Vite+ は npm の安定版1.9.0を採用し、Vite/Vitest の alias/pin を公式手順に合わせています。
 更新時は `npm exec -- vp toolchain` と overrides の整合性を確認してください。
