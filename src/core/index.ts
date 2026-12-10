@@ -1,8 +1,9 @@
 import { manifestWarnings, parseTree, readAssembly } from "./assembly.js";
 import type { AssemblyFiles } from "./assembly.js";
+import { attach } from "./attach.js";
 import { resolveStacks } from "./cross-stack.js";
 import { compare, emit } from "./emit.js";
-import { extract, scopeTemplates } from "./extract.js";
+import { extract, resourcePaths, scopeTemplates } from "./extract.js";
 import { fold } from "./fold.js";
 import type { Element, Folded } from "./fold.js";
 import { inferEvents } from "./infer-events.js";
@@ -98,7 +99,11 @@ export function generate(input: GenerateInput): GenerateResult {
       template: hideInternal(roots[index] as ConstructPath, tree, each.template),
     }));
     const model = extract(layout, tree, visible);
-    return { stack: { layout, templates: visible }, model, folded: fold(model) };
+    const folded = attach(
+      fold(model),
+      visible.map(({ file, template }) => ({ template, paths: resourcePaths(model, file) })),
+    );
+    return { stack: { layout, templates: visible }, model, folded };
   });
   const resolved = resolveStacks(stacks);
   // For one direction, event sources win over integrations, and both over IAM.

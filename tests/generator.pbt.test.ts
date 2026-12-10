@@ -10,15 +10,22 @@ import { emit, RESERVED_IDS, toId } from "../src/core/emit.js";
 import { InputError } from "../src/core/errors.js";
 import { inferEvents } from "../src/core/infer-events.js";
 import { inferIntegrations } from "../src/core/infer-integrations.js";
-import { inferIam } from "../src/core/infer-iam.js";
+import { inferIam, referencedIds } from "../src/core/infer-iam.js";
 import { generate } from "../src/core/index.js";
 import type { GenerateInput } from "../src/core/index.js";
 import { constructPath, isJsonObject } from "../src/core/ir.js";
-import { CDK_PROVIDER_FQN, iconOf, isAuxiliary } from "../src/core/registry.js";
+import {
+  attachRuleOf,
+  CDK_PROVIDER_FQN,
+  iconOf,
+  isAuxiliary,
+  matches,
+} from "../src/core/registry.js";
+import type { AttachRule } from "../src/core/registry.js";
 import type { Json } from "../src/core/ir.js";
 import { foldPlaced, foldViolations } from "./fold-contract.js";
 import type { PlacedResource, Violation } from "./fold-contract.js";
-import { assembly, foldOnly, multiStackAssembly } from "./helpers.js";
+import { assembly, attachOnly, foldOnly, multiStackAssembly } from "./helpers.js";
 import type { TestResource, TestStack } from "./helpers.js";
 
 function shuffleKeys(value: Json, seed: number): Json {
@@ -149,6 +156,7 @@ describe("generator invariants", () => {
             stackPath: constructPath("Stack"),
             elements: paths.map((path) => ({
               path: constructPath(path),
+              primaryType: "T",
               kind: "resource" as const,
               icon: undefined,
               cfnTypes: ["AWS::SQS::Queue"],
@@ -820,4 +828,120 @@ describe("generator invariants", () => {
       { numRuns },
     );
   }, 120000);
+
+  const ATTACH_TYPES = [
+    "AWS::Lambda::Function",
+    "AWS::SNS::Topic",
+    "AWS::SNS::Subscription",
+    "AWS::EC2::SecurityGroup",
+    "AWS::EC2::VPC",
+    "AWS::EC2::NetworkAcl",
+    "AWS::ECS::Service",
+    "AWS::ECS::Cluster",
+    "AWS::ECS::TaskDefinition",
+    "AWS::ApplicationAutoScaling::ScalableTarget",
+    "AWS::IAM::Role",
+  ];
+  const ATTACH_KEYS = [
+    "TopicArn",
+    "VpcId",
+    "ResourceId",
+    "TaskDefinition",
+    "SecurityGroups",
+    "Other",
+  ];
+  const attachStackArb = fc.array(
+    fc.record({
+      type: fc.constantFrom(...ATTACH_TYPES),
+      // Own construct, or a part inside an earlier resource's construct.
+      inside: fc.oneof(
+        { arbitrary: fc.constant(undefined), weight: 3 },
+        { arbitrary: fc.nat(), weight: 1 },
+      ),
+      refs: fc.array(fc.record({ key: fc.constantFrom(...ATTACH_KEYS), to: fc.nat({ max: 3 }) }), {
+        minLength: 1,
+        maxLength: 4,
+      }),
+    }),
+    { minLength: 3, maxLength: 10 },
+  );
+
+  it("INV-19: each accessory folds into its one owner, never splitting or dropping an element", () => {
+    fc.assert(
+      fc.property(attachStackArb, (specs) => {
+        const resources: Record<string, TestResource> = {};
+        specs.forEach((spec, i) => {
+          const host = spec.inside === undefined || i === 0 ? i : spec.inside % i;
+          resources[`R${i}`] = {
+            type: spec.type,
+            path: host === i ? `E${i}/Resource` : `E${host}/Part${i}`,
+            properties: Object.fromEntries(
+              [...new Set(spec.refs.map(({ key }) => key))].map((key) => [
+                key,
+                spec.refs
+                  .filter((ref) => ref.key === key)
+                  .map(({ to }) => ({ Ref: `R${to % specs.length}` })),
+              ]),
+            ),
+          };
+        });
+        const { template, before, after } = attachOnly(assembly(resources));
+        const typeOf = (id: string) => resources[id]?.type as string;
+        const refs = template.resources.flatMap((resource) =>
+          Object.entries(resource.properties).flatMap(([key, value]) =>
+            referencedIds(value).map((to) => ({ from: resource.logicalId, key, to })),
+          ),
+        );
+        const idsOf = (path: string) =>
+          [...before.absorbedBy].filter(([, owner]) => owner === path).map(([id]) => id);
+        const isOwner = (rule: AttachRule, element: (typeof before.elements)[number]) =>
+          attachRuleOf(element.primaryType) === undefined &&
+          rule.owners.some((pattern) => matches(pattern, element.primaryType));
+        // Users: anything naming the accessory through an `incoming` property, and owner-typed
+        // elements the accessory names through an `outgoing` property.
+        const ownerAfterAttach = (accessory: (typeof before.elements)[number]) => {
+          const rule = attachRuleOf(accessory.primaryType);
+          if (rule === undefined) return accessory.path;
+          const mine = new Set(idsOf(accessory.path));
+          const users = before.elements.filter((other) => {
+            if (other === accessory) return false;
+            const theirs = new Set(idsOf(other.path));
+            return refs.some(
+              (ref) =>
+                (rule.incoming?.includes(ref.key) === true &&
+                  theirs.has(ref.from) &&
+                  mine.has(ref.to)) ||
+                (rule.outgoing?.includes(ref.key) === true &&
+                  isOwner(rule, other) &&
+                  mine.has(ref.from) &&
+                  theirs.has(ref.to)),
+            );
+          });
+          const [only] = users;
+          return users.length === 1 && only !== undefined && isOwner(rule, only)
+            ? only.path
+            : accessory.path;
+        };
+
+        for (const element of before.elements) {
+          const targets = new Set(idsOf(element.path).map((id) => after.absorbedBy.get(id)));
+          expect(targets.size).toBe(1);
+          const [target] = [...targets];
+          expect(target).toBe(ownerAfterAttach(element));
+        }
+        for (const element of after.elements) {
+          const original = before.elements.find((each) => each.path === element.path);
+          expect(original).toBeDefined();
+          expect({ ...element, cfnTypes: [] }).toEqual({ ...original, cfnTypes: [] });
+          const absorbed = [...after.absorbedBy]
+            .filter(([, owner]) => owner === element.path)
+            .map(([id]) => typeOf(id));
+          expect(element.cfnTypes).toEqual([...new Set(absorbed)].sort());
+        }
+        expect(new Set(after.absorbedBy.values())).toEqual(
+          new Set(after.elements.map((element) => element.path)),
+        );
+      }),
+    );
+  });
 });

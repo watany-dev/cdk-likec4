@@ -150,6 +150,21 @@ describe("nested stacks", () => {
     );
     expect(model).not.toContain("AWS::CloudFormation::Stack");
   });
+  it("folds an accessory into its owner within each template, even where logical ids repeat", () => {
+    const topic = (prefix: string): TestStack["resources"] => ({
+      T: { type: "AWS::SNS::Topic", path: `${prefix}Topic/Resource` },
+      Sub: {
+        type: "AWS::SNS::Subscription",
+        path: `${prefix}Sub/Resource`,
+        properties: { TopicArn: { Ref: "T" }, Protocol: "email" },
+      },
+    });
+    const stack = { resources: topic(""), nested: { Inner: { resources: topic("") } } };
+    const { model } = generate(stagedAssembly({ Dev: { S: stack }, Prod: { S: stack } }));
+    expect(model).not.toContain("= resource 'Sub'");
+    expect(model.match(/cfnTypes 'AWS::SNS::Subscription, AWS::SNS::Topic'/g)).toHaveLength(2);
+    expect(model).toContain("        cdkPath 'S/Inner/Topic'");
+  });
   it("leaves an unresolved parameter as a reference out of the stack", () => {
     const input = multiStackAssembly({
       S: {

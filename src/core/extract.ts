@@ -183,3 +183,12 @@ export function extract(
     edges: [],
   };
 }
+
+/** Construct path of each resource node that `file` declares, by logical id. */
+export function resourcePaths(model: Model, file: string): Map<string, ConstructPath> {
+  return new Map(
+    model.nodes.flatMap((node) =>
+      node.templateFile === file ? [[node.logicalId as string, node.id] as const] : [],
+    ),
+  );
+}

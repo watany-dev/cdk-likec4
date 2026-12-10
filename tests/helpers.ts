@@ -1,6 +1,7 @@
 import { parseTree, readAssembly } from "../src/core/assembly.js";
 import type { StackLayout, StackTemplate, Template, TreeNode } from "../src/core/assembly.js";
-import { extract } from "../src/core/extract.js";
+import { attach } from "../src/core/attach.js";
+import { extract, resourcePaths } from "../src/core/extract.js";
 import { fold } from "../src/core/fold.js";
 import type { Folded } from "../src/core/fold.js";
 import type { GenerateInput } from "../src/core/index.js";
@@ -199,4 +200,22 @@ export function foldOnly(input: GenerateInput): {
   const model = extract(layout, tree, templates);
   const folded = fold(model);
   return { template, folded, absorbedBy: byLogicalId(model, folded, templates[0]?.file) };
+}
+
+/** The single stack's fold before and after `attach`, both keyed by logical id. */
+export function attachOnly(input: GenerateInput): {
+  readonly template: Template;
+  readonly before: Omit<Folded, "absorbedBy"> & { readonly absorbedBy: Map<string, ConstructPath> };
+  readonly after: Omit<Folded, "absorbedBy"> & { readonly absorbedBy: Map<string, ConstructPath> };
+} {
+  const { layout, tree, templates, template } = onlyStack(input);
+  const model = extract(layout, tree, templates);
+  const before = fold(model);
+  const file = templates[0]?.file as string;
+  const after = attach(before, [{ template, paths: resourcePaths(model, file) }]);
+  return {
+    template,
+    before: { ...before, absorbedBy: byLogicalId(model, before, file) },
+    after: { ...after, absorbedBy: byLogicalId(model, after, file) },
+  };
 }
