@@ -170,14 +170,14 @@ describe("hiding CDK internal handlers", () => {
       { ...user, ...handler("Mine", "Custom::MineCustomResourceProvider") },
       { "Custom::MineCustomResourceProvider": "aws-cdk-lib.CustomResourceProvider" },
     );
-    expect(generate(input).model).toContain("'Custom::MineCustomResourceProvider/Handler'");
+    expect(generate(input).model).toContain("/Custom::MineCustomResourceProvider/Handler'");
   });
 
   it("keeps a user's singleton function that has a handler's id but a Function fqn", () => {
     const input = asm(handler("Lr", `LogRetention${HEX}`), {
       [`LogRetention${HEX}`]: "aws-cdk-lib.aws_lambda.Function",
     });
-    expect(generate(input).model).toContain(`'LogRetention${HEX}/Handler'`);
+    expect(generate(input).model).toContain(`/LogRetention${HEX}/Handler'`);
   });
 
   it("drops the inline policies of a user's role that only a handler runs with, wherever the role sits", () => {
@@ -260,7 +260,7 @@ describe("hiding CDK internal handlers", () => {
 
   it("keeps a construct of the same name below another construct, and policies that also name a user role", () => {
     const nested = asm({ ...user, ...handler("Lr", `Group/LogRetention${HEX}`) });
-    expect(generate(nested).model).toContain(`'Group/LogRetention${HEX}/Handler'`);
+    expect(generate(nested).model).toContain(`/Group/LogRetention${HEX}/Handler'`);
 
     const shared = asm({
       ...user,

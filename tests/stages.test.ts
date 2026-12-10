@@ -145,7 +145,9 @@ describe("nested stacks", () => {
   });
   it("puts a nested stack's resources in the parent's module and drops its stack resource", () => {
     const { model } = generate(multiStackAssembly({ S: nested() }));
-    expect(model).toContain("    innerQ = queue 'Inner/Q' {");
+    expect(model).toContain(
+      "    innerQ = queue 'Q' {\n      #generated\n      description 'Inner'\n",
+    );
     expect(model).not.toContain("AWS::CloudFormation::Stack");
   });
   it("leaves an unresolved parameter as a reference out of the stack", () => {
