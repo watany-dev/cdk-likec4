@@ -1,7 +1,8 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { App, Stack } from "aws-cdk-lib";
+import { App, Stack, Stage } from "aws-cdk-lib";
+import type { Construct } from "constructs";
 import { Distribution } from "aws-cdk-lib/aws-cloudfront";
 import { FunctionUrlOrigin } from "aws-cdk-lib/aws-cloudfront-origins";
 import { Code, Function, FunctionUrlAuthType, Runtime } from "aws-cdk-lib/aws-lambda";
@@ -22,8 +23,11 @@ afterAll(() => {
   for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
 });
 
-/** An app in two regions, as CDK synthesizes `crossRegionReferences`: SSM parameters, no exports. */
-function synthCrossRegion(): string {
+/**
+ * An app in two regions, as CDK synthesizes `crossRegionReferences`: SSM parameters, no exports.
+ * With `stages`, the same stacks in each Stage; their stack names, and so the SSM paths, differ.
+ */
+function synthCrossRegion(stages: readonly string[] = []): string {
   const outdir = mkdtempSync(join(tmpdir(), "cdk-likec4-cross-region-"));
   dirs.push(outdir);
   const app = new App({
@@ -31,6 +35,13 @@ function synthCrossRegion(): string {
     analyticsReporting: false,
     context: { "aws:cdk:enable-path-metadata": true },
   });
+  for (const scope of stages.length === 0 ? [app] : stages.map((name) => new Stage(app, name)))
+    defineStacks(scope);
+  app.synth();
+  return outdir;
+}
+
+function defineStacks(app: Construct): void {
   const crossRegionReferences = true;
   const origin = new Stack(app, "Origin", {
     env: { region: "ap-northeast-1" },
@@ -58,8 +69,6 @@ function synthCrossRegion(): string {
     }),
     environmentVariables: { TARGETHOST: cdn.distributionDomainName },
   });
-  app.synth();
-  return outdir;
 }
 
 const crossArrows = (model: string) => model.match(/^ {2}\S+ -\[\w+\]-> \S+ \{$/gm) ?? [];
@@ -77,6 +86,13 @@ describe("crossRegionReferences", () => {
       "  watch.probe -[uses]-> edge.cdn {\n    metadata {\n      via 'env'\n" +
         "      confidence 'medium'\n      evidence 'ProbeB22986FB: AWS::Synthetics::Canary'\n    }\n  }\n",
     );
+  });
+
+  it("resolves each Stage's readers within that Stage, giving the same diagram as without Stages", () => {
+    const plain = generate(loadAssembly(synthCrossRegion()));
+    const staged = generate(loadAssembly(synthCrossRegion(["Dev", "Prod"])));
+    expect(staged.model).toBe(plain.model);
+    expect(staged.warnings).toEqual(plain.warnings);
   });
 
   it("warns as for any reference outside the stack when no writer, or more than one, has the path", () => {

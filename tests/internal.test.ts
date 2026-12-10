@@ -105,7 +105,7 @@ describe("hiding CDK internal handlers", () => {
         properties: { PolicyDocument: statement(getAtt("Bucket")) },
       },
     });
-    const template = input.templates["S.template.json"] as {
+    const template = input.files["S.template.json"] as {
       Resources: Record<string, { Properties?: Record<string, Json> }>;
     };
     (template.Resources.LrRole as { Properties?: Json }).Properties = {
@@ -139,7 +139,7 @@ describe("hiding CDK internal handlers", () => {
 
   it("leaves a resource with neither path metadata nor a tree.json id to extract's error", () => {
     const input = asm({ ...user, ...handler("Lr", `LogRetention${HEX}`) });
-    const template = input.templates["S.template.json"] as {
+    const template = input.files["S.template.json"] as {
       Resources: Record<string, { Metadata?: Json }>;
     };
     delete (template.Resources.Bucket as { Metadata?: Json }).Metadata;
@@ -156,7 +156,7 @@ describe("hiding CDK internal handlers", () => {
         properties: { Roles: [{ Ref: "LrRole" }], PolicyDocument: statement(getAtt("Bucket")) },
       },
     });
-    const template = input.templates["S.template.json"] as {
+    const template = input.files["S.template.json"] as {
       Resources: Record<string, { Properties?: Record<string, Json> }>;
     };
     (template.Resources.FnRole as { Properties?: Json }).Properties = {
@@ -243,12 +243,12 @@ describe("hiding CDK internal handlers", () => {
       children: Record<string, Node>;
       attributes?: Json;
     }
-    const template = input.templates["S.template.json"] as {
+    const template = input.files["S.template.json"] as {
       Resources: Record<string, { Metadata?: Json }>;
     };
     delete (template.Resources.LrFn as { Metadata?: Json }).Metadata;
     delete (template.Resources.Bucket as { Metadata?: Json }).Metadata;
-    const stack = (input.tree as unknown as { tree: Node }).tree.children.S as Node;
+    const stack = (input.files["tree.json"] as unknown as { tree: Node }).tree.children.S as Node;
     ((stack.children[`LogRetention${HEX}`] as Node).children.Handler as Node).attributes = {
       "aws:cdk:cloudformation:logicalId": "LrFn",
     };

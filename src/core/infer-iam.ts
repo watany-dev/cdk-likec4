@@ -69,9 +69,25 @@ export function importKey(name: string): string {
 /** The SSM parameter path prefix of every `crossRegionReferences` export, and so of every reader attribute. */
 const CROSS_REGION_EXPORT_PREFIX = "/cdk/exports/";
 
+/** Reference to `{"Fn::GetAtt": [logicalId, "Outputs.<output>"]}` of a nested stack. */
+export function outputKey(logicalId: string, output: string): string {
+  return `${logicalId}.Outputs.${output}`;
+}
+
 /**
- * Logical ids named by `Ref`, `Fn::GetAtt` and `${...}` in `Fn::Sub`, and the `importKey` of each
- * literal `Fn::ImportValue` and each cross-region reader attribute, anywhere inside a value.
+ * The logical id of `Fn::GetAtt`, and the `outputKey` too for an `Outputs.<output>` attribute. A
+ * cross-region reader attribute is its SSM parameter path, read as the `importKey` of that path.
+ */
+function getAttIds(logicalId: string, attribute: Json | undefined): string[] {
+  if (typeof attribute !== "string") return [logicalId];
+  if (attribute.startsWith(CROSS_REGION_EXPORT_PREFIX)) return [importKey(attribute)];
+  return attribute.startsWith("Outputs.") ? [logicalId, `${logicalId}.${attribute}`] : [logicalId];
+}
+
+/**
+ * Logical ids named by `Ref`, `Fn::GetAtt` and `${...}` in `Fn::Sub`, the `importKey` of each
+ * literal `Fn::ImportValue` and each cross-region reader attribute, and the `outputKey` of each
+ * `Fn::GetAtt` of a stack output, anywhere inside a value.
  */
 export function referencedIds(value: Json | undefined): string[] {
   if (Array.isArray(value)) return value.flatMap(referencedIds);
@@ -80,13 +96,12 @@ export function referencedIds(value: Json | undefined): string[] {
     if (key === "Ref" && typeof inner === "string") return [inner];
     if (key === "Fn::ImportValue" && typeof inner === "string") return [importKey(inner)];
     if (key === "Fn::GetAtt") {
-      if (typeof inner === "string") return [inner.split(".")[0] as string];
-      if (Array.isArray(inner) && typeof inner[0] === "string") {
-        const [id, attribute] = inner;
-        return typeof attribute === "string" && attribute.startsWith(CROSS_REGION_EXPORT_PREFIX)
-          ? [importKey(attribute)]
-          : [id];
+      if (typeof inner === "string") {
+        const dot = inner.indexOf(".");
+        return dot === -1 ? [inner] : getAttIds(inner.slice(0, dot), inner.slice(dot + 1));
       }
+      if (Array.isArray(inner) && typeof inner[0] === "string")
+        return getAttIds(inner[0], inner[1]);
     }
     if (key === "Fn::Sub") {
       const [text, variables] = Array.isArray(inner) ? inner : [inner];

@@ -1,0 +1,11 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "rootDir": ".",
+    "outDir": "lib",
+    "lib": ["ES2023"],
+    "removeComments": true
+  },
+  "include": ["bin/**/*.ts", "src/**/*.ts"]
+}

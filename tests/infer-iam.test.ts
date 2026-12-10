@@ -1,10 +1,15 @@
 import { describe, expect, it } from "vite-plus/test";
-import { extract } from "../src/core/extract.js";
-import { fold } from "../src/core/fold.js";
-import { classify, importKey, inferIam, kindFor, referencedIds } from "../src/core/infer-iam.js";
+import {
+  classify,
+  importKey,
+  inferIam,
+  kindFor,
+  outputKey,
+  referencedIds,
+} from "../src/core/infer-iam.js";
 import { generate } from "../src/core/index.js";
 import type { Json } from "../src/core/ir.js";
-import { assembly, onlyStack } from "./helpers.js";
+import { assembly, foldOnly } from "./helpers.js";
 import type { TestResource } from "./helpers.js";
 
 const arn = (id: string): Json => ({ "Fn::GetAtt": [id, "Arn"] });
@@ -37,9 +42,8 @@ function base(statements: Json): Record<string, TestResource> {
 }
 
 function infer(resources: Record<string, TestResource>) {
-  const { layout, tree, template } = onlyStack(assembly(resources));
-  const folded = fold(extract(layout, tree, template));
-  return inferIam(template, folded.absorbedBy);
+  const { template, absorbedBy } = foldOnly(assembly(resources));
+  return inferIam(template, absorbedBy);
 }
 
 describe("IAM action classification", () => {
@@ -97,10 +101,19 @@ describe("IAM action classification", () => {
 });
 
 describe("referencedIds", () => {
+  it("adds the outputKey of a stack output read with either Fn::GetAtt form", () => {
+    expect(referencedIds({ "Fn::GetAtt": ["N", "Outputs.QArn"] })).toEqual([
+      "N",
+      outputKey("N", "QArn"),
+    ]);
+    expect(referencedIds({ "Fn::GetAtt": "N.Outputs.QArn" })).toEqual(["N", "N.Outputs.QArn"]);
+    expect(referencedIds({ "Fn::GetAtt": ["N", "OutputsX"] })).toEqual(["N"]);
+  });
   it("reads Ref, both Fn::GetAtt forms, Fn::Join and Fn::Sub", () => {
     expect(referencedIds({ Ref: "A" })).toEqual(["A"]);
     expect(referencedIds({ "Fn::GetAtt": ["B", "Arn"] })).toEqual(["B"]);
     expect(referencedIds({ "Fn::GetAtt": "C.Arn" })).toEqual(["C"]);
+    expect(referencedIds({ "Fn::GetAtt": "C" })).toEqual(["C"]);
     // A crossRegionReferences reader attribute is its SSM path, read as an import of that name.
     expect(referencedIds({ "Fn::GetAtt": ["Reader", "/cdk/exports/E/x"] })).toEqual([
       importKey("/cdk/exports/E/x"),

@@ -8,8 +8,8 @@ import type { TestResource } from "./helpers.js";
 
 function run(resources: Record<string, TestResource>, tree?: Json) {
   const input = assembly(resources);
-  const { layout, template } = onlyStack(input);
-  return extract(layout, parseTree(tree ?? input.tree), template);
+  const { layout, templates } = onlyStack(input);
+  return extract(layout, parseTree(tree ?? input.files["tree.json"] ?? null), templates);
 }
 
 function message(action: () => unknown): string {
@@ -58,6 +58,7 @@ describe("extract", () => {
           level: "resource",
           cfnType: "AWS::S3::Bucket",
           logicalId: "Bucket",
+          templateFile: "S.template.json",
         },
       ],
       edges: [],
@@ -101,7 +102,7 @@ describe("extract", () => {
       cfnType: "AWS::SQS::Queue",
     });
   });
-  it("stops on nested stacks instead of dropping their resources", () => {
+  it("stops on a nested stack without a template instead of dropping its resources", () => {
     const tree = {
       tree: {
         id: "App",
@@ -128,17 +129,21 @@ describe("extract", () => {
       },
     };
     expect(message(() => run({}, tree))).toMatch(
-      /^Stack S contains the nested stack S\/Wrapper\/Backend; nested stacks are not supported yet\.\nFix: /,
+      /^Stack S contains the nested stack S\/Wrapper\/Backend, but no template names its template file in aws:asset:path metadata\.\nFix: /,
     );
   });
   it("rejects resources outside the stack or missing from tree.json", () => {
     const input = assembly({ Bucket: { type: "AWS::S3::Bucket", path: "B/Resource" } });
     const { layout, tree } = onlyStack(input);
-    const template = (path: string) =>
-      parseTemplate(
-        { Resources: { X: { Type: "AWS::SNS::Topic", Metadata: { "aws:cdk:path": path } } } },
-        "t",
-      );
+    const template = (path: string) => [
+      {
+        file: "t",
+        template: parseTemplate(
+          { Resources: { X: { Type: "AWS::SNS::Topic", Metadata: { "aws:cdk:path": path } } } },
+          "t",
+        ),
+      },
+    ];
     expect(message(() => extract(layout, tree, template("Other/B/Resource")))).toMatch(
       /resource X has aws:cdk:path Other\/B\/Resource, which is not a construct of stack S in tree\.json\.\nFix: /,
     );
@@ -159,7 +164,9 @@ describe("extract", () => {
           C: { type: "AWS::S3::Bucket", path: "B/Resource" },
         }),
       ),
-    ).toMatch(/resources A and C share aws:cdk:path S\/B\/Resource\.\nFix: /);
+    ).toMatch(
+      /^S\.template\.json resource A and S\.template\.json resource C share aws:cdk:path S\/B\/Resource\.\nFix: /,
+    );
   });
   it("rejects a stack path that tree.json does not have", () => {
     const tree = { tree: { id: "App", path: "", children: { T: { id: "T", path: "T" } } } };

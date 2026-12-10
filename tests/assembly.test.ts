@@ -3,8 +3,9 @@ import {
   manifestWarnings,
   parseJson,
   parseTemplate,
+  missingFiles,
   parseTree,
-  stackLayouts,
+  readAssembly,
 } from "../src/core/assembly.js";
 import { InputError } from "../src/core/errors.js";
 import type { Json } from "../src/core/ir.js";
@@ -39,19 +40,30 @@ describe("parseJson", () => {
   });
 });
 
-describe("stackLayouts", () => {
-  it("finds the single stack, its template and tree", () => {
+/** Adds an empty tree.json and an empty template for every other file the walk asks for. */
+function complete(files: Record<string, Json>): Record<string, Json> {
+  const all = { ...files };
+  for (let missing = missingFiles(all); missing.length > 0; missing = missingFiles(all))
+    for (const file of missing) {
+      if (file.endsWith("manifest.json")) throw new Error(`test lacks ${file}`);
+      all[file] = file === "tree.json" ? { tree: { id: "App", path: "" } } : { Resources: {} };
+    }
+  return all;
+}
+
+const layouts = (manifest: Json, files: Record<string, Json> = {}) =>
+  readAssembly(complete({ "manifest.json": manifest, ...files })).stacks.map(
+    ({ layout }) => layout,
+  );
+
+describe("readAssembly", () => {
+  it("finds the single stack and its template", () => {
     const manifest = { version: "55.0.0", artifacts: { Tree: tree, S: stack("Sample") } };
-    expect(stackLayouts(manifest)).toEqual([
-      {
-        artifactId: "S",
-        stackPath: "Sample",
-        templateFile: "S.template.json",
-        treeFile: "tree.json",
-      },
+    expect(layouts(manifest)).toEqual([
+      { artifactId: "S", stackPath: "Sample", templateFile: "S.template.json" },
     ]);
   });
-  it("lists every stack sorted by stack path, all sharing tree.json", () => {
+  it("lists every stack sorted by stack path", () => {
     const manifest = {
       artifacts: {
         A: { ...stack("Zeta"), properties: { templateFile: "A.template.json" } },
@@ -60,63 +72,115 @@ describe("stackLayouts", () => {
         Tree: tree,
       },
     };
-    expect(stackLayouts(manifest)).toEqual([
+    expect(layouts(manifest).map(({ artifactId }) => artifactId)).toEqual(["C", "B", "A"]);
+  });
+  it("follows nested assemblies, naming each stack's innermost Stage and its directory", () => {
+    const assembly = (directoryName: string, displayName?: string) => ({
+      type: "cdk:cloud-assembly",
+      properties: { directoryName, ...(displayName === undefined ? {} : { displayName }) },
+    });
+    const manifest = {
+      artifacts: { Tree: tree, Top: stack("Top"), Dev: assembly("assembly-Dev", "Dev") },
+    };
+    const files = {
+      "assembly-Dev/manifest.json": {
+        artifacts: { Api: stack("Dev/Api"), Inner: assembly("assembly-Dev-Inner") },
+      },
+      "assembly-Dev/assembly-Dev-Inner/manifest.json": { artifacts: { Q: stack("Dev/Inner/Q") } },
+    };
+    expect(layouts(manifest, files)).toEqual([
       {
-        artifactId: "C",
-        stackPath: "Data",
-        templateFile: "C.template.json",
-        treeFile: "tree.json",
+        artifactId: "Api",
+        stackPath: "Dev/Api",
+        stagePath: "Dev",
+        templateFile: "assembly-Dev/S.template.json",
       },
       {
-        artifactId: "B",
-        stackPath: "Team/Api",
-        templateFile: "B.template.json",
-        treeFile: "tree.json",
+        artifactId: "Q",
+        stackPath: "Dev/Inner/Q",
+        stagePath: "Inner",
+        templateFile: "assembly-Dev/assembly-Dev-Inner/S.template.json",
       },
-      {
-        artifactId: "A",
-        stackPath: "Zeta",
-        templateFile: "A.template.json",
-        treeFile: "tree.json",
-      },
+      { artifactId: "Top", stackPath: "Top", templateFile: "S.template.json" },
+    ]);
+    expect(missingFiles({ "manifest.json": manifest })).toEqual([
+      "S.template.json",
+      "assembly-Dev/manifest.json",
+      "tree.json",
     ]);
   });
-  it("falls back to the artifact id when displayName is missing", () => {
-    expect(stackLayouts({ artifacts: { S: stack(), Tree: tree } })[0]?.stackPath).toBe("S");
+  it("follows nested stack templates beside their parent template, parents first", () => {
+    const nested = (file: string, path = "aws:asset:path") => ({
+      Type: "AWS::CloudFormation::Stack",
+      Metadata: { [path]: file, "aws:asset:property": "TemplateURL" },
+    });
+    const files = complete({
+      "manifest.json": {
+        artifacts: {
+          Tree: tree,
+          S: { ...stack("S"), properties: { templateFile: "d/S.template.json" } },
+        },
+      },
+      "d/S.template.json": {
+        Resources: { B: nested("B.nested.json"), A: nested("A.nested.json") },
+      },
+      "d/A.nested.json": {
+        Resources: { Deeper: nested("AA.nested.json"), Raw: nested("x", "other") },
+      },
+    });
+    const [only] = readAssembly(files).stacks;
+    expect(only?.templates.map(({ file, parent }) => [file, parent])).toEqual([
+      ["d/S.template.json", undefined],
+      ["d/A.nested.json", { file: "d/S.template.json", logicalId: "A", parameters: {} }],
+      ["d/AA.nested.json", { file: "d/A.nested.json", logicalId: "Deeper", parameters: {} }],
+      ["d/B.nested.json", { file: "d/S.template.json", logicalId: "B", parameters: {} }],
+    ]);
+    expect(() =>
+      readAssembly({
+        ...files,
+        "d/AA.nested.json": { Resources: { Loop: nested("A.nested.json") } },
+      }),
+    ).toThrow(/^d\/A\.nested\.json is used as the template of more than one stack\./);
   });
-  it("rejects zero stacks and stages with the cause and a fix", () => {
-    expect(inputError(() => stackLayouts({ artifacts: { Tree: tree } })).message).toMatch(
+  it("falls back to the artifact id when displayName is missing", () => {
+    expect(layouts({ artifacts: { S: stack(), Tree: tree } })[0]?.stackPath).toBe("S");
+  });
+  it("rejects zero stacks with the cause and a fix", () => {
+    expect(inputError(() => layouts({ artifacts: { Tree: tree } })).message).toMatch(
       /^manifest\.json has no aws:cloudformation:stack artifact\.\nFix: .*at least one Stack/,
     );
-    expect(inputError(() => stackLayouts({})).message).toMatch(/no aws:cloudformation:stack/);
-    expect(
-      inputError(() =>
-        stackLayouts({
-          artifacts: { S: stack(), Tree: tree, Dev: { type: "cdk:cloud-assembly" } },
-        }),
-      ).message,
-    ).toMatch(/nested assemblies \(Stages: Dev\)\.\nFix: .*Stages are not supported/);
+    expect(inputError(() => layouts({ artifacts: { Tree: tree } })).message).toMatch(
+      /no aws:cloudformation:stack/,
+    );
+  });
+  it("requires every file it reaches", () => {
+    expect(inputError(() => readAssembly({})).message).toMatch(
+      /^The assembly has no manifest\.json\.\nFix: /,
+    );
   });
   it("requires tree.json and a template file", () => {
-    expect(inputError(() => stackLayouts({ artifacts: { S: stack() } })).message).toMatch(
+    expect(inputError(() => layouts({ artifacts: { S: stack() } })).message).toMatch(
       /no cdk:tree artifact.*\nFix: .*treeMetadata/,
     );
     expect(
       inputError(() =>
-        stackLayouts({ artifacts: { S: { type: "aws:cloudformation:stack" }, Tree: tree } }),
+        layouts({ artifacts: { S: { type: "aws:cloudformation:stack" }, Tree: tree } }),
       ).message,
     ).toMatch(/artifact S properties must be a JSON object/);
     expect(
       inputError(() =>
-        stackLayouts({
+        layouts({
           artifacts: { S: { type: "aws:cloudformation:stack", properties: {} }, Tree: tree },
         }),
       ).message,
     ).toMatch(/properties\.templateFile must be a non-empty string/);
     expect(
-      inputError(() => stackLayouts({ artifacts: { S: stack(), Tree: { type: "cdk:tree" } } }))
-        .message,
+      inputError(() => layouts({ artifacts: { S: stack(), Tree: { type: "cdk:tree" } } })).message,
     ).toMatch(/artifact Tree properties must be a JSON object/);
+    expect(
+      inputError(() => layouts({ artifacts: { Tree: tree, Dev: { type: "cdk:cloud-assembly" } } }))
+        .message,
+    ).toMatch(/artifact Dev properties must be a JSON object/);
   });
   it.each(["/etc/passwd", "../x.json", "a/../../x.json", "C:\\x.json", "..\\x.json", "\\x"])(
     "refuses files outside the assembly: %s",
@@ -127,7 +191,21 @@ describe("stackLayouts", () => {
           Tree: tree,
         },
       };
-      expect(inputError(() => stackLayouts(manifest)).message).toMatch(/points outside/);
+      expect(inputError(() => layouts(manifest)).message).toMatch(/points outside/);
+    },
+  );
+  it.each([".", "./x.json", "a/./x.json", "a//x.json", "a/"])(
+    "refuses paths with empty or . segments: %s",
+    (file) => {
+      const manifest = {
+        artifacts: {
+          Tree: tree,
+          Dev: { type: "cdk:cloud-assembly", properties: { directoryName: file } },
+        },
+      };
+      expect(inputError(() => layouts(manifest)).message).toMatch(
+        /has an empty or "\." path segment/,
+      );
     },
   );
   it.each(["a..b.json", "sub/x.json", "..x.json"])("accepts inner relative files: %s", (file) => {
@@ -137,14 +215,14 @@ describe("stackLayouts", () => {
         Tree: tree,
       },
     };
-    expect(stackLayouts(manifest)[0]?.templateFile).toBe(file);
+    expect(layouts(manifest)[0]?.templateFile).toBe(file);
   });
   it("rejects non-object manifests and artifacts", () => {
-    expect(inputError(() => stackLayouts([] as Json)).message).toMatch(
+    expect(inputError(() => layouts([] as Json)).message).toMatch(
       /^manifest\.json must be a JSON object/,
     );
-    expect(inputError(() => stackLayouts({ artifacts: [] })).message).toMatch(/artifacts must be/);
-    expect(inputError(() => stackLayouts({ artifacts: { S: 1 } })).message).toMatch(
+    expect(inputError(() => layouts({ artifacts: [] })).message).toMatch(/artifacts must be/);
+    expect(inputError(() => layouts({ artifacts: { S: 1 } })).message).toMatch(
       /artifact S must be/,
     );
   });

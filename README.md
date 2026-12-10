@@ -8,32 +8,29 @@ AWS CDK アプリの cloud assembly（`cdk.out`）から [LikeC4](https://likec4
 - **矢印には根拠があります**。リソース間の関係は IAM ポリシー、イベントソース、統合設定、プロパティの参照から推論し、根拠（evidence）と確度を metadata に残します。
 - 人が書くのはビューや説明文、外部システムなどだけです。手書きのファイルは生成した要素を ID で参照します。
 
-> **開発中です（v0.1 MVP の途中）。npm にはまだ公開していません。**
-> 下の「導入」のとおり、リポジトリを clone して使ってください。開発に参加する場合は [AGENTS.md](AGENTS.md) を参照してください。
+> **開発中です（v0.1 MVP）。** 開発に参加する場合は [AGENTS.md](AGENTS.md) を参照してください。
 
 ## 導入
 
-Node.js 24（24.11 以上）と npm が必要です。
+Node.js 24（24.11 以上）と npm が必要です。CDK アプリのディレクトリで、開発用の依存として入れます。
 
 ```sh
-git clone https://github.com/watany-dev/cdk-likec4.git
-cd cdk-likec4
-npm ci
+npm i -D cdk-likec4
 ```
 
-コマンドは clone したディレクトリで `npm run cli -- <command>` として実行します。
-`npm run` はこのディレクトリをカレントディレクトリにするため、自分の CDK アプリの `cdk.out` と出力先は**絶対パスで**渡してください。
-CDK アプリのディレクトリから実行する場合は、`npm --prefix` で clone 先を指定すると便利です。
+`check` が手書きのファイルを読むのに使う [likec4](https://www.npmjs.com/package/likec4) は peerDependency です。npm 7 以降は自動で一緒に入ります。
+`--omit=peer` などで入れなかった場合、`gen` は動き、`check` は `npm i -D likec4` を促して終了コード 2 で止まります。
+cdk-likec4 自身は実行時の依存を持たず、`aws-cdk-lib` も読み込みません。
 
 ```sh
-# 自分の CDK アプリのディレクトリで
 npx cdk synth
-CDK_LIKEC4=~/src/cdk-likec4   # clone した場所
-npm --prefix "$CDK_LIKEC4" run --silent cli -- gen \
-  --assembly "$PWD/cdk.out" --out "$PWD/architecture/generated"
+npx cdk-likec4 gen     # cdk.out → architecture/generated/model.c4
+npx cdk-likec4 check   # CI 向け。差分か LikeC4 のエラーがあれば終了コード 1
 ```
 
-以降の例では `cdk-likec4 <command>` と書きます。上の `npm ... run --silent cli --` に読み替えてください。
+`--assembly` と `--out` の相対パスはカレントディレクトリから解決します。
+入れていないディレクトリでも、`npx cdk-likec4 gen` は一時的に取得して（likec4 も含めて）動きます。
+以降の例では `cdk-likec4 <command>` と書きます。`npx cdk-likec4 <command>` か、package.json の scripts から呼んでください。
 
 ## 使い方
 
@@ -48,8 +45,8 @@ cdk-likec4 <gen|check> [--assembly <dir>] [--out <dir>]
 ### `gen`: 図のモデルを生成する
 
 ```sh
-cdk-likec4 gen --assembly "$PWD/cdk.out" --out "$PWD/architecture/generated"
-# Wrote /path/to/app/architecture/generated/model.c4
+cdk-likec4 gen
+# Wrote architecture/generated/model.c4
 ```
 
 `--out` に `model.c4` を書きます。再生成のたびに上書きするので、このファイルは手で編集しないでください。
@@ -67,7 +64,7 @@ LikeC4 の CLI でそのまま描画できます（例: `npx likec4 start archit
 ### `check`: 図が CDK と揃っているか確かめる
 
 ```sh
-cdk-likec4 check --assembly "$PWD/cdk.out" --out "$PWD/architecture/generated"
+cdk-likec4 check
 ```
 
 CI で `cdk synth` の後に実行する想定のコマンドです。何も書き込みません。
@@ -77,8 +74,8 @@ CI で `cdk synth` の後に実行する想定のコマンドです。何も書�
    手書きのファイルが、CDK から消えた要素の ID を参照しているなどのエラーがあれば、ファイルと行を示して失敗します。
 
 ```text
-cdk-likec4: /path/to/app/architecture/views.c4:2: Could not resolve reference to Referenceable named 'gone'.
-Fix: Update the listed lines so the hand-written files reference only ids in /path/to/app/architecture/generated/model.c4.
+cdk-likec4: architecture/views.c4:2: Could not resolve reference to Referenceable named 'gone'.
+Fix: Update the listed lines so the hand-written files reference only ids in architecture/generated/model.c4.
 ```
 
 ### 終了コード
@@ -165,6 +162,11 @@ views {
 スタックが 2 つ以上なら、スタックごとの `module` に加えて、`Fn::ImportValue` と相手スタックの export を名前で照合した、スタックをまたぐ関係（`api.handler -[readwrite]-> data.orders`）も出します。
 ビューは全体の `view index` とスタックごとの `view <module> of <module>` になります。照合できない import（同じ名前の export が複数ある、export が assembly にないなど）は警告して飛ばします。
 
+Stage を含む `cdk.out` は、Stage を除いた construct path でスタックと要素をまとめます。`Dev/Api/Handler` と `Prod/Api/Handler` は、どちらも `api` module の要素 `handler`（`cdkPath 'Api/Handler'`）になります。
+一部の Stage にしかない construct も載せます。Stage によって同じ construct の種別が変わる場合は終了コード 2 で止まります。
+
+`NestedStack` のリソースは親スタックの `module` に入れます。親が `Parameters` で渡す値と、親が `Fn::GetAtt` で読む `Outputs` をたどるので、親子や兄弟のネストしたスタックをまたぐ関係（`jobs -[trigger]-> workersWorker`）も出ます。
+
 要素の ID は、スタックからの construct path を lowerCamelCase にしたものです（`Artifacts/Bucket` → `artifactsBucket`）。
 construct の名前を変えると ID も変わり、`check` が手書きファイルの参照切れとして知らせます。
 
@@ -172,9 +174,9 @@ construct の名前を変えると ID も変わり、`check` が手書きファ�
 
 ## 今の制限
 
-- 対応する `cdk.out` は **Stage なし**のものだけです。Stage や `NestedStack` を含む場合は終了コード 2 で止まります。スタックは複数あってもかまいません。
-- `aws:cdk:path` metadata が必要です。`cdk synth` は既定で付けます。コード内で `new App()` から synth する場合は context `aws:cdk:enable-path-metadata: true` を渡してください。
-- 出力は `model.c4` だけです。デプロイモデルはまだありません。
+- `aws:cdk:path` metadata が必要です。`NestedStack` があれば、テンプレートの場所を示す `aws:asset:path` metadata も必要です。`cdk synth` はどちらも既定で付けます。コード内で `new App()` から synth する場合は context `aws:cdk:enable-path-metadata: true` と `aws:cdk:enable-asset-metadata: true` を渡してください。
+- 出力は `model.c4` だけです。デプロイモデルはまだないので、どの Stage に何があるかは図に出ません。
+- 同じ両端の関係を Stage ごとに推論すると、Stage の construct path 順で最初の Stage の関係を残します。根拠の logicalId が Stage 名を含む場合（`WorkerSqsEventSourceDevApiJobs...`）、その Stage 名が出ます。
 - 要素には LikeC4 同梱の AWS アイコン（`icon aws:lambda` など）を付けます。合うアイコンがない種別（`AWS::EC2::SecurityGroup` など）には付けません。アイコンは LikeC4 の UI（`likec4 start`）で描かれ、Graphviz の SVG には描かれません。
 - 推論できない関係（IAM の `Resource: "*"`、スタック外の ARN や外部 URL など）は警告して飛ばします。環境変数の参照から推論するのは Synthetics Canary の `RunConfig.EnvironmentVariables`（確度 medium）だけです。
 
