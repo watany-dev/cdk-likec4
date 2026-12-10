@@ -216,21 +216,24 @@ L2/L3 constructを論理モデルの要素に、StageとStackをデプロイモ�
 
 - 関係はリクエストを振り分ける側の要素 → 振り分け先の要素を向き、kindは `route`、確度はhigh
 - 端点の読み方、根拠の形、両端ごとのまとめ方、スタック外の端点の警告はイベントソースと同じ。端点は型ごとに次のとおり
-  - `AWS::ApiGateway::Method`: `RestApiId` → `Integration.Uri`
-  - `AWS::ApiGatewayV2::Integration`: `ApiId` → `IntegrationUri`
+  - `AWS::ApiGateway::Method`: `RestApiId` → `Integration.Uri`。Uriが `AWS::` の疑似パラメータ以外を参照しなければ(`AwsIntegration`、`StepFunctionsRestApi`)、`Integration.RequestTemplates` が参照するリソース。どちらも参照しなければ `Integration.Uri`
+  - `AWS::ApiGatewayV2::Integration`: `ApiId` → `IntegrationUri`・`RequestParameters`(`IntegrationSubtype` のある統合はキューやステートマシンを `RequestParameters` に書く)
   - `AWS::CloudFront::Distribution`: ディストリビューション自身 → `DistributionConfig.Origins[].DomainName`
   - `AWS::ElasticLoadBalancingV2::Listener`: `LoadBalancerArn` → `DefaultActions[]` の `TargetGroupArn`・`ForwardConfig.TargetGroups[].TargetGroupArn`
   - `AWS::ElasticLoadBalancingV2::ListenerRule`: `ListenerArn` → `Actions[]` の同じ2か所
   - `AWS::ElasticLoadBalancingV2::TargetGroup`: ターゲットグループ自身 → `Targets[].Id`
   - `AWS::ECS::Service`: `LoadBalancers[].TargetGroupArn` → サービス自身
+  - `AWS::AutoScaling::AutoScalingGroup`: `TargetGroupARNs` → Auto Scalingグループ自身
+- ELBv2の3つの型はALBとNLBのどちらにも当てはまる
 - ロードバランサ → ターゲットグループ → サービスの2段は、ターゲットグループがロードバランサの要素に吸収されていれば(`ApplicationLoadBalancedFargateService` など)1本の関係になる
-- MOCKのように振り分け先を書いていない統合は警告しない。`Integration.Uri` に組み込み関数のないHTTPのURLや、IPアドレスのターゲットはスタック外として警告する
+- MOCKのように振り分け先を書いていない統合は警告しない。組み込み関数のないHTTPのURL(`Integration.Uri`、`IntegrationUri`)や、IPアドレスのターゲットはスタック外として警告する
+- 1つの端点に複数の値があり、一部だけがスタック内なら、スタック内の値への関係だけを作り、警告しない(イベントソースと同じ)
 
 **解決と整理の規則**
 
 - ポリシーのResourceが `*` の場合は関係を作らず、警告を出す
 - スタック間の参照は、`Fn::ImportValue` と相手スタックの `Outputs.Export` を名前で照合して解決する
-- 同じ両端の関係は1本にまとめ、確度の高い根拠を優先する。向きは区別する。確度が同じなら、イベントソースと統合設定の関係をIAMの関係より優先する(EventBridgeルールがStep Functionsを起動する権限は、起動そのものを表すルールの関係に含める)
+- 同じ両端の関係は1本にまとめ、確度の高い根拠を優先する。向きは区別する。確度が同じなら、イベントソース、統合設定、IAMの順に優先する(EventBridgeルールがStep Functionsを起動する権限は、起動そのものを表すルールの関係に含める)
 - 既定では確度medium以上だけを出力する。`depends` は出力しない
 - SDK経由の実行時呼び出しのうちIAMにも環境変数にも現れないものは検出できない。ヒントで補う
 

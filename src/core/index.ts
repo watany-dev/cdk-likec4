@@ -29,10 +29,6 @@ export interface GenerateResult {
   readonly warnings: readonly string[];
 }
 
-/**
- * One edge per direction between two elements, from the first group that has one. An event source
- * or an integration says more than the IAM grant behind it.
- */
 function firstPerDirection(...groups: readonly (readonly Edge[])[]): Edge[] {
   const taken = new Set<string>();
   return groups.flat().filter((edge) => {
