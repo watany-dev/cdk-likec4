@@ -1,6 +1,8 @@
-import { Stack } from "aws-cdk-lib";
+import { Duration, Stack } from "aws-cdk-lib";
 import type { App } from "aws-cdk-lib";
 import { AttributeType, BillingMode, Table } from "aws-cdk-lib/aws-dynamodb";
+import { Rule, Schedule } from "aws-cdk-lib/aws-events";
+import { LambdaFunction } from "aws-cdk-lib/aws-events-targets";
 import { Code, Function, Runtime } from "aws-cdk-lib/aws-lambda";
 import { SqsEventSource } from "aws-cdk-lib/aws-lambda-event-sources";
 import { Bucket } from "aws-cdk-lib/aws-s3";
@@ -28,6 +30,10 @@ export function defineApp(app: App): void {
     code,
   });
   jobs.grantSendMessages(producer);
+  new Rule(stack, "Nightly", {
+    schedule: Schedule.rate(Duration.days(1)),
+    targets: [new LambdaFunction(producer)],
+  });
 
   const worker = new Function(stack, "Worker", {
     runtime: Runtime.NODEJS_22_X,

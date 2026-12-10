@@ -5,9 +5,11 @@ specification {
   element function
   element module
   element queue
+  element resource
   element topic
   relationship publish
   relationship readwrite
+  relationship trigger
   relationship write
   tag generated
 }
@@ -43,6 +45,14 @@ model {
       }
     }
 
+    nightly = resource 'Nightly' {
+      #generated
+      metadata {
+        cdkPath 'EventPipeline/Nightly'
+        cfnTypes 'AWS::Events::Rule, AWS::Lambda::Permission'
+      }
+    }
+
     notifications = topic 'Notifications' {
       #generated
       metadata {
@@ -75,6 +85,27 @@ model {
       }
     }
 
+    jobs -[trigger]-> worker {
+      metadata {
+        via 'event-source'
+        confidence 'high'
+        evidence 'WorkerSqsEventSourceEventPipelineJobsCFE7D2C3BE863B7E: AWS::Lambda::EventSourceMapping'
+      }
+    }
+    nightly -[trigger]-> producer {
+      metadata {
+        via 'event-source'
+        confidence 'high'
+        evidence 'NightlyC44EE0A7: AWS::Events::Rule'
+      }
+    }
+    notifications -[trigger]-> auditQueue {
+      metadata {
+        via 'event-source'
+        confidence 'high'
+        evidence 'AuditQueueEventPipelineNotificationsAD673A58924501D6: AWS::SNS::Subscription'
+      }
+    }
     producer -[readwrite]-> jobs {
       metadata {
         via 'iam'

@@ -200,11 +200,23 @@ L2/L3 constructを論理モデルの要素に、StageとStackをデプロイモ�
 - 呼び出される側は、Resourceの `Ref`・`Fn::GetAtt`・`Fn::Join`・`Fn::Sub` が指すlogicalIdを吸収した要素。スタック外のARNは警告して飛ばす
 - 根拠は `<ポリシーのlogicalId>: <アクション, ...>` の形で、ポリシーごとに1件
 
+**イベントソースからの推論(P1の実装)**
+
+- 関係はイベントを出す側の要素 → 受け取る側の要素を向き、kindは `trigger`、確度はhigh
+- 端点は型ごとに次のプロパティの `Ref`・`Fn::GetAtt`・`Fn::Join`・`Fn::Sub` が指すlogicalIdを吸収した要素
+  - `AWS::Lambda::EventSourceMapping`: `EventSourceArn` → `FunctionName`
+  - `AWS::SNS::Subscription`: `TopicArn` → `Endpoint`
+  - `AWS::S3::Bucket`: バケット自身 → `NotificationConfiguration` の `LambdaFunctionConfigurations[].Function`・`QueueConfigurations[].Queue`・`TopicConfigurations[].Topic`
+  - `Custom::S3BucketNotifications`(CDKの `addEventNotification`): `BucketName` → `NotificationConfiguration` の `LambdaFunctionArn`・`QueueArn`・`TopicArn`。`ServiceToken` のハンドラは端点にしない
+  - `AWS::Events::Rule`: ルール自身 → `Targets[].Arn`。`DeadLetterConfig` と `RoleArn` は端点にしない
+- 根拠は `<logicalId>: <CloudFormationの型>`。同じ両端の根拠は1本の関係にまとめる
+- 端点がスタック外なら警告して飛ばす。警告にはプロパティ名だけを出し、値(メールアドレスやARN)は出さない。宛先を書いていないバケットとルールは警告しない
+
 **解決と整理の規則**
 
 - ポリシーのResourceが `*` の場合は関係を作らず、警告を出す
 - スタック間の参照は、`Fn::ImportValue` と相手スタックの `Outputs.Export` を名前で照合して解決する
-- 同じ両端の関係は1本にまとめ、確度の高い根拠を優先する
+- 同じ両端の関係は1本にまとめ、確度の高い根拠を優先する。向きは区別する。確度が同じなら、イベントソースの関係をIAMの関係より優先する(EventBridgeルールがStep Functionsを起動する権限は、起動そのものを表すルールの関係に含める)
 - 既定では確度medium以上だけを出力する。`depends` は出力しない
 - SDK経由の実行時呼び出しのうちIAMにも環境変数にも現れないものは検出できない。ヒントで補う
 
