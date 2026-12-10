@@ -29,7 +29,6 @@ export function synthFixture(name: FixtureName, outdir: string): void {
   const app = new App({
     outdir,
     analyticsReporting: false,
-    // Same feature flags as cdk.json, plus the metadata the CDK CLI enables by default.
     context: {
       "@aws-cdk/core:checkSecretUsage": true,
       "aws:cdk:enable-path-metadata": true,

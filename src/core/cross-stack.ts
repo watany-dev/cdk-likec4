@@ -1,8 +1,9 @@
-import type { CfnResource, StackInput, Template } from "./assembly.js";
+import type { StackInput, Template } from "./assembly.js";
+import { InputError } from "./errors.js";
 import { compare } from "./emit.js";
 import type { Folded } from "./fold.js";
 import { importKey, outputKey, referencedIds } from "./infer-iam.js";
-import { constructPath, isJsonObject } from "./ir.js";
+import { constructPath } from "./ir.js";
 import type { ConstructPath, Json, Model } from "./ir.js";
 
 export interface FoldedStack {
@@ -41,7 +42,8 @@ function sameRefs(a: ReadonlyMap<string, Refs>, b: ReadonlyMap<string, Refs>): b
  * Each template resolves its own logical ids. A reference that crosses templates resolves when its
  * value names exactly one element through what is resolved so far (`AWS::Region` and other pseudo
  * parameters name none):
- * - the `importKey` of an export name that exactly one export in the assembly has, to its value;
+ * - the `importKey` of an export name, to its value, when exactly one export in the importing
+ *   template's Stage has that name, or, when its Stage has none, exactly one in the assembly;
  * - a nested stack's parameter, to the value its parent passes in `Parameters`;
  * - the `outputKey` of a parent's `Fn::GetAtt` of a nested stack's output, to the output's value.
  * Chains, such as one nested stack's output passed to a sibling's parameter, resolve by repeating
@@ -51,6 +53,7 @@ export function resolveStacks(stacks: readonly FoldedStack[]): ResolvedTemplate[
   const templates = stacks.flatMap(({ stack, model, folded }) =>
     stack.templates.map((each) => ({
       ...each,
+      stage: stack.layout.stagePath ?? "",
       local: new Map(
         model.nodes.flatMap((node) => {
           const element = folded.absorbedBy.get(node.id);
@@ -61,33 +64,49 @@ export function resolveStacks(stacks: readonly FoldedStack[]): ResolvedTemplate[
       ),
     })),
   );
-  type Unit = (typeof templates)[number];
-  const byFile = new Map(templates.map((each) => [each.file, each]));
-  const exportCount = new Map<string, number>();
-  for (const { template } of templates)
-    for (const [name] of template.exports) exportCount.set(name, (exportCount.get(name) ?? 0) + 1);
+  const exporters = new Map<string, number>();
+  const count = (key: string) => exporters.set(key, (exporters.get(key) ?? 0) + 1);
+  for (const { stage, template } of templates)
+    for (const [name] of template.exports) {
+      count(JSON.stringify([stage, name]));
+      count(JSON.stringify([null, name]));
+    }
+  /** Every key a round can resolve; chains longer than this many rounds mean a cycle. */
+  const keys = templates.reduce(
+    (sum, { template, parent }) =>
+      sum +
+      template.exports.length +
+      template.outputs.length +
+      Object.keys(parent?.parameters ?? {}).length,
+    0,
+  );
 
   let derived = new Map<string, Refs>();
-  const refsOf = (file: string): Refs =>
-    new Map([...(byFile.get(file) as Unit).local, ...(derived.get(file) ?? [])]);
-  for (;;) {
+  const refsOf = (file: string, local: Refs): Refs =>
+    new Map([...local, ...(derived.get(file) ?? [])]);
+  for (let round = 0; ; round++) {
+    if (round > keys + 1)
+      throw new InputError(
+        "Parameters, Outputs or exports reference each other in a cycle.",
+        "Re-run `cdk synth`; CloudFormation rejects circular references, so the assembly is damaged.",
+      );
     const next = new Map(templates.map(({ file }) => [file, new Map<string, ConstructPath>()]));
     const into = (file: string) => next.get(file) as Map<string, ConstructPath>;
     const imports = new Map<string, ConstructPath>();
-    for (const { file, template, parent } of templates) {
-      const refs = refsOf(file);
+    const localOf = new Map(templates.map(({ file, local }) => [file, local]));
+    for (const { file, stage, template, parent, local } of templates) {
+      const refs = refsOf(file, local);
       for (const [name, value] of template.exports) {
-        const element = exportCount.get(name) === 1 ? only(value, refs) : undefined;
-        if (element !== undefined) imports.set(importKey(name), element);
+        const element = only(value, refs);
+        if (element === undefined) continue;
+        if (exporters.get(JSON.stringify([stage, name])) === 1)
+          imports.set(JSON.stringify([stage, name]), element);
+        if (exporters.get(JSON.stringify([null, name])) === 1)
+          imports.set(JSON.stringify([null, name]), element);
       }
       if (parent === undefined) continue;
-      const parentRefs = refsOf(parent.file);
-      // `nestedStacks` comes from the parent's resources, so the parent has this one.
-      const { properties } = (byFile.get(parent.file) as Unit).template.resources.find(
-        ({ logicalId }) => logicalId === parent.logicalId,
-      ) as CfnResource;
-      const parameters = properties.Parameters;
-      for (const [name, value] of Object.entries(isJsonObject(parameters) ? parameters : {})) {
+      const parentRefs = refsOf(parent.file, localOf.get(parent.file) as Refs);
+      for (const [name, value] of Object.entries(parent.parameters)) {
         const element = only(value, parentRefs);
         if (element !== undefined) into(file).set(name, element);
       }
@@ -96,9 +115,24 @@ export function resolveStacks(stacks: readonly FoldedStack[]): ResolvedTemplate[
         if (element !== undefined) into(parent.file).set(outputKey(parent.logicalId, key), element);
       }
     }
-    for (const refs of next.values()) for (const entry of imports) refs.set(...entry);
+    for (const { file, stage, template } of templates)
+      for (const name of new Set(
+        referencedIds([
+          ...template.resources.map(({ properties }) => properties),
+          ...template.outputs.map(([, value]) => value),
+        ]),
+      )) {
+        if (!name.startsWith(importKey(""))) continue;
+        const exportName = name.slice(importKey("").length);
+        const inStage = exporters.has(JSON.stringify([stage, exportName]));
+        const element = imports.get(JSON.stringify([inStage ? stage : null, exportName]));
+        if (element !== undefined) into(file).set(name, element);
+      }
     if (sameRefs(next, derived)) break;
     derived = next;
   }
-  return templates.map(({ file, template }) => ({ template, absorbedBy: refsOf(file) }));
+  return templates.map(({ file, template, local }) => ({
+    template,
+    absorbedBy: refsOf(file, local),
+  }));
 }

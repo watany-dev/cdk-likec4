@@ -65,12 +65,80 @@ describe("Stages", () => {
     const { model } = generate({ files });
     expect(model).not.toContain("-[");
   });
+  it("resolves an export name that every Stage defines within the importing Stage", () => {
+    const stage = {
+      Data: {
+        resources: queue(),
+        outputs: { O: { Value: { "Fn::GetAtt": ["Q", "Arn"] }, Export: { Name: "QueueArn" } } },
+      },
+      Api: {
+        resources: {
+          Fn: { type: "AWS::Lambda::Function", path: "Fn/Resource" },
+          M: {
+            type: "AWS::Lambda::EventSourceMapping",
+            path: "Fn/M/Resource",
+            properties: {
+              FunctionName: { Ref: "Fn" },
+              EventSourceArn: { "Fn::ImportValue": "QueueArn" },
+            },
+          },
+        },
+      },
+    };
+    const result = generate(stagedAssembly({ Dev: stage, Prod: stage }));
+    expect(result.warnings).toEqual([]);
+    expect(result.model).toContain("  data.q -[trigger]-> api.fn {");
+  });
   it("asks for nothing but manifest.json before it has it", () => {
     expect(missingFiles({})).toEqual(["manifest.json"]);
   });
 });
 
 describe("nested stacks", () => {
+  it("leaves a child Stack's nested stacks to that Stack", () => {
+    const { model } = generate(
+      multiStackAssembly({
+        Parent: { resources: queue(), fqns: { Child: "aws-cdk-lib.Stack" } },
+        "Parent/Child": { resources: {}, nested: { N: { resources: queue() } } },
+      }),
+    );
+    expect(model).toContain("        cdkPath 'Parent/Child/N/Q'");
+  });
+  it("stops with an InputError instead of looping on circular references", () => {
+    const join = (...values: Json[]): Json => ({ "Fn::Join": ["", values] });
+    const nestedLoop = multiStackAssembly({
+      S: {
+        resources: { B: { type: "AWS::S3::Bucket", path: "B/Resource" } },
+        nested: {
+          N: {
+            parameters: {
+              P: join({ Ref: "B" }, { "Fn::GetAtt": [nestedStackId("N"), "Outputs.O"] }),
+            },
+            resources: queue(),
+            outputs: { O: { Value: join({ Ref: "P" }, { Ref: "Q" }) } },
+          },
+        },
+      },
+    });
+    const exportLoop = multiStackAssembly({
+      A: {
+        resources: queue(),
+        outputs: {
+          X: { Value: join({ Ref: "Q" }, { "Fn::ImportValue": "y" }), Export: { Name: "x" } },
+        },
+      },
+      B: {
+        resources: queue(),
+        outputs: {
+          Y: { Value: join({ Ref: "Q" }, { "Fn::ImportValue": "x" }), Export: { Name: "y" } },
+        },
+      },
+    });
+    for (const input of [nestedLoop, exportLoop])
+      expect(() => generate(input)).toThrow(
+        /^Parameters, Outputs or exports reference each other in a cycle\.\nFix: /,
+      );
+  });
   const nested = (overrides: Partial<TestStack> = {}): TestStack => ({
     resources: {},
     nested: { Inner: { resources: queue(), ...overrides } },

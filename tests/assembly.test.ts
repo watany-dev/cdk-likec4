@@ -131,9 +131,9 @@ describe("readAssembly", () => {
     const [only] = readAssembly(files).stacks;
     expect(only?.templates.map(({ file, parent }) => [file, parent])).toEqual([
       ["d/S.template.json", undefined],
-      ["d/A.nested.json", { file: "d/S.template.json", logicalId: "A" }],
-      ["d/AA.nested.json", { file: "d/A.nested.json", logicalId: "Deeper" }],
-      ["d/B.nested.json", { file: "d/S.template.json", logicalId: "B" }],
+      ["d/A.nested.json", { file: "d/S.template.json", logicalId: "A", parameters: {} }],
+      ["d/AA.nested.json", { file: "d/A.nested.json", logicalId: "Deeper", parameters: {} }],
+      ["d/B.nested.json", { file: "d/S.template.json", logicalId: "B", parameters: {} }],
     ]);
     expect(() =>
       readAssembly({

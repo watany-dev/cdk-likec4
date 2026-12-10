@@ -155,7 +155,6 @@ export function assembly(
   return multiStackAssembly({ [stack]: { resources, fqns } });
 }
 
-/** The layout, parsed tree and parsed templates of a single-stack assembly. */
 export function onlyStack(input: GenerateInput): {
   readonly layout: StackLayout;
   readonly tree: TreeNode;

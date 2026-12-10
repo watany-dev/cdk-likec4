@@ -50,8 +50,7 @@ function firstPerDirection(edges: readonly Edge[]): Edge[] {
  */
 function mergeStages(stacks: readonly { stagePath: string | undefined; folded: Folded }[]) {
   const merged = new Map<ConstructPath, Map<ConstructPath, Element>>();
-  /** Full construct path of the first construct of each logical element. */
-  const first = new Map<ConstructPath, string>();
+  const firstFullPath = new Map<ConstructPath, string>();
   const logical = new Map<ConstructPath, ConstructPath>();
   for (const { stagePath, folded } of stacks) {
     const stackPath = constructPath(
@@ -65,12 +64,12 @@ function mergeStages(stacks: readonly { stagePath: string | undefined; folded: F
       const path = constructPath(`${stackPath}/${element.path}`);
       if (other !== undefined && (other.kind !== element.kind || other.icon !== element.icon))
         throw new InputError(
-          `Constructs ${first.get(path)} and ${full} are one element of the logical model, but their ` +
+          `Constructs ${firstFullPath.get(path)} and ${full} are one element of the logical model, but their ` +
             "primary resources give different kinds or icons.",
           "Give the construct the same primary resource type in every Stage, or rename it in one Stage.",
         );
       logical.set(constructPath(full), path);
-      if (other === undefined) first.set(path, full);
+      if (other === undefined) firstFullPath.set(path, full);
       elements.set(element.path, {
         ...element,
         cfnTypes: [...new Set([...(other?.cfnTypes ?? []), ...element.cfnTypes])].sort(compare),

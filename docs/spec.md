@@ -261,6 +261,8 @@ L2/L3 constructを論理モデルの要素に、StageとStackをデプロイモ�
 
 - ポリシーのResourceが `*` の場合は関係を作らず、警告を出す
 - スタック間の参照は、リテラルの `Fn::ImportValue` の名前を、assemblyの全スタックの `Outputs.<キー>.Export.Name`(リテラルの文字列だけ)と照合して解決する。その名前のexportがassembly全体でちょうど1つあり、その `Value` の `Ref`・`Fn::GetAtt`・`Fn::Join`・`Fn::Sub` が出力元スタックのちょうど1つの要素を指すときだけ、importはその要素を指す(`AWS::Region` などの疑似パラメータは数えない)。IAMのResource、イベントソースと統合設定の端点は、どれもこの1つの規則で解決する(`src/core/cross-stack.ts`)
+- Stageを含むassemblyでは、exportの名前はまず参照するテンプレートと同じStage(ネストしたassembly)の中で照合する。そのStageにその名前のexportがなければassembly全体で照合する。StageごとにaccountかStack名が違えば同じexport名を使えるため
+- Parameters・Outputs・exportが互いを循環して参照する壊れたassemblyは、原因を示して終了コード2で止める
 - ネストしたスタックとの参照も同じ「ちょうど1つの要素を指すときだけ」の規則で解決する。ネストしたスタックの `Ref` のパラメータは、親の `AWS::CloudFormation::Stack` の `Parameters` にある同名の値を指し、親の `Fn::GetAtt: [<スタック>, "Outputs.<名前>"]` は、ネストしたスタックの `Outputs.<名前>.Value` を指す。兄弟のネストしたスタックの間の参照(片方のOutputsを親が読み、もう片方のParametersに渡す)は、変化がなくなるまで解決を繰り返してたどる
 - 解決しないimportは関係を作らず、スタック外の参照と同じ警告を出す。どのスタックもexportしていない名前、同じ名前のexportが2つ以上(同じスタックの中でも)、`Value` が要素を指さない(リテラルや捨てた補助リソース)か2つ以上の要素を指す場合がこれに当たる。名前を組み込み関数(`Fn::Sub` など)で作るimportはexportと照合しない
 - ポリシーの呼び出す側(ロールを使う要素)は、ポリシーと同じスタックのロールだけで決める。他スタックからimportしたロールに付けたポリシーは、使う要素がないと警告する

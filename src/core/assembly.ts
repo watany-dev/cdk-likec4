@@ -14,15 +14,18 @@ export interface StackLayout {
   readonly stackPath: ConstructPath;
   /** Construct path of the innermost Stage around the stack, absent outside Stages. */
   readonly stagePath?: ConstructPath;
-  /** Template file. */
   readonly templateFile: string;
 }
 
 export interface StackTemplate {
   readonly file: string;
   readonly template: Template;
-  /** For a nested stack: the parent template and the logical id of its AWS::CloudFormation::Stack. */
-  readonly parent?: { readonly file: string; readonly logicalId: string };
+  /** For a nested stack: the parent template, and the logical id and `Parameters` of its AWS::CloudFormation::Stack there. */
+  readonly parent?: {
+    readonly file: string;
+    readonly logicalId: string;
+    readonly parameters: JsonObject;
+  };
 }
 
 export interface StackInput {
@@ -34,7 +37,6 @@ export interface StackInput {
 export interface Assembly {
   /** The root manifest first, then nested assemblies (Stages) depth first. */
   readonly manifests: readonly Json[];
-  /** tree.json */
   readonly tree: Json;
   /** Sorted by stack path. */
   readonly stacks: readonly StackInput[];
@@ -114,8 +116,7 @@ function artifacts(manifest: Json, file: string): [string, JsonObject][] {
     .sort(([a], [b]) => (a < b ? -1 : 1));
 }
 
-/** `file` resolved against the directory of `from`. */
-function besides(from: string, file: string): string {
+function resolveSibling(from: string, file: string): string {
   return from.slice(0, from.lastIndexOf("/") + 1) + file;
 }
 
@@ -138,7 +139,7 @@ function walk(get: (file: string) => Json | undefined): Assembly | undefined {
           artifactId: id,
           stackPath: constructPath(optionalString(artifact.displayName) ?? id),
           ...(stagePath === undefined ? {} : { stagePath }),
-          templateFile: besides(
+          templateFile: resolveSibling(
             file,
             relativeFile(
               expectObject(artifact.properties, `${what} properties`).templateFile,
@@ -153,7 +154,7 @@ function walk(get: (file: string) => Json | undefined): Assembly | undefined {
           `${what} properties.directoryName`,
         );
         readManifest(
-          besides(file, `${directory}/manifest.json`),
+          resolveSibling(file, `${directory}/manifest.json`),
           constructPath(optionalString(properties.displayName) ?? id),
         );
       }
@@ -188,8 +189,13 @@ function walk(get: (file: string) => Json | undefined): Assembly | undefined {
         if (json === undefined) return;
         const template = parseTemplate(json, file);
         templates.push({ file, template, ...(parent === undefined ? {} : { parent }) });
-        for (const [logicalId, nested] of template.nestedStacks)
-          readTemplate(besides(file, nested), { file, logicalId });
+        for (const [logicalId, nested] of template.nestedStacks) {
+          const { properties } = template.resources.find(
+            (resource) => resource.logicalId === logicalId,
+          ) as CfnResource;
+          const parameters = isJsonObject(properties.Parameters) ? properties.Parameters : {};
+          readTemplate(resolveSibling(file, nested), { file, logicalId, parameters });
+        }
       };
       readTemplate(layout.templateFile);
       return { layout, templates };
@@ -208,7 +214,6 @@ export function missingFiles(files: AssemblyFiles): string[] {
   return [...missing].sort();
 }
 
-/** Every stack of the assembly with its templates, nested stacks and Stages included. */
 export function readAssembly(files: AssemblyFiles): Assembly {
   const assembly = walk((file) => {
     if (Object.hasOwn(files, file)) return files[file];
