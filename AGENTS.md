@@ -1,0 +1,125 @@
+# AGENTS.md — cdk-likec4
+
+開発者とコーディングエージェント向けの文書です。ツールの使い方は [README](README.md)、仕様とロードマップは [docs/spec.md](docs/spec.md) を参照してください。
+
+## 目的・構成
+
+CDK の cloud assembly（`cdk.out`）から LikeC4 DSL を生成し、インフラ変更と図を同じ PR で同期させる CLI。
+仕様は `docs/spec.md`、フェーズと完了条件は同ファイルの「ロードマップ」。現在は **P1（v0.1 MVP）**。
+Node 24 / npm / strict TypeScript / Vite+。単一 npm パッケージで始め、分割は P3 で再検討する。
+
+- 図のモデル部分の正本は CDK（cloud assembly）。人が書くのはビュー・説明文・外部システムと利用者だけ。
+- 処理は Loader → Extractor → Inference → Mapper → Emitter の一方向。I/O は Loader と Emitter に限り、
+  ほかは純粋関数にする。`src/core/`（I/O なし）と `src/cli/`（Loader・Emitter・CLI）に分ける。
+- `fixtures/<name>/` はゴールデンテスト用サンプル CDK アプリで、`expected/model.c4` はその生成済み期待図。
+  期待図は手編集せず `npm run golden:update` で再生成し、差分をレビューする。
+- `tests/` unit/PBT、`formal/` 独立 npm プロジェクト（tla-ts）、`web/` 最小説明ページ。
+
+## ハードルール
+
+- 決定性: 同じ cloud assembly と設定から、バイト単位で同じ出力を得る。時刻・乱数・絶対パス・OS 依存の改行を出力しない。
+- `generated/` 配下の生成物を手編集しない。手書きファイルは生成要素を ID で参照するだけにする。
+- 生成時に AWS 認証・ネットワークアクセス・AWS lookup を使わない。資格情報、env 固定 account、deploy ステップを追加しない。
+  例外は npm 公開の workflow のみで、追加する PR でトークンの扱いを明記する。
+- 環境変数の値・シークレットを出力しない。account ID は既定でマスクする。
+- 推論した関係はすべて根拠（evidence）と確度を持つ。根拠なしの矢印を出さない。
+- `docs/invariants.md` の INV 番号は再採番・再利用しない。変更・追加は実装・テストと同じ PR で行う。
+- formal は抽象モデル。証明の範囲を明記し、生成 `.tla/.cfg` を手編集しない。
+- カバレッジ95%、mutation90%の閾値を、単に通す目的で下げない。
+- Vite+ を更新するときは overrides の core alias / Vitest / coverage も公式 bundled version と揃える。
+
+## 必要環境とコマンド
+
+Node.js **24.22.1**（`.nvmrc`、最低24.11）、npm 11.19.1（Node 同梱版）、git。
+Vite+ の global install、AWS CLI/アカウント、Java、Graphviz の native binary は不要。
+
+```sh
+git clone https://github.com/watany-dev/cdk-likec4.git
+cd cdk-likec4
+npm ci
+npm run formal:install
+npm run check        # typecheck/lint/format/trace/unit+PBT/verify:fold/synth/validate/formal/build
+npm run mutation     # Stryker (src/ 全体)
+npm run diagram:export
+FC_RUNS=1000 FC_SEED=42 npm run test:pbt
+```
+
+個別コマンドは下の「全コマンド」を参照。サンプル construct の変更手順は `.claude/skills/change-construct/SKILL.md`。
+feature branch で作業し、修正は失敗テストから始め、push 前に上記検証を回す。
+CI は `docs/ci.md` を参照。ローカル成功と GitHub Actions 実行を混同しない。
+
+## ディレクトリ構成
+
+```text
+bin/cdk-likec4.ts             CLI の薄い入口
+src/core/                     I/O なしの生成器 (assembly 解析、IR、extract、fold、IAM・イベントソース推論、emit)
+src/cli/                      Loader (cdk.out 読み込み)、model.c4 の読み書き、LikeC4 ワークスペースの検証、gen と check コマンド
+fixtures/<name>/app.ts        環境に依存しないサンプル CDK app (インラインコード、lookup なし)
+fixtures/<name>/expected/     生成済み期待図 model.c4 (1 fixture = 1 LikeC4 workspace)
+fixtures/fixtures.ts          fixture 一覧と in-process synth
+fixtures/cdk-app.ts           cdk.json 用の入口 (FIXTURE で選択、既定 artifact-store)
+tests/                        unit + ゴールデン + fast-check PBT
+scripts/                      INV trace、fold の有界全探索、ゴールデン再生成、fixture ごとの LikeC4 validate/DOT、SVG export
+formal/                       別 npm/lock/tsconfig の tla-ts 仕様
+web/                          Vite+ の最小説明ページ
+docs/spec.md                  CLI の仕様とロードマップ
+docs/invariants.md            INV の契約 (INV-1 は廃止)
+.claude/skills/                construct 変更用と fold 検査用の skill
+.claude/settings.json         Claude Code 用 pstack plugin の有効化
+AGENTS.md                     steering と開発者向けガイド (この文書)
+CLAUDE.md                     Claude Code 用。AGENTS.md の import と pstack の設定
+.github/dependabot.yml        npm (root/formal) + Actions
+```
+
+## 全コマンド
+
+| コマンド                                                | 内容                                                                                                                                            |
+| ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `npm run dev`                                           | `vp dev`、説明ページの dev server                                                                                                               |
+| `npm run build` / `npm run preview`                     | `vp build` / `vp preview`、説明ページを dist に生成/表示                                                                                        |
+| `npm run cli -- gen [--assembly <dir>] [--out <dir>]`   | `cdk-likec4 gen`。既定は `cdk.out` → `architecture/generated/model.c4`                                                                          |
+| `npm run cli -- check [--assembly <dir>] [--out <dir>]` | `cdk-likec4 check`。再生成して `model.c4` と比べ、一致したら `--out` の親を LikeC4 で検証する。差分かエラーがあれば終了コード 1（書き込まない） |
+| `npm run golden:update`                                 | 全 fixture を in-process synth し、CLI で `expected/model.c4` を再生成                                                                          |
+| `npm run typecheck`                                     | strict tsc、生成器/fixture/test/web/config                                                                                                      |
+| `npm run lint`                                          | `vp lint`、Oxlint + type-aware/typecheck                                                                                                        |
+| `npm run format` / `npm run format:check`               | Oxfmt の書き込み / チェック                                                                                                                     |
+| `npm run trace`                                         | docs の INV と PBT テスト名の対応                                                                                                               |
+| `npm run verify:fold`                                   | fold の有界全探索 (5ノードまでの全 construct ツリーで INV-7/INV-10) + negative control                                                          |
+| `npm test`                                              | unit + ゴールデン + PBT + coverage (src 全体95%以上)                                                                                            |
+| `npm run test:watch` / `npm run test:pbt`               | watch / PBT のみ                                                                                                                                |
+| `npm run synth`                                         | `cdk synth --no-lookups --quiet`、既定 fixture を cdk.out に生成（`FIXTURE=<name>` で切替）                                                     |
+| `npm run diagram:validate`                              | 各 `fixtures/*/expected` を `likec4 validate`                                                                                                   |
+| `npm run diagram:export`                                | 各 fixture の LikeC4 DOT + SVG を `diagrams/<name>/` に生成（WASM Graphviz 表現）                                                               |
+| `npm run formal:install`                                | 独立 formal の `npm ci`                                                                                                                         |
+| `npm run formal:check`                                  | formal の型検査 + 全状態モデル検査 + negative control                                                                                           |
+| `npm run mutation`                                      | src 全体の Stryker、90%以上、reports/mutation に HTML/JSON                                                                                      |
+| `npm run check`                                         | typecheck → lint → format → trace → test → verify:fold → synth → validate → formal → build                                                      |
+
+formal だけを独立で回すときは `cd formal && npm ci && npm test`。
+npm には未公開のため `package.json` に `bin` はまだなく、`npm run cli` が `bin/cdk-likec4.ts` を `tsx` でそのまま実行する。
+
+## テストと検証の範囲
+
+ゴールデンテストは各 fixture を in-process で synth し、実際の Loader と生成器の出力を `expected/model.c4` と
+バイト単位で比べます。生成器の PBT は、JSON のキー順・リソース順を入れ替えても出力が変わらないこと、
+補助型でないリソースがちょうど1つの葉要素に入ること、ID 衝突がエラーになること、関係がすべて根拠と確度を持ち
+IAM の関係は principal → 対象、イベントソースの関係はイベントを出す側 → 受け取る側を向くことを検査します。artifact-store の PBT は、生成した project/stage ごとに synth し、
+タグ、S3 の保護設定、SSM 名、CloudFormation Ref と生成図の関係を検査します。
+fold の性質（INV-7 と、主リソースを持つ construct を分割しない INV-10）は、5ノードまでの construct ツリーとリソース配置の
+全通り（777,105 通り）でも `npm run verify:fold` が実際の `extract`/`fold` を通して検査し、fold を壊した変種で反例が出ることも確かめます。
+INV 番号は再利用しません。[不変条件](docs/invariants.md)を参照してください。
+
+形式検査は「参照元 catalog があるなら参照先 bucket が存在する」という有限モデルの安全性。
+作成 guard を外した仕様で反例が出ることも確認します。
+実 AWS の障害・IAM・データ保全・任意サイズのグラフを証明するものではありません。
+S3 の Retain とモデルの削除の意味の違いも [formal/README](formal/README.md) に記載しています。
+
+## CI/CD・依存更新
+
+[CI の設計](docs/ci.md)。用意した定義は ci（PR/main/手動）、mutation（手動/週次）、
+diagram（PR/main/手動、図の artifact）。デプロイ資格情報が要る処理は入れていません。
+3つの workflow は `.github/workflows/` にあります。実行結果は GitHub Actions を確認してください。
+Dependabot の設定は公開し、npm ルート・formal・Actions を週次更新します。
+
+Vite+ は npm の安定版1.8.0を採用し、Vite/Vitest の alias/pin を公式手順に合わせています。
+更新時は `npm exec -- vp toolchain` と overrides の整合性を確認してください。
