@@ -18,6 +18,8 @@ export interface TestStack {
   readonly outputs?: { readonly [key: string]: Json };
   /** Nested stacks by stack-relative construct path. Their resource paths are relative to them. */
   readonly nested?: Record<string, TestNestedStack>;
+  /** `constructInfo.fqn` by stack-relative construct path. */
+  readonly fqns?: { readonly [path: string]: string };
 }
 
 export interface TestNestedStack extends TestStack {
@@ -51,10 +53,11 @@ function addStack(
   files: Record<string, Json>,
   root: MutableNode,
   file: string,
-  { resources, outputs, nested = {} }: TestStack,
+  { resources, outputs, nested = {}, fqns = {} }: TestStack,
 ): void {
   for (const resource of Object.values(resources))
     if (resource.path !== undefined) nodeAt(root, resource.path);
+  for (const [path, fqn] of Object.entries(fqns)) nodeAt(root, path).constructInfo = { fqn };
   const nestedResources = Object.entries(nested).map(([path, stack]) => {
     const node = nodeAt(root, path);
     node.constructInfo = { fqn: "aws-cdk-lib.NestedStack" };
@@ -144,8 +147,12 @@ export function multiStackAssembly(stacks: Record<string, TestStack>): GenerateI
   return stagedAssembly({ "": stacks });
 }
 
-export function assembly(resources: Record<string, TestResource>, stack = "S"): GenerateInput {
-  return multiStackAssembly({ [stack]: { resources } });
+export function assembly(
+  resources: Record<string, TestResource>,
+  stack = "S",
+  fqns: TestStack["fqns"] = {},
+): GenerateInput {
+  return multiStackAssembly({ [stack]: { resources, fqns } });
 }
 
 /** The layout, parsed tree and parsed templates of a single-stack assembly. */

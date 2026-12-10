@@ -1,0 +1,272 @@
+import { describe, expect, it } from "vite-plus/test";
+import { generate, InputError } from "../src/core/index.js";
+import type { Json } from "../src/core/ir.js";
+import { CDK_PROVIDER_FQN, isInternalConstruct } from "../src/core/registry.js";
+import { assembly } from "./helpers.js";
+import type { TestResource } from "./helpers.js";
+
+const HEX = "aae0aa3c5b4d4f87b02d85b201efdd8a";
+const AUTO_DELETE = "Custom::S3AutoDeleteObjectsCustomResourceProvider";
+const CONSTRUCT = "constructs.Construct";
+const getAtt = (id: string): Json => ({ "Fn::GetAtt": [id, "Arn"] });
+const FQNS = {
+  [`LogRetention${HEX}`]: CONSTRUCT,
+  [AUTO_DELETE]: CDK_PROVIDER_FQN,
+};
+const asm = (resources: Record<string, TestResource>, fqns: Record<string, string> = {}) =>
+  assembly(resources, "S", { ...FQNS, ...fqns });
+
+describe("internal construct ids", () => {
+  it.each([
+    [`LogRetention${HEX}`, CONSTRUCT],
+    [`BucketNotificationsHandler${HEX}`, CONSTRUCT],
+    ["AWS679f53fac002430cb0da5b7982bd2287", "aws-cdk-lib.aws_lambda.Function"],
+    [AUTO_DELETE, CDK_PROVIDER_FQN],
+    ["AWSCDKCfnUtilsProviderCustomResourceProvider", CDK_PROVIDER_FQN],
+    ["AWSCDK.TriggerCustomResourceProviderCustomResourceProvider", CDK_PROVIDER_FQN],
+  ])("hides %s (%s)", (id, fqn) => expect(isInternalConstruct(id, fqn)).toBe(true));
+
+  it.each([
+    ["LogRetention", CONSTRUCT],
+    [`LogRetention${HEX}`, "aws-cdk-lib.aws_lambda.Function"],
+    [`BucketNotificationsHandler${HEX}`, undefined],
+    [`LogRetention${HEX.slice(1)}`, CONSTRUCT],
+    [`LogRetention${HEX}0`, CONSTRUCT],
+    [`LogRetention${HEX.toUpperCase()}`, CONSTRUCT],
+    [`LogRetention${HEX.slice(1)}g`, CONSTRUCT],
+    [`XLogRetention${HEX}`, CONSTRUCT],
+    [`BucketNotificationsHandler${HEX.slice(1)}`, CONSTRUCT],
+    [`BucketNotificationsHandler${HEX}0`, CONSTRUCT],
+    [`BucketNotificationsHandler${HEX.slice(1)}g`, CONSTRUCT],
+    [`XBucketNotificationsHandler${HEX}`, CONSTRUCT],
+    ["AWS679f53fac002430cb0da5b7982bd2287X", undefined],
+    ["XAWS679f53fac002430cb0da5b7982bd2287", undefined],
+    ["Custom::MineCustomResourceProvider", "aws-cdk-lib.CustomResourceProvider"],
+    [AUTO_DELETE, undefined],
+    [`${AUTO_DELETE}X`, CDK_PROVIDER_FQN],
+    ["Handler", CDK_PROVIDER_FQN],
+  ])("keeps %s (%s)", (id, fqn) => expect(isInternalConstruct(id, fqn)).toBe(false));
+});
+
+describe("hiding CDK internal handlers", () => {
+  const user: Record<string, TestResource> = {
+    Bucket: { type: "AWS::S3::Bucket", path: "Bucket/Resource" },
+    Fn: {
+      type: "AWS::Lambda::Function",
+      path: "Fn/Resource",
+      properties: { Role: getAtt("FnRole") },
+    },
+    FnRole: { type: "AWS::IAM::Role", path: "Fn/ServiceRole/Resource" },
+  };
+  const statement = (to: Json) => ({
+    Statement: [{ Effect: "Allow", Action: "s3:PutObject", Resource: to }],
+  });
+  const policy = (path: string, roles: readonly string[], to: Json = getAtt("Bucket")) => ({
+    type: "AWS::IAM::Policy",
+    path,
+    properties: { Roles: roles.map((role) => ({ Ref: role })), PolicyDocument: statement(to) },
+  });
+  const handler = (
+    prefix: string,
+    id: string,
+    role: Json = getAtt(`${prefix}Role`),
+  ): Record<string, TestResource> => ({
+    [`${prefix}Fn`]: {
+      type: "AWS::Lambda::Function",
+      path: `${id}/Handler`,
+      properties: { Role: role },
+    },
+    [`${prefix}Role`]: { type: "AWS::IAM::Role", path: `${id}/Role` },
+    [`${prefix}Policy`]: policy(`${id}/Role/DefaultPolicy/Resource`, [`${prefix}Role`], "*"),
+  });
+  const baseline = generate(asm(user));
+
+  it("leaves no element, relation or warning from the handlers and their policies", () => {
+    const input = asm({
+      ...user,
+      ...handler("Lr", `LogRetention${HEX}`),
+      ...handler("Prov", AUTO_DELETE),
+      BucketPolicyOnProviderRole: policy("Bucket/Notifications/HandlerPolicy/Resource", [
+        "ProvRole",
+      ]),
+    });
+    expect(generate(input)).toEqual(baseline);
+  });
+
+  it("drops what only a handler uses: a user's role it runs with, and managed policies on its role", () => {
+    const input = asm({
+      ...user,
+      ...handler("Lr", `LogRetention${HEX}`, getAtt("MyRole")),
+      MyRole: { type: "AWS::IAM::Role", path: "MyRole/Resource" },
+      MyRolePolicy: policy("MyRole/DefaultPolicy/Resource", ["MyRole"]),
+      LrRoleExtra: {
+        type: "AWS::IAM::ManagedPolicy",
+        path: "Extra/Resource",
+        properties: { PolicyDocument: statement(getAtt("Bucket")) },
+      },
+    });
+    const template = input.files["S.template.json"] as {
+      Resources: Record<string, { Properties?: Record<string, Json> }>;
+    };
+    (template.Resources.LrRole as { Properties?: Json }).Properties = {
+      ManagedPolicyArns: [{ Ref: "LrRoleExtra" }],
+    };
+    expect(generate(input)).toEqual(baseline);
+  });
+
+  it("keeps the policies of a user's role that a user's resource also runs with, or that nothing runs with", () => {
+    const shared = asm({ ...user, ...handler("Lr", `LogRetention${HEX}`, getAtt("FnRole")) });
+    expect(generate(shared).model).toBe(baseline.model);
+    const withPolicy = (resources: Record<string, TestResource>) =>
+      generate(
+        asm({
+          ...resources,
+          FnPolicy: policy("Fn/ServiceRole/DefaultPolicy/Resource", ["FnRole"]),
+        }),
+      );
+    expect(
+      withPolicy({ ...user, ...handler("Lr", `LogRetention${HEX}`, getAtt("FnRole")) }),
+    ).toEqual(withPolicy(user));
+    const orphan = { ...user, Orphan: { type: "AWS::IAM::Role", path: "Orphan/Resource" } };
+    const orphanPolicy = { OrphanPolicy: policy("Orphan/DefaultPolicy/Resource", ["Orphan"]) };
+    expect(
+      generate(asm({ ...orphan, ...orphanPolicy, ...handler("Lr", `LogRetention${HEX}`) }))
+        .warnings,
+    ).toEqual([
+      "IAM policy OrphanPolicy: no element in this stack uses its roles; no relation inferred.",
+    ]);
+  });
+
+  it("leaves a resource with neither path metadata nor a tree.json id to extract's error", () => {
+    const input = asm({ ...user, ...handler("Lr", `LogRetention${HEX}`) });
+    const template = input.files["S.template.json"] as {
+      Resources: Record<string, { Metadata?: Json }>;
+    };
+    delete (template.Resources.Bucket as { Metadata?: Json }).Metadata;
+    expect(() => generate(input)).toThrow(InputError);
+  });
+
+  it("keeps a managed policy that a user's role also lists", () => {
+    const input = asm({
+      ...user,
+      ...handler("Lr", `LogRetention${HEX}`),
+      Shared: {
+        type: "AWS::IAM::ManagedPolicy",
+        path: "Shared/Resource",
+        properties: { Roles: [{ Ref: "LrRole" }], PolicyDocument: statement(getAtt("Bucket")) },
+      },
+    });
+    const template = input.files["S.template.json"] as {
+      Resources: Record<string, { Properties?: Record<string, Json> }>;
+    };
+    (template.Resources.FnRole as { Properties?: Json }).Properties = {
+      ManagedPolicyArns: [{ Ref: "Shared" }],
+    };
+    expect(generate(input).model).toContain("fn -[write]-> bucket");
+  });
+
+  it("keeps a user's own provider, which has the same id shape but another fqn", () => {
+    const input = asm(
+      { ...user, ...handler("Mine", "Custom::MineCustomResourceProvider") },
+      { "Custom::MineCustomResourceProvider": "aws-cdk-lib.CustomResourceProvider" },
+    );
+    expect(generate(input).model).toContain("'Custom::MineCustomResourceProvider/Handler'");
+  });
+
+  it("keeps a user's singleton function that has a handler's id but a Function fqn", () => {
+    const input = asm(handler("Lr", `LogRetention${HEX}`), {
+      [`LogRetention${HEX}`]: "aws-cdk-lib.aws_lambda.Function",
+    });
+    expect(generate(input).model).toContain(`'LogRetention${HEX}/Handler'`);
+  });
+
+  it("drops the inline policies of a user's role that only a handler runs with, wherever the role sits", () => {
+    const inline = (path: string): TestResource => ({
+      type: "AWS::IAM::Role",
+      path,
+      properties: {
+        Policies: [{ PolicyName: "seed", PolicyDocument: statement(getAtt("Bucket")) }],
+      },
+    });
+    const loose = asm({
+      ...user,
+      ...handler("Lr", `LogRetention${HEX}`, getAtt("SeedRole")),
+      SeedRole: inline("SeedRole/Resource"),
+    });
+    expect(generate(loose)).toEqual(baseline);
+    const owned = asm({
+      ...user,
+      ...handler("Lr", `LogRetention${HEX}`, getAtt("SeedRole")),
+      SeedRole: inline("Queue/SeedRole/Resource"),
+      Queue: { type: "AWS::SQS::Queue", path: "Queue/Resource" },
+    });
+    expect(generate(owned).model).not.toContain("queue -[");
+  });
+
+  it("keeps a user's bucket that a handler names in a Role-like property, and a policy attached to nothing", () => {
+    const input = asm({
+      ...user,
+      ...handler("Lr", `LogRetention${HEX}`),
+      LrOther: {
+        type: "AWS::Lambda::Function",
+        path: `LogRetention${HEX}/Other`,
+        properties: { Role: getAtt("LrRole"), LogsRole: { Ref: "Bucket" } },
+      },
+      Loose: {
+        type: "AWS::IAM::ManagedPolicy",
+        path: "Loose/Resource",
+        properties: { PolicyDocument: statement(getAtt("Bucket")) },
+      },
+    });
+    expect(generate(input).model).toBe(baseline.model);
+    expect(generate(input).warnings).toEqual([
+      "IAM policy Loose: no element in this stack uses its roles; no relation inferred.",
+    ]);
+  });
+
+  it("keeps a non-IAM resource whose Roles name only a handler's role", () => {
+    const input = asm({
+      ...user,
+      ...handler("Lr", `LogRetention${HEX}`),
+      Attach: {
+        type: "AWS::Cognito::IdentityPoolRoleAttachment",
+        path: "Attach",
+        properties: { Roles: { unauthenticated: getAtt("LrRole") } },
+      },
+    });
+    expect(generate(input).model).toContain("attach = resource 'Attach'");
+  });
+
+  it("finds a handler without path metadata by its logical id in tree.json", () => {
+    const input = asm({ ...user, ...handler("Lr", `LogRetention${HEX}`) });
+    interface Node {
+      children: Record<string, Node>;
+      attributes?: Json;
+    }
+    const template = input.files["S.template.json"] as {
+      Resources: Record<string, { Metadata?: Json }>;
+    };
+    delete (template.Resources.LrFn as { Metadata?: Json }).Metadata;
+    delete (template.Resources.Bucket as { Metadata?: Json }).Metadata;
+    const stack = (input.files["tree.json"] as unknown as { tree: Node }).tree.children.S as Node;
+    ((stack.children[`LogRetention${HEX}`] as Node).children.Handler as Node).attributes = {
+      "aws:cdk:cloudformation:logicalId": "LrFn",
+    };
+    ((stack.children.Bucket as Node).children.Resource as Node).attributes = {
+      "aws:cdk:cloudformation:logicalId": "Bucket",
+    };
+    expect(generate(input).model).toBe(baseline.model);
+  });
+
+  it("keeps a construct of the same name below another construct, and policies that also name a user role", () => {
+    const nested = asm({ ...user, ...handler("Lr", `Group/LogRetention${HEX}`) });
+    expect(generate(nested).model).toContain(`'Group/LogRetention${HEX}/Handler'`);
+
+    const shared = asm({
+      ...user,
+      ...handler("Lr", `LogRetention${HEX}`),
+      Shared: policy("Shared/Resource", ["LrRole", "FnRole"]),
+    });
+    expect(generate(shared).model).toContain("fn -[write]-> bucket");
+  });
+});

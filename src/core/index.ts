@@ -2,12 +2,13 @@ import { manifestWarnings, parseTree, readAssembly } from "./assembly.js";
 import type { AssemblyFiles } from "./assembly.js";
 import { resolveStacks } from "./cross-stack.js";
 import { compare, emit } from "./emit.js";
-import { extract } from "./extract.js";
+import { extract, scopeTemplates } from "./extract.js";
 import { fold } from "./fold.js";
 import type { Element, Folded } from "./fold.js";
 import { inferEvents } from "./infer-events.js";
 import { inferIam } from "./infer-iam.js";
 import { inferIntegrations } from "./infer-integrations.js";
+import { hideInternal } from "./internal.js";
 import { constructPath } from "./ir.js";
 import type { ConstructPath, Edge } from "./ir.js";
 import { InputError } from "./errors.js";
@@ -91,9 +92,14 @@ export function generate(input: GenerateInput): GenerateResult {
   const assembly = readAssembly(input.files);
   const warnings = assembly.manifests.flatMap(manifestWarnings);
   const tree = parseTree(assembly.tree);
-  const stacks = assembly.stacks.map((stack) => {
-    const model = extract(stack.layout, tree, stack.templates);
-    return { stack, model, folded: fold(model) };
+  const stacks = assembly.stacks.map(({ layout, templates }) => {
+    const roots = scopeTemplates(layout, tree, templates).map(({ root }) => root.path);
+    const visible = templates.map((each, index) => ({
+      ...each,
+      template: hideInternal(roots[index] as ConstructPath, tree, each.template),
+    }));
+    const model = extract(layout, tree, visible);
+    return { stack: { layout, templates: visible }, model, folded: fold(model) };
   });
   const resolved = resolveStacks(stacks);
   // For one direction, event sources win over integrations, and both over IAM.
