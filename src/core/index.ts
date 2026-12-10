@@ -7,6 +7,7 @@ import { inferEvents } from "./infer-events.js";
 import { inferIam } from "./infer-iam.js";
 import { inferIntegrations } from "./infer-integrations.js";
 import { inferRefs } from "./infer-refs.js";
+import { hideInternal } from "./internal.js";
 import type { Edge, Json } from "./ir.js";
 import { maskAccountIds } from "./mask.js";
 
@@ -45,7 +46,11 @@ export function generate(input: GenerateInput): GenerateResult {
   const layouts = stackLayouts(input.manifest);
   const tree = parseTree(input.tree);
   const stacks = layouts.map((layout) => {
-    const template = parseTemplate(input.templates[layout.templateFile], layout.templateFile);
+    const template = hideInternal(
+      layout.stackPath,
+      tree,
+      parseTemplate(input.templates[layout.templateFile], layout.templateFile),
+    );
     return { template, folded: fold(extract(layout, tree, template)) };
   });
   const resolved = resolveStacks(stacks);
