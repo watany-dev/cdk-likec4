@@ -1,5 +1,5 @@
 import { join, relative, sep } from "node:path";
-import { compare, InputError } from "../core/index.js";
+import { compare, InputError, oneLine } from "../core/index.js";
 
 export interface WorkspaceError {
   readonly file: string;
@@ -28,7 +28,7 @@ export async function validateWorkspace(
     const errors = workspace.getErrors().map((error) => ({
       file: join(shown, relative(root, error.sourceFsPath)).replaceAll(sep, "/"),
       line: error.line + 1,
-      message: error.message,
+      message: oneLine(error.message),
     }));
     const unique = new Map(
       errors.map((error) => [`${error.file}:${error.line}:${error.message}`, error]),

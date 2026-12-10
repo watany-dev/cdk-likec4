@@ -12,6 +12,7 @@ export { firstDifferentLine } from "./diff.js";
 export { compare } from "./emit.js";
 export { InputError } from "./errors.js";
 export { maskAccountIds } from "./mask.js";
+export { oneLine } from "./one-line.js";
 
 export interface GenerateInput {
   readonly manifest: Json;
