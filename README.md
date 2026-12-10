@@ -95,6 +95,7 @@ Fix: Update the listed lines so the hand-written files reference only ids in /pa
 
 L2 construct（主リソースを持つ construct）が 1 つの要素になり、スタックごとに `module` の下に並びます。
 IAM ロール、ロググループ、`Lambda::Permission` などの補助リソースは単独の要素にせず、それを使う要素に含めます。
+CDK が自分のために足す Lambda（`logRetention`、`addEventNotification`、`AwsCustomResource`、`autoDeleteObjects` やクロスリージョン参照の custom resource provider）は図に出しません。
 要素の kind は主リソースの種別から決まります（Lambda → `function`、DynamoDB・RDS → `database`、S3 → `bucket`、SQS → `queue`、SNS・EventBridge のバス → `topic`、API Gateway → `api`、ECS Service → `service`、Step Functions → `workflow`、CloudWatch の Alarm → `alarm`、その他 → `resource`）。
 
 関係は次の 3 つから推論します。

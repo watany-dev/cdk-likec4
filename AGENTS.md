@@ -53,7 +53,7 @@ CI は `docs/ci.md` を参照。ローカル成功と GitHub Actions 実行を�
 
 ```text
 bin/cdk-likec4.ts             CLI の薄い入口
-src/core/                     I/O なしの生成器 (assembly 解析、IR、extract、fold、付属物の畳み込み、スタック間参照の解決、IAM・イベントソース・統合設定推論、emit)
+src/core/                     I/O なしの生成器 (assembly 解析、CDK 内部リソースの除去、IR、extract、fold、付属物の畳み込み、スタック間参照の解決、IAM・イベントソース・統合設定推論、emit)
 src/cli/                      Loader (cdk.out 読み込み)、model.c4 の読み書き、LikeC4 ワークスペースの検証、gen と check コマンド
 fixtures/<name>/app.ts        環境に依存しないサンプル CDK app (インラインコード、lookup なし)
 fixtures/<name>/expected/     生成済み期待図 model.c4 (1 fixture = 1 LikeC4 workspace)

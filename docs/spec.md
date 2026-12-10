@@ -167,6 +167,18 @@ L2/L3 constructを論理モデルの要素に、StageとStackをデプロイモ�
 - 規則1の葉要素の外にある補助リソース以外のリソースは、それ自体を葉要素にし、配下のリソースを吸収する。葉要素は入れ子にしない
 - 規則2(コンテナ要素)を入れるまでは、葉要素はスタックの `module` の直下に平らに並ぶ
 
+**CDK内部リソースを隠す規則**
+
+- CDKが自前のハンドラ用にスタック直下へ足すconstructの配下にあるリソースは、畳み込みと推論の前に取り除く。図には要素も関係も出さず、そこから警告も出さない。表は `src/core/registry.ts` の `INTERNAL_CONSTRUCT_RULES` で、construct IDの正規表現で照合する
+  - `LogRetention<32桁の16進>`(`logRetention` のLambda)
+  - `BucketNotificationsHandler<32桁の16進>`(`addEventNotification` のLambda)
+  - `AWS679f53fac002430cb0da5b7982bd2287`(`AwsCustomResource` のLambda)
+  - `Custom::<名前>CustomResourceProvider`(`autoDeleteObjects`、VPCの `restrictDefaultSecurityGroup`、クロスリージョン参照などの `CustomResourceProvider`)
+- 照合するのはスタックの直下のIDだけ。同じIDでも、ほかのconstructの下にあれば隠さない
+- `Roles` が隠したロールだけを指すリソース(IAMポリシー)も取り除く(`addEventNotification` がバケットの下に置く `HandlerPolicy`、`AwsCustomResource` の `CustomResourcePolicy` など)。利用者のロールも指すポリシーは残す
+- パスはテンプレートの `aws:cdk:path` を使い、なければtree.jsonのlogicalIdから引く(要素への対応づけと同じ)
+- 利用者が書いたリソースから隠したリソースへの関係(`Custom::S3BucketNotifications` の `ServiceToken` など)は、もともと推論の根拠にしない
+
 **付属物の畳み込み**
 
 construct の木で決めた要素のうち、単独では構成を説明しない付属物は、参照でつながる所有者の要素に畳む。規則は `src/core/registry.ts` の `ATTACH_RULES`。
@@ -456,6 +468,7 @@ v1.0まで準備 + 5フェーズ、合計約21週を見込みます。期間は1
 
 - `gen` と `check`、決定的な出力、ゴールデンテスト
 - 畳み込みの既定規則すべて。IAM、イベントソース、統合設定からの推論
+- CDKが足す内部のハンドラ(LogRetention、S3通知、`AwsCustomResource`、`CustomResourceProvider`)を図から隠す(5章「CDK内部リソースを隠す規則」)
 - npm公開とREADME
 - kindを決めたCloudFormationの種別からLikeC4同梱のAWSアイコン(`aws:` で始まるもの)を割り当てて出力する(5章「アイコンの既定対応」)。`diagram:export` はGraphviz経由のSVGでアイコンを描かないため、`diagram:png` でLikeC4のUIを描画して確かめる
 - 完了条件: 実案件1件で、生成物を手で直さずに使える図になる

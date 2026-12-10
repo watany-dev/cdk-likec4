@@ -26,7 +26,7 @@ model {
       icon aws:simple-storage-service
       metadata {
         cdkPath 'EventPipeline/Archive'
-        cfnTypes 'AWS::S3::Bucket'
+        cfnTypes 'AWS::S3::Bucket, AWS::S3::BucketPolicy, Custom::S3AutoDeleteObjects, Custom::S3BucketNotifications'
       }
     }
 
@@ -93,6 +93,13 @@ model {
       }
     }
 
+    archive -[trigger]-> auditQueue {
+      metadata {
+        via 'event-source'
+        confidence 'high'
+        evidence 'ArchiveNotificationsDABEB081: Custom::S3BucketNotifications'
+      }
+    }
     jobs -[trigger]-> worker {
       metadata {
         via 'event-source'
