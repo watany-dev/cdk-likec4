@@ -180,6 +180,31 @@ describe("emit", () => {
       ].join("\n"),
     );
   });
+  it("writes the icon after the tag, and no icon line for an element without one", () => {
+    const base = folded([
+      ["Fn", "function"],
+      ["Other", "resource"],
+    ]);
+    const text = emit(
+      {
+        ...base,
+        elements: base.elements.map((e) => (e.path === "Fn" ? { ...e, icon: "aws:lambda" } : e)),
+      },
+      [],
+    );
+    expect(text).toContain(
+      [
+        "    fn = function 'Fn' {",
+        "      #generated",
+        "      icon aws:lambda",
+        "      metadata {",
+      ].join("\n"),
+    );
+    expect(text).toContain(
+      ["    other = resource 'Other' {", "      #generated", "      metadata {"].join("\n"),
+    );
+    expect(text.match(/icon /g)).toHaveLength(1);
+  });
   it("quotes backslashes and single quotes, and takes the module id from the last stack path segment", () => {
     const text = emit(folded([["It's\\x", "resource"]], "Stage/My-Stack"), []);
     expect(text).toContain("  myStack = module 'My-Stack' {");

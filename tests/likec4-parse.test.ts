@@ -6,6 +6,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { emit } from "../src/core/emit.js";
 import type { Folded } from "../src/core/fold.js";
 import { constructPath } from "../src/core/ir.js";
+import { ICON_RULES } from "../src/core/registry.js";
 
 function likec4Keywords(): string[] {
   const entry = createRequire(import.meta.url).resolve("likec4");
@@ -86,5 +87,23 @@ describe("emitted model.c4 is accepted by the LikeC4 parser", () => {
     ]);
     expect(text).not.toMatch(/[\r\t]/);
     expect(await errorsOf(text)).toEqual([]);
+  }, 60000);
+
+  it("for every icon in the registry, and rejects an icon LikeC4 does not bundle", async () => {
+    const icons = [...new Set(ICON_RULES.map(([, icon]) => icon))];
+    const folded = (list: readonly `aws:${string}`[]): Folded => ({
+      stackPath: constructPath("Stack"),
+      elements: list.map((icon, index) => ({
+        path: constructPath(`E${index}`),
+        kind: "resource",
+        icon,
+        cfnTypes: [],
+      })),
+      absorbedBy: new Map(),
+    });
+    expect(await errorsOf(emit(folded(icons), []))).toEqual([]);
+    expect(await errorsOf(emit(folded(["aws:not-a-real-icon"]), []))).toEqual([
+      expect.stringMatching(/not-a-real-icon/),
+    ]);
   }, 60000);
 });
