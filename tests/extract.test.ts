@@ -68,7 +68,70 @@ describe("extract", () => {
   });
   it("stops with a fix when aws:cdk:path metadata is missing", () => {
     expect(message(() => run({ Bucket: { type: "AWS::S3::Bucket" } }))).toMatch(
-      /^S\.template\.json resource Bucket has no aws:cdk:path metadata\.\nFix: .*aws:cdk:enable-path-metadata/,
+      /^S\.template\.json resource Bucket has no aws:cdk:path metadata, and no construct in tree\.json has its logical id\.\nFix: .*aws:cdk:enable-path-metadata/,
+    );
+  });
+  it("finds a resource without aws:cdk:path through the logical id in tree.json", () => {
+    const tree = {
+      tree: {
+        id: "App",
+        path: "",
+        children: {
+          S: {
+            id: "S",
+            path: "S",
+            children: {
+              Legacy: {
+                id: "Legacy",
+                path: "S/Legacy",
+                children: {
+                  LegacyQueue: {
+                    id: "LegacyQueue",
+                    path: "S/Legacy/LegacyQueue",
+                    attributes: { "aws:cdk:cloudformation:logicalId": "LegacyQueue" },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    };
+    const model = run({ LegacyQueue: { type: "AWS::SQS::Queue" } }, tree);
+    expect(model.nodes.find((node) => node.logicalId === "LegacyQueue")).toMatchObject({
+      id: "S/Legacy/LegacyQueue",
+      level: "resource",
+      cfnType: "AWS::SQS::Queue",
+    });
+  });
+  it("stops on nested stacks instead of dropping their resources", () => {
+    const tree = {
+      tree: {
+        id: "App",
+        path: "",
+        children: {
+          S: {
+            id: "S",
+            path: "S",
+            children: {
+              Wrapper: {
+                id: "Wrapper",
+                path: "S/Wrapper",
+                children: {
+                  Backend: {
+                    id: "Backend",
+                    path: "S/Wrapper/Backend",
+                    constructInfo: { fqn: "aws-cdk-lib.NestedStack" },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    };
+    expect(message(() => run({}, tree))).toMatch(
+      /^Stack S contains the nested stack S\/Wrapper\/Backend; nested stacks are not supported yet\.\nFix: /,
     );
   });
   it("rejects resources outside the stack or missing from tree.json", () => {

@@ -7,6 +7,18 @@ const PATH_METADATA_FIX =
   '`"pathMetadata": false` in cdk.json is set; an App created in code needs the context ' +
   '`"aws:cdk:enable-path-metadata": true`.';
 
+const NESTED_STACK_FQN = "aws-cdk-lib.NestedStack";
+
+function descendants(root: TreeNode): TreeNode[] {
+  const all: TreeNode[] = [];
+  const stack = [...root.children];
+  for (let node = stack.pop(); node !== undefined; node = stack.pop()) {
+    all.push(node);
+    stack.push(...node.children);
+  }
+  return all;
+}
+
 function findNode(root: TreeNode, path: ConstructPath): TreeNode | undefined {
   if (root.path === path) return root;
   const child = root.children.find(
@@ -22,13 +34,27 @@ export function extract(layout: StackLayout, tree: TreeNode, template: Template)
       `tree.json has no construct at the stack path ${layout.stackPath}.`,
       "Re-run `cdk synth` so that manifest.json and tree.json come from the same synthesis.",
     );
+  const nested = descendants(stack).find((node) => node.fqn === NESTED_STACK_FQN);
+  if (nested !== undefined)
+    throw new InputError(
+      `Stack ${layout.stackPath} contains the nested stack ${nested.path}; nested stacks are not supported yet.`,
+      "Define the nested stack's constructs directly in the parent stack, or generate a diagram without them.",
+    );
+  const treePaths = new Map(
+    descendants(stack).flatMap((node) =>
+      node.logicalId === undefined ? [] : [[node.logicalId, node.path] as const],
+    ),
+  );
   const resources = new Map<ConstructPath, Template["resources"][number]>();
-  for (const resource of template.resources) {
-    if (resource.path === undefined)
+  for (const declared of template.resources) {
+    const path = declared.path ?? treePaths.get(declared.logicalId);
+    if (path === undefined)
       throw new InputError(
-        `${layout.templateFile} resource ${resource.logicalId} has no aws:cdk:path metadata.`,
+        `${layout.templateFile} resource ${declared.logicalId} has no aws:cdk:path metadata, ` +
+          "and no construct in tree.json has its logical id.",
         PATH_METADATA_FIX,
       );
+    const resource = { ...declared, path };
     if (
       !resource.path.startsWith(`${layout.stackPath}/`) ||
       findNode(stack, resource.path) === undefined
