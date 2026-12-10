@@ -32,8 +32,8 @@ function writeAssembly(files: Record<string, string>): string {
   return assemblyDir;
 }
 
-function writeTestAssembly(manifest?: unknown): string {
-  const input = assembly({ B: { type: "AWS::S3::Bucket", path: "B/Resource" } });
+function writeTestAssembly(manifest?: unknown, bucketPath = "B/Resource"): string {
+  const input = assembly({ B: { type: "AWS::S3::Bucket", path: bucketPath } });
   return writeAssembly({
     "manifest.json": JSON.stringify(manifest ?? input.manifest),
     "tree.json": JSON.stringify(input.tree),
@@ -200,6 +200,36 @@ describe("cdk-likec4 check", () => {
     );
     expect(out).toEqual([]);
     expect(readFileSync(file, "utf8")).toBe(stale);
+  });
+  it("exits 0 right after gen when a construct id holds a lone surrogate", async () => {
+    const assemblyDir = writeTestAssembly(undefined, "B\uD83D/Resource");
+    await generateInto("o", assemblyDir);
+    expect(await main(["check", "--assembly", assemblyDir, "--out", "o"], io, dir)).toBe(0);
+    expect(err).toEqual([]);
+  });
+  it("exits 1 when model.c4 differs in a byte that UTF-8 decoding reads as the same text", async () => {
+    const assemblyDir = writeTestAssembly(undefined, "B\uFFFD/Resource");
+    await generateInto("o", assemblyDir);
+    const file = join(dir, "o", "model.c4");
+    const generated = readFileSync(file);
+    const at = generated.indexOf("\uFFFD");
+    const edited = Buffer.concat([
+      generated.subarray(0, at),
+      Buffer.of(0xff),
+      generated.subarray(at + 3),
+    ]);
+    writeFileSync(file, edited);
+    const line =
+      readFileSync(file, "utf8")
+        .split("\n")
+        .findIndex((text) => text.includes("\uFFFD")) + 1;
+    expect(line).toBeGreaterThan(0);
+    expect(await main(["check", "--assembly", assemblyDir, "--out", "o"], io, dir)).toBe(1);
+    expect(err[0]).toBe(
+      `cdk-likec4: ${join("o", "model.c4")} is out of date (first difference at line ${line}).\n` +
+        `Fix: Run \`cdk-likec4 gen --assembly ${assemblyDir} --out o\` and commit the result.`,
+    );
+    expect(readFileSync(file)).toEqual(edited);
   });
   it("exits 1 when model.c4 has not been generated yet, without creating it", async () => {
     writeTestAssembly();
