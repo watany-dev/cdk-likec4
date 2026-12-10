@@ -39,6 +39,7 @@ describe("emitted model.c4 is accepted by the LikeC4 parser", () => {
       elements: paths.map((path) => ({
         path,
         kind: "function",
+        icon: "aws:lambda",
         cfnTypes: ["AWS::Lambda::Function"],
       })),
       absorbedBy: new Map(),
@@ -58,7 +59,7 @@ describe("emitted model.c4 is accepted by the LikeC4 parser", () => {
     for (const word of ["Model", "View", "Tag", "Title"]) {
       const folded: Folded = {
         stackPath: constructPath(word),
-        elements: [{ path: constructPath("Fn"), kind: "function", cfnTypes: [] }],
+        elements: [{ path: constructPath("Fn"), kind: "function", icon: undefined, cfnTypes: [] }],
         absorbedBy: new Map(),
       };
       expect(await errorsOf(emit(folded, []))).toEqual([]);
@@ -70,8 +71,8 @@ describe("emitted model.c4 is accepted by the LikeC4 parser", () => {
     const folded: Folded = {
       stackPath: constructPath("Stack"),
       elements: [
-        { path: constructPath(`A ${odd}`), kind: "function", cfnTypes: [odd] },
-        { path: constructPath("B"), kind: "bucket", cfnTypes: [] },
+        { path: constructPath(`A ${odd}`), kind: "function", icon: undefined, cfnTypes: [odd] },
+        { path: constructPath("B"), kind: "bucket", icon: undefined, cfnTypes: [] },
       ],
       absorbedBy: new Map(),
     };

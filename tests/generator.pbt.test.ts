@@ -155,6 +155,7 @@ describe("generator invariants", () => {
             elements: paths.map((path) => ({
               path: constructPath(path),
               kind: "resource" as const,
+              icon: undefined,
               cfnTypes: ["AWS::SQS::Queue"],
             })),
             absorbedBy: new Map(),

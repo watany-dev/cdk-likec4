@@ -45,6 +45,7 @@ const folded = (paths: [string, string][], stackPath = "Stack"): Folded => ({
   elements: paths.map(([path, kind]) => ({
     path: p(path),
     kind: kind as Folded["elements"][number]["kind"],
+    icon: undefined,
     cfnTypes: [`T::${path}`, "AWS::IAM::Role"],
   })),
   absorbedBy: new Map(),

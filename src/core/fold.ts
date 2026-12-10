@@ -10,7 +10,7 @@ export interface Element {
   readonly path: ConstructPath;
   readonly kind: ElementKind;
   /** Decided by the same resource as `kind`; absent when no bundled icon fits. */
-  readonly icon?: AwsIcon;
+  readonly icon: AwsIcon | undefined;
   /** Sorted, distinct CloudFormation types of the absorbed resources. */
   readonly cfnTypes: readonly string[];
 }
@@ -74,11 +74,10 @@ export function fold(model: Model): Folded {
   const elements = [...members]
     .map(([path, absorbed]): Element => {
       const kindSource = primaryOf(path) ?? (byPath.get(path) as Resource);
-      const icon = iconOf(kindSource.type);
       return {
         path: constructPath(path),
         kind: kindOf(kindSource.type),
-        ...(icon === undefined ? {} : { icon }),
+        icon: iconOf(kindSource.type),
         cfnTypes: [...new Set(absorbed.map((resource) => resource.type))].sort(),
       };
     })
