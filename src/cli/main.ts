@@ -53,7 +53,7 @@ export function main(argv: readonly string[], io: Io = processIo, cwd = process.
   try {
     const result = generate(loadAssembly(resolve(cwd, values.assembly), values.assembly));
     for (const warning of result.warnings) io.stderr(`cdk-likec4: warning: ${warning}`);
-    writeModel(resolve(cwd, values.out), result.model);
+    writeModel(resolve(cwd, values.out), result.model, values.out);
     io.stdout(`Wrote ${join(values.out, "model.c4")}`);
     return 0;
   } catch (error) {

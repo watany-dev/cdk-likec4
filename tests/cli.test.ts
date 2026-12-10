@@ -111,6 +111,15 @@ describe("cdk-likec4 gen", () => {
     expect(out).toEqual([USAGE, USAGE]);
     expect(err).toEqual([]);
   });
+  it("exits 2 with cause and fix when --out is a file", () => {
+    writeFileSync(join(dir, "taken"), "");
+    expect(main(["gen", "--assembly", writeTestAssembly(), "--out", "taken"], io, dir)).toBe(2);
+    expect(err.join("\n")).toBe(
+      "cdk-likec4: error: Cannot write model.c4 into the output directory taken (EEXIST).\n" +
+        "Fix: Pass a writable directory with --out; it is created if missing and must not be a file.",
+    );
+    expect(out).toEqual([]);
+  });
   it("rethrows unexpected errors instead of hiding them behind exit 2", () => {
     const failing = {
       stdout: () => {
