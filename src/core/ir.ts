@@ -27,6 +27,8 @@ export interface Node {
   readonly fqn?: string;
   readonly cfnType?: string;
   readonly logicalId?: string;
+  /** Template that declares a resource node; nested stacks have templates of their own. */
+  readonly templateFile?: string;
 }
 
 export type EdgeKind =

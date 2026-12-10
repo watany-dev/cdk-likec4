@@ -2,7 +2,8 @@ import { extract } from "../src/core/extract.js";
 import { fold } from "../src/core/fold.js";
 import type { Folded } from "../src/core/fold.js";
 import { isAuxiliary } from "../src/core/registry.js";
-import { assembly, onlyStack } from "./helpers.js";
+import type { ConstructPath } from "../src/core/ir.js";
+import { assembly, byLogicalId, onlyStack } from "./helpers.js";
 
 /** A template resource by stack-relative construct path. Its logical id is `R<index>`. */
 export interface PlacedResource {
@@ -20,14 +21,23 @@ const PRIMARY_CHILD_IDS = ["Resource", "Default"];
 const covers = (ancestor: string, path: string) =>
   path === ancestor || path.startsWith(`${ancestor}/`);
 
-export function foldPlaced(resources: readonly PlacedResource[], foldImpl = fold): Folded {
-  const { layout, tree, template } = onlyStack(
+/** The fold of `resources`, with `absorbedBy` keyed by logical id. */
+export function foldPlaced(
+  resources: readonly PlacedResource[],
+  foldImpl = fold,
+): Omit<Folded, "absorbedBy"> & { readonly absorbedBy: ReadonlyMap<string, ConstructPath> } {
+  const { layout, tree, templates } = onlyStack(
     assembly(Object.fromEntries(resources.map((resource, i) => [`R${i}`, resource]))),
   );
-  return foldImpl(extract(layout, tree, template));
+  const model = extract(layout, tree, templates);
+  const folded = foldImpl(model);
+  return { ...folded, absorbedBy: byLogicalId(model, folded) };
 }
 
-export function foldViolations(resources: readonly PlacedResource[], folded: Folded): Violation[] {
+export function foldViolations(
+  resources: readonly PlacedResource[],
+  folded: ReturnType<typeof foldPlaced>,
+): Violation[] {
   const violations: Violation[] = [];
   const inv7 = (message: string) => violations.push({ inv: "INV-7", message });
   const inv10 = (message: string) => violations.push({ inv: "INV-10", message });

@@ -8,9 +8,6 @@ import { FIXTURE_NAMES } from "../fixtures/fixtures.js";
 import { loadAssembly } from "../src/cli/load.js";
 import { emit, RESERVED_IDS, toId } from "../src/core/emit.js";
 import { InputError } from "../src/core/errors.js";
-import { attach } from "../src/core/attach.js";
-import { extract } from "../src/core/extract.js";
-import { fold } from "../src/core/fold.js";
 import { inferEvents } from "../src/core/infer-events.js";
 import { inferIntegrations } from "../src/core/infer-integrations.js";
 import { inferIam, referencedIds } from "../src/core/infer-iam.js";
@@ -29,7 +26,7 @@ import type { AttachRule } from "../src/core/registry.js";
 import type { Json } from "../src/core/ir.js";
 import { foldPlaced, foldViolations } from "./fold-contract.js";
 import type { PlacedResource, Violation } from "./fold-contract.js";
-import { assembly, multiStackAssembly, onlyStack } from "./helpers.js";
+import { assembly, attachOnly, foldOnly, multiStackAssembly } from "./helpers.js";
 import type { TestResource, TestStack } from "./helpers.js";
 
 function shuffleKeys(value: Json, seed: number): Json {
@@ -73,9 +70,7 @@ describe("generator invariants", () => {
     fc.assert(
       fc.property(fc.constantFrom(...inputs), fc.integer(), ({ input, golden }, seed) => {
         const shuffled: GenerateInput = {
-          manifest: shuffleKeys(input.manifest, seed),
-          tree: shuffleKeys(input.tree, seed + 1),
-          templates: shuffleKeys(input.templates, seed + 2) as GenerateInput["templates"],
+          files: shuffleKeys(input.files, seed) as GenerateInput["files"],
         };
         expect(generate(shuffled).model).toBe(golden);
       }),
@@ -263,9 +258,8 @@ describe("generator invariants", () => {
             },
           };
         });
-        const { layout, tree, template } = onlyStack(assembly(resources));
-        const folded = fold(extract(layout, tree, template));
-        const { edges } = inferIam(template, folded.absorbedBy);
+        const { template, folded, absorbedBy } = foldOnly(assembly(resources));
+        const { edges } = inferIam(template, absorbedBy);
         const expected = new Map<string, Set<string>>();
         grants.forEach((grant, g) => {
           if (grant.form === "star") return;
@@ -360,9 +354,8 @@ describe("generator invariants", () => {
           const key = `${from}->${source.to}`;
           expected.set(key, [...(expected.get(key) ?? []), `${id}: ${type}`].sort());
         });
-        const { layout, tree, template } = onlyStack(assembly(resources));
-        const folded = fold(extract(layout, tree, template));
-        const { edges, warnings } = inferEvents(template, folded.absorbedBy);
+        const { template, absorbedBy } = foldOnly(assembly(resources));
+        const { edges, warnings } = inferEvents(template, absorbedBy);
         expect(new Map(edges.map((e) => [`${e.from}->${e.to}`, [...e.evidence]]))).toEqual(
           expected,
         );
@@ -505,9 +498,8 @@ describe("generator invariants", () => {
           const key = `${from}->${to}`;
           expected.set(key, [...(expected.get(key) ?? []), `${id}: ${type}`].sort());
         });
-        const { layout, tree, template } = onlyStack(assembly(resources));
-        const folded = fold(extract(layout, tree, template));
-        const { edges, warnings } = inferIntegrations(template, folded.absorbedBy);
+        const { template, absorbedBy } = foldOnly(assembly(resources));
+        const { edges, warnings } = inferIntegrations(template, absorbedBy);
         expect(new Map(edges.map((e) => [`${e.from}->${e.to}`, [...e.evidence]]))).toEqual(
           expected,
         );
@@ -590,9 +582,8 @@ describe("generator invariants", () => {
           const [from, to] = shape === "chat" ? [target, id] : [id, target];
           expected.set(`${from}->${to}`, { kind, evidence: [`${id}: ${type}`] });
         });
-        const { layout, tree, template } = onlyStack(assembly(resources));
-        const folded = fold(extract(layout, tree, template));
-        const { edges, warnings } = inferRefs(template, folded.absorbedBy);
+        const { template, absorbedBy } = foldOnly(assembly(resources));
+        const { edges, warnings } = inferRefs(template, absorbedBy);
         expect(
           new Map(
             edges.map((e) => [`${e.from}->${e.to}`, { kind: e.kind, evidence: [...e.evidence] }]),
@@ -978,9 +969,7 @@ describe("generator invariants", () => {
             ),
           };
         });
-        const { layout, tree, template } = onlyStack(assembly(resources));
-        const before = fold(extract(layout, tree, template));
-        const after = attach(before, template);
+        const { template, before, after } = attachOnly(assembly(resources));
         const typeOf = (id: string) => resources[id]?.type as string;
         const refs = template.resources.flatMap((resource) =>
           Object.entries(resource.properties).flatMap(([key, value]) =>

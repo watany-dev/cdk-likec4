@@ -1,10 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
-import { extract } from "../src/core/extract.js";
-import { fold } from "../src/core/fold.js";
 import { generate } from "../src/core/index.js";
 import { inferRefs } from "../src/core/infer-refs.js";
 import type { Json } from "../src/core/ir.js";
-import { assembly, multiStackAssembly, onlyStack } from "./helpers.js";
+import { assembly, foldOnly, multiStackAssembly } from "./helpers.js";
 import type { TestResource } from "./helpers.js";
 
 const arn = (id: string): Json => ({ "Fn::GetAtt": [id, "Arn"] });
@@ -17,9 +15,8 @@ const bucket = (path: string, properties?: Record<string, Json>): TestResource =
 });
 
 function infer(resources: Record<string, TestResource>) {
-  const { layout, tree, template } = onlyStack(assembly(resources));
-  const folded = fold(extract(layout, tree, template));
-  return inferRefs(template, folded.absorbedBy);
+  const { template, absorbedBy } = foldOnly(assembly(resources));
+  return inferRefs(template, absorbedBy);
 }
 
 const ref = (kind: string, from: string, to: string, ...evidence: string[]) => ({

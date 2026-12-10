@@ -5,6 +5,7 @@ import { defineApp as artifactStore } from "./artifact-store/app.js";
 import { defineApp as ecsFargate } from "./ecs-fargate/app.js";
 import { defineApp as eventDriven } from "./event-driven/app.js";
 import { defineApp as multiStack } from "./multi-stack/app.js";
+import { defineApp as stageNested } from "./stage-nested/app.js";
 
 export const FIXTURES = {
   "api-lambda-dynamodb": apiLambdaDynamodb,
@@ -12,6 +13,7 @@ export const FIXTURES = {
   "ecs-fargate": ecsFargate,
   "event-driven": eventDriven,
   "multi-stack": multiStack,
+  "stage-nested": stageNested,
 } as const satisfies Record<string, (app: App) => void>;
 
 export type FixtureName = keyof typeof FIXTURES;
@@ -19,15 +21,19 @@ export type FixtureName = keyof typeof FIXTURES;
 export const FIXTURE_NAMES = Object.keys(FIXTURES).sort() as FixtureName[];
 
 /**
- * Synthesizes a fixture into `outdir`. An App created in code does not write `aws:cdk:path`
- * metadata unless `aws:cdk:enable-path-metadata` is set; the CDK CLI sets it by default.
+ * Synthesizes a fixture into `outdir`. An App created in code does not write `aws:cdk:path` and
+ * `aws:asset:path` metadata unless `aws:cdk:enable-path-metadata` and
+ * `aws:cdk:enable-asset-metadata` are set; the CDK CLI sets both by default.
  */
 export function synthFixture(name: FixtureName, outdir: string): void {
   const app = new App({
     outdir,
     analyticsReporting: false,
-    // Same feature flags as cdk.json, plus the path metadata the CDK CLI enables by default.
-    context: { "@aws-cdk/core:checkSecretUsage": true, "aws:cdk:enable-path-metadata": true },
+    context: {
+      "@aws-cdk/core:checkSecretUsage": true,
+      "aws:cdk:enable-path-metadata": true,
+      "aws:cdk:enable-asset-metadata": true,
+    },
   });
   FIXTURES[name](app);
   app.synth();

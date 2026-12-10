@@ -3,7 +3,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { fold } from "../src/core/fold.js";
-import type { Folded } from "../src/core/fold.js";
 import { isAuxiliary } from "../src/core/registry.js";
 import { foldPlaced, foldViolations } from "../tests/fold-contract.js";
 import type { PlacedResource, Violation } from "../tests/fold-contract.js";
@@ -98,7 +97,7 @@ function placementCount(maxNodes: number): number {
 
 interface Counterexample {
   readonly resources: readonly PlacedResource[];
-  readonly folded: Folded;
+  readonly folded: ReturnType<typeof foldPlaced>;
   readonly violations: readonly Violation[];
 }
 
