@@ -1,3 +1,5 @@
+import type { EdgeKind } from "./ir.js";
+
 export type ElementKind =
   | "function"
   | "database"
@@ -7,6 +9,12 @@ export type ElementKind =
   | "api"
   | "service"
   | "workflow"
+  | "rule"
+  | "loadbalancer"
+  | "cdn"
+  | "ecs"
+  | "registry"
+  | "key"
   | "alarm"
   | "resource";
 
@@ -16,7 +24,9 @@ type Rule<T> = readonly [pattern: string, value: T];
 export const KIND_RULES: readonly Rule<ElementKind>[] = [
   ["AWS::Lambda::Function", "function"],
   ["AWS::DynamoDB::Table", "database"],
-  ["AWS::RDS::*", "database"],
+  ["AWS::RDS::DBCluster", "database"],
+  ["AWS::RDS::DBInstance", "database"],
+  ["AWS::RDS::GlobalCluster", "database"],
   ["AWS::S3::Bucket", "bucket"],
   ["AWS::SQS::Queue", "queue"],
   ["AWS::SNS::Topic", "topic"],
@@ -25,9 +35,71 @@ export const KIND_RULES: readonly Rule<ElementKind>[] = [
   ["AWS::ApiGatewayV2::*", "api"],
   ["AWS::ECS::Service", "service"],
   ["AWS::StepFunctions::StateMachine", "workflow"],
+  ["AWS::Events::Rule", "rule"],
+  ["AWS::RDS::EventSubscription", "rule"],
+  ["AWS::ElasticLoadBalancingV2::LoadBalancer", "loadbalancer"],
+  ["AWS::ElasticLoadBalancing::LoadBalancer", "loadbalancer"],
+  ["AWS::CloudFront::Distribution", "cdn"],
+  ["AWS::ECS::Cluster", "ecs"],
+  ["AWS::ECS::TaskDefinition", "ecs"],
+  ["AWS::ECR::Repository", "registry"],
+  ["AWS::KMS::Key", "key"],
   ["AWS::CloudWatch::Alarm", "alarm"],
   ["AWS::CloudWatch::CompositeAlarm", "alarm"],
 ];
+
+type LikeC4Color =
+  | "amber"
+  | "blue"
+  | "green"
+  | "secondary"
+  | "indigo"
+  | "slate"
+  | "red"
+  | "gray"
+  | "sky"
+  | "muted";
+
+type LikeC4Shape = "rectangle" | "storage" | "bucket" | "queue";
+
+export const KIND_STYLES: {
+  readonly [kind in ElementKind]: { color: LikeC4Color; shape: LikeC4Shape };
+} = {
+  function: { color: "amber", shape: "rectangle" },
+  service: { color: "amber", shape: "rectangle" },
+  ecs: { color: "amber", shape: "rectangle" },
+  registry: { color: "green", shape: "rectangle" },
+  database: { color: "blue", shape: "storage" },
+  bucket: { color: "green", shape: "bucket" },
+  queue: { color: "secondary", shape: "queue" },
+  topic: { color: "secondary", shape: "rectangle" },
+  rule: { color: "secondary", shape: "rectangle" },
+  workflow: { color: "secondary", shape: "rectangle" },
+  api: { color: "indigo", shape: "rectangle" },
+  loadbalancer: { color: "indigo", shape: "rectangle" },
+  cdn: { color: "indigo", shape: "rectangle" },
+  key: { color: "slate", shape: "rectangle" },
+  alarm: { color: "red", shape: "rectangle" },
+  resource: { color: "gray", shape: "rectangle" },
+};
+
+export const RELATION_STYLES: {
+  readonly [kind in EdgeKind]: {
+    title: string;
+    color: LikeC4Color;
+    line: "solid" | "dashed" | "dotted";
+  };
+} = {
+  read: { title: "reads", color: "green", line: "solid" },
+  write: { title: "writes", color: "amber", line: "solid" },
+  readwrite: { title: "reads/writes", color: "blue", line: "solid" },
+  invoke: { title: "invokes", color: "sky", line: "solid" },
+  route: { title: "routes", color: "indigo", line: "solid" },
+  trigger: { title: "triggers", color: "secondary", line: "dashed" },
+  publish: { title: "publishes", color: "secondary", line: "dashed" },
+  uses: { title: "uses", color: "gray", line: "dotted" },
+  depends: { title: "depends on", color: "muted", line: "dotted" },
+};
 
 /** An icon bundled with LikeC4 (`@likec4/icons/aws`). */
 export type AwsIcon = `aws:${string}`;

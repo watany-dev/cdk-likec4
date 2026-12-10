@@ -96,7 +96,8 @@ Fix: Update the listed lines so the hand-written files reference only ids in /pa
 L2 construct（主リソースを持つ construct）が 1 つの要素になり、スタックごとに `module` の下に並びます。
 IAM ロール、ロググループ、`Lambda::Permission` などの補助リソースは単独の要素にせず、それを使う要素に含めます。
 CDK が自分のために足す Lambda（`logRetention`、`addEventNotification`、`AwsCustomResource`、`autoDeleteObjects` やクロスリージョン参照など aws-cdk-lib 自身の custom resource provider）は図に出しません。自分で `CustomResourceProvider` を作った場合は図に残ります。
-要素の kind は主リソースの種別から決まります（Lambda → `function`、DynamoDB・RDS → `database`、S3 → `bucket`、SQS → `queue`、SNS・EventBridge のバス → `topic`、API Gateway → `api`、ECS Service → `service`、Step Functions → `workflow`、CloudWatch の Alarm → `alarm`、その他 → `resource`）。
+要素の kind は主リソースの種別から決まります（Lambda → `function`、DynamoDB と RDS のクラスタ・インスタンス → `database`、S3 → `bucket`、SQS → `queue`、SNS・EventBridge のバス → `topic`、API Gateway → `api`、ECS Service → `service`、Step Functions → `workflow`、EventBridge ルール・RDS のイベントサブスクリプション → `rule`、ELB → `loadbalancer`、CloudFront → `cdn`、ECS のクラスタとタスク定義 → `ecs`、ECR → `registry`、KMS キー → `key`、CloudWatch の Alarm → `alarm`、その他 → `resource`）。
+要素のタイトルは construct path の最後の部分で、親のパスを説明文に出します。kind ごとに色と形が、関係の kind ごとにラベル（`reads`、`routes` など）・色・線種が付きます。
 
 関係は次の 4 つから推論します。
 

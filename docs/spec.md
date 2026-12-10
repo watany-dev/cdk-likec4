@@ -68,7 +68,7 @@ construct木のノードが持つ項目は、[toolkit-libの型定義](https://c
 - `manifest.json` のスタックは `type: aws:cloudformation:stack` のartifactで、`displayName` がスタックのconstruct path、`properties.templateFile` がテンプレートのファイル名。construct木は `type: cdk:tree` のartifactの `properties.file`(既定 `tree.json`)
 - `tree.json` のノードは `id`、`path`(Appは空文字)、子のidをキーにした `children`、`constructInfo.fqn` を持つ。L1のノードは `attributes` に `aws:cdk:cloudformation:type` と `aws:cdk:cloudformation:logicalId` を持つ
 - `*.metadata.json` は `aws:cdk:creationStack` に絶対パスを含むため読まない
-- 現在の実装(P0)は既存の `cdk.out` だけを `node:fs` で読む。Appの直下(Stageの外)にある2つ以上のスタックは、全スタックのテンプレートを読み、スタックごとに処理する(§6のスタック間の参照、§7の `model.c4` の形)。Stage(ネストしたassembly)、`NestedStack`(`aws-cdk-lib.NestedStack`)を含むスタック、パスを特定できないリソース、`tree.json` とテンプレートの不一致は、原因と直し方を示して終了コード2で止める。manifestのメジャーバージョンが55以外なら警告する。`--out` に書き込めない場合も終了コード2で止める。`check` は同じ生成を行い、`--out` の `model.c4` とバイト単位で比べる。違うか存在しなければ最初に違う行番号と `gen` の実行例を示して1、`model.c4` を読めなければ2。一致したら `--out` の親ディレクトリ(§7の `architecture/`)をLikeC4のAPIでワークスペースとして読み、手書きファイルが消えたIDを参照しているなどエラーが1件でもあれば、`<ファイル>:<行>: <メッセージ>` を(ファイル, 行, メッセージ)の順に重複なく示して1、なければ0。各エラーは1行で、複数行のメッセージは空でない最初と最後の行を前後に空白を置いた `...` でつなぎ、メッセージ中のワークスペースの絶対パスは `--out` から作るパスに置き換える。LikeC4自身のコンソール出力は抑える。`likec4`(peerDependency)を読み込めなければ2。どの場合も何も書き込まない。警告とエラーはstderrに出す。12桁のaccount IDは、`model.c4`(ID、タイトル、`cdkPath`、根拠)と警告・エラーのどれでも `************` にマスクする
+- 現在の実装(P0)は既存の `cdk.out` だけを `node:fs` で読む。Appの直下(Stageの外)にある2つ以上のスタックは、全スタックのテンプレートを読み、スタックごとに処理する(§6のスタック間の参照、§7の `model.c4` の形)。Stage(ネストしたassembly)、`NestedStack`(`aws-cdk-lib.NestedStack`)を含むスタック、パスを特定できないリソース、`tree.json` とテンプレートの不一致は、原因と直し方を示して終了コード2で止める。manifestのメジャーバージョンが55以外なら警告する。`--out` に書き込めない場合も終了コード2で止める。`check` は同じ生成を行い、`--out` の `model.c4` とバイト単位で比べる。違うか存在しなければ最初に違う行番号と `gen` の実行例を示して1、`model.c4` を読めなければ2。一致したら `--out` の親ディレクトリ(§7の `architecture/`)をLikeC4のAPIでワークスペースとして読み、手書きファイルが消えたIDを参照しているなどエラーが1件でもあれば、`<ファイル>:<行>: <メッセージ>` を(ファイル, 行, メッセージ)の順に重複なく示して1、なければ0。各エラーは1行で、複数行のメッセージは空でない最初と最後の行を前後に空白を置いた `...` でつなぎ、メッセージ中のワークスペースの絶対パスは `--out` から作るパスに置き換える。LikeC4自身のコンソール出力は抑える。`likec4`(peerDependency)を読み込めなければ2。どの場合も何も書き込まない。警告とエラーはstderrに出す。12桁のaccount IDは、`model.c4`(ID、タイトル、`description`、`cdkPath`、根拠)と警告・エラーのどれでも `************` にマスクする
 
 ## 4. 中間モデル(IR)
 
@@ -147,18 +147,33 @@ L2/L3 constructを論理モデルの要素に、StageとStackをデプロイモ�
 
 **kindの既定対応**(設定で上書き可)
 
-| CloudFormationの種別                         | kind       |
-| -------------------------------------------- | ---------- |
-| `AWS::Lambda::Function`                      | `function` |
-| `AWS::DynamoDB::Table`、`AWS::RDS::*`        | `database` |
-| `AWS::S3::Bucket`                            | `bucket`   |
-| `AWS::SQS::Queue`                            | `queue`    |
-| `AWS::SNS::Topic`、`AWS::Events::EventBus`   | `topic`    |
-| `AWS::ApiGateway::*`、`AWS::ApiGatewayV2::*` | `api`      |
-| `AWS::ECS::Service`                          | `service`  |
-| `AWS::StepFunctions::StateMachine`           | `workflow` |
-| `AWS::CloudWatch::Alarm`、`CompositeAlarm`   | `alarm`    |
-| その他                                       | `resource` |
+| CloudFormationの種別                                                                   | kind           |
+| -------------------------------------------------------------------------------------- | -------------- |
+| `AWS::Lambda::Function`                                                                | `function`     |
+| `AWS::DynamoDB::Table`、`AWS::RDS::DBCluster`・`DBInstance`・`GlobalCluster`           | `database`     |
+| `AWS::S3::Bucket`                                                                      | `bucket`       |
+| `AWS::SQS::Queue`                                                                      | `queue`        |
+| `AWS::SNS::Topic`、`AWS::Events::EventBus`                                             | `topic`        |
+| `AWS::ApiGateway::*`、`AWS::ApiGatewayV2::*`                                           | `api`          |
+| `AWS::ECS::Service`                                                                    | `service`      |
+| `AWS::StepFunctions::StateMachine`                                                     | `workflow`     |
+| `AWS::Events::Rule`、`AWS::RDS::EventSubscription`                                     | `rule`         |
+| `AWS::ElasticLoadBalancingV2::LoadBalancer`、`AWS::ElasticLoadBalancing::LoadBalancer` | `loadbalancer` |
+| `AWS::CloudFront::Distribution`                                                        | `cdn`          |
+| `AWS::ECS::Cluster`、`AWS::ECS::TaskDefinition`                                        | `ecs`          |
+| `AWS::ECR::Repository`                                                                 | `registry`     |
+| `AWS::KMS::Key`                                                                        | `key`          |
+| `AWS::CloudWatch::Alarm`、`CompositeAlarm`                                             | `alarm`        |
+| その他(`AWS::RDS::DBSubnetGroup`・`DBProxy` などRDSの付属物を含む)                     | `resource`     |
+
+- C4の手書きモデルでよく使う `container`・`component`・`system`・`person` はkind名に使わない(手書きの `specification` と同じkindを宣言するとLikeC4が重複エラーにする)
+- RDSは名前空間全体でなく、データを持つ種別だけを `database` にする。`EventSubscription` を `database` にするとRDSのアイコンと合わせてDBが増えたように見えるため `rule` にする
+
+**kindと関係の見た目**
+
+- kindごとの色と形は `src/core/registry.ts` の `KIND_STYLES`、関係のkindごとのラベル・色・線種は同じファイルの `RELATION_STYLES` で決め、`model.c4` の `specification` に書く。要素と関係のブロックにはスタイルを書かない
+- 色はおおむねAWSのカテゴリに合わせる(コンピュートはamber、データベースはblue、ストレージはgreen、連携はsecondary、ネットワークの入口はindigo、キーはslate、Alarmはred、その他はgray)。形はdatabaseがstorage、bucketがbucket、queueがqueue、ほかはrectangle
+- 関係のラベルは `technology` で付ける(`reads`、`writes`、`reads/writes`、`invokes`、`routes`、`triggers`、`publishes`、`uses`、`depends on`)。データの読み書きと呼び出し・振り分けは実線、イベント(`trigger`・`publish`)は破線、`uses`・`depends` は点線
 
 **PoCで確定した畳み込みの挙動**
 
@@ -340,8 +355,8 @@ views {
 
 **PoCで確定した `model.c4` の形**(LikeC4 1.61.1 の `likec4 validate` で確認)
 
-- 1行目は `// @generated by cdk-likec4. DO NOT EDIT.`。`specification` には使ったkind、relationship kind、`tag generated` だけを書く
-- スタックごとに `module` を1つ置き、葉要素をその直下に書く。`module` はスタックのconstruct pathの順に並べ、間に空行を置く。要素のタイトルはスタック相対のconstruct path、metadataは `cdkPath`(スタックを含むパス)と `cfnTypes`(吸収したリソースの種別を辞書順に `, ` で連結)
+- 1行目は `// @generated by cdk-likec4. DO NOT EDIT.`。`specification` には使ったkind(`module` 以外は色と形の `style` 付き)、relationship kind(ラベル・色・線種付き)、`tag generated` だけを書く
+- スタックごとに `module` を1つ置き、葉要素をその直下に書く。`module` はスタックのconstruct pathの順に並べ、間に空行を置く。要素のタイトルはスタック相対のconstruct pathの最後の部分、`description` はその親のパス(親がなければ書かない)、metadataは `cdkPath`(スタックを含むパス)と `cfnTypes`(吸収したリソースの種別を辞書順に `, ` で連結)
 - 同じスタックの要素どうしの関係は `module` のブロックの中に短いIDで書き、metadataに `via`・`confidence`・`evidence` を持たせる。根拠が複数あれば `evidence` を1件1行で繰り返す(LikeC4は配列として読む)
 - スタックをまたぐ関係は、すべての `module` の後ろ、`model` の直下に `<moduleのID>.<要素のID>` の点区切りで書く。metadataは同じスタックの関係と同じ
 - スタックが1つなら、ビューは `view index of <module> { include * }` を1つだけ出す。最上位の `include *` はmoduleしか描かないため。2つ以上なら、moduleとmodule間の関係を描く `view index { include * }` と、moduleごとの `view <moduleのID> of <moduleのID> { include * }` を出す
@@ -362,7 +377,7 @@ views {
 **手書きファイルとの境界**
 
 - 手書き側は [extend](https://likec4.dev/dsl/extend/) で、生成要素にtag、metadata、link、子要素を足せる
-- extendでタイトルや説明文を上書きできるかは、LikeC4のドキュメントで確認できていない。そのため説明文は設定の `describe` かヒントAPIで与え、生成側に出力する
+- LikeC4 1.61の `extend` はタイトルも説明文も上書きできない(`extend` の中の `description` はパースエラー)。そのため説明文は設定の `describe` かヒントAPIで与え、生成側に出力する。`describe` を入れるまでは、生成側は `description` に親のconstruct pathを書く。`describe` を入れるときに、親のパスを `technology` などへ移すかを決める
 - 外部システムと利用者は手書きで定義し、生成要素への関係も手書き側に書く
 - 手書きビューが消えたIDを参照していたら、`check` が検出して失敗させる
 
