@@ -411,8 +411,8 @@ v1.0まで準備 + 5フェーズ、合計約21週を見込みます。期間は1
 
 **準備(約1週)**
 
-- steering・README・不変条件の文書を本仕様に揃える。Node 24 固定、単一パッケージで開始する
-- 完了条件: CLAUDE.md・README・`docs/invariants.md` が本仕様と矛盾しない
+- steering（AGENTS.md・CLAUDE.md）・README・不変条件の文書を本仕様に揃える。Node 24 固定、単一パッケージで開始する
+- 完了条件: AGENTS.md・CLAUDE.md・README・`docs/invariants.md` が本仕様と矛盾しない
 
 **P0 PoC(約2週)**
 
