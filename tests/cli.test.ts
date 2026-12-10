@@ -331,6 +331,14 @@ describe("cdk-likec4 check with hand-written files in the parent of --out", () =
     ]);
     expect(readdirSync(join(dir, generated))).toEqual(["model.c4"]);
   });
+  it("prints each error on one line, joining the first and last lines of a multi-line message", async () => {
+    await workspace({ "hand.c4": "model {\n  x = \n}\n" });
+    expect(await main(["check"], io, dir)).toBe(1);
+    expect(err.join("\n").split("\n")).toEqual([
+      "cdk-likec4: architecture/hand.c4:3: Expecting: one of these possible Token sequences: ... but found: '}'",
+      "Fix: Update the listed lines so the hand-written files reference only ids in architecture/generated/model.c4.",
+    ]);
+  });
   it("shows file paths relative to the working directory, never absolute", async () => {
     await workspace({ "views.c4": "views {\n  view v {\n    include s.gone\n  }\n}\n" });
     const cwd = join(dir, generated);
