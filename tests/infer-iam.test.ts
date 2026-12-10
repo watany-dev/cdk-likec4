@@ -1,0 +1,291 @@
+import { describe, expect, it } from "vite-plus/test";
+import { parseTemplate, parseTree, stackLayout } from "../src/core/assembly.js";
+import { extract } from "../src/core/extract.js";
+import { fold } from "../src/core/fold.js";
+import { classify, inferIam, kindFor, referencedIds } from "../src/core/infer-iam.js";
+import { generate } from "../src/core/index.js";
+import type { Json } from "../src/core/ir.js";
+import { assembly } from "./helpers.js";
+import type { TestResource } from "./helpers.js";
+
+const arn = (id: string): Json => ({ "Fn::GetAtt": [id, "Arn"] });
+const fn = (path: string, role = "FnRole"): TestResource => ({
+  type: "AWS::Lambda::Function",
+  path,
+  properties: { Role: arn(role) },
+});
+const role = (path: string): TestResource => ({ type: "AWS::IAM::Role", path });
+const policy = (
+  path: string,
+  statements: Json,
+  roles: Json = [{ Ref: "FnRole" }],
+): TestResource => ({
+  type: "AWS::IAM::Policy",
+  path,
+  properties: { PolicyDocument: { Statement: statements, Version: "2012-10-17" }, Roles: roles },
+});
+const allow = (Action: Json, Resource: Json): Json => ({ Effect: "Allow", Action, Resource });
+
+/** Lambda `Fn` with role and default policy, plus a table, bucket, topic and queue. */
+function base(statements: Json): Record<string, TestResource> {
+  return {
+    Fn: fn("Fn/Resource"),
+    FnRole: role("Fn/ServiceRole/Resource"),
+    FnPolicy: policy("Fn/ServiceRole/DefaultPolicy/Resource", statements),
+    Table: { type: "AWS::DynamoDB::Table", path: "Table/Resource" },
+    Bucket: { type: "AWS::S3::Bucket", path: "Bucket/Resource" },
+    Topic: { type: "AWS::SNS::Topic", path: "Topic/Resource" },
+  };
+}
+
+function infer(resources: Record<string, TestResource>) {
+  const input = assembly(resources);
+  const template = parseTemplate(input.template, "t");
+  const folded = fold(extract(stackLayout(input.manifest), parseTree(input.tree), template));
+  return inferIam(template, folded.absorbedBy);
+}
+
+describe("IAM action classification", () => {
+  it.each([
+    ["dynamodb:GetItem", ["read"]],
+    ["s3:GetObject*", ["read"]],
+    ["s3:List*", ["read"]],
+    ["dynamodb:DescribeTable", ["read"]],
+    ["dynamodb:Query", ["read"]],
+    ["dynamodb:Scan", ["read"]],
+    ["sqs:ReceiveMessage", ["read"]],
+    ["dynamodb:PutItem", ["write"]],
+    ["dynamodb:UpdateItem", ["write"]],
+    ["s3:DeleteObject*", ["write"]],
+    ["sqs:SendMessage", ["write"]],
+    ["sns:Publish", ["publish"]],
+    ["events:PutEvents", ["publish"]],
+    ["lambda:InvokeFunction", ["invoke"]],
+    ["states:StartExecution", ["invoke"]],
+    ["S3:getobject", ["read"]],
+    ["*", ["read", "write"]],
+    ["s3:*", ["read", "write"]],
+    ["kms:Decrypt", []],
+    ["dynamodb:BatchGetItem", []],
+    ["dynamodb:QueryX", []],
+    ["s3:Abort*", []],
+    ["lambda:InvokeFunctionUrl", []],
+  ])("%s → %j", (action, classes) => {
+    expect(classify(action)).toEqual(classes);
+  });
+  it.each([
+    [["dynamodb:GetItem", "dynamodb:PutItem"], "readwrite"],
+    [["s3:*"], "readwrite"],
+    [["dynamodb:GetItem", "kms:Decrypt"], "read"],
+    [["sqs:SendMessage"], "write"],
+    [["sns:Publish", "sns:GetTopicAttributes"], "publish"],
+    [["lambda:InvokeFunction", "lambda:GetFunction", "sns:Publish"], "invoke"],
+    [["kms:Decrypt", "kms:GenerateDataKey*"], "uses"],
+    [[], "uses"],
+  ])("%j → %s", (actions, kind) => {
+    expect(kindFor(actions)).toBe(kind);
+  });
+});
+
+describe("referencedIds", () => {
+  it("reads Ref, both Fn::GetAtt forms, Fn::Join and Fn::Sub", () => {
+    expect(referencedIds({ Ref: "A" })).toEqual(["A"]);
+    expect(referencedIds({ "Fn::GetAtt": ["B", "Arn"] })).toEqual(["B"]);
+    expect(referencedIds({ "Fn::GetAtt": "C.Arn" })).toEqual(["C"]);
+    expect(referencedIds({ "Fn::Join": ["", [{ "Fn::GetAtt": ["D", "Arn"] }, "/*"]] })).toEqual([
+      "D",
+    ]);
+    expect(
+      referencedIds({ "Fn::Sub": "arn:${AWS::Partition}:x:${E}/${F.Arn}/${!Literal}" }),
+    ).toEqual(["AWS::Partition", "E", "F"]);
+    expect(referencedIds({ "Fn::Sub": ["${G}/${Local}", { Local: { Ref: "H" } }] })).toEqual([
+      "G",
+      "H",
+    ]);
+    expect(referencedIds({ "Fn::Sub": [1, []] })).toEqual([]);
+    expect(referencedIds({ "Fn::Select": [0, [{ Ref: "I" }]], Ref: 3, "Fn::GetAtt": [1] })).toEqual(
+      ["I"],
+    );
+    expect(referencedIds(["*", 1, null, true])).toEqual([]);
+    expect(referencedIds(undefined)).toEqual([]);
+  });
+});
+
+describe("IAM policy inference", () => {
+  it("draws principal → target with kind, via, confidence and evidence", () => {
+    expect(
+      infer(base([allow(["dynamodb:PutItem", "dynamodb:DescribeTable"], [arn("Table")])])),
+    ).toEqual({
+      edges: [
+        {
+          from: "Fn",
+          to: "Table",
+          kind: "readwrite",
+          via: "iam",
+          confidence: "high",
+          evidence: ["FnPolicy: dynamodb:DescribeTable, dynamodb:PutItem"],
+        },
+      ],
+      warnings: [],
+    });
+  });
+  it("resolves Join and Sub resources and merges every grant on the same pair into one edge", () => {
+    const resources = base([
+      allow("s3:GetObject*", [arn("Bucket"), { "Fn::Join": ["", [arn("Bucket"), "/*"]] }]),
+      allow(["sns:Publish"], { Ref: "Topic" }),
+    ]);
+    resources.Second = policy(
+      "Fn/Extra/Resource",
+      allow("s3:PutObject", { "Fn::Sub": "${Bucket.Arn}/*" }),
+    );
+    const { edges, warnings } = infer(resources);
+    expect(warnings).toEqual([]);
+    expect(edges.map((e) => [e.from, e.to, e.kind, e.evidence])).toEqual([
+      ["Fn", "Bucket", "readwrite", ["FnPolicy: s3:GetObject*", "Second: s3:PutObject"]],
+      ["Fn", "Topic", "publish", ["FnPolicy: sns:Publish"]],
+    ]);
+  });
+  it("draws invoke between functions and uses for unclassified actions", () => {
+    const resources = base([
+      allow("lambda:InvokeFunction", [arn("Other"), { "Fn::Join": ["", [arn("Other"), ":*"]] }]),
+      allow(["kms:Decrypt"], arn("Key")),
+    ]);
+    resources.Other = fn("Other/Resource", "OtherRole");
+    resources.OtherRole = role("Other/ServiceRole/Resource");
+    resources.Key = { type: "AWS::KMS::Key", path: "Key/Resource" };
+    expect(infer(resources).edges.map((e) => [e.from, e.to, e.kind])).toEqual([
+      ["Fn", "Key", "uses"],
+      ["Fn", "Other", "invoke"],
+    ]);
+  });
+  it('warns and draws nothing for Resource "*" or resources outside the stack', () => {
+    expect(
+      infer(
+        base([
+          allow(["xray:PutTraceSegments", "xray:PutTelemetryRecords"], "*"),
+          allow("s3:GetObject", ["arn:aws:s3:::elsewhere/*", { Ref: "BootstrapVersion" }]),
+        ]),
+      ),
+    ).toEqual({
+      edges: [],
+      warnings: [
+        'IAM policy FnPolicy: Resource "*" for xray:PutTraceSegments, xray:PutTelemetryRecords; no relation inferred.',
+        'IAM policy FnPolicy: resource "arn:aws:s3:::elsewhere/*" is not in this stack; no relation inferred.',
+        'IAM policy FnPolicy: resource {"Ref":"BootstrapVersion"} is not in this stack; no relation inferred.',
+      ],
+    });
+  });
+  it("drops self-edges, Deny, empty and auxiliary-only targets silently", () => {
+    const resources = base([
+      allow(["logs:PutLogEvents"], arn("Logs")),
+      { Effect: "Deny", Action: "s3:*", Resource: arn("Bucket") },
+      { Action: "s3:GetObject", Resource: arn("Bucket") },
+      allow([], arn("Bucket")),
+      allow("iam:PassRole", arn("Loose")),
+      "not a statement",
+    ]);
+    resources.Logs = { type: "AWS::Logs::LogGroup", path: "Fn/LogGroup/Resource" };
+    resources.Loose = role("Loose/Resource");
+    expect(infer(resources)).toEqual({ edges: [], warnings: [] });
+  });
+  it("warns about NotAction and NotResource statements", () => {
+    const { edges, warnings } = infer(
+      base([
+        { Effect: "Allow", NotAction: "s3:DeleteObject", Resource: arn("Bucket") },
+        { Effect: "Allow", Action: "s3:GetObject", NotResource: arn("Bucket") },
+      ]),
+    );
+    expect(edges).toEqual([]);
+    expect(warnings).toEqual([
+      "IAM policy FnPolicy: NotAction/NotResource statements are not inferred.",
+      "IAM policy FnPolicy: NotAction/NotResource statements are not inferred.",
+    ]);
+  });
+  it("accepts a single statement object", () => {
+    expect(infer(base(allow("dynamodb:GetItem", arn("Table")))).edges.map((e) => e.kind)).toEqual([
+      "read",
+    ]);
+  });
+  it("draws one edge per resource that uses the role, via Role or TaskRoleArn", () => {
+    const resources = base([allow("dynamodb:GetItem", arn("Table"))]);
+    resources.Twin = fn("Twin/Resource");
+    resources.Task = {
+      type: "AWS::ECS::TaskDefinition",
+      path: "Web/TaskDef/Resource",
+      properties: { TaskRoleArn: arn("FnRole"), ExecutionRoleArn: arn("ExecRole") },
+    };
+    resources.ExecRole = role("Web/TaskDef/ExecutionRole/Resource");
+    // A role ARN in an environment variable does not make the resource a principal.
+    resources.Reader = {
+      type: "AWS::Lambda::Function",
+      path: "Reader/Resource",
+      properties: { Role: arn("ExecRole"), Environment: { Variables: { ROLE: arn("FnRole") } } },
+    };
+    expect(infer(resources).edges.map((e) => [e.from, e.to])).toEqual([
+      ["Fn", "Table"],
+      ["Twin", "Table"],
+      ["Web/TaskDef", "Table"],
+    ]);
+  });
+  it("falls back to the element that absorbed the role", () => {
+    const resources: Record<string, TestResource> = {
+      Job: { type: "AWS::Batch::JobDefinition", path: "Job/Resource" },
+      JobRole: role("Job/Role/Resource"),
+      JobPolicy: policy(
+        "Job/Role/DefaultPolicy/Resource",
+        [allow("sqs:SendMessage", arn("Queue"))],
+        [{ Ref: "JobRole" }],
+      ),
+      Queue: { type: "AWS::SQS::Queue", path: "Queue/Resource" },
+    };
+    expect(infer(resources).edges.map((e) => [e.from, e.to, e.kind])).toEqual([
+      ["Job", "Queue", "write"],
+    ]);
+  });
+  it("warns when no element uses the policy's roles", () => {
+    const loose = (roles: Json): Record<string, TestResource> => ({
+      LooseRole: role("LooseRole/Resource"),
+      LoosePolicy: policy(
+        "LooseRole/DefaultPolicy/Resource",
+        [allow("sqs:SendMessage", arn("Queue"))],
+        roles,
+      ),
+      Queue: { type: "AWS::SQS::Queue", path: "Queue/Resource" },
+    });
+    const warning =
+      "IAM policy LoosePolicy: no element in this stack uses its roles; no relation inferred.";
+    expect(infer(loose([{ Ref: "LooseRole" }]))).toEqual({ edges: [], warnings: [warning] });
+    expect(infer(loose(["imported-role-name"]))).toEqual({ edges: [], warnings: [warning] });
+    const noDocument = loose([{ Ref: "LooseRole" }]);
+    noDocument.User = fn("User/Resource", "LooseRole");
+    noDocument.LoosePolicy = {
+      type: "AWS::IAM::Policy",
+      path: "LooseRole/DefaultPolicy/Resource",
+      properties: { Roles: [{ Ref: "LooseRole" }] },
+    };
+    expect(infer(noDocument)).toEqual({ edges: [], warnings: [] });
+  });
+  it("emits inferred relations and sorted, distinct warnings through generate", () => {
+    const resources = base([
+      allow("dynamodb:PutItem", arn("Table")),
+      allow("xray:Put*", "*"),
+      allow("xray:Put*", "*"),
+    ]);
+    const { model, warnings } = generate(assembly(resources));
+    expect(warnings).toEqual([
+      'IAM policy FnPolicy: Resource "*" for xray:Put*; no relation inferred.',
+    ]);
+    expect(model).toContain("  relationship write\n");
+    expect(model).toContain(
+      [
+        "    fn -[write]-> table {",
+        "      metadata {",
+        "        via 'iam'",
+        "        confidence 'high'",
+        "        evidence 'FnPolicy: dynamodb:PutItem'",
+        "      }",
+        "    }",
+      ].join("\n"),
+    );
+  });
+});

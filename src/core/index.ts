@@ -3,6 +3,7 @@ import { manifestWarnings, parseTemplate, parseTree, stackLayout } from "./assem
 import { emit } from "./emit.js";
 import { extract } from "./extract.js";
 import { fold } from "./fold.js";
+import { inferIam } from "./infer-iam.js";
 import type { Json } from "./ir.js";
 
 export { parseJson, stackLayout } from "./assembly.js";
@@ -25,11 +26,11 @@ export interface GenerateResult {
 export function generate(input: GenerateInput): GenerateResult {
   const warnings = manifestWarnings(input.manifest);
   const layout = stackLayout(input.manifest);
-  const model = extract(
-    layout,
-    parseTree(input.tree),
-    parseTemplate(input.template, layout.templateFile),
-  );
-  const folded = fold(model);
-  return { model: emit(folded, []), warnings: [...new Set(warnings)].sort() };
+  const template = parseTemplate(input.template, layout.templateFile);
+  const folded = fold(extract(layout, parseTree(input.tree), template));
+  const iam = inferIam(template, folded.absorbedBy);
+  return {
+    model: emit(folded, iam.edges),
+    warnings: [...new Set([...warnings, ...iam.warnings])].sort(),
+  };
 }
