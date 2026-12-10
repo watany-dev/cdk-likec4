@@ -3,14 +3,14 @@
 ## 目的・構成
 
 CDK の cloud assembly（`cdk.out`）から LikeC4 DSL を生成し、インフラ変更と図を同じ PR で同期させる CLI。
-仕様は `docs/spec.md`、フェーズと完了条件は同ファイルの「ロードマップ」。現在は **準備フェーズ（P0 前）**。
+仕様は `docs/spec.md`、フェーズと完了条件は同ファイルの「ロードマップ」。現在は **P0（PoC）**。
 Node 24 / npm / strict TypeScript / Vite+。単一 npm パッケージで始め、分割は P3 で再検討する。
 
 - 図のモデル部分の正本は CDK（cloud assembly）。人が書くのはビュー・説明文・外部システムと利用者だけ。
 - 処理は Loader → Extractor → Inference → Mapper → Emitter の一方向。I/O は Loader と Emitter に限り、
-  ほかは純粋関数にする。P0 から `src/core/`（I/O なし）と `src/cli/`（Loader・Emitter・CLI）に分ける。
-- `src/` の S3 + SSM SampleStack と `architecture/model.c4` は、ゴールデンテスト用サンプル 1 号とその期待図。
-  P0 で `fixtures/` 配下に移す。
+  ほかは純粋関数にする。`src/core/`（I/O なし）と `src/cli/`（Loader・Emitter・CLI）に分ける。
+- `fixtures/<name>/` はゴールデンテスト用サンプル CDK アプリで、`expected/model.c4` はその生成済み期待図。
+  期待図は手編集せず `npm run golden:update` で再生成し、差分をレビューする。
 - `tests/` unit/PBT、`formal/` 独立 npm プロジェクト（tla-ts）、`web/` 最小説明ページ。
 
 ## ハードルール
@@ -37,8 +37,7 @@ npm run diagram:export
 FC_RUNS=1000 FC_SEED=42 npm run test:pbt
 ```
 
-個別コマンドは README を参照。サンプル construct の変更手順は `.claude/skills/change-construct/SKILL.md`
-（P0 で生成器向けの手順に置き換える）。
+個別コマンドは README を参照。サンプル construct の変更手順は `.claude/skills/change-construct/SKILL.md`。
 feature branch で作業し、修正は失敗テストから始め、push 前に上記検証を回す。
 CI は `docs/ci.md` を参照。ローカル成功と GitHub Actions 実行を混同しない。
 
