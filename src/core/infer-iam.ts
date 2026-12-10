@@ -23,18 +23,20 @@ export const ACTION_RULES: readonly (readonly [
   ["update*", ["write"]],
   ["delete*", ["write"]],
   ["send*", ["write"]],
-  ["*", ["read", "write"]],
 ];
+
+interface Grant {
+  readonly from: ConstructPath;
+  readonly to: ConstructPath;
+  readonly actionsByPolicy: Map<string, Set<string>>;
+}
 
 const PRINCIPAL_PROPERTY = /Role(Arn)?$/;
 
 export function classify(action: string): readonly ActionClass[] {
   const name = action.slice(action.indexOf(":") + 1).toLowerCase();
-  return (
-    ACTION_RULES.find(([pattern]) =>
-      pattern === "*" ? name === "*" : matches(pattern, name),
-    )?.[1] ?? []
-  );
+  if (name === "*") return ["read", "write"];
+  return ACTION_RULES.find(([pattern]) => matches(pattern, name))?.[1] ?? [];
 }
 
 export function kindFor(actions: Iterable<string>): EdgeKind {
@@ -87,7 +89,7 @@ export function inferIam(
   const resolve = (value: Json | undefined) =>
     [...new Set(referencedIds(value))].filter((id) => ids.has(id));
   const warnings: string[] = [];
-  const found = new Map<ConstructPath, Map<ConstructPath, Map<string, Set<string>>>>();
+  const grants = new Map<string, Grant>();
 
   const principalsOf = (role: string): ConstructPath[] => {
     const users = template.resources
@@ -143,32 +145,29 @@ export function inferIam(
           .map((id) => absorbedBy.get(id))
           .filter((element) => element !== undefined)) {
           for (const from of principals.filter((principal) => principal !== to)) {
-            const byTarget = found.get(from) ?? new Map<ConstructPath, Map<string, Set<string>>>();
-            const byPolicy = byTarget.get(to) ?? new Map<string, Set<string>>();
-            const set = byPolicy.get(policy.logicalId) ?? new Set<string>();
+            const key = JSON.stringify([from, to]);
+            const grant = grants.get(key) ?? { from, to, actionsByPolicy: new Map() };
+            const set = grant.actionsByPolicy.get(policy.logicalId) ?? new Set<string>();
             for (const action of actions) set.add(action);
-            byPolicy.set(policy.logicalId, set);
-            byTarget.set(to, byPolicy);
-            found.set(from, byTarget);
+            grant.actionsByPolicy.set(policy.logicalId, set);
+            grants.set(key, grant);
           }
         }
       }
     }
   }
 
-  const edges = [...found].flatMap(([from, byTarget]) =>
-    [...byTarget].map(([to, byPolicy]): Edge => {
-      const policies = [...byPolicy].sort(([a], [b]) => (a < b ? -1 : 1));
-      return {
-        from,
-        to,
-        kind: kindFor(policies.flatMap(([, actions]) => [...actions])),
-        via: "iam",
-        confidence: "high",
-        evidence: policies.map(([id, actions]) => `${id}: ${[...actions].sort().join(", ")}`),
-      };
-    }),
-  );
+  const edges = [...grants.values()].map(({ from, to, actionsByPolicy }): Edge => {
+    const policies = [...actionsByPolicy].sort(([a], [b]) => (a < b ? -1 : 1));
+    return {
+      from,
+      to,
+      kind: kindFor(policies.flatMap(([, actions]) => [...actions])),
+      via: "iam",
+      confidence: "high",
+      evidence: policies.map(([id, actions]) => `${id}: ${[...actions].sort().join(", ")}`),
+    };
+  });
   edges.sort((a, b) => (a.from < b.from || (a.from === b.from && a.to < b.to) ? -1 : 1));
   return { edges, warnings };
 }

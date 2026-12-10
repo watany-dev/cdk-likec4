@@ -77,7 +77,7 @@ export const RESERVED_IDS: ReadonlySet<string> = new Set([
   "with",
 ]);
 
-function lowerFirstWord(word: string): string {
+function lowerLeadingAcronym(word: string): string {
   const upper = /^[A-Z]+/.exec(word)?.[0] ?? "";
   const keep = upper.length > 1 && /^[a-z]/.test(word.slice(upper.length)) ? 1 : 0;
   return upper.slice(0, upper.length - keep).toLowerCase() + word.slice(upper.length - keep);
@@ -91,7 +91,7 @@ export function toId(path: string): string {
   const words = path.split(/[^A-Za-z0-9_]+/).filter((word) => word !== "");
   const id = words
     .map((word, index) =>
-      index === 0 ? lowerFirstWord(word) : word.charAt(0).toUpperCase() + word.slice(1),
+      index === 0 ? lowerLeadingAcronym(word) : word.charAt(0).toUpperCase() + word.slice(1),
     )
     .join("");
   if (!/[A-Za-z0-9]/.test(id))
