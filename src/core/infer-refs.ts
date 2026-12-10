@@ -17,10 +17,12 @@ const selfTo =
 /** Access, connection and health check logs; the other attributes are literal settings. */
 const logBuckets = (r: CfnResource): End => ({
   name: "LoadBalancerAttributes",
-  values: at(r, "LoadBalancerAttributes")
-    .values.filter(isJsonObject)
-    .filter(({ Key: key }) => typeof key === "string" && key.endsWith(".s3.bucket"))
-    .flatMap((attribute) => (attribute.Value === undefined ? [] : [attribute.Value])),
+  values: at(r, "LoadBalancerAttributes").values.filter(
+    (attribute) =>
+      isJsonObject(attribute) &&
+      typeof attribute.Key === "string" &&
+      attribute.Key.endsWith(".s3.bucket"),
+  ),
 });
 
 /** Per kind: the properties of each CloudFormation type that name another resource. */

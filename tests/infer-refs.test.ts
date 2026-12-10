@@ -131,7 +131,8 @@ describe("property reference inference", () => {
             { Key: "deletion_protection.enabled", Value: "false" },
             { Key: "access_logs.s3.enabled", Value: "true" },
             { Key: "access_logs.s3.bucket", Value: { Ref: "Logs" } },
-            { Key: "connection_logs.s3.bucket" },
+            null,
+            { Key: 1, Value: "1" },
           ],
         },
       },
@@ -229,6 +230,25 @@ describe("property reference inference", () => {
     expect(edges).toEqual([]);
     expect(warnings).toEqual([
       "Reference Jobs (AWS::SQS::Queue): KmsMasterKeyId is not in this stack; no relation inferred.",
+    ]);
+  });
+
+  it("warns about a load balancer's log bucket that only its name gives", () => {
+    const { edges, warnings } = infer({
+      Alb: {
+        type: "AWS::ElasticLoadBalancingV2::LoadBalancer",
+        path: "Alb/Resource",
+        properties: {
+          LoadBalancerAttributes: [
+            { Key: "idle_timeout.timeout_seconds", Value: "60" },
+            { Key: "access_logs.s3.bucket", Value: "shared-logs" },
+          ],
+        },
+      },
+    });
+    expect(edges).toEqual([]);
+    expect(warnings).toEqual([
+      "Reference Alb (AWS::ElasticLoadBalancingV2::LoadBalancer): LoadBalancerAttributes is not in this stack; no relation inferred.",
     ]);
   });
 
