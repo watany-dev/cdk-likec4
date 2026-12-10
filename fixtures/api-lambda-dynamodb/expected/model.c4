@@ -5,6 +5,7 @@ specification {
   element function
   element module
   relationship readwrite
+  relationship route
   tag generated
 }
 
@@ -39,6 +40,14 @@ model {
       }
     }
 
+    api -[route]-> handler {
+      metadata {
+        via 'integration'
+        confidence 'high'
+        evidence 'ApiANY40671C4F: AWS::ApiGateway::Method'
+        evidence 'ApiproxyANY4946669B: AWS::ApiGateway::Method'
+      }
+    }
     handler -[readwrite]-> orders {
       metadata {
         via 'iam'

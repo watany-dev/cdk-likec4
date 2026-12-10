@@ -5,7 +5,7 @@ AWS CDK アプリの cloud assembly（`cdk.out`）から [LikeC4](https://likec4
 
 - **生成は `cdk.out` を読むだけ**です。synth の実行、AWS 認証、ネットワークアクセス、CDK アプリのソースコードは使いません。CDK の記述言語は問いません。
 - **出力は決定的**です。同じ `cdk.out` からはバイト単位で同じ `model.c4` ができるので、Git で差分をレビューできます。
-- **矢印には根拠があります**。リソース間の関係は IAM ポリシーとイベントソースから推論し、根拠（evidence）と確度を metadata に残します。
+- **矢印には根拠があります**。リソース間の関係は IAM ポリシー、イベントソース、統合設定から推論し、根拠（evidence）と確度を metadata に残します。
 - 人が書くのはビューや説明文、外部システムなどだけです。手書きのファイルは生成した要素を ID で参照します。
 
 > **開発中です（v0.1 MVP の途中）。npm にはまだ公開していません。**
@@ -97,12 +97,13 @@ L2 construct（主リソースを持つ construct）が 1 つの要素になり�
 IAM ロール、ロググループ、`Lambda::Permission` などの補助リソースは単独の要素にせず、それを使う要素に含めます。
 要素の kind は主リソースの種別から決まります（Lambda → `function`、DynamoDB・RDS → `database`、S3 → `bucket`、SQS → `queue`、SNS・EventBridge のバス → `topic`、API Gateway → `api`、ECS Service → `service`、Step Functions → `workflow`、その他 → `resource`）。
 
-関係は次の 2 つから推論します。
+関係は次の 3 つから推論します。
 
-| 根拠           | 例                                                                      | 関係の kind                                                    |
-| -------------- | ----------------------------------------------------------------------- | -------------------------------------------------------------- |
-| IAM ポリシー   | Lambda のロールにテーブルへの `dynamodb:PutItem`                        | `read` / `write` / `readwrite` / `publish` / `invoke` / `uses` |
-| イベントソース | EventSourceMapping、S3 通知、SNS サブスクリプション、EventBridge ルール | `trigger`（イベントを出す側 → 受け取る側）                     |
+| 根拠           | 例                                                                       | 関係の kind                                                    |
+| -------------- | ------------------------------------------------------------------------ | -------------------------------------------------------------- |
+| IAM ポリシー   | Lambda のロールにテーブルへの `dynamodb:PutItem`                         | `read` / `write` / `readwrite` / `publish` / `invoke` / `uses` |
+| イベントソース | EventSourceMapping、S3 通知、SNS サブスクリプション、EventBridge ルール  | `trigger`（イベントを出す側 → 受け取る側）                     |
+| 統合設定       | API Gateway の統合、CloudFront のオリジン、ALB・NLB のターゲットグループ | `route`（リクエストを振り分ける側 → 振り分け先）               |
 
 出力の例（API Gateway + Lambda + DynamoDB、抜粋）:
 
@@ -119,6 +120,14 @@ model {
     }
     orders = database 'Orders' { ... }
 
+    api -[route]-> handler {
+      metadata {
+        via 'integration'
+        confidence 'high'
+        evidence 'ApiANY40671C4F: AWS::ApiGateway::Method'
+        evidence 'ApiproxyANY4946669B: AWS::ApiGateway::Method'
+      }
+    }
     handler -[readwrite]-> orders {
       metadata {
         via 'iam'
@@ -144,8 +153,8 @@ construct の名前を変えると ID も変わり、`check` が手書きファ�
 
 - 対応する `cdk.out` は **Stage なし・スタック 1 つ**だけです。Stage や複数スタック、`NestedStack` を含む場合は終了コード 2 で止まります。
 - `aws:cdk:path` metadata が必要です。`cdk synth` は既定で付けます。コード内で `new App()` から synth する場合は context `aws:cdk:enable-path-metadata: true` を渡してください。
-- 出力は `model.c4` だけです。デプロイモデル、AWS アイコン、API Gateway の統合設定などからの関係推論はまだありません。
-- 推論できない関係（IAM の `Resource: "*"`、スタック外の ARN など）は警告して飛ばします。
+- 出力は `model.c4` だけです。デプロイモデルと AWS アイコンはまだありません。
+- 推論できない関係（IAM の `Resource: "*"`、スタック外の ARN や外部 URL など）は警告して飛ばします。環境変数の参照からの推論もまだありません。
 
 今後の予定は [docs/spec.md のロードマップ](docs/spec.md#10-ロードマップ) にあります。仕様の詳細も同じ文書を参照してください。
 

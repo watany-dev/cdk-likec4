@@ -52,7 +52,7 @@ CI は `docs/ci.md` を参照。ローカル成功と GitHub Actions 実行を�
 
 ```text
 bin/cdk-likec4.ts             CLI の薄い入口
-src/core/                     I/O なしの生成器 (assembly 解析、IR、extract、fold、IAM・イベントソース推論、emit)
+src/core/                     I/O なしの生成器 (assembly 解析、IR、extract、fold、IAM・イベントソース・統合設定推論、emit)
 src/cli/                      Loader (cdk.out 読み込み)、model.c4 の読み書き、LikeC4 ワークスペースの検証、gen と check コマンド
 fixtures/<name>/app.ts        環境に依存しないサンプル CDK app (インラインコード、lookup なし)
 fixtures/<name>/expected/     生成済み期待図 model.c4 (1 fixture = 1 LikeC4 workspace)
@@ -103,7 +103,7 @@ npm には未公開のため `package.json` に `bin` はまだなく、`npm run
 ゴールデンテストは各 fixture を in-process で synth し、実際の Loader と生成器の出力を `expected/model.c4` と
 バイト単位で比べます。生成器の PBT は、JSON のキー順・リソース順を入れ替えても出力が変わらないこと、
 補助型でないリソースがちょうど1つの葉要素に入ること、ID 衝突がエラーになること、関係がすべて根拠と確度を持ち
-IAM の関係は principal → 対象、イベントソースの関係はイベントを出す側 → 受け取る側を向くことを検査します。artifact-store の PBT は、生成した project/stage ごとに synth し、
+IAM の関係は principal → 対象、イベントソースの関係はイベントを出す側 → 受け取る側、統合設定の関係は振り分ける側 → 振り分け先を向くことを検査します。artifact-store の PBT は、生成した project/stage ごとに synth し、
 タグ、S3 の保護設定、SSM 名、CloudFormation Ref と生成図の関係を検査します。
 fold の性質（INV-7 と、主リソースを持つ construct を分割しない INV-10）は、5ノードまでの construct ツリーとリソース配置の
 全通り（777,105 通り）でも `npm run verify:fold` が実際の `extract`/`fold` を通して検査し、fold を壊した変種で反例が出ることも確かめます。

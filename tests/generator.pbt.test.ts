@@ -12,6 +12,7 @@ import { InputError } from "../src/core/errors.js";
 import { extract } from "../src/core/extract.js";
 import { fold } from "../src/core/fold.js";
 import { inferEvents } from "../src/core/infer-events.js";
+import { inferIntegrations } from "../src/core/infer-integrations.js";
 import { inferIam } from "../src/core/infer-iam.js";
 import { generate } from "../src/core/index.js";
 import type { GenerateInput } from "../src/core/index.js";
@@ -335,12 +336,13 @@ describe("generator invariants", () => {
     );
   });
 
-  it("INV-13: no two generated relationships share a direction between the same elements", () => {
+  it("INV-13, INV-14: no two generated relationships share a direction between the same elements", () => {
     fc.assert(
       fc.property(
         fc.array(fc.tuple(fc.nat(6), fc.nat(6)), { maxLength: 4 }),
         fc.array(grantArb, { maxLength: 4 }),
-        (mappings, grants) => {
+        fc.array(fc.tuple(fc.nat(6), fc.nat(6)), { maxLength: 4 }),
+        (mappings, grants, integrations) => {
           const resources: Record<string, TestResource> = {};
           for (let i = 0; i < 3; i++) {
             resources[`F${i}`] = {
@@ -380,13 +382,103 @@ describe("generator invariants", () => {
               },
             };
           });
+          integrations.forEach(([from, to], g) => {
+            resources[`I${g}`] = {
+              type: "AWS::ApiGatewayV2::Integration",
+              path: `I${g}/Resource`,
+              properties: {
+                ApiId: { Ref: ids[from] as string },
+                IntegrationUri: { Ref: ids[to] as string },
+              },
+            };
+          });
           const { model } = generate(assembly(resources));
-          const arrows = [...model.matchAll(/^ {4}(\S+) -\[\w+\]-> (\S+) \{$/gm)].map(
-            (m) => `${m[1]}->${m[2]}`,
-          );
-          expect(new Set(arrows).size).toBe(arrows.length);
+          const arrows = [...model.matchAll(/^ {4}(\S+) -\[(\w+)\]-> (\S+) \{$/gm)];
+          const directions = arrows.map((m) => `${m[1]}->${m[3]}`);
+          expect(new Set(directions).size).toBe(directions.length);
+          const kinds = new Map(arrows.map((m) => [`${m[1]}->${m[3]}`, m[2]]));
+          const direction = (from: number, to: number) =>
+            `${toId(ids[from] as string)}->${toId(ids[to] as string)}`;
+          const triggered = new Set(mappings.map(([from, to]) => direction(from, to)));
+          for (const [from, to] of integrations) {
+            if (from === to || triggered.has(direction(from, to))) continue;
+            expect(kinds.get(direction(from, to))).toBe("route");
+          }
         },
       ),
+    );
+  });
+
+  const integrationArb = fc.record({
+    type: fc.constantFrom("rest", "http", "cdn", "listener", "service", "asg", "targets"),
+    from: endArb,
+    to: endArb,
+  });
+
+  it("INV-14: integrations point the routing side → its target with route, high confidence and evidence", () => {
+    fc.assert(
+      fc.property(fc.array(integrationArb, { maxLength: 6 }), (integrations) => {
+        const resources: Record<string, TestResource> = {};
+        for (const id of ELEMENTS)
+          resources[id] = { type: elementTypes[id], path: `${id}/Resource` };
+        const ref = (end: string | undefined): Json =>
+          end === undefined ? "https://outside.example.com" : { "Fn::GetAtt": [end, "Arn"] };
+        const expected = new Map<string, string[]>();
+        let outside = 0;
+        integrations.forEach((integration, g) => {
+          const id = `Int${g}`;
+          const selfRoutes = integration.type === "cdn" || integration.type === "targets";
+          const selfTarget = integration.type === "service" || integration.type === "asg";
+          const from = selfRoutes ? id : integration.from;
+          const to = selfTarget ? id : integration.to;
+          const path =
+            selfRoutes || selfTarget || to === undefined
+              ? `${id}/Resource`
+              : `${to}/${id}/Resource`;
+          const properties: Record<string, Json> = {
+            rest: { RestApiId: ref(integration.from), Integration: { Uri: ref(integration.to) } },
+            http: { ApiId: ref(integration.from), IntegrationUri: ref(integration.to) },
+            cdn: { DistributionConfig: { Origins: [{ DomainName: ref(integration.to) }] } },
+            listener: {
+              LoadBalancerArn: ref(integration.from),
+              DefaultActions: [{ TargetGroupArn: ref(integration.to) }],
+            },
+            service: { LoadBalancers: [{ TargetGroupArn: ref(integration.from) }] },
+            asg: { TargetGroupARNs: [ref(integration.from)] },
+            targets: { Targets: [{ Id: ref(integration.to) }] },
+          }[integration.type] as Record<string, Json>;
+          const type = {
+            rest: "AWS::ApiGateway::Method",
+            http: "AWS::ApiGatewayV2::Integration",
+            cdn: "AWS::CloudFront::Distribution",
+            listener: "AWS::ElasticLoadBalancingV2::Listener",
+            service: "AWS::ECS::Service",
+            asg: "AWS::AutoScaling::AutoScalingGroup",
+            targets: "AWS::ElasticLoadBalancingV2::TargetGroup",
+          }[integration.type];
+          resources[id] = { type, path, properties };
+          if (from === undefined || to === undefined) {
+            outside++;
+            return;
+          }
+          if (from === to) return;
+          const key = `${from}->${to}`;
+          expected.set(key, [...(expected.get(key) ?? []), `${id}: ${type}`].sort());
+        });
+        const input = assembly(resources);
+        const template = parseTemplate(input.template, "t");
+        const folded = fold(extract(stackLayout(input.manifest), parseTree(input.tree), template));
+        const { edges, warnings } = inferIntegrations(template, folded.absorbedBy);
+        expect(new Map(edges.map((e) => [`${e.from}->${e.to}`, [...e.evidence]]))).toEqual(
+          expected,
+        );
+        expect(edges).toHaveLength(expected.size);
+        for (const edge of edges) {
+          expect(edge).toMatchObject({ kind: "route", via: "integration", confidence: "high" });
+        }
+        expect(warnings).toHaveLength(outside);
+        for (const warning of warnings) expect(warning).not.toMatch(/example\.com/);
+      }),
     );
   });
 
@@ -402,8 +494,9 @@ describe("generator invariants", () => {
           if (metadata.via === "iam") {
             expect(relation.source.kind).toMatch(/^(function|resource|service)$/);
           } else {
-            expect(metadata.via).toBe("event-source");
-            expect(relation.kind).toBe("trigger");
+            expect([metadata.via, relation.kind].join(" ")).toMatch(
+              /^(event-source trigger|integration route)$/,
+            );
           }
         }
       } finally {
