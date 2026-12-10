@@ -100,16 +100,20 @@ export const AUXILIARY_TYPES: readonly string[] = [
   "Custom::*",
 ];
 
+/** The fqn tree.json gives every provider aws-cdk-lib defines for itself; a user's is `CustomResourceProvider`. */
+export const CDK_PROVIDER_FQN = "aws-cdk-lib.CustomResourceProviderBase";
+
 /**
- * Ids of the constructs CDK adds directly under a stack for its own handlers: the Lambda of
- * `logRetention`, of `addEventNotification`, of `AwsCustomResource`, and every
- * `CustomResourceProvider` (`autoDeleteObjects`, cross-region references, and so on).
+ * Constructs CDK adds directly under a stack for its own handlers, by id and, where the id alone
+ * could be a user's, by fqn: the Lambda of `logRetention`, of `addEventNotification`, of
+ * `AwsCustomResource`, and the providers of `autoDeleteObjects`, cross-region references,
+ * `Trigger`, `CfnJson` and so on.
  */
-export const INTERNAL_CONSTRUCT_RULES: readonly RegExp[] = [
-  /^LogRetention[0-9a-f]{32}$/,
-  /^BucketNotificationsHandler[0-9a-f]{32}$/,
-  /^AWS679f53fac002430cb0da5b7982bd2287$/,
-  /^Custom::.+CustomResourceProvider$/,
+export const INTERNAL_CONSTRUCT_RULES: readonly (readonly [id: RegExp, fqn?: string])[] = [
+  [/^LogRetention[0-9a-f]{32}$/],
+  [/^BucketNotificationsHandler[0-9a-f]{32}$/],
+  [/^AWS679f53fac002430cb0da5b7982bd2287$/],
+  [/CustomResourceProvider$/, CDK_PROVIDER_FQN],
 ];
 
 export function matches(pattern: string, type: string): boolean {
@@ -128,6 +132,8 @@ export function isAuxiliary(type: string): boolean {
   return AUXILIARY_TYPES.some((pattern) => matches(pattern, type));
 }
 
-export function isInternalConstruct(id: string): boolean {
-  return INTERNAL_CONSTRUCT_RULES.some((rule) => rule.test(id));
+export function isInternalConstruct(id: string, fqn: string | undefined): boolean {
+  return INTERNAL_CONSTRUCT_RULES.some(
+    ([pattern, required]) => pattern.test(id) && (required === undefined || required === fqn),
+  );
 }

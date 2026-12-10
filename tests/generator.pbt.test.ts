@@ -16,7 +16,7 @@ import { inferIam } from "../src/core/infer-iam.js";
 import { generate } from "../src/core/index.js";
 import type { GenerateInput } from "../src/core/index.js";
 import { constructPath, isJsonObject } from "../src/core/ir.js";
-import { iconOf, isAuxiliary } from "../src/core/registry.js";
+import { CDK_PROVIDER_FQN, iconOf, isAuxiliary } from "../src/core/registry.js";
 import type { Json } from "../src/core/ir.js";
 import { foldPlaced, foldViolations } from "./fold-contract.js";
 import type { PlacedResource, Violation } from "./fold-contract.js";
@@ -689,8 +689,11 @@ describe("generator invariants", () => {
       hex.map((h) => `BucketNotificationsHandler${h}`),
       fc.constant("AWS679f53fac002430cb0da5b7982bd2287"),
       fc
-        .stringMatching(/^[A-Za-z0-9]{1,8}$/)
-        .map((name) => `Custom::${name}CustomResourceProvider`),
+        .tuple(
+          fc.constantFrom("Custom::", "AWSCDK", "AWSCDK."),
+          fc.stringMatching(/^[A-Za-z0-9]{1,8}$/),
+        )
+        .map(([prefix, name]) => `${prefix}${name}CustomResourceProvider`),
     );
     const target = fc.constantFrom("Bucket", "Queue", "*");
     const handlerArb = fc.record({
@@ -752,10 +755,12 @@ describe("generator invariants", () => {
                   userPolicy,
                 );
             });
-            return generate(assembly(resources));
+            const fqns = Object.fromEntries(
+              handlers.map(({ id }, i) => [rename(id, i), CDK_PROVIDER_FQN]),
+            );
+            return generate(assembly(resources, "S", fqns));
           };
           expect(withHandlers((id) => id)).toEqual(generate(assembly(user)));
-          // Negative control: the same handlers below an ordinary id each become an element.
           const shown = withHandlers((_, i) => `Shown${i}`).model;
           handlers.forEach((_, i) => expect(shown).toContain(`'Shown${i}`));
         },
