@@ -109,7 +109,7 @@ IAM ロール、ロググループ、`Lambda::Permission` などの補助リソ�
 IAM の `Describe*`・`GetQueueUrl`・`GetQueueAttributes` はメタデータの取得なので read に数えません。書き込み用の grant は `write` に、KMS キーだけへの権限は `uses` になります。
 プロパティの参照は、型ごとに「このプロパティは別のリソースを指す」と決めた表に載ったものだけを読みます。SSM パラメータの値やセキュリティグループの参照のような、表にない `Ref` からは矢印を出しません。
 
-ビューはスタックごとの `index` です。CloudWatch の Alarm は監視するリソースの数だけ増えるので、`index` から外して `alarms` ビューにまとめます。`alarms` ビューには Alarm の通知先（SNS トピックなど）も描きます（Alarm がなければ `alarms` は出しません）。Alarm はモデルには残るので、手書きのビューから参照できます。
+ビューはスタックごとの `index` です。CloudWatch の Alarm は監視するリソースの数だけ増えるので、`index` から外して `alarms` ビューにまとめます。Alarm がなければ `alarms` は出しません。`alarms` ビューには Alarm の通知先（SNS トピックなど）も描きます。Alarm はモデルには残るので、手書きのビューから参照できます。
 
 出力の例（API Gateway + Lambda + DynamoDB、抜粋）:
 

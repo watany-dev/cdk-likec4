@@ -4,7 +4,7 @@ import { fold } from "../src/core/fold.js";
 import { generate } from "../src/core/index.js";
 import { inferRefs } from "../src/core/infer-refs.js";
 import type { Json } from "../src/core/ir.js";
-import { assembly, onlyStack } from "./helpers.js";
+import { assembly, multiStackAssembly, onlyStack } from "./helpers.js";
 import type { TestResource } from "./helpers.js";
 
 const arn = (id: string): Json => ({ "Fn::GetAtt": [id, "Arn"] });
@@ -150,7 +150,6 @@ describe("property reference inference", () => {
     expect(warnings).toEqual([]);
   });
 
-  // One row per property that docs/spec.md lists: type, properties naming `Other`, kind, owner.
   const LISTED: readonly [string, Record<string, Json>, string, "self" | "other"][] = [
     [
       "AWS::CloudWatch::CompositeAlarm",
@@ -219,18 +218,63 @@ describe("property reference inference", () => {
     expect(warnings).toEqual([]);
   });
 
-  it("warns without echoing the value when the referenced resource is outside the stack", () => {
+  it("names the full property path, without the value, when the referenced resource is outside the stack", () => {
+    const { edges, warnings } = infer({
+      Logs: bucket("Logs/Resource"),
+      Cdn: {
+        type: "AWS::CloudFront::Distribution",
+        path: "Cdn/Resource",
+        properties: {
+          DistributionConfig: {
+            WebACLId: "arn:aws:wafv2:us-east-1:123456789012:global/webacl/edge/abc",
+            Logging: { Bucket: { "Fn::GetAtt": ["Logs", "RegionalDomainName"] } },
+          },
+        },
+      },
+    });
+    expect(edges).toEqual([ref("write", "Cdn", "Logs", "Cdn: AWS::CloudFront::Distribution")]);
+    expect(warnings).toEqual([
+      "Reference Cdn (AWS::CloudFront::Distribution): DistributionConfig.WebACLId is not in this stack; no relation inferred.",
+    ]);
+  });
+
+  it("stays quiet about AWS managed keys, which no stack can hold", () => {
     const { edges, warnings } = infer({
       Jobs: {
         type: "AWS::SQS::Queue",
         path: "Jobs/Resource",
         properties: { KmsMasterKeyId: "alias/aws/sqs" },
       },
+      Feed: {
+        type: "AWS::Kinesis::Stream",
+        path: "Feed/Resource",
+        properties: { StreamEncryption: { EncryptionType: "KMS", KeyId: "alias/aws/kinesis" } },
+      },
     });
     expect(edges).toEqual([]);
-    expect(warnings).toEqual([
-      "Reference Jobs (AWS::SQS::Queue): KmsMasterKeyId is not in this stack; no relation inferred.",
-    ]);
+    expect(warnings).toEqual([]);
+  });
+
+  it("follows an import to the alarm topic that another stack exports", () => {
+    const { model, warnings } = generate(
+      multiStackAssembly({
+        Ops: {
+          resources: { Alerts: { type: "AWS::SNS::Topic", path: "Alerts/Resource" } },
+          outputs: { AlertsArn: { Value: { Ref: "Alerts" }, Export: { Name: "Ops:Alerts" } } },
+        },
+        Api: {
+          resources: {
+            Errors: {
+              type: "AWS::CloudWatch::Alarm",
+              path: "Errors/Resource",
+              properties: { AlarmActions: [{ "Fn::ImportValue": "Ops:Alerts" }] },
+            },
+          },
+        },
+      }),
+    );
+    expect(model).toContain("  api.errors -[trigger]-> ops.alerts {");
+    expect(warnings).toEqual([]);
   });
 
   it("warns about a load balancer's log bucket that only its name gives", () => {

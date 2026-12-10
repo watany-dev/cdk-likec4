@@ -275,7 +275,7 @@ export function emit(unmaskedStacks: readonly Folded[], unmaskedEdges: readonly 
   });
   const withAlarms = modules.filter(hasAlarms);
   // One stack: its module. Several: the modules and the relations between them, then each module.
-  // Alarms go to their own view either way, with the elements that their actions reach.
+  // Alarms go to their own view either way.
   const views = [
     ...(several
       ? [

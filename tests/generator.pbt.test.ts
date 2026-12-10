@@ -560,7 +560,7 @@ describe("generator invariants", () => {
           const id = `Ref${g}`;
           const value: Json =
             target === undefined ? "arn:aws:sns:us-east-1:123456789012:outside" : { Ref: target };
-          const [type, properties, kind] = {
+          const shapes = {
             alarm: ["AWS::CloudWatch::Alarm", { AlarmActions: [value] }, "trigger"],
             queue: ["AWS::SQS::Queue", { KmsMasterKeyId: value }, "uses"],
             bucket: [
@@ -570,7 +570,8 @@ describe("generator invariants", () => {
             ],
             chat: ["AWS::Chatbot::SlackChannelConfiguration", { SnsTopicArns: [value] }, "trigger"],
             ssm: ["AWS::SSM::Parameter", { Type: "String", Value: value }, undefined],
-          }[shape] as [string, Record<string, Json>, string | undefined];
+          } satisfies Record<string, readonly [string, Record<string, Json>, string | undefined]>;
+          const [type, properties, kind] = shapes[shape];
           resources[id] = { type, path: `${id}/Resource`, properties };
           if (kind === undefined) return;
           if (target === undefined) {
@@ -764,7 +765,6 @@ describe("generator invariants", () => {
         ),
         async (list) => {
           const stacks = [...new Set(list.map(({ stack }) => stack))].sort();
-          // An alarm action names another resource of the same stack, or nothing.
           const actionOf = ({ name, stack, type, action }: (typeof list)[number]) =>
             type.endsWith("Alarm") &&
             action !== name &&
