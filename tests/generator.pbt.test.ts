@@ -16,7 +16,8 @@ import { generate } from "../src/core/index.js";
 import type { GenerateInput } from "../src/core/index.js";
 import { constructPath, isJsonObject } from "../src/core/ir.js";
 import type { Json } from "../src/core/ir.js";
-import { isAuxiliary } from "../src/core/registry.js";
+import { foldPlaced, foldViolations } from "./fold-contract.js";
+import type { PlacedResource, Violation } from "./fold-contract.js";
 import { assembly } from "./helpers.js";
 import type { TestResource } from "./helpers.js";
 
@@ -40,8 +41,6 @@ function shuffleKeys(value: Json, seed: number): Json {
   };
   return visit(value);
 }
-
-const isPrefix = (prefix: string, path: string) => path === prefix || path.startsWith(`${prefix}/`);
 
 describe("generator invariants", () => {
   it("INV-6: same bytes across runs and under shuffled JSON key and resource order", () => {
@@ -93,44 +92,21 @@ describe("generator invariants", () => {
     { selector: (resource) => resource.path, maxLength: 12 },
   );
 
+  const violations = (list: readonly PlacedResource[], inv: Violation["inv"]) =>
+    foldViolations(list, foldPlaced(list)).filter((violation) => violation.inv === inv);
+
   it("INV-7: every non-auxiliary resource is absorbed into exactly one element", () => {
     fc.assert(
       fc.property(resourcesArb, (list) => {
-        const resources = Object.fromEntries(
-          list.map((r, i): [string, TestResource] => [`R${i}`, r]),
-        );
-        const input = assembly(resources);
-        const folded = fold(
-          extract(
-            stackLayout(input.manifest),
-            parseTree(input.tree),
-            parseTemplate(input.template, "t"),
-          ),
-        );
-        const paths = folded.elements.map((element) => element.path);
-        expect(new Set(paths).size).toBe(paths.length);
-        for (const a of paths)
-          for (const b of paths) if (a !== b) expect(isPrefix(a, b)).toBe(false);
-        const members = new Map<string, string[]>();
-        list.forEach((resource, i) => {
-          const owner = folded.absorbedBy.get(`R${i}`);
-          if (owner === undefined) {
-            expect(isAuxiliary(resource.type)).toBe(true);
-            return;
-          }
-          expect(paths.filter((path) => path === owner)).toHaveLength(1);
-          expect(isPrefix(owner, resource.path)).toBe(true);
-          members.set(owner, [...(members.get(owner) ?? []), resource.type]);
-        });
-        for (const element of folded.elements) {
-          const types = members.get(element.path) ?? [];
-          expect(types.some((t) => !isAuxiliary(t))).toBe(true);
-          expect(element.cfnTypes).toEqual([...new Set(types)].sort());
-        }
-        list.forEach((resource, i) => {
-          if (folded.absorbedBy.has(`R${i}`)) return;
-          expect(paths.some((path) => isPrefix(path, resource.path))).toBe(false);
-        });
+        expect(violations(list, "INV-7")).toEqual([]);
+      }),
+    );
+  });
+
+  it("INV-10: rule-1 constructs are never split, and every element is a rule-1 construct or a non-auxiliary resource", () => {
+    fc.assert(
+      fc.property(resourcesArb, (list) => {
+        expect(violations(list, "INV-10")).toEqual([]);
       }),
     );
   });

@@ -37,6 +37,7 @@ jobs:
       - run: npm run format:check
       - run: npm run trace
       - run: npm test
+      - run: npm run verify:fold
       - run: npm run synth
       - run: npm run diagram:validate
       - run: npm run formal:check

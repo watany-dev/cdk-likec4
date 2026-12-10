@@ -2,11 +2,11 @@
 
 **ローカルでの検証成功と GitHub Actions 上の成功は別物。** 実行結果は Actions タブで確認する。
 
-| Workflow     | trigger               | 実行                                                                                                                                                                                               |
-| ------------ | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| ci.yml       | main push / PR / 手動 | 両 npm lock の install、typecheck、lint、format、INV trace、unit+ゴールデン+PBT+coverage、既定 fixture の synth、全 fixture の LikeC4 validate、formal 型+モデル検査+negative control、Vite+ build |
-| mutation.yml | 手動 / 日曜04:17 UTC  | Stryker、HTML/JSON report artifact                                                                                                                                                                 |
-| diagram.yml  | main push / PR / 手動 | 全 fixture の validate、LikeC4 DOT → 同梱 Graphviz WASM SVG、artifact                                                                                                                              |
+| Workflow     | trigger               | 実行                                                                                                                                                                                                                                   |
+| ------------ | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| ci.yml       | main push / PR / 手動 | 両 npm lock の install、typecheck、lint、format、INV trace、unit+ゴールデン+PBT+coverage、fold の有界全探索+negative control、既定 fixture の synth、全 fixture の LikeC4 validate、formal 型+モデル検査+negative control、Vite+ build |
+| mutation.yml | 手動 / 日曜04:17 UTC  | Stryker、HTML/JSON report artifact                                                                                                                                                                                                     |
+| diagram.yml  | main push / PR / 手動 | 全 fixture の validate、LikeC4 DOT → 同梱 Graphviz WASM SVG、artifact                                                                                                                                                                  |
 
 いずれも timeout / concurrency を設定し、権限は job の contents:read のみ。
 Actions は commit SHA 固定、checkout の資格情報永続化は無効。
@@ -27,4 +27,5 @@ npm run diagram:export
 カバレッジは `src/`（生成器）全体95%以上、mutation は `src/` 全体90%以上を要求する。`fixtures/` のサンプルアプリは対象外。
 ゴールデンテストは Vitest の globalSetup で全 fixture を一度だけ in-process synth する。
 formal は別プロジェクトで検査し、通常の Vitest や Stryker の対象に混ぜない。
+fold の有界全探索（`npm run verify:fold`、1コアで約30秒）も Vitest の外の tsx スクリプトで、coverage と Stryker の対象に入れない。
 図 SVG は Graphviz の表現であり LikeC4 UI の screenshot ではない。

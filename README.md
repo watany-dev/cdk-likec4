@@ -41,12 +41,12 @@ fixtures/<name>/expected/     生成済み期待図 model.c4 (1 fixture = 1 Like
 fixtures/fixtures.ts          fixture 一覧と in-process synth
 fixtures/cdk-app.ts           cdk.json 用の入口 (FIXTURE で選択、既定 artifact-store)
 tests/                        unit + ゴールデン + fast-check PBT
-scripts/                      INV trace、ゴールデン再生成、fixture ごとの LikeC4 validate/DOT、SVG export
+scripts/                      INV trace、fold の有界全探索、ゴールデン再生成、fixture ごとの LikeC4 validate/DOT、SVG export
 formal/                       別 npm/lock/tsconfig の tla-ts 仕様
 web/                          Vite+ の最小説明ページ
 docs/spec.md                  CLI の仕様とロードマップ
 docs/invariants.md            INV の契約 (INV-1 は廃止)
-.claude/skills/                construct 変更用 skill
+.claude/skills/                construct 変更用と fold 検査用の skill
 .claude/settings.json         Claude Code 用 pstack plugin の有効化
 CLAUDE.md                     steering
 .github/dependabot.yml        npm (root/formal) + Actions
@@ -64,6 +64,7 @@ CLAUDE.md                     steering
 | `npm run lint`                                        | `vp lint`、Oxlint + type-aware/typecheck                                                    |
 | `npm run format` / `npm run format:check`             | Oxfmt の書き込み / チェック                                                                 |
 | `npm run trace`                                       | docs の INV と PBT テスト名の対応                                                           |
+| `npm run verify:fold`                                 | fold の有界全探索 (5ノードまでの全 construct ツリーで INV-7/INV-10) + negative control      |
 | `npm test`                                            | unit + ゴールデン + PBT + coverage (src 全体95%以上)                                        |
 | `npm run test:watch` / `npm run test:pbt`             | watch / PBT のみ                                                                            |
 | `npm run synth`                                       | `cdk synth --no-lookups --quiet`、既定 fixture を cdk.out に生成（`FIXTURE=<name>` で切替） |
@@ -72,7 +73,7 @@ CLAUDE.md                     steering
 | `npm run formal:install`                              | 独立 formal の `npm ci`                                                                     |
 | `npm run formal:check`                                | formal の型検査 + 全状態モデル検査 + negative control                                       |
 | `npm run mutation`                                    | src 全体の Stryker、90%以上、reports/mutation に HTML/JSON                                  |
-| `npm run check`                                       | typecheck → lint → format → trace → test → synth → validate → formal → build                |
+| `npm run check`                                       | typecheck → lint → format → trace → test → verify:fold → synth → validate → formal → build  |
 
 ```sh
 FC_RUNS=1000 FC_SEED=42 npm run test:pbt
@@ -87,6 +88,8 @@ cd formal && npm ci && npm test
 補助型でないリソースがちょうど1つの葉要素に入ること、ID 衝突がエラーになること、関係がすべて根拠と確度を持ち
 principal → 対象を向くことを検査します。artifact-store の PBT は、生成した project/stage ごとに synth し、
 タグ、S3 の保護設定、SSM 名、CloudFormation Ref と生成図の関係を検査します。
+fold の性質（INV-7 と、主リソースを持つ construct を分割しない INV-10）は、5ノードまでの construct ツリーとリソース配置の
+全通り（777,105 通り）でも `npm run verify:fold` が実際の `extract`/`fold` を通して検査し、fold を壊した変種で反例が出ることも確かめます。
 INV 番号は再利用しません。[不変条件](docs/invariants.md)を参照してください。
 
 形式検査は「参照元 catalog があるなら参照先 bucket が存在する」という有限モデルの安全性。

@@ -27,8 +27,9 @@
     "formal:install": "npm --prefix formal ci",
     "formal:check": "npm --prefix formal test",
     "trace": "node scripts/check-invariants.mjs",
+    "verify:fold": "tsx scripts/verify-fold.ts",
     "mutation": "stryker run",
-    "check": "npm run typecheck && npm run lint && npm run format:check && npm run trace && npm test && npm run synth && npm run diagram:validate && npm run formal:check && npm run build",
+    "check": "npm run typecheck && npm run lint && npm run format:check && npm run trace && npm test && npm run verify:fold && npm run synth && npm run diagram:validate && npm run formal:check && npm run build",
     "golden:update": "tsx scripts/update-goldens.ts"
   },
   "dependencies": {

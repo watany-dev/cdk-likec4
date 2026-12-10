@@ -33,3 +33,9 @@ CDK の synth PBT が実際の CloudFormation Ref と図の向きを検査し、
 この抽象モデルに接続する。ただしプログラムと仕様の refinement 証明ではない。
 S3 の Retain により実物は残る。`deleteBucket` は物理削除のモデルではない。
 AWS 障害・IAM・並行デプロイ・データ保存・任意サイズの依存グラフは対象外。
+
+## 生成器の fold は別の検査
+
+生成器の fold（INV-7、INV-10）は状態を持たない純粋関数なので、このサブプロジェクトの手書きモデルではなく、
+実際の `src/core/fold.ts` に小さい construct ツリーを全通り入れる `npm run verify:fold`（ルートの `scripts/verify-fold.ts`）で検査する。
+範囲と上限は [docs/invariants.md](../docs/invariants.md) の「範囲と再現」、手順は `.claude/skills/verify-fold/SKILL.md`。
