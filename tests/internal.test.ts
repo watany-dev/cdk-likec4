@@ -294,7 +294,7 @@ describe("hiding CDK internal handlers", () => {
     ]);
   });
 
-  it("hides an import only when the export its Stage resolves it to names hidden resources", () => {
+  it("hides an import only when the export its Stage, or else the whole assembly, resolves it to names hidden resources", () => {
     const literal = { HandlerArn: { Value: "arn:aws:s3:::literal", Export: { Name: "Lr:Arn" } } };
     const hiddenExport = { HandlerArn: { Value: getAtt("LrFn"), Export: { Name: "Lr:Arn" } } };
     const consumer = {
@@ -307,13 +307,30 @@ describe("hiding CDK internal handlers", () => {
     };
     const warning =
       'IAM policy grant: resource {"Fn::ImportValue":"Lr:Arn"} is not in this stack; no relation inferred.';
-    const b = { Prov: { resources: {}, outputs: literal }, Use: consumer };
-    expect(generate(stagedAssembly({ B: b })).warnings).toEqual([warning]);
-    const a = {
-      Prov: { resources: handler("Lr", `LogRetention${HEX}`), fqns: FQNS, outputs: hiddenExport },
-      Use: consumer,
+    const consumerB = {
+      resources: {
+        ...user,
+        grantB: policy("Fn/ServiceRole/DefaultPolicy/Resource", ["FnRole"], {
+          "Fn::ImportValue": "Lr:Arn",
+        }),
+      },
     };
-    expect(generate(stagedAssembly({ A: a, B: b })).warnings).toEqual([warning]);
+    const warningB = warning.replace("policy grant:", "policy grantB:");
+    const b = { Prov: { resources: {}, outputs: literal }, Use: consumerB };
+    expect(generate(stagedAssembly({ B: b })).warnings).toEqual([warningB]);
+    const prov = {
+      resources: handler("Lr", `LogRetention${HEX}`),
+      fqns: FQNS,
+      outputs: hiddenExport,
+    };
+    expect(generate(stagedAssembly({ A: { Prov: prov, Use: consumer }, B: b })).warnings).toEqual([
+      warningB,
+    ]);
+    expect(generate(stagedAssembly({ A: { Prov: prov }, B: { Use: consumerB } })).warnings).toEqual(
+      [],
+    );
+    const twice = { Prov: prov, Other: { resources: {}, outputs: literal }, Use: consumerB };
+    expect(generate(stagedAssembly({ B: twice })).warnings).toEqual([warningB]);
   });
 
   it("still warns about the other values beside a reference to a hidden handler", () => {
@@ -323,7 +340,10 @@ describe("hiding CDK internal handlers", () => {
       properties: {
         Targets: [
           { Id: "a", Arn: getAtt("LrFn") },
-          { Id: "b", Arn: { "Fn::ImportValue": "Nowhere" } },
+          {
+            Id: "b",
+            Arn: { "Fn::Join": [",", [getAtt("LrFn"), { "Fn::ImportValue": "Nowhere" }]] },
+          },
         ],
       },
     };
