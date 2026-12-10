@@ -17,6 +17,7 @@ export const ACTION_RULES: readonly (readonly [
   ["describe*", []],
   ["getqueueurl", []],
   ["getqueueattributes", []],
+  ["getbucketlocation", []],
   ["get*", ["read"]],
   ["list*", ["read"]],
   ["describe*", ["read"]],
