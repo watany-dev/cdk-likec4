@@ -8,6 +8,7 @@ import { maskAccountIds } from "./mask.js";
 
 export { parseJson, stackLayout } from "./assembly.js";
 export type { StackLayout } from "./assembly.js";
+export { firstDifferentLine } from "./diff.js";
 export { InputError } from "./errors.js";
 export { maskAccountIds } from "./mask.js";
 

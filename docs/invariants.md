@@ -6,6 +6,7 @@
 
 INV-2〜5 は、ゴールデンテスト用サンプル 1 号 `fixtures/artifact-store/`（S3 + SSM）とその生成済み期待図 `expected/model.c4` の性質。INV-1 は廃止した。
 INV-6〜10 は生成器（`src/`）の性質で、4 つの fixture と fast-check が生成する最小の assembly で検査する。
+INV-11 は CLI（`src/cli/`）の `check` の性質で、4 つの fixture の期待図に fast-check で編集を加えて検査する。
 INV-7 と INV-10 は、小さい construct ツリーの全通りでも `npm run verify:fold` で検査する。
 [仕様](spec.md) を参照。
 
@@ -21,6 +22,7 @@ INV-7 と INV-10 は、小さい construct ツリーの全通りでも `npm run 
 | INV-8  | 正規化後の ID は `[A-Za-z0-9_]` だけで、数字始まりと LikeC4 の予約語を含まない。異なる construct path が同じ ID になったら InputError で止め、連番を付けない。                                                                   | generator.pbt.test.ts                         |
 | INV-9  | 出力する関係はすべて via・confidence・evidence（policy の logicalId とアクション）を持ち、ロールを使う側（principal）の要素 → 対象リソースの要素を向く。自分自身への関係と Resource `*` からの関係は出さない。                   | generator.pbt.test.ts                         |
 | INV-10 | 補助型でない主リソース（子 ID が `Resource` または `Default`）を持つ construct は分割されず、配下のリソースごと自身か祖先の1つの要素に吸収される。要素になるのは、そうした construct か、補助型でないリソースのパスだけ。        | generator.pbt.test.ts、scripts/verify-fold.ts |
+| INV-11 | `check` は `gen` と同じ生成結果をコミット済みの `model.c4` とバイト単位で比べる。`gen` 直後は終了コード0、`model.c4` が1バイトでも違えば（欠落を含む）1、入力エラーは2。`check` は何も書き込まない。                             | cli.pbt.test.ts、cli.test.ts                  |
 
 ## 範囲と再現
 

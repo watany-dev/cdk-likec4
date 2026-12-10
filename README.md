@@ -7,10 +7,12 @@ CDK の cloud assembly（`cdk.out`）から LikeC4 DSL を生成し、インフ�
 ```sh
 npx cdk synth
 npm run cli -- gen --assembly cdk.out --out architecture/generated
+npm run cli -- check --assembly cdk.out --out architecture/generated   # CI 用。差分があれば終了コード 1
 ```
 
 `gen` は既存の `cdk.out` を読むだけで、synth・AWS 認証・ネットワークアクセスを使いません。
-終了コードは 0 = 成功、2 = 入力または引数のエラー（原因と直し方を stderr に出す）。警告も stderr に出し、生成物には含めません。
+`check` は同じ生成を行い、コミット済みの `model.c4` とバイト単位で比べるだけで、何も書き込みません。
+終了コードは 0 = 成功（`check` では一致）、1 = `check` で差分あり・`model.c4` が未生成、2 = 入力または引数のエラー（原因と直し方を stderr に出す）。警告も stderr に出し、生成物には含めません。
 npm には未公開のため、`bin` はまだ定義していません（TypeScript をそのまま `tsx` で実行します）。
 
 ゴールデンテスト用のサンプル CDK アプリ 4 種が `fixtures/` にあり、それぞれの生成済み期待図 `expected/model.c4` を
@@ -35,7 +37,7 @@ npm run check
 ```text
 bin/cdk-likec4.ts             CLI の薄い入口
 src/core/                     I/O なしの生成器 (assembly 解析、IR、extract、fold、IAM 推論、emit)
-src/cli/                      Loader (cdk.out 読み込み)、model.c4 の書き出し、gen コマンド
+src/cli/                      Loader (cdk.out 読み込み)、model.c4 の読み書き、gen と check コマンド
 fixtures/<name>/app.ts        環境に依存しないサンプル CDK app (インラインコード、lookup なし)
 fixtures/<name>/expected/     生成済み期待図 model.c4 (1 fixture = 1 LikeC4 workspace)
 fixtures/fixtures.ts          fixture 一覧と in-process synth
@@ -54,26 +56,27 @@ CLAUDE.md                     steering
 
 ## 全コマンド
 
-| コマンド                                              | 内容                                                                                        |
-| ----------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| `npm run dev`                                         | `vp dev`、説明ページの dev server                                                           |
-| `npm run build` / `npm run preview`                   | `vp build` / `vp preview`、説明ページを dist に生成/表示                                    |
-| `npm run cli -- gen [--assembly <dir>] [--out <dir>]` | `cdk-likec4 gen`。既定は `cdk.out` → `architecture/generated/model.c4`                      |
-| `npm run golden:update`                               | 全 fixture を in-process synth し、CLI で `expected/model.c4` を再生成                      |
-| `npm run typecheck`                                   | strict tsc、生成器/fixture/test/web/config                                                  |
-| `npm run lint`                                        | `vp lint`、Oxlint + type-aware/typecheck                                                    |
-| `npm run format` / `npm run format:check`             | Oxfmt の書き込み / チェック                                                                 |
-| `npm run trace`                                       | docs の INV と PBT テスト名の対応                                                           |
-| `npm run verify:fold`                                 | fold の有界全探索 (5ノードまでの全 construct ツリーで INV-7/INV-10) + negative control      |
-| `npm test`                                            | unit + ゴールデン + PBT + coverage (src 全体95%以上)                                        |
-| `npm run test:watch` / `npm run test:pbt`             | watch / PBT のみ                                                                            |
-| `npm run synth`                                       | `cdk synth --no-lookups --quiet`、既定 fixture を cdk.out に生成（`FIXTURE=<name>` で切替） |
-| `npm run diagram:validate`                            | 各 `fixtures/*/expected` を `likec4 validate`                                               |
-| `npm run diagram:export`                              | 各 fixture の LikeC4 DOT + SVG を `diagrams/<name>/` に生成（WASM Graphviz 表現）           |
-| `npm run formal:install`                              | 独立 formal の `npm ci`                                                                     |
-| `npm run formal:check`                                | formal の型検査 + 全状態モデル検査 + negative control                                       |
-| `npm run mutation`                                    | src 全体の Stryker、90%以上、reports/mutation に HTML/JSON                                  |
-| `npm run check`                                       | typecheck → lint → format → trace → test → verify:fold → synth → validate → formal → build  |
+| コマンド                                                | 内容                                                                                        |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `npm run dev`                                           | `vp dev`、説明ページの dev server                                                           |
+| `npm run build` / `npm run preview`                     | `vp build` / `vp preview`、説明ページを dist に生成/表示                                    |
+| `npm run cli -- gen [--assembly <dir>] [--out <dir>]`   | `cdk-likec4 gen`。既定は `cdk.out` → `architecture/generated/model.c4`                      |
+| `npm run cli -- check [--assembly <dir>] [--out <dir>]` | `cdk-likec4 check`。再生成して `model.c4` と比べ、差分があれば終了コード 1（書き込まない）  |
+| `npm run golden:update`                                 | 全 fixture を in-process synth し、CLI で `expected/model.c4` を再生成                      |
+| `npm run typecheck`                                     | strict tsc、生成器/fixture/test/web/config                                                  |
+| `npm run lint`                                          | `vp lint`、Oxlint + type-aware/typecheck                                                    |
+| `npm run format` / `npm run format:check`               | Oxfmt の書き込み / チェック                                                                 |
+| `npm run trace`                                         | docs の INV と PBT テスト名の対応                                                           |
+| `npm run verify:fold`                                   | fold の有界全探索 (5ノードまでの全 construct ツリーで INV-7/INV-10) + negative control      |
+| `npm test`                                              | unit + ゴールデン + PBT + coverage (src 全体95%以上)                                        |
+| `npm run test:watch` / `npm run test:pbt`               | watch / PBT のみ                                                                            |
+| `npm run synth`                                         | `cdk synth --no-lookups --quiet`、既定 fixture を cdk.out に生成（`FIXTURE=<name>` で切替） |
+| `npm run diagram:validate`                              | 各 `fixtures/*/expected` を `likec4 validate`                                               |
+| `npm run diagram:export`                                | 各 fixture の LikeC4 DOT + SVG を `diagrams/<name>/` に生成（WASM Graphviz 表現）           |
+| `npm run formal:install`                                | 独立 formal の `npm ci`                                                                     |
+| `npm run formal:check`                                  | formal の型検査 + 全状態モデル検査 + negative control                                       |
+| `npm run mutation`                                      | src 全体の Stryker、90%以上、reports/mutation に HTML/JSON                                  |
+| `npm run check`                                         | typecheck → lint → format → trace → test → verify:fold → synth → validate → formal → build  |
 
 ```sh
 FC_RUNS=1000 FC_SEED=42 npm run test:pbt

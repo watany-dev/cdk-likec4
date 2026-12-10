@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, inject, it } from "vite-plus/test";
@@ -95,15 +95,25 @@ describe("cdk-likec4 gen", () => {
   });
   it("prints usage and exits 2 for unknown commands and options", () => {
     expect(main([], io)).toBe(2);
-    expect(main(["check"], io)).toBe(2);
+    expect(main(["lint"], io)).toBe(2);
     expect(main(["gen", "extra"], io)).toBe(2);
     expect(main(["gen", "--bogus"], io)).toBe(2);
     expect(main(["gen", "--out"], io)).toBe(2);
     expect(err).toHaveLength(5);
-    expect(err[0]).toBe(`cdk-likec4: error: expected the command gen, got ""\n${USAGE}`);
-    expect(err[1]).toMatch(/got "check"/);
+    expect(err[0]).toBe(`cdk-likec4: error: expected the command gen or check, got ""\n${USAGE}`);
+    expect(err[1]).toMatch(/got "lint"/);
     expect(err[2]).toMatch(/got "gen extra"/);
     for (const message of err) expect(message.endsWith(USAGE)).toBe(true);
+  });
+  it("documents both commands and both options in the usage text", () => {
+    expect(USAGE.split("\n")).toEqual([
+      "Usage: cdk-likec4 <gen|check> [--assembly <dir>] [--out <dir>]",
+      "",
+      "  gen               write model.c4 from the cloud assembly",
+      "  check             exit 1 if model.c4 differs from what gen would write; writes nothing",
+      "  --assembly <dir>  cloud assembly to read (default: cdk.out)",
+      "  --out <dir>       directory for model.c4 (default: architecture/generated)",
+    ]);
   });
   it("prints usage and exits 0 for --help", () => {
     expect(main(["--help"], io)).toBe(0);
@@ -145,5 +155,79 @@ describe("cdk-likec4 gen", () => {
     expect(() =>
       main(["gen", "--assembly", writeTestAssembly(), "--out", join(dir, "o")], failing),
     ).toThrow(RangeError);
+  });
+});
+
+describe("cdk-likec4 check", () => {
+  function generateInto(target: string, assemblyDir: string): void {
+    expect(main(["gen", "--assembly", assemblyDir, "--out", target], io, dir)).toBe(0);
+    out = [];
+    err = [];
+  }
+
+  it("exits 0 when the committed model.c4 matches a fresh generation, and writes nothing", () => {
+    const assemblyDir = join(inject("assemblies"), "artifact-store");
+    const target = join("fixtures", "artifact-store", "expected");
+    const before = readFileSync(join(target, "model.c4"), "utf8");
+    expect(main(["check", "--assembly", assemblyDir, "--out", target], io)).toBe(0);
+    expect(out).toEqual([`${join(target, "model.c4")} is up to date`]);
+    expect(err).toEqual([]);
+    expect(readFileSync(join(target, "model.c4"), "utf8")).toBe(before);
+  });
+  it("exits 1 with the first differing line and the gen command to run", () => {
+    const assemblyDir = writeTestAssembly();
+    generateInto("o", assemblyDir);
+    const file = join(dir, "o", "model.c4");
+    const lines = readFileSync(file, "utf8").split("\n");
+    lines[2] = `${lines[2]} `;
+    const stale = lines.join("\n");
+    writeFileSync(file, stale);
+    expect(main(["check", "--assembly", assemblyDir, "--out", "o"], io, dir)).toBe(1);
+    expect(err.join("\n")).toBe(
+      `cdk-likec4: ${join("o", "model.c4")} is out of date (first difference at line 3).\n` +
+        `Fix: Run \`cdk-likec4 gen --assembly ${assemblyDir} --out o\` and commit the result.`,
+    );
+    expect(out).toEqual([]);
+    expect(readFileSync(file, "utf8")).toBe(stale);
+  });
+  it("exits 1 when model.c4 has not been generated yet, without creating it", () => {
+    writeTestAssembly();
+    expect(main(["check"], io, dir)).toBe(1);
+    const shown = join("architecture", "generated", "model.c4");
+    expect(err.join("\n")).toBe(
+      `cdk-likec4: ${shown} does not exist.\n` +
+        "Fix: Run `cdk-likec4 gen --assembly cdk.out --out architecture/generated` and commit the result.",
+    );
+    expect(existsSync(join(dir, "architecture"))).toBe(false);
+  });
+  it("exits 2 with cause and fix when model.c4 cannot be read", () => {
+    mkdirSync(join(dir, "o", "model.c4"), { recursive: true });
+    expect(main(["check", "--assembly", writeTestAssembly(), "--out", "o"], io, dir)).toBe(2);
+    expect(err.join("\n")).toBe(
+      `cdk-likec4: error: Cannot read ${join("o", "model.c4")} (EISDIR).\n` +
+        "Fix: Pass the directory that holds the generated model.c4 with --out; model.c4 must be a file.",
+    );
+  });
+  it("exits 2 for input errors before comparing", () => {
+    expect(main(["check", "--assembly", "nope", "--out", "o"], io, dir)).toBe(2);
+    expect(err.at(-1)).toMatch(/Cannot read manifest\.json in the assembly directory nope/);
+    expect(out).toEqual([]);
+  });
+  it("prints warnings on stderr and still compares", () => {
+    const input = assembly({ B: { type: "AWS::S3::Bucket", path: "B/Resource" } });
+    const assemblyDir = writeTestAssembly({ ...(input.manifest as object), version: "99.0.0" });
+    generateInto("o", assemblyDir);
+    expect(main(["check", "--assembly", assemblyDir, "--out", "o"], io, dir)).toBe(0);
+    expect(err).toEqual([expect.stringMatching(/^cdk-likec4: warning: manifest\.json schema/)]);
+  });
+  it("masks account ids in the out-of-date message", () => {
+    const assemblyDir = writeTestAssembly();
+    expect(main(["check", "--assembly", assemblyDir, "--out", "o-111122223333"], io, dir)).toBe(1);
+    expect(err.join("\n")).not.toMatch(/[0-9]{12}/);
+    expect(err.join("\n")).toContain("o-************");
+  });
+  it("prints usage and exits 2 for extra positionals", () => {
+    expect(main(["check", "gen"], io)).toBe(2);
+    expect(err[0]).toMatch(/got "check gen"/);
   });
 });
