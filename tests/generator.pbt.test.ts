@@ -393,17 +393,24 @@ describe("generator invariants", () => {
             };
           });
           const { model } = generate(assembly(resources));
-          const arrows = [...model.matchAll(/^ {4}(\S+) -\[\w+\]-> (\S+) \{$/gm)].map(
-            (m) => `${m[1]}->${m[2]}`,
-          );
-          expect(new Set(arrows).size).toBe(arrows.length);
+          const arrows = [...model.matchAll(/^ {4}(\S+) -\[(\w+)\]-> (\S+) \{$/gm)];
+          const directions = arrows.map((m) => `${m[1]}->${m[3]}`);
+          expect(new Set(directions).size).toBe(directions.length);
+          const kinds = new Map(arrows.map((m) => [`${m[1]}->${m[3]}`, m[2]]));
+          const direction = (from: number, to: number) =>
+            `${toId(ids[from] as string)}->${toId(ids[to] as string)}`;
+          const triggered = new Set(mappings.map(([from, to]) => direction(from, to)));
+          for (const [from, to] of integrations) {
+            if (from === to || triggered.has(direction(from, to))) continue;
+            expect(kinds.get(direction(from, to))).toBe("route");
+          }
         },
       ),
     );
   });
 
   const integrationArb = fc.record({
-    type: fc.constantFrom("rest", "http", "cdn", "listener", "service", "targets"),
+    type: fc.constantFrom("rest", "http", "cdn", "listener", "service", "asg", "targets"),
     from: endArb,
     to: endArb,
   });
@@ -421,7 +428,7 @@ describe("generator invariants", () => {
         integrations.forEach((integration, g) => {
           const id = `Int${g}`;
           const selfRoutes = integration.type === "cdn" || integration.type === "targets";
-          const selfTarget = integration.type === "service";
+          const selfTarget = integration.type === "service" || integration.type === "asg";
           const from = selfRoutes ? id : integration.from;
           const to = selfTarget ? id : integration.to;
           const path =
@@ -437,6 +444,7 @@ describe("generator invariants", () => {
               DefaultActions: [{ TargetGroupArn: ref(integration.to) }],
             },
             service: { LoadBalancers: [{ TargetGroupArn: ref(integration.from) }] },
+            asg: { TargetGroupARNs: [ref(integration.from)] },
             targets: { Targets: [{ Id: ref(integration.to) }] },
           }[integration.type] as Record<string, Json>;
           const type = {
@@ -445,6 +453,7 @@ describe("generator invariants", () => {
             cdn: "AWS::CloudFront::Distribution",
             listener: "AWS::ElasticLoadBalancingV2::Listener",
             service: "AWS::ECS::Service",
+            asg: "AWS::AutoScaling::AutoScalingGroup",
             targets: "AWS::ElasticLoadBalancingV2::TargetGroup",
           }[integration.type];
           resources[id] = { type, path, properties };

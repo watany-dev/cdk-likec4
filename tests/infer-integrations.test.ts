@@ -80,6 +80,89 @@ describe("integration inference", () => {
     ]);
   });
 
+  it("reads the request mapping when an AWS service integration's Uri names no resource", () => {
+    const { edges, warnings } = infer({
+      Api: { type: "AWS::ApiGateway::RestApi", path: "Api/Resource" },
+      Orders: { type: "AWS::DynamoDB::Table", path: "Orders/Resource" },
+      Put: {
+        type: "AWS::ApiGateway::Method",
+        path: "Api/Default/POST/Resource",
+        properties: {
+          RestApiId: { Ref: "Api" },
+          Integration: {
+            Type: "AWS",
+            Uri: {
+              "Fn::Join": [
+                "",
+                [
+                  "arn:",
+                  { Ref: "AWS::Partition" },
+                  ":apigateway:us-east-1:dynamodb:action/PutItem",
+                ],
+              ],
+            },
+            RequestTemplates: {
+              "application/json": {
+                "Fn::Join": ["", ['{"TableName":"', { Ref: "Orders" }, '"}']],
+              },
+            },
+          },
+        },
+      },
+    });
+    expect(edges).toEqual([route("Api", "Orders", "Put: AWS::ApiGateway::Method")]);
+    expect(warnings).toEqual([]);
+  });
+
+  it("prefers the Uri over the request mapping when both name resources", () => {
+    const { edges } = infer({
+      Api: { type: "AWS::ApiGateway::RestApi", path: "Api/Resource" },
+      Jobs: { type: "AWS::SQS::Queue", path: "Jobs/Resource" },
+      Alerts: { type: "AWS::SNS::Topic", path: "Alerts/Resource" },
+      Send: {
+        type: "AWS::ApiGateway::Method",
+        path: "Api/Default/POST/Resource",
+        properties: {
+          RestApiId: { Ref: "Api" },
+          Integration: {
+            Type: "AWS",
+            Uri: {
+              "Fn::Join": [
+                "",
+                ["arn:aws:apigateway:us-east-1:sqs:path/", { "Fn::GetAtt": ["Jobs", "QueueName"] }],
+              ],
+            },
+            RequestTemplates: {
+              "application/json": {
+                "Fn::Join": ["", ["Action=SendMessage&Topic=", { Ref: "Alerts" }]],
+              },
+            },
+          },
+        },
+      },
+    });
+    expect(edges).toEqual([route("Api", "Jobs", "Send: AWS::ApiGateway::Method")]);
+  });
+
+  it("reads RequestParameters of an HTTP API integration with a subtype", () => {
+    const { edges } = infer({
+      HttpApi: { type: "AWS::ApiGatewayV2::Api", path: "HttpApi/Resource" },
+      Flow: { type: "AWS::StepFunctions::StateMachine", path: "Flow/Resource" },
+      Start: {
+        type: "AWS::ApiGatewayV2::Integration",
+        path: "HttpApi/POST--start/Start/Resource",
+        properties: {
+          ApiId: { Ref: "HttpApi" },
+          IntegrationType: "AWS_PROXY",
+          IntegrationSubtype: "StepFunctions-StartExecution",
+          IntegrationUri: null,
+          RequestParameters: { StateMachineArn: { Ref: "Flow" }, Input: "$request.body" },
+        },
+      },
+    });
+    expect(edges).toEqual([route("HttpApi", "Flow", "Start: AWS::ApiGatewayV2::Integration")]);
+  });
+
   it("points a CloudFront distribution at each origin's domain", () => {
     const { edges } = infer({
       Cdn: {
@@ -189,6 +272,18 @@ describe("integration inference", () => {
     expect(edges).toEqual([route("Tg", "Handler", "Tg: AWS::ElasticLoadBalancingV2::TargetGroup")]);
   });
 
+  it("points a target group at the Auto Scaling groups registered with it", () => {
+    const { edges } = infer({
+      Tg: { type: "AWS::ElasticLoadBalancingV2::TargetGroup", path: "Tg/Resource" },
+      Fleet: {
+        type: "AWS::AutoScaling::AutoScalingGroup",
+        path: "Fleet/ASG",
+        properties: { MinSize: "1", MaxSize: "1", TargetGroupARNs: [{ Ref: "Tg" }] },
+      },
+    });
+    expect(edges).toEqual([route("Tg", "Fleet/ASG", "Fleet: AWS::AutoScaling::AutoScalingGroup")]);
+  });
+
   it("drops relations inside one element, as when the target group belongs to the load balancer", () => {
     const { edges } = infer({
       Lb: { type: "AWS::ElasticLoadBalancingV2::LoadBalancer", path: "Lb/Resource" },
@@ -242,6 +337,17 @@ describe("integration inference", () => {
         type: "AWS::ApiGateway::Method",
         path: "Api/Default/GET/Resource",
         properties: { RestApiId: { Ref: "Api" }, Integration: { Type: "MOCK" } },
+      },
+      Options: {
+        type: "AWS::ApiGateway::Method",
+        path: "Api/Default/OPTIONS/Resource",
+        properties: {
+          RestApiId: { Ref: "Api" },
+          Integration: {
+            Type: "MOCK",
+            RequestTemplates: { "application/json": "{ statusCode: 200 }" },
+          },
+        },
       },
       Tg: { type: "AWS::ElasticLoadBalancingV2::TargetGroup", path: "Tg/Resource", properties: {} },
       Service: { type: "AWS::ECS::Service", path: "Service/Service", properties: {} },
