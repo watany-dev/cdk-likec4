@@ -105,9 +105,10 @@ interface Edge {
     | "publish"
     | "trigger"
     | "route"
+    | "connect"
     | "uses"
     | "depends";
-  via: "iam" | "event-source" | "integration" | "env" | "ref" | "hint";
+  via: "iam" | "event-source" | "integration" | "security-group" | "env" | "ref" | "hint";
   confidence: "high" | "medium" | "low";
   evidence: string[]; // 根拠にしたlogicalIdやポリシー文
 }
@@ -173,7 +174,7 @@ L2/L3 constructを論理モデルの要素に、StageとStackをデプロイモ�
 
 - kindごとの色と形は `src/core/registry.ts` の `KIND_STYLES`、関係のkindごとのラベル・色・線種は同じファイルの `RELATION_STYLES` で決め、`model.c4` の `specification` に書く。要素と関係のブロックにはスタイルを書かない
 - 色はおおむねAWSのカテゴリに合わせる(コンピュートはamber、データベースはblue、ストレージはgreen、連携はsecondary、ネットワークの入口はindigo、キーはslate、Alarmはred、その他はgray)。形はdatabaseがstorage、bucketがbucket、queueがqueue、ほかはrectangle
-- 関係のラベルは `technology` で付ける(`reads`、`writes`、`reads/writes`、`invokes`、`routes`、`triggers`、`publishes`、`uses`、`depends on`)。データの読み書きと呼び出し・振り分けは実線、イベント(`trigger`・`publish`)は破線、`uses`・`depends` は点線
+- 関係のラベルは `technology` で付ける(`reads`、`writes`、`reads/writes`、`invokes`、`routes`、`connects`、`triggers`、`publishes`、`uses`、`depends on`)。データの読み書きと呼び出し・振り分けは実線、イベント(`trigger`・`publish`)とセキュリティグループの許可(`connect`)は破線、`uses`・`depends` は点線
 
 **PoCで確定した畳み込みの挙動**
 
@@ -227,16 +228,17 @@ construct の木で決めた要素のうち、単独では構成を説明しな�
 
 関係の向きは「呼び出す側 → 呼び出される側」に統一します。CloudFormationの参照(`Ref`)の向きは依存の向きであり、データの流れとは一致しないため、そのままは使いません。
 
-| 根拠                     | 例                                                                       | 導く関係                       | 確度   |
-| ------------------------ | ------------------------------------------------------------------------ | ------------------------------ | ------ |
-| IAMポリシー              | Lambdaのロールに、テーブルARNへの `dynamodb:PutItem`                     | function -\[write\]-> database | high   |
-| リソースポリシー         | `AWS::Lambda::Permission` のPrincipalがAPI Gateway                       | api -\[invoke\]-> function     | high   |
-| イベントソース           | EventSourceMapping、S3通知、SNSサブスクリプション、EventsルールのTargets | queue -\[trigger\]-> function  | high   |
-| 統合設定                 | API GatewayのIntegration、CloudFrontのOrigin、ALBのTargetGroup           | api -\[route\]-> function      | high   |
-| プロパティの参照(表)     | Alarmの `AlarmActions`、テーブルの `KMSMasterKeyId`                      | alarm -\[trigger\]-> topic     | high   |
-| 環境変数の参照           | Lambdaの環境変数がテーブル名を参照(IAMの裏付けなし)                      | function -\[uses\]-> database  | medium |
-| 表にない `Ref`・`GetAtt` | セキュリティグループの参照など                                           | depends                        | low    |
-| ヒント                   | `Diagram.relate(a, b, 'calls')`                                          | 指定どおり                     | high   |
+| 根拠                     | 例                                                                       | 導く関係                        | 確度   |
+| ------------------------ | ------------------------------------------------------------------------ | ------------------------------- | ------ |
+| IAMポリシー              | Lambdaのロールに、テーブルARNへの `dynamodb:PutItem`                     | function -\[write\]-> database  | high   |
+| リソースポリシー         | `AWS::Lambda::Permission` のPrincipalがAPI Gateway                       | api -\[invoke\]-> function      | high   |
+| イベントソース           | EventSourceMapping、S3通知、SNSサブスクリプション、EventsルールのTargets | queue -\[trigger\]-> function   | high   |
+| 統合設定                 | API GatewayのIntegration、CloudFrontのOrigin、ALBのTargetGroup           | api -\[route\]-> function       | high   |
+| プロパティの参照(表)     | Alarmの `AlarmActions`、テーブルの `KMSMasterKeyId`                      | alarm -\[trigger\]-> topic      | high   |
+| セキュリティグループ     | Auroraのセキュリティグループのingressのsourceが、ECSサービスのSG         | service -\[connect\]-> database | medium |
+| 環境変数の参照           | Lambdaの環境変数がテーブル名を参照(IAMの裏付けなし)                      | function -\[uses\]-> database   | medium |
+| 表にない `Ref`・`GetAtt` | SSMパラメータの `Value` など                                             | depends                         | low    |
+| ヒント                   | `Diagram.relate(a, b, 'calls')`                                          | 指定どおり                      | high   |
 
 **IAMアクションの分類**
 
@@ -289,13 +291,23 @@ construct の木で決めた要素のうち、単独では構成を説明しな�
 
 **プロパティの参照からの推論(P1の実装)**
 
-- 型ごとに「このプロパティは別のリソースを指す」と決めた表(`src/core/infer-refs.ts` の `REFS`)に載ったプロパティだけを読む。表にないプロパティの参照(SSMパラメータの `Value`、セキュリティグループの参照など)からは関係を作らない
+- 型ごとに「このプロパティは別のリソースを指す」と決めた表(`src/core/infer-refs.ts` の `REFS`)に載ったプロパティだけを読む。表にないプロパティの参照(SSMパラメータの `Value` など)からは関係を作らない。セキュリティグループの参照は次の規則で読む
 - via は `ref`、確度はhigh。kindと向きは表の行ごとに次のとおり。端点の読み方、根拠の形(`<logicalId>: <CloudFormationの型>`)、両端ごとのまとめ方、スタック外の端点の警告はイベントソースと同じで、警告の主語は `Reference`
   - `trigger`(状態の変化を知らせる側 → 受け取る側): `AWS::CloudWatch::Alarm`・`CompositeAlarm` 自身 → `AlarmActions`・`OKActions`・`InsufficientDataActions`。`AWS::RDS::EventSubscription` 自身 → `SnsTopicArn`。`AWS::Chatbot::SlackChannelConfiguration`・`MicrosoftTeamsChannelConfiguration` の `SnsTopicArns` → 自身
   - `uses`(使う側 → KMSキーやWeb ACL): リソース自身 → DynamoDBの `SSESpecification.KMSMasterKeyId`、S3の `BucketEncryption` の `KMSMasterKeyID`、SQS・SNSの `KmsMasterKeyId`、RDSの `KmsKeyId`・`PerformanceInsightsKmsKeyId`(DBInstanceは `PerformanceInsightsKMSKeyId`)、Lambdaの `KmsKeyArn`、Secrets Manager・EFSの `KmsKeyId`、Kinesisの `StreamEncryption.KeyId`、ECRの `EncryptionConfiguration.KmsKey`、Step Functionsの `EncryptionConfiguration.KmsKeyId`、CloudFrontの `DistributionConfig.WebACLId`。`AWS::WAFv2::WebACLAssociation` の `ResourceArn` → `WebACLArn`
   - `write`(ログを書く側 → 書き込み先): リソース自身 → CloudFrontの `DistributionConfig.Logging.Bucket`、`AWS::EC2::FlowLog` の `LogDestination`、S3の `LoggingConfiguration.DestinationBucketName`、ELBv2のロードバランサの `LoadBalancerAttributes` のうちキーが `.s3.bucket` で終わるものの `Value`
 - `Fn::ImportValue` の端点はほかの推論と同じ規則でスタックをまたぐ。AWS管理キーのエイリアス(`alias/aws/` で始まるリテラル)はスタックに置けないため、関係も警告も出さない。それ以外のリテラルはスタック外として警告し、警告には `DistributionConfig.WebACLId` のように点区切りのプロパティのパスを出す
 - 補助リソース(`AWS::Logs::LogGroup` など)は表に載せない。単独のロググループは要素にならず、起点がないため
+
+**セキュリティグループの規則からの推論(P1の実装)**
+
+- ルールの相手が別のセキュリティグループ(SG)のときだけ読む。CIDR(`CidrIp`・`CidrIpv6`)とプレフィックスリストのルールからは関係を作らない
+- 関係は通信を許された側の要素 → 許した側の要素を向き、kindは `connect`、viaは `security-group`、確度はmedium(SGは通信を許すだけで、実際に通信するかは示さない)
+  - ingress(`AWS::EC2::SecurityGroupIngress`、SG自身の `SecurityGroupIngress[]`): `SourceSecurityGroupId` のSG → `GroupId` のSG(インラインならSG自身)
+  - egress(`AWS::EC2::SecurityGroupEgress`、SG自身の `SecurityGroupEgress[]`): `GroupId` のSG(インラインならSG自身) → `DestinationSecurityGroupId` のSG
+- SGの端点は、そのSGを吸収した要素。SGを使う要素が1つならSGはその要素に畳まれている(付属物の畳み込み)ので、矢印は使う要素どうしを結ぶ。複数の要素が使うSGや、どの要素も使わないSGは畳まれずに自分の要素として残り、矢印はそのSGの要素に付く。使う要素の1つを選んだり、全員に矢印を広げたりはしない
+- SG以外のリソースを指す値(VPCの `DefaultSecurityGroup` など)は端点にせず、警告もしない。自分自身を許すルール(両端が同じ要素)は関係にしない
+- 端点の読み方、根拠の形(`<logicalId>: <CloudFormationの型>`)、両端ごとのまとめ方、`Fn::ImportValue` の解決、スタック外の端点の警告(リテラルの `sg-...` など)はイベントソースと同じで、警告の主語は `Security group rule`
 
 **解決と整理の規則**
 
@@ -304,7 +316,7 @@ construct の木で決めた要素のうち、単独では構成を説明しな�
 - 解決しないimportは関係を作らず、スタック外の参照と同じ警告を出す。どのスタックもexportしていない名前、同じ名前のexportが2つ以上(同じスタックの中でも)、`Value` が要素を指さない(リテラルや捨てた補助リソース)か2つ以上の要素を指す場合がこれに当たる。名前を組み込み関数(`Fn::Sub` など)で作るimportはexportと照合しない
 - ポリシーの呼び出す側(ロールを使う要素)は、ポリシーと同じスタックのロールだけで決める。他スタックからimportしたロールに付けたポリシーは、使う要素がないと警告する
 - リージョンをまたぐ参照(SSMパラメータ経由の `crossRegionReferences`)は解決しない
-- 同じ両端の関係は1本にまとめ、確度の高い根拠を優先する。向きは区別する。確度が同じなら、イベントソース、統合設定、IAM、プロパティの参照の順に優先する(EventBridgeルールがStep Functionsを起動する権限は、起動そのものを表すルールの関係に含める)
+- 同じ両端の関係は1本にまとめ、確度の高い根拠を優先する。向きは区別する。確度が同じなら、イベントソース、統合設定、IAM、プロパティの参照の順に優先する。セキュリティグループの関係(medium)は、同じ向きにほかの関係がないときだけ残る(ALB → ECSサービスは統合設定の `route` になる)(EventBridgeルールがStep Functionsを起動する権限は、起動そのものを表すルールの関係に含める)
 - 既定では確度medium以上だけを出力する。`depends` は出力しない
 - SDK経由の実行時呼び出しのうちIAMにも環境変数にも現れないものは検出できない。ヒントで補う
 
@@ -497,7 +509,7 @@ v1.0まで準備 + 5フェーズ、合計約21週を見込みます。期間は1
 **P1 v0.1 MVP(約4週)**
 
 - `gen` と `check`、決定的な出力、ゴールデンテスト
-- 畳み込みの既定規則すべて。IAM、イベントソース、統合設定、プロパティの参照(表)からの推論
+- 畳み込みの既定規則すべて。IAM、イベントソース、統合設定、プロパティの参照(表)、セキュリティグループの規則からの推論
 - CDKが足す内部のハンドラ(LogRetention、S3通知、`AwsCustomResource`、`CustomResourceProvider`)を図から隠す(5章「CDK内部リソースを隠す規則」)
 - npm公開とREADME
 - kindを決めたCloudFormationの種別からLikeC4同梱のAWSアイコン(`aws:` で始まるもの)を割り当てて出力する(5章「アイコンの既定対応」)。`diagram:export` はGraphviz経由のSVGでアイコンを描かないため、`diagram:png` でLikeC4のUIを描画して確かめる

@@ -49,7 +49,7 @@ export function inferIntegrations(
 ): InferResult {
   return inferFromEnds(
     INTEGRATIONS,
-    { kind: "route", via: "integration", warningSubject: "Integration" },
+    { kind: "route", via: "integration", confidence: "high", warningSubject: "Integration" },
     template,
     absorbedBy,
   );

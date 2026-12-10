@@ -35,7 +35,7 @@ export function inferEvents(
 ): InferResult {
   return inferFromEnds(
     EVENT_SOURCES,
-    { kind: "trigger", via: "event-source", warningSubject: "Event source" },
+    { kind: "trigger", via: "event-source", confidence: "high", warningSubject: "Event source" },
     template,
     absorbedBy,
   );

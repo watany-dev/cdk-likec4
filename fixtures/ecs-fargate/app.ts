@@ -5,6 +5,12 @@ import type { IVpc } from "aws-cdk-lib/aws-ec2";
 import { Cluster, ContainerImage } from "aws-cdk-lib/aws-ecs";
 import type { ICluster } from "aws-cdk-lib/aws-ecs";
 import { ApplicationLoadBalancedFargateService } from "aws-cdk-lib/aws-ecs-patterns";
+import {
+  AuroraPostgresEngineVersion,
+  ClusterInstance,
+  DatabaseCluster,
+  DatabaseClusterEngine,
+} from "aws-cdk-lib/aws-rds";
 import { Bucket } from "aws-cdk-lib/aws-s3";
 
 export function defineApp(app: App): void {
@@ -23,4 +29,11 @@ export function defineApp(app: App): void {
     },
   });
   uploads.grantReadWrite(web.taskDefinition.taskRole);
+  // The service reaches the database only through an SG-to-SG ingress rule, with no IAM grant.
+  const database = new DatabaseCluster(stack, "Database", {
+    engine: DatabaseClusterEngine.auroraPostgres({ version: AuroraPostgresEngineVersion.VER_16_4 }),
+    writer: ClusterInstance.serverlessV2("Writer"),
+    vpc,
+  });
+  database.connections.allowDefaultPortFrom(web.service);
 }

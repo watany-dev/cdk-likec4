@@ -7,6 +7,7 @@ import { fold } from "./fold.js";
 import { inferEvents } from "./infer-events.js";
 import { inferIam } from "./infer-iam.js";
 import { inferIntegrations } from "./infer-integrations.js";
+import { inferNetwork } from "./infer-network.js";
 import { inferRefs } from "./infer-refs.js";
 import { hideInternal } from "./internal.js";
 import type { Edge, Json } from "./ir.js";
@@ -55,10 +56,10 @@ export function generate(input: GenerateInput): GenerateResult {
     return { template, folded: attach(fold(extract(layout, tree, template)), template) };
   });
   const resolved = resolveStacks(stacks);
-  // For one direction, event sources win over integrations, integrations over IAM, and IAM over
-  // property references.
-  const results = [inferEvents, inferIntegrations, inferIam, inferRefs].flatMap((infer) =>
-    resolved.map(({ template, absorbedBy }) => infer(template, absorbedBy)),
+  // For one direction, event sources win over integrations, integrations over IAM, IAM over
+  // property references, and those over security group rules (medium confidence).
+  const results = [inferEvents, inferIntegrations, inferIam, inferRefs, inferNetwork].flatMap(
+    (infer) => resolved.map(({ template, absorbedBy }) => infer(template, absorbedBy)),
   );
   return {
     model: emit(

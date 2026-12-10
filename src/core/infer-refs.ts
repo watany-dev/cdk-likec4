@@ -76,7 +76,12 @@ export function inferRefs(
   absorbedBy: ReadonlyMap<string, ConstructPath>,
 ): InferResult {
   const results = REFS.map(([kind, table]) =>
-    inferFromEnds(table, { kind, via: "ref", warningSubject: "Reference" }, template, absorbedBy),
+    inferFromEnds(
+      table,
+      { kind, via: "ref", confidence: "high", warningSubject: "Reference" },
+      template,
+      absorbedBy,
+    ),
   );
   return {
     edges: results.flatMap((result) => result.edges),
