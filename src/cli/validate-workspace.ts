@@ -28,7 +28,7 @@ export async function validateWorkspace(
     const errors = workspace.getErrors().map((error) => ({
       file: join(shown, relative(root, error.sourceFsPath)).replaceAll(sep, "/"),
       line: error.line + 1,
-      message: oneLine(error.message),
+      message: oneLine(error.message.replaceAll(root, shown)),
     }));
     const unique = new Map(
       errors.map((error) => [`${error.file}:${error.line}:${error.message}`, error]),
