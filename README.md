@@ -5,7 +5,7 @@ AWS CDK アプリの cloud assembly（`cdk.out`）から [LikeC4](https://likec4
 
 - **生成は `cdk.out` を読むだけ**です。synth の実行、AWS 認証、ネットワークアクセス、CDK アプリのソースコードは使いません。CDK の記述言語は問いません。
 - **出力は決定的**です。同じ `cdk.out` からはバイト単位で同じ `model.c4` ができるので、Git で差分をレビューできます。
-- **矢印には根拠があります**。リソース間の関係は IAM ポリシー、イベントソース、統合設定から推論し、根拠（evidence）と確度を metadata に残します。
+- **矢印には根拠があります**。リソース間の関係は IAM ポリシー、イベントソース、統合設定、プロパティの参照から推論し、根拠（evidence）と確度を metadata に残します。
 - 人が書くのはビューや説明文、外部システムなどだけです。手書きのファイルは生成した要素を ID で参照します。
 
 > **開発中です（v0.1 MVP の途中）。npm にはまだ公開していません。**
@@ -97,17 +97,19 @@ L2 construct（主リソースを持つ construct）が 1 つの要素になり�
 IAM ロール、ロググループ、`Lambda::Permission` などの補助リソースは単独の要素にせず、それを使う要素に含めます。
 要素の kind は主リソースの種別から決まります（Lambda → `function`、DynamoDB・RDS → `database`、S3 → `bucket`、SQS → `queue`、SNS・EventBridge のバス → `topic`、API Gateway → `api`、ECS Service → `service`、Step Functions → `workflow`、CloudWatch の Alarm → `alarm`、その他 → `resource`）。
 
-関係は次の 3 つから推論します。
+関係は次の 4 つから推論します。
 
-| 根拠           | 例                                                                       | 関係の kind                                                    |
-| -------------- | ------------------------------------------------------------------------ | -------------------------------------------------------------- |
-| IAM ポリシー   | Lambda のロールにテーブルへの `dynamodb:PutItem`                         | `read` / `write` / `readwrite` / `publish` / `invoke` / `uses` |
-| イベントソース | EventSourceMapping、S3 通知、SNS サブスクリプション、EventBridge ルール  | `trigger`（イベントを出す側 → 受け取る側）                     |
-| 統合設定       | API Gateway の統合、CloudFront のオリジン、ALB・NLB のターゲットグループ | `route`（リクエストを振り分ける側 → 振り分け先）               |
+| 根拠             | 例                                                                       | 関係の kind                                                                            |
+| ---------------- | ------------------------------------------------------------------------ | -------------------------------------------------------------------------------------- |
+| IAM ポリシー     | Lambda のロールにテーブルへの `dynamodb:PutItem`                         | `read` / `write` / `readwrite` / `publish` / `invoke` / `uses`                         |
+| イベントソース   | EventSourceMapping、S3 通知、SNS サブスクリプション、EventBridge ルール  | `trigger`（イベントを出す側 → 受け取る側）                                             |
+| 統合設定         | API Gateway の統合、CloudFront のオリジン、ALB・NLB のターゲットグループ | `route`（リクエストを振り分ける側 → 振り分け先）                                       |
+| プロパティの参照 | Alarm の通知先、KMS キー、Web ACL、ログの書き込み先 bucket               | `trigger`（Alarm → 通知先）/ `uses`（使う側 → キー）/ `write`（ログを書く側 → bucket） |
 
 IAM の `Describe*`・`GetQueueUrl`・`GetQueueAttributes` はメタデータの取得なので read に数えません。書き込み用の grant は `write` に、KMS キーだけへの権限は `uses` になります。
+プロパティの参照は、型ごとに「このプロパティは別のリソースを指す」と決めた表に載ったものだけを読みます。SSM パラメータの値やセキュリティグループの参照のような、表にない `Ref` からは矢印を出しません。
 
-ビューはスタックごとの `index` です。CloudWatch の Alarm は監視するリソースの数だけ増えるので、`index` から外して `alarms` ビューにまとめます（Alarm がなければ `alarms` は出しません）。Alarm はモデルには残るので、手書きのビューから参照できます。
+ビューはスタックごとの `index` です。CloudWatch の Alarm は監視するリソースの数だけ増えるので、`index` から外して `alarms` ビューにまとめます。`alarms` ビューには Alarm の通知先（SNS トピックなど）も描きます（Alarm がなければ `alarms` は出しません）。Alarm はモデルには残るので、手書きのビューから参照できます。
 
 出力の例（API Gateway + Lambda + DynamoDB、抜粋）:
 
@@ -153,6 +155,7 @@ views {
   view alarms of ordersApi {
     title 'Alarms'
     include ordersApi.* where kind is alarm
+    include ordersApi.* -> * where source.kind is alarm
   }
 }
 ```

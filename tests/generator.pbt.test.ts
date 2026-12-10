@@ -13,6 +13,7 @@ import { fold } from "../src/core/fold.js";
 import { inferEvents } from "../src/core/infer-events.js";
 import { inferIntegrations } from "../src/core/infer-integrations.js";
 import { inferIam } from "../src/core/infer-iam.js";
+import { inferRefs } from "../src/core/infer-refs.js";
 import { generate } from "../src/core/index.js";
 import type { GenerateInput } from "../src/core/index.js";
 import { constructPath, isJsonObject } from "../src/core/ir.js";
@@ -535,6 +536,66 @@ describe("generator invariants", () => {
     name: fc.constantFrom(...EXPORT_NAMES, "Missing"),
   });
 
+  const REF_TARGETS = ["Fn0", "Key", "Logs", "T"] as const;
+  const refTargetTypes: Record<(typeof REF_TARGETS)[number], string> = {
+    Fn0: "AWS::Lambda::Function",
+    Key: "AWS::KMS::Key",
+    Logs: "AWS::S3::Bucket",
+    T: "AWS::SNS::Topic",
+  };
+  const referrerArb = fc.record({
+    type: fc.constantFrom("alarm", "queue", "bucket", "chat", "ssm"),
+    target: fc.option(fc.constantFrom(...REF_TARGETS), { nil: undefined }),
+  });
+
+  it("INV-18: listed property references point the owner of the relation → the other end with the table's kind, high confidence and evidence; unlisted ones make nothing", () => {
+    fc.assert(
+      fc.property(fc.array(referrerArb, { maxLength: 6 }), (referrers) => {
+        const resources: Record<string, TestResource> = {};
+        for (const id of REF_TARGETS)
+          resources[id] = { type: refTargetTypes[id], path: `${id}/Resource` };
+        const expected = new Map<string, { kind: string; evidence: string[] }>();
+        let outside = 0;
+        referrers.forEach(({ type: shape, target }, g) => {
+          const id = `Ref${g}`;
+          const value: Json =
+            target === undefined ? "arn:aws:sns:us-east-1:123456789012:outside" : { Ref: target };
+          const [type, properties, kind] = {
+            alarm: ["AWS::CloudWatch::Alarm", { AlarmActions: [value] }, "trigger"],
+            queue: ["AWS::SQS::Queue", { KmsMasterKeyId: value }, "uses"],
+            bucket: [
+              "AWS::S3::Bucket",
+              { LoggingConfiguration: { DestinationBucketName: value } },
+              "write",
+            ],
+            chat: ["AWS::Chatbot::SlackChannelConfiguration", { SnsTopicArns: [value] }, "trigger"],
+            ssm: ["AWS::SSM::Parameter", { Type: "String", Value: value }, undefined],
+          }[shape] as [string, Record<string, Json>, string | undefined];
+          resources[id] = { type, path: `${id}/Resource`, properties };
+          if (kind === undefined) return;
+          if (target === undefined) {
+            outside++;
+            return;
+          }
+          const [from, to] = shape === "chat" ? [target, id] : [id, target];
+          expected.set(`${from}->${to}`, { kind, evidence: [`${id}: ${type}`] });
+        });
+        const { layout, tree, template } = onlyStack(assembly(resources));
+        const folded = fold(extract(layout, tree, template));
+        const { edges, warnings } = inferRefs(template, folded.absorbedBy);
+        expect(
+          new Map(
+            edges.map((e) => [`${e.from}->${e.to}`, { kind: e.kind, evidence: [...e.evidence] }]),
+          ),
+        ).toEqual(expected);
+        expect(edges).toHaveLength(expected.size);
+        for (const edge of edges) expect(edge).toMatchObject({ via: "ref", confidence: "high" });
+        expect(warnings).toHaveLength(outside);
+        for (const warning of warnings) expect(warning).not.toMatch(/arn:|\d{12}/);
+      }),
+    );
+  });
+
   it("INV-16: one module per stack holding only its own elements; an import resolves only to the one element exactly one export names", () => {
     fc.assert(
       fc.property(
@@ -672,7 +733,7 @@ describe("generator invariants", () => {
             expect(relation.source.kind).toMatch(/^(function|resource|service)$/);
           } else {
             expect([metadata.via, relation.kind].join(" ")).toMatch(
-              /^(event-source trigger|integration route)$/,
+              /^(event-source trigger|integration route|ref (trigger|uses|write))$/,
             );
           }
         }
@@ -682,7 +743,7 @@ describe("generator invariants", () => {
     }
   });
 
-  it("INV-15: alarms stay out of each module's default view and fill one view of their own, which exists only when there are alarms", async () => {
+  it("INV-15: alarms stay out of each module's default view and fill one view of their own with what their actions reach, which exists only when there are alarms", async () => {
     const numRuns = Math.ceil((fc.readConfigureGlobal().numRuns ?? 100) / 10);
     await fc.assert(
       fc.asyncProperty(
@@ -697,16 +758,36 @@ describe("generator invariants", () => {
               "AWS::Lambda::Function",
               "AWS::SQS::Queue",
             ),
+            action: fc.option(fc.constantFrom("A", "B", "C", "D", "E"), { nil: undefined }),
           }),
           { selector: (resource) => resource.name, minLength: 1, maxLength: 5 },
         ),
         async (list) => {
           const stacks = [...new Set(list.map(({ stack }) => stack))].sort();
+          // An alarm action names another resource of the same stack, or nothing.
+          const actionOf = ({ name, stack, type, action }: (typeof list)[number]) =>
+            type.endsWith("Alarm") &&
+            action !== name &&
+            list.some((other) => other.name === action && other.stack === stack)
+              ? action
+              : undefined;
           const resourcesOf = (stack: string): Record<string, TestResource> =>
             Object.fromEntries(
               list
                 .filter((resource) => resource.stack === stack)
-                .map(({ name, type }) => [name, { type, path: `${name}/Resource` }]),
+                .map((resource) => {
+                  const action = actionOf(resource);
+                  return [
+                    resource.name,
+                    {
+                      type: resource.type,
+                      path: `${resource.name}/Resource`,
+                      ...(action === undefined
+                        ? {}
+                        : { properties: { AlarmActions: [{ Ref: action }] } }),
+                    },
+                  ];
+                }),
             );
           const input = multiStackAssembly(
             Object.fromEntries(stacks.map((stack) => [stack, { resources: resourcesOf(stack) }])),
@@ -728,7 +809,11 @@ describe("generator invariants", () => {
                 .sort();
             for (const stack of stacks)
               expect(nodes(stacks.length === 1 ? "index" : toId(stack))).toEqual(ids(false, stack));
-            expect(nodes("alarms")).toEqual(ids(true));
+            const reached = list.flatMap((resource) => {
+              const action = actionOf(resource);
+              return action === undefined ? [] : [`${toId(resource.stack)}.${toId(action)}`];
+            });
+            expect(nodes("alarms")).toEqual([...new Set([...ids(true), ...reached])].sort());
             expect(model.findView("alarms") !== null).toBe(ids(true).length > 0);
           } finally {
             await likec4.dispose();
