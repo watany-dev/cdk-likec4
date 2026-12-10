@@ -51,17 +51,44 @@ describe("stackLayouts", () => {
       },
     ]);
   });
+  it("lists every stack sorted by stack path, all sharing tree.json", () => {
+    const manifest = {
+      artifacts: {
+        A: { ...stack("Zeta"), properties: { templateFile: "A.template.json" } },
+        B: { ...stack("Team/Api"), properties: { templateFile: "B.template.json" } },
+        C: { ...stack("Data"), properties: { templateFile: "C.template.json" } },
+        Tree: tree,
+      },
+    };
+    expect(stackLayouts(manifest)).toEqual([
+      {
+        artifactId: "C",
+        stackPath: "Data",
+        templateFile: "C.template.json",
+        treeFile: "tree.json",
+      },
+      {
+        artifactId: "B",
+        stackPath: "Team/Api",
+        templateFile: "B.template.json",
+        treeFile: "tree.json",
+      },
+      {
+        artifactId: "A",
+        stackPath: "Zeta",
+        templateFile: "A.template.json",
+        treeFile: "tree.json",
+      },
+    ]);
+  });
   it("falls back to the artifact id when displayName is missing", () => {
     expect(stackLayouts({ artifacts: { S: stack(), Tree: tree } })[0]?.stackPath).toBe("S");
   });
-  it("rejects zero stacks, several stacks and stages with the cause and a fix", () => {
+  it("rejects zero stacks and stages with the cause and a fix", () => {
     expect(inputError(() => stackLayouts({ artifacts: { Tree: tree } })).message).toMatch(
-      /no aws:cloudformation:stack artifact\.\nFix: .*exactly one stack/,
+      /^manifest\.json has no aws:cloudformation:stack artifact\.\nFix: .*at least one Stack/,
     );
     expect(inputError(() => stackLayouts({})).message).toMatch(/no aws:cloudformation:stack/);
-    expect(
-      inputError(() => stackLayouts({ artifacts: { B: stack(), A: stack(), Tree: tree } })).message,
-    ).toMatch(/has 2 stacks \(A, B\)\.\nFix: /);
     expect(
       inputError(() =>
         stackLayouts({
@@ -214,6 +241,30 @@ describe("parseTemplate", () => {
       { logicalId: "B", type: "AWS::S3::Bucket", path: "S/B/Resource", properties: {} },
       { logicalId: "C", type: "AWS::SQS::Queue", properties: {} },
     ]);
+  });
+  it("reads literal export names with their values and ignores other outputs", () => {
+    const parsed = parseTemplate(
+      {
+        Resources: {},
+        Outputs: {
+          Arn: { Value: { "Fn::GetAtt": ["Q", "Arn"] }, Export: { Name: "S:Arn" } },
+          Plain: { Value: { Ref: "Q" } },
+          Computed: { Value: "x", Export: { Name: { "Fn::Sub": "${AWS::StackName}-x" } } },
+          NoValue: { Export: { Name: "S:NoValue" } },
+          Odd: 3,
+          OddExport: { Value: "y", Export: "S:Odd" },
+          Name: { Value: "literal", Export: { Name: "S:Name" } },
+        },
+      },
+      "S.template.json",
+    );
+    expect(parsed.exports).toEqual([
+      ["S:Arn", { "Fn::GetAtt": ["Q", "Arn"] }],
+      ["S:NoValue", null],
+      ["S:Name", "literal"],
+    ]);
+    expect(parseTemplate({ Resources: {} }, "t.json").exports).toEqual([]);
+    expect(parseTemplate({ Resources: {}, Outputs: [] }, "t.json").exports).toEqual([]);
   });
   it("rejects templates without resources or types", () => {
     expect(inputError(() => parseTemplate({}, "S.template.json")).message).toMatch(

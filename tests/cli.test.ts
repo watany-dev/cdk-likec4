@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, inject, it, vi } from "vite-plus/test";
 import { main, USAGE } from "../src/cli/main.js";
-import { assembly } from "./helpers.js";
+import { assembly, multiStackAssembly } from "./helpers.js";
 
 let dir: string;
 let out: string[];
@@ -55,6 +55,24 @@ describe("cdk-likec4 gen", () => {
     expect(await main(["gen", `--assembly=${assemblyDir}`, `--out=${target}`], io)).toBe(0);
     expect(readFileSync(join(target, "model.c4"), "utf8")).toBe(written);
   });
+  it("writes one module per stack for an assembly with several stacks", async () => {
+    const input = multiStackAssembly({
+      Data: { resources: { Q: { type: "AWS::SQS::Queue", path: "Q/Resource" } } },
+      Api: { resources: { B: { type: "AWS::S3::Bucket", path: "B/Resource" } } },
+    });
+    const assemblyDir = writeAssembly({
+      "manifest.json": JSON.stringify(input.manifest),
+      "tree.json": JSON.stringify(input.tree),
+      ...Object.fromEntries(
+        Object.entries(input.templates).map(([file, template]) => [file, JSON.stringify(template)]),
+      ),
+    });
+    expect(await main(["gen", "--assembly", assemblyDir, "--out", join(dir, "o")], io)).toBe(0);
+    expect(err).toEqual([]);
+    const model = readFileSync(join(dir, "o", "model.c4"), "utf8");
+    expect(model).toContain("  api = module 'Api' {");
+    expect(model).toContain("  data = module 'Data' {");
+  });
   it("prints warnings on stderr, not in the output", async () => {
     const input = assembly({ B: { type: "AWS::S3::Bucket", path: "B/Resource" } });
     const assemblyDir = writeTestAssembly({ ...(input.manifest as object), version: "99.0.0" });
@@ -80,7 +98,7 @@ describe("cdk-likec4 gen", () => {
     );
     expect(out).toEqual([]);
   });
-  it("exits 2 for malformed JSON, several stacks and a missing template", async () => {
+  it("exits 2 for malformed JSON, Stages and a missing template", async () => {
     const bad = writeAssembly({ "manifest.json": "{" });
     expect(await main(["gen", "--assembly", bad], io)).toBe(2);
     expect(err.at(-1)).toMatch(/manifest\.json is not valid JSON/);
@@ -90,11 +108,11 @@ describe("cdk-likec4 gen", () => {
     writeAssembly({
       "manifest.json": JSON.stringify({
         version: "55.0.0",
-        artifacts: { A: stack, B: stack, T: tree },
+        artifacts: { A: stack, Dev: { type: "cdk:cloud-assembly" }, T: tree },
       }),
     });
     expect(await main(["gen", "--assembly", bad], io)).toBe(2);
-    expect(err.at(-1)).toMatch(/has 2 stacks \(A, B\)/);
+    expect(err.at(-1)).toMatch(/nested assemblies \(Stages: Dev\)/);
 
     writeAssembly({
       "manifest.json": JSON.stringify({ version: "55.0.0", artifacts: { A: stack, T: tree } }),

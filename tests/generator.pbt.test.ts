@@ -19,8 +19,8 @@ import { constructPath, isJsonObject } from "../src/core/ir.js";
 import type { Json } from "../src/core/ir.js";
 import { foldPlaced, foldViolations } from "./fold-contract.js";
 import type { PlacedResource, Violation } from "./fold-contract.js";
-import { assembly, onlyStack } from "./helpers.js";
-import type { TestResource } from "./helpers.js";
+import { assembly, multiStackAssembly, onlyStack } from "./helpers.js";
+import type { TestResource, TestStack } from "./helpers.js";
 
 function shuffleKeys(value: Json, seed: number): Json {
   let state = seed >>> 0 || 1;
@@ -137,9 +137,10 @@ describe("generator invariants", () => {
           expect(id).not.toMatch(/^[0-9]/);
           expect(RESERVED_IDS.has(id)).toBe(false);
           expect(toId(other)).toBe(id);
-          if (other === slash) expect(emit(elements([slash]), [])).toContain(` ${id} = resource `);
-          else expect(() => emit(elements([slash, other]), [])).toThrow(InputError);
-          expect(() => emit(elements([slash, `${slash}/Extra`]), [])).not.toThrow();
+          if (other === slash)
+            expect(emit([elements([slash])], [])).toContain(` ${id} = resource `);
+          else expect(() => emit([elements([slash, other])], [])).toThrow(InputError);
+          expect(() => emit([elements([slash, `${slash}/Extra`])], [])).not.toThrow();
         },
       ),
     );
@@ -243,7 +244,12 @@ describe("generator invariants", () => {
           expect(edge.evidence.map((e) => e.split(":")[0])).toEqual([...policies].sort());
           for (const evidence of edge.evidence) expect(evidence).toMatch(/^P\d+: \S/);
         }
-        const text = emit(folded, edges);
+        const qualified = edges.map((edge) => ({
+          ...edge,
+          from: constructPath(`S/${edge.from}`),
+          to: constructPath(`S/${edge.to}`),
+        }));
+        const text = emit([folded], qualified);
         const blocks = text.split(/\n(?=    \S+ -\[)/).slice(1);
         expect(blocks).toHaveLength(edges.length);
         for (const block of blocks) {
@@ -475,6 +481,154 @@ describe("generator invariants", () => {
         expect(warnings).toHaveLength(outside);
         for (const warning of warnings) expect(warning).not.toMatch(/example\.com/);
       }),
+    );
+  });
+
+  const STACK_NAMES = ["Api", "Data", "Edge", "API"];
+  const EXPORT_NAMES = ["X0", "X1", "X2"];
+  const getAtt = (id: string): Json => ({ "Fn::GetAtt": [id, "Arn"] });
+  /** Export values, with the element of the exporting stack each one names (if exactly one). */
+  const EXPORT_VALUES: Record<string, readonly [value: Json, element?: string]> = {
+    fn: [getAtt("Fn"), "Fn"],
+    queue: [getAtt("Q"), "Q"],
+    table: [{ Ref: "T" }, "T"],
+    role: [getAtt("FnRole"), "Fn"],
+    sub: [{ "Fn::Sub": "${Q.Arn}:${AWS::Region}" }, "Q"],
+    two: [{ "Fn::Join": [",", [getAtt("Q"), { Ref: "T" }]] }],
+    loose: [getAtt("Loose")],
+    literal: ["arn:aws:sqs:us-east-1:123456789012:q"],
+  };
+  const exportArb = fc.record({
+    stack: fc.nat(2),
+    name: fc.constantFrom(...EXPORT_NAMES),
+    value: fc.constantFrom(...Object.keys(EXPORT_VALUES)),
+  });
+  const importArb = fc.record({
+    stack: fc.nat(2),
+    name: fc.constantFrom(...EXPORT_NAMES, "Missing"),
+  });
+
+  it("INV-15: one module per stack holding only its own elements; an import resolves only to the one element exactly one export names", () => {
+    fc.assert(
+      fc.property(
+        fc.uniqueArray(fc.constantFrom(...STACK_NAMES), { minLength: 2, maxLength: 3 }),
+        fc.array(exportArb, { maxLength: 5 }),
+        fc.array(importArb, { maxLength: 5 }),
+        (names, exportSpecs, importSpecs) => {
+          const stackOf = (index: number) => names[index % names.length] as string;
+          const resources = new Map<string, Record<string, TestResource>>();
+          const outputs = new Map<string, Record<string, Json>>();
+          for (const name of names) {
+            resources.set(name, {
+              Fn: {
+                type: "AWS::Lambda::Function",
+                path: "Fn/Resource",
+                properties: { Role: getAtt("FnRole") },
+              },
+              FnRole: { type: "AWS::IAM::Role", path: "Fn/Role/Resource" },
+              Q: { type: "AWS::SQS::Queue", path: "Q/Resource" },
+              T: { type: "AWS::DynamoDB::Table", path: "T/Resource" },
+              Loose: { type: "AWS::IAM::Role", path: "Loose/Resource" },
+            });
+            outputs.set(name, {});
+          }
+          exportSpecs.forEach((spec, k) => {
+            const [value] = EXPORT_VALUES[spec.value] as readonly [Json];
+            (outputs.get(stackOf(spec.stack)) as Record<string, Json>)[`O${k}`] = {
+              Value: value,
+              Export: { Name: spec.name },
+            };
+          });
+          const expected = new Set<string>();
+          const expectedWarnings: string[] = [];
+          importSpecs.forEach((spec, g) => {
+            const consumer = stackOf(spec.stack);
+            const resource: Json = { "Fn::ImportValue": spec.name };
+            (resources.get(consumer) as Record<string, TestResource>)[`P${g}`] = {
+              type: "AWS::IAM::Policy",
+              path: `Fn/Role/P${g}/Resource`,
+              properties: {
+                Roles: [{ Ref: "FnRole" }],
+                PolicyDocument: {
+                  Statement: [{ Effect: "Allow", Action: "sqs:SendMessage", Resource: resource }],
+                },
+              },
+            };
+            const exporters = exportSpecs.filter((each) => each.name === spec.name);
+            const [only] = exporters.length === 1 ? exporters : [];
+            const element = only && EXPORT_VALUES[only.value]?.[1];
+            if (only === undefined || element === undefined) {
+              expectedWarnings.push(
+                `IAM policy P${g}: resource ${JSON.stringify(resource)} is not in this stack; no relation inferred.`,
+              );
+              return;
+            }
+            const producer = stackOf(only.stack);
+            if (producer !== consumer || element !== "Fn")
+              expected.add(`${consumer}/Fn -> ${producer}/${element}`);
+          });
+          const input = multiStackAssembly(
+            Object.fromEntries(
+              names.map((name): [string, TestStack] => [
+                name,
+                {
+                  resources: resources.get(name) as Record<string, TestResource>,
+                  outputs: outputs.get(name) as Record<string, Json>,
+                },
+              ]),
+            ),
+          );
+          if (names.includes("Api") && names.includes("API")) {
+            expect(() => generate(input)).toThrow(InputError);
+            expect(() => generate(input)).toThrow(
+              /^Stacks API and Api both normalize to the LikeC4 module id api\./,
+            );
+            return;
+          }
+          const { model, warnings } = generate(input);
+          expect(warnings).toEqual(expectedWarnings.sort());
+
+          const stackOfModule = new Map<string, string>();
+          const elementsOf = new Map<string, string[]>();
+          const arrows = new Set<string>();
+          let current = "";
+          for (const line of model.split("\n")) {
+            const module = /^ {2}(\S+) = module '([^']*)' \{$/.exec(line);
+            if (module !== null) {
+              current = module[2] as string;
+              stackOfModule.set(module[1] as string, current);
+              elementsOf.set(current, []);
+            }
+            const cdkPath = /^ {8}cdkPath '([^']*)'$/.exec(line)?.[1];
+            if (cdkPath !== undefined) {
+              expect(cdkPath.startsWith(`${current}/`)).toBe(true);
+              elementsOf.get(current)?.push(cdkPath.slice(current.length + 1));
+            }
+            const inner = /^ {4}(\w+) -\[\w+\]-> (\w+) \{$/.exec(line);
+            if (inner !== null)
+              arrows.add(
+                `${current}/${capital(inner[1] as string)} -> ${current}/${capital(inner[2] as string)}`,
+              );
+            const cross = /^ {2}(\w+)\.(\w+) -\[\w+\]-> (\w+)\.(\w+) \{$/.exec(line);
+            if (cross !== null) {
+              const [from, to] = [
+                stackOfModule.get(cross[1] as string),
+                stackOfModule.get(cross[3] as string),
+              ];
+              expect(from).not.toBe(to);
+              arrows.add(
+                `${from}/${capital(cross[2] as string)} -> ${to}/${capital(cross[4] as string)}`,
+              );
+            }
+          }
+          expect([...stackOfModule.values()]).toEqual([...names].sort());
+          for (const name of names) expect(elementsOf.get(name)).toEqual(["Fn", "Q", "T"]);
+          expect(arrows).toEqual(expected);
+          expect(model).toContain("\n  view index {\n");
+          for (const id of stackOfModule.keys())
+            expect(model).toContain(`\n  view ${id} of ${id} {\n`);
+        },
+      ),
     );
   });
 
