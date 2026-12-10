@@ -12,14 +12,19 @@ interface Reference {
   readonly to: string;
 }
 
-/** Each logical id that `value` names, with the nearest property name above its intrinsic. */
+const LEAF_INTRINSICS = new Set(["Ref", "Fn::GetAtt", "Fn::Sub", "Fn::ImportValue"]);
+
+/**
+ * Each logical id that `value` names, with the nearest property name above it. Other intrinsics
+ * (`Fn::Join`, `Fn::If`, ...) keep the name of the property that holds them.
+ */
 function keyedIds(value: Json | undefined, key: string, found: Reference[], from: string): void {
   if (Array.isArray(value)) for (const item of value) keyedIds(item, key, found, from);
   else if (isJsonObject(value))
     for (const [name, inner] of Object.entries(value)) {
-      if (name === "Ref" || name.startsWith("Fn::"))
+      if (LEAF_INTRINSICS.has(name))
         for (const to of referencedIds({ [name]: inner })) found.push({ from, key, to });
-      else keyedIds(inner, name, found, from);
+      else keyedIds(inner, name.startsWith("Fn::") ? key : name, found, from);
     }
 }
 
@@ -37,23 +42,24 @@ export function attach(folded: Folded, template: Template): Folded {
   for (const resource of template.resources)
     keyedIds(resource.properties, "", references, resource.logicalId);
 
+  const byPath = new Map(folded.elements.map((element) => [element.path, element]));
+  const elementAt = (id: string) => byPath.get(elementOf.get(id) as ConstructPath);
   const ownerOf = new Map<ConstructPath, ConstructPath>();
   for (const accessory of folded.elements) {
     const rule = attachRuleOf(accessory.primaryType);
     if (rule === undefined) continue;
-    const linked = new Set(
-      references.flatMap((ref) => {
-        if (rule.outgoing?.includes(ref.key) && elementOf.get(ref.from) === accessory.path)
-          return [elementOf.get(ref.to)];
-        if (rule.incoming?.includes(ref.key) && elementOf.get(ref.to) === accessory.path)
-          return [elementOf.get(ref.from)];
-        return [];
-      }),
-    );
-    const owners = folded.elements.filter(
-      (element) => linked.has(element.path) && ownsFor(rule, element),
-    );
-    if (owners.length === 1) ownerOf.set(accessory.path, (owners[0] as Element).path);
+    const users = new Set<Element | undefined>();
+    for (const { from, key, to } of references) {
+      if (rule.incoming?.includes(key) && elementAt(to) === accessory) users.add(elementAt(from));
+      const target = elementAt(to);
+      if (rule.outgoing?.includes(key) && elementAt(from) === accessory && target !== undefined)
+        if (ownsFor(rule, target)) users.add(target);
+    }
+    users.delete(undefined);
+    users.delete(accessory);
+    const [owner, ...others] = users;
+    if (others.length === 0 && owner !== undefined && ownsFor(rule, owner))
+      ownerOf.set(accessory.path, owner.path);
   }
 
   const absorbedBy = new Map<string, ConstructPath>();

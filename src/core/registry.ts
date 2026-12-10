@@ -104,10 +104,11 @@ export const AUXILIARY_TYPES: readonly string[] = [
 export const CDK_PROVIDER_FQN = "aws-cdk-lib.CustomResourceProviderBase";
 
 /**
- * An element whose kind comes from an `accessory` type folds into the one element whose kind
- * comes from an `owners` type and that a reference connects to it: a property of the accessory
- * named in `outgoing` references the owner, or a property of the owner named in `incoming`
- * references the accessory. The name is the nearest property above the `Ref`/`Fn::GetAtt`.
+ * An element whose kind comes from an `accessory` type folds into its one owner. Every element
+ * whose property named in `incoming` references the accessory uses it, and so does every element
+ * of an `owners` type that the accessory's property named in `outgoing` references. The
+ * accessory folds only when exactly one element uses it and that element is of an `owners` type.
+ * The name is the nearest property above the `Ref`/`Fn::GetAtt`.
  */
 export interface AttachRule {
   readonly accessory: string;
@@ -120,12 +121,19 @@ export const ATTACH_RULES: readonly AttachRule[] = [
   {
     accessory: "AWS::EC2::SecurityGroup",
     owners: ["*"],
-    incoming: ["SecurityGroups", "SecurityGroupIds", "VpcSecurityGroupIds"],
+    incoming: [
+      "SecurityGroups",
+      "SecurityGroupIds",
+      "VpcSecurityGroupIds",
+      "VPCSecurityGroups",
+      "GroupSet",
+      "Groups",
+    ],
   },
   {
     accessory: "AWS::ECS::TaskDefinition",
     owners: ["AWS::ECS::Service"],
-    incoming: ["TaskDefinition"],
+    incoming: ["TaskDefinition", "TaskDefinitionArn"],
   },
   { accessory: "AWS::SNS::Subscription", owners: ["AWS::SNS::Topic"], outgoing: ["TopicArn"] },
   { accessory: "AWS::EC2::NetworkAcl", owners: ["AWS::EC2::VPC"], outgoing: ["VpcId"] },

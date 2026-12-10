@@ -165,17 +165,58 @@ describe("attach: accessories", () => {
     ).toEqual(["Cluster", "Web/Service/Service"]);
   });
 
-  it.each(["SecurityGroups", "SecurityGroupIds", "VpcSecurityGroupIds"])(
-    "folds a security group into the one element whose %s names it",
-    (key) => {
-      expect(
-        paths({
-          Sg: at("AWS::EC2::SecurityGroup", "Sg/Resource"),
-          User: at("AWS::EC2::Instance", "User/Resource", { Nested: { [key]: [ref("Sg")] } }),
+  it("keeps a security group shared through any property that attaches it", () => {
+    expect(
+      paths({
+        Sg: at("AWS::EC2::SecurityGroup", "Sg/Resource"),
+        Fn: at("AWS::Lambda::Function", "Fn/Resource", {
+          VpcConfig: { SecurityGroupIds: [ref("Sg")] },
         }),
-      ).toEqual(["User"]);
-    },
-  );
+        Db: at("AWS::RDS::DBInstance", "Db/Resource", { VPCSecurityGroups: [ref("Sg")] }),
+      }),
+    ).toEqual(["Db", "Fn", "Sg"]);
+  });
+
+  it("keeps a task definition that a scheduled rule also runs", () => {
+    expect(
+      paths({
+        TaskDef: at("AWS::ECS::TaskDefinition", "TaskDef/Resource"),
+        Svc: at("AWS::ECS::Service", "Svc/Resource", { TaskDefinition: ref("TaskDef") }),
+        Nightly: at("AWS::Events::Rule", "Nightly/Resource", {
+          Targets: [{ EcsParameters: { TaskDefinitionArn: ref("TaskDef") } }],
+        }),
+      }),
+    ).toEqual(["Nightly", "Svc", "TaskDef"]);
+  });
+
+  it("reads the property name inside a condition that wraps an object", () => {
+    expect(
+      paths({
+        Sg: at("AWS::EC2::SecurityGroup", "Sg/Resource"),
+        Svc: at("AWS::ECS::Service", "Svc/Resource", {
+          NetworkConfiguration: {
+            "Fn::If": ["UseVpc", { AwsvpcConfiguration: { SecurityGroups: [ref("Sg")] } }, {}],
+          },
+        }),
+      }),
+    ).toEqual(["Svc"]);
+  });
+
+  it.each([
+    "SecurityGroups",
+    "SecurityGroupIds",
+    "VpcSecurityGroupIds",
+    "VPCSecurityGroups",
+    "GroupSet",
+    "Groups",
+  ])("folds a security group into the one element whose %s names it", (key) => {
+    expect(
+      paths({
+        Sg: at("AWS::EC2::SecurityGroup", "Sg/Resource"),
+        User: at("AWS::EC2::Instance", "User/Resource", { Nested: { [key]: [ref("Sg")] } }),
+      }),
+    ).toEqual(["User"]);
+  });
 
   it.each(["AWS::DynamoDB::Table", "AWS::Lambda::Alias", "AWS::RDS::DBCluster"])(
     "folds a scalable target into a %s it names",

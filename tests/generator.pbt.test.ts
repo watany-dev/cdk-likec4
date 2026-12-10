@@ -24,6 +24,7 @@ import {
   isAuxiliary,
   matches,
 } from "../src/core/registry.js";
+import type { AttachRule } from "../src/core/registry.js";
 import type { Json } from "../src/core/ir.js";
 import { foldPlaced, foldViolations } from "./fold-contract.js";
 import type { PlacedResource, Violation } from "./fold-contract.js";
@@ -900,32 +901,40 @@ describe("generator invariants", () => {
         );
         const idsOf = (path: string) =>
           [...before.absorbedBy].filter(([, owner]) => owner === path).map(([id]) => id);
-        const candidatesOf = (accessory: (typeof before.elements)[number]) => {
+        const isOwner = (rule: AttachRule, element: (typeof before.elements)[number]) =>
+          attachRuleOf(element.primaryType) === undefined &&
+          rule.owners.some((pattern) => matches(pattern, element.primaryType));
+        // Users: anything naming the accessory through an `incoming` property, and owner-typed
+        // elements the accessory names through an `outgoing` property.
+        const ownerAfterAttach = (accessory: (typeof before.elements)[number]) => {
           const rule = attachRuleOf(accessory.primaryType);
-          if (rule === undefined) return [];
+          if (rule === undefined) return accessory.path;
           const mine = new Set(idsOf(accessory.path));
-          return before.elements.filter((owner) => {
-            if (attachRuleOf(owner.primaryType) !== undefined) return false;
-            if (!rule.owners.some((pattern) => matches(pattern, owner.primaryType))) return false;
-            const theirs = new Set(idsOf(owner.path));
+          const users = before.elements.filter((other) => {
+            if (other === accessory) return false;
+            const theirs = new Set(idsOf(other.path));
             return refs.some(
               (ref) =>
-                (rule.outgoing?.includes(ref.key) === true &&
-                  mine.has(ref.from) &&
-                  theirs.has(ref.to)) ||
                 (rule.incoming?.includes(ref.key) === true &&
                   theirs.has(ref.from) &&
-                  mine.has(ref.to)),
+                  mine.has(ref.to)) ||
+                (rule.outgoing?.includes(ref.key) === true &&
+                  isOwner(rule, other) &&
+                  mine.has(ref.from) &&
+                  theirs.has(ref.to)),
             );
           });
+          const [only] = users;
+          return users.length === 1 && only !== undefined && isOwner(rule, only)
+            ? only.path
+            : accessory.path;
         };
 
         for (const element of before.elements) {
           const targets = new Set(idsOf(element.path).map((id) => after.absorbedBy.get(id)));
           expect(targets.size).toBe(1);
           const [target] = [...targets];
-          const candidates = candidatesOf(element);
-          expect(target).toBe(candidates.length === 1 ? candidates[0]?.path : element.path);
+          expect(target).toBe(ownerAfterAttach(element));
         }
         for (const element of after.elements) {
           const original = before.elements.find((each) => each.path === element.path);
