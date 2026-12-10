@@ -31,7 +31,7 @@ Node 24 / npm / strict TypeScript / Vite+。単一 npm パッケージで始め�
 ```sh
 npm ci
 npm run formal:install
-npm run check        # typecheck/lint/format/trace/unit+PBT/synth/validate/formal/build
+npm run check        # typecheck/lint/format/trace/unit+PBT/verify:fold/synth/validate/formal/build
 npm run mutation     # Stryker (src/ 全体)
 npm run diagram:export
 FC_RUNS=1000 FC_SEED=42 npm run test:pbt

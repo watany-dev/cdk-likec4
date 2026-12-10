@@ -91,20 +91,20 @@ fold を直さない作業（レビューや別機能）で反例が出たら、
 
 ## カバレッジ記録と同期コミット
 
-同期コミット: `10fd14a`（このコミットのコードを検査が正しく表していることを確認した）。
+同期コミット: `08ef27a`（このコミットのコードを検査が正しく表していることを確認した）。
 
-| ファイル               | 関数・定数                                                                                             | 扱い                         | blob（10fd14a）                            |
+| ファイル               | 関数・定数                                                                                             | 扱い                         | blob（08ef27a）                            |
 | ---------------------- | ------------------------------------------------------------------------------------------------------ | ---------------------------- | ------------------------------------------ |
 | `src/core/fold.ts`     | `fold`（`primaryOf`・`outermost`・`isOwner`・`standalone`・吸収・要素の組み立て）、`PRIMARY_CHILD_IDS` | 検査対象（`kind` 以外）      | `f09e5f195425ba702c48db1469a66eb56f8a766a` |
 | `src/core/registry.ts` | `isAuxiliary`、`matches`、`AUXILIARY_TYPES`                                                            | 前提として呼ぶ（表は対象外） | `5aa76493cefd45acebe4c6c83678a29cd2fabcdf` |
-| `src/core/extract.ts`  | `extract`、`findNode`                                                                                  | 正しい入力の経路だけ通す     | `daabf969f4d25712008be56e02ffe9f18add724c` |
-| `src/core/assembly.ts` | `stackLayout`、`parseTree`、`parseTemplate`                                                            | 正しい入力の経路だけ通す     | `db5994137e84a9f516f0ed6172a87a511ee8ddeb` |
+| `src/core/extract.ts`  | `extract`、`findNode`、`descendants`                                                                   | 正しい入力の経路だけ通す     | `82582fd81583cee1675af8d5f17fe658702b131d` |
+| `src/core/assembly.ts` | `stackLayout`、`parseTree`、`parseTemplate`                                                            | 正しい入力の経路だけ通す     | `5f8b4268722da842676364b570e1f1ca91cd5732` |
 | `src/core/ir.ts`       | `Model`、`Node`、`constructPath`                                                                       | 型と変換                     | `bd5edaaa27bceb09de74089f2ef21e63b889728c` |
 
-対象が同期コミットから変わったかは、次で確かめる。`10fd14a` が手元にない（squash merge 後など）ときは、2行目の出力を上の blob と比べる。
+対象が同期コミットから変わったかは、次で確かめる。`08ef27a` が手元にない（squash merge 後など）ときは、2行目の出力を上の blob と比べる。
 
 ```sh
-git diff --stat 10fd14a -- src/core/fold.ts src/core/registry.ts src/core/extract.ts src/core/assembly.ts src/core/ir.ts
+git diff --stat 08ef27a -- src/core/fold.ts src/core/registry.ts src/core/extract.ts src/core/assembly.ts src/core/ir.ts
 git hash-object src/core/fold.ts src/core/registry.ts src/core/extract.ts src/core/assembly.ts src/core/ir.ts
 ```
 
