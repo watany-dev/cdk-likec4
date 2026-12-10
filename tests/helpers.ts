@@ -13,23 +13,33 @@ export interface TestStack {
   readonly resources: Record<string, TestResource>;
   /** The template's `Outputs`, as written. */
   readonly outputs?: { readonly [key: string]: Json };
+  /** `constructInfo.fqn` by stack-relative construct path. */
+  readonly fqns?: { readonly [path: string]: string };
 }
 
 interface MutableNode {
   id: string;
   path: string;
   children: Record<string, MutableNode>;
+  constructInfo?: { fqn: string };
 }
 
-function stackNode(stack: string, resources: Record<string, TestResource>): MutableNode {
+function stackNode(stack: string, { resources, fqns = {} }: TestStack): MutableNode {
   const root: MutableNode = { id: stack, path: stack, children: {} };
-  for (const resource of Object.values(resources)) {
-    if (resource.path === undefined) continue;
+  for (const relative of [
+    ...Object.values(resources).flatMap((resource) => resource.path ?? []),
+    ...Object.keys(fqns),
+  ]) {
     let node = root;
-    for (const id of resource.path.split("/")) {
+    for (const id of relative.split("/")) {
       const path = `${node.path}/${id}`;
       node = node.children[id] ??= { id, path, children: {} };
     }
+  }
+  for (const [relative, fqn] of Object.entries(fqns)) {
+    let node = root;
+    for (const id of relative.split("/")) node = node.children[id] as MutableNode;
+    node.constructInfo = { fqn };
   }
   return root;
 }
@@ -78,10 +88,7 @@ export function multiStackAssembly(stacks: Record<string, TestStack>): GenerateI
         id: "App",
         path: "",
         children: Object.fromEntries(
-          Object.entries(stacks).map(([stack, { resources }]) => [
-            stack,
-            stackNode(stack, resources),
-          ]),
+          Object.entries(stacks).map(([stack, each]) => [stack, stackNode(stack, each)]),
         ),
       } as unknown as Json,
     },
@@ -94,8 +101,12 @@ export function multiStackAssembly(stacks: Record<string, TestStack>): GenerateI
   };
 }
 
-export function assembly(resources: Record<string, TestResource>, stack = "S"): GenerateInput {
-  return multiStackAssembly({ [stack]: { resources } });
+export function assembly(
+  resources: Record<string, TestResource>,
+  stack = "S",
+  fqns: TestStack["fqns"] = {},
+): GenerateInput {
+  return multiStackAssembly({ [stack]: { resources, fqns } });
 }
 
 /** The layout, parsed tree and parsed template of a single-stack assembly. */

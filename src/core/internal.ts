@@ -1,5 +1,5 @@
 import type { CfnResource, Template, TreeNode } from "./assembly.js";
-import { referencedIds } from "./infer-iam.js";
+import { PRINCIPAL_PROPERTY, referencedIds } from "./infer-iam.js";
 import type { ConstructPath } from "./ir.js";
 import { isInternalConstruct } from "./registry.js";
 
@@ -7,40 +7,54 @@ function nodes(node: TreeNode): TreeNode[] {
   return [node, ...node.children.flatMap(nodes)];
 }
 
-/**
- * Drops the resources below a direct child of the stack that `isInternalConstruct` names, and the
- * resources (IAM policies) whose `Roles` name only dropped roles. A resource without path metadata is found
- * by its logical id in tree.json, as `extract` does.
- */
 export function hideInternal(
   stackPath: ConstructPath,
   tree: TreeNode,
   template: Template,
 ): Template {
-  const prefix = `${stackPath}/`;
-  const isHiddenPath = (path: string) =>
-    path.startsWith(prefix) &&
-    isInternalConstruct(path.slice(prefix.length).split("/")[0] as string);
-  const treeIds = new Set(
-    nodes(tree)
-      .filter((node) => isHiddenPath(node.path))
-      .map((node) => node.logicalId),
-  );
+  const stack = nodes(tree).find((node) => node.path === stackPath);
+  // extract reports a stack missing from tree.json.
+  if (stack === undefined) return template;
+  const internal = stack.children
+    .filter((child) => isInternalConstruct(child.id, child.fqn))
+    .map((child) => `${child.path}/`);
+  const treePaths = new Map(nodes(stack).map((node) => [node.logicalId, node.path]));
   const hidden = new Set(
     template.resources
-      .filter((resource) =>
-        resource.path === undefined ? treeIds.has(resource.logicalId) : isHiddenPath(resource.path),
-      )
+      .filter((resource) => {
+        const path = resource.path ?? treePaths.get(resource.logicalId);
+        return path !== undefined && internal.some((prefix) => path.startsWith(prefix));
+      })
       .map((resource) => resource.logicalId),
   );
+
+  const kept = template.resources.filter((resource) => !hidden.has(resource.logicalId));
+  const usersOf = (role: string) =>
+    template.resources.filter((resource) =>
+      Object.entries(resource.properties).some(
+        ([key, value]) => PRINCIPAL_PROPERTY.test(key) && referencedIds(value).includes(role),
+      ),
+    );
+  // A user's role that only hidden handlers run with is theirs too.
+  const hiddenRoles = new Set([
+    ...hidden,
+    ...kept
+      .filter((role) => {
+        const users = usersOf(role.logicalId);
+        return users.length > 0 && users.every((user) => hidden.has(user.logicalId));
+      })
+      .map((role) => role.logicalId),
+  ]);
   const attachedOnlyToHidden = (resource: CfnResource) => {
-    const roles = referencedIds(resource.properties.Roles);
-    return roles.length > 0 && roles.every((role) => hidden.has(role));
+    const roles = [
+      ...referencedIds(resource.properties.Roles),
+      ...template.resources
+        .filter((role) =>
+          referencedIds(role.properties.ManagedPolicyArns).includes(resource.logicalId),
+        )
+        .map((role) => role.logicalId),
+    ];
+    return roles.length > 0 && roles.every((role) => hiddenRoles.has(role));
   };
-  return {
-    ...template,
-    resources: template.resources.filter(
-      (resource) => !hidden.has(resource.logicalId) && !attachedOnlyToHidden(resource),
-    ),
-  };
+  return { ...template, resources: kept.filter((resource) => !attachedOnlyToHidden(resource)) };
 }

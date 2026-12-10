@@ -23,7 +23,6 @@ export function defineApp(app: App): void {
     partitionKey: { name: "jobId", type: AttributeType.STRING },
     billingMode: BillingMode.PAY_PER_REQUEST,
   });
-  // Both add a CDK-internal handler Lambda directly under the stack, which the diagram hides.
   const archive = new Bucket(stack, "Archive", {
     removalPolicy: RemovalPolicy.DESTROY,
     autoDeleteObjects: true,

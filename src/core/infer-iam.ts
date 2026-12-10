@@ -35,7 +35,7 @@ interface Grant {
   readonly actionsByPolicy: Map<string, Set<string>>;
 }
 
-const PRINCIPAL_PROPERTY = /Role(Arn)?$/;
+export const PRINCIPAL_PROPERTY = /Role(Arn)?$/;
 
 export function classify(action: string): readonly ActionClass[] {
   const name = action.slice(action.indexOf(":") + 1).toLowerCase();
