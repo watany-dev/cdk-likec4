@@ -106,7 +106,8 @@ npm には未公開のため `package.json` に `bin` はまだなく、`npm run
 バイト単位で比べます。生成器の PBT は、JSON のキー順・リソース順を入れ替えても出力が変わらないこと、
 補助型でないリソースがちょうど1つの葉要素に入ること、ID 衝突がエラーになること、関係がすべて根拠と確度を持ち
 IAM の関係は principal → 対象、イベントソースの関係はイベントを出す側 → 受け取る側、統合設定の関係は振り分ける側 → 振り分け先を向くこと、
-スタックが2つ以上なら要素が自分のスタックの module にだけ入り、import がちょうど1つの export の要素にだけ解決されることを検査します。artifact-store の PBT は、生成した project/stage ごとに synth し、
+スタックが2つ以上なら要素が自分のスタックの module にだけ入り、import がちょうど1つの export の要素にだけ解決されること、
+Stage ごとのスタックが Stage なしの和集合と同じ図になり、NestedStack が普通の construct と同じ図になる（Parameters・Outputs 経由の参照も直接参照と同じ関係になる）ことを検査します。artifact-store の PBT は、生成した project/stage ごとに synth し、
 タグ、S3 の保護設定、SSM 名、CloudFormation Ref と生成図の関係を検査します。
 fold の性質（INV-7 と、主リソースを持つ construct を分割しない INV-10）は、5ノードまでの construct ツリーとリソース配置の
 全通り（777,105 通り）でも `npm run verify:fold` が実際の `extract`/`fold` を通して検査し、fold を壊した変種で反例が出ることも確かめます。

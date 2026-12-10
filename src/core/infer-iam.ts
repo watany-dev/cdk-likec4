@@ -62,9 +62,22 @@ export function importKey(name: string): string {
   return `Fn::ImportValue:${name}`;
 }
 
+/** Reference to `{"Fn::GetAtt": [logicalId, "Outputs.<output>"]}` of a nested stack. */
+export function outputKey(logicalId: string, output: string): string {
+  return `${logicalId}.Outputs.${output}`;
+}
+
+/** The logical id of `Fn::GetAtt`, and the `outputKey` too for an `Outputs.<output>` attribute. */
+function getAttIds(logicalId: string, attribute: Json | undefined): string[] {
+  return typeof attribute === "string" && attribute.startsWith("Outputs.")
+    ? [logicalId, `${logicalId}.${attribute}`]
+    : [logicalId];
+}
+
 /**
- * Logical ids named by `Ref`, `Fn::GetAtt` and `${...}` in `Fn::Sub`, and the `importKey` of each
- * literal `Fn::ImportValue`, anywhere inside a value.
+ * Logical ids named by `Ref`, `Fn::GetAtt` and `${...}` in `Fn::Sub`, the `importKey` of each
+ * literal `Fn::ImportValue`, and the `outputKey` of each `Fn::GetAtt` of a stack output, anywhere
+ * inside a value.
  */
 export function referencedIds(value: Json | undefined): string[] {
   if (Array.isArray(value)) return value.flatMap(referencedIds);
@@ -73,8 +86,12 @@ export function referencedIds(value: Json | undefined): string[] {
     if (key === "Ref" && typeof inner === "string") return [inner];
     if (key === "Fn::ImportValue" && typeof inner === "string") return [importKey(inner)];
     if (key === "Fn::GetAtt") {
-      if (typeof inner === "string") return [inner.split(".")[0] as string];
-      if (Array.isArray(inner) && typeof inner[0] === "string") return [inner[0]];
+      if (typeof inner === "string") {
+        const dot = inner.indexOf(".");
+        return dot === -1 ? [inner] : getAttIds(inner.slice(0, dot), inner.slice(dot + 1));
+      }
+      if (Array.isArray(inner) && typeof inner[0] === "string")
+        return getAttIds(inner[0], inner[1]);
     }
     if (key === "Fn::Sub") {
       const [text, variables] = Array.isArray(inner) ? inner : [inner];

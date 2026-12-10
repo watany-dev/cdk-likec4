@@ -5,8 +5,8 @@
 これは意味の証明ではない。PBT のアサーションとモデル検査は別途実行する。
 
 INV-2〜5 は、ゴールデンテスト用サンプル 1 号 `fixtures/artifact-store/`（S3 + SSM）とその生成済み期待図 `expected/model.c4` の性質。INV-1 は廃止した。
-INV-6〜10、INV-13〜17 は生成器（`src/`）の性質で、5 つの fixture と fast-check が生成する最小の assembly で検査する。
-INV-11 と INV-12 は CLI（`src/cli/`）の `check` の性質で、5 つの fixture の期待図に fast-check で編集を加えたり、期待図の要素を参照する手書きビューを置いたりして検査する。
+INV-6〜10、INV-13〜19 は生成器（`src/`）の性質で、6 つの fixture と fast-check が生成する最小の assembly で検査する。
+INV-11 と INV-12 は CLI（`src/cli/`）の `check` の性質で、6 つの fixture の期待図に fast-check で編集を加えたり、期待図の要素を参照する手書きビューを置いたりして検査する。
 INV-7 と INV-10 は、小さい construct ツリーの全通りでも `npm run verify:fold` で検査する。
 [仕様](spec.md) を参照。
 
@@ -29,6 +29,8 @@ INV-7 と INV-10 は、小さい construct ツリーの全通りでも `npm run 
 | INV-15 | kind `alarm`（CloudWatch の Alarm と CompositeAlarm）の要素は既定ビュー（スタックが1つなら `index`、2つ以上なら module ごとのビュー）に出ず、ビュー `alarms` にだけ出る。それ以外の要素は既定ビューに出て `alarms` には出ない。`alarms` ビューは alarm の要素があるときだけ出す。判定は生成した `.c4` を LikeC4 で計算したビューのノードで行う。                                                                                                                                                                                                                                                                                                         | generator.pbt.test.ts、emit.test.ts                       |
 | INV-16 | スタックが2つ以上なら、各スタックに `module` を1つ construct path 順に出し、要素は自分のスタックの `module` にだけ置く。リテラルの `Fn::ImportValue` は、同じ名前の export が assembly 全体でちょうど1つで、その Value が出力元のちょうど1つの要素を指すときだけ、その要素を指す。IAM の対象とイベントソース・統合設定の端点はこれでスタックをまたぎ、呼び出す側は同じスタックのロールだけを見る。export がない、同名が2つ以上、Value が要素を指さないか2つ以上を指す import は関係を作らず、スタック外と同じ警告を出す。スタック間の関係は `module` の後ろに `<module>.<要素>` で書く。`module` の ID が衝突したら InputError で止め、連番を付けない。  | generator.pbt.test.ts、stacks.test.ts                     |
 | INV-17 | 要素の icon は、kind を決めたリソース（補助型でない子 ID `Resource`・`Default` の主リソース、なければ要素自身のリソース）の CloudFormation 型だけから `registry.ts` の `ICON_RULES` で決まり、合う規則がなければ付かない。`model.c4` はその要素のブロックに `icon <名前>` をちょうど1行（付かなければ0行）書く。表のアイコンはすべて `@likec4/icons` に同梱され、LikeC4 のパーサが受け付ける。                                                                                                                                                                                                                                                           | generator.pbt.test.ts、fold.test.ts、likec4-parse.test.ts |
+| INV-18 | Stage（ネストした cloud assembly）のスタックは、Stage を除いた construct path が同じものを論理モデルの1つのスタック（`module`）にまとめ、要素は全 Stage の要素の和集合になる。各 Stage が持つリソースの組を変えても、出力は Stage を除いた和集合のリソースを持つ Stage なしの assembly の出力（警告を含む）とバイト単位で同じで、ID・タイトル・`cdkPath` に Stage 名を含めない。同じ要素の kind かアイコンが Stage によって変われば InputError で止める。                                                                                                                                                                                                | stages.pbt.test.ts、stages.test.ts                        |
+| INV-19 | `NestedStack` のリソースは親スタックの `module` に入り、ネストしたスタック自身の `AWS::CloudFormation::Stack` は要素にならない。リソースを親・ネストしたスタック・その中のネストしたスタックのどこに置いても、出力は NestedStack を普通の construct にした assembly の出力（警告を含む）とバイト単位で同じになる。ネストしたスタックをまたぐ参照（親が渡す `Parameters`、親が読む `Outputs`、兄弟の間でその2つを経由するもの）は、値がちょうど1つの要素を指すときだけ、その要素を指す。                                                                                                                                                                  | stages.pbt.test.ts、stages.test.ts                        |
 
 ## 範囲と再現
 

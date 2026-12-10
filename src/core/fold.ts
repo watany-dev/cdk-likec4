@@ -19,12 +19,15 @@ export interface Folded {
   readonly stackPath: ConstructPath;
   /** Sorted by path. */
   readonly elements: readonly Element[];
-  /** Every logical id that belongs to an element. Dropped auxiliary resources are absent. */
-  readonly absorbedBy: ReadonlyMap<string, ConstructPath>;
+  /**
+   * Full construct path of every resource node that belongs to an element → the element's path.
+   * Dropped auxiliary resources are absent.
+   */
+  readonly absorbedBy: ReadonlyMap<ConstructPath, ConstructPath>;
 }
 
 interface Resource {
-  readonly logicalId: string;
+  readonly id: ConstructPath;
   readonly type: string;
   readonly segments: readonly string[];
 }
@@ -35,7 +38,7 @@ export function fold(model: Model): Folded {
   const resources: Resource[] = model.nodes
     .filter((node) => node.level === "resource")
     .map((node) => ({
-      logicalId: node.logicalId as string,
+      id: node.id,
       type: node.cfnType as string,
       segments: node.id.slice(prefix.length).split("/"),
     }));
@@ -62,12 +65,12 @@ export function fold(model: Model): Folded {
       .map((resource) => resource.segments.join("/")),
   );
 
-  const absorbedBy = new Map<string, ConstructPath>();
+  const absorbedBy = new Map<ConstructPath, ConstructPath>();
   const members = new Map<string, Resource[]>();
   for (const resource of resources) {
     const owner = outermost(resource, (path) => isOwner(path) || standalone.has(path));
     if (owner === undefined) continue;
-    absorbedBy.set(resource.logicalId, constructPath(owner));
+    absorbedBy.set(resource.id, constructPath(owner));
     members.set(owner, [...(members.get(owner) ?? []), resource]);
   }
 

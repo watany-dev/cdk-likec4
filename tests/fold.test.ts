@@ -2,18 +2,16 @@ import { readdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
-import { extract } from "../src/core/extract.js";
-import { fold } from "../src/core/fold.js";
+
 import { ICON_RULES, iconOf, isAuxiliary, kindOf } from "../src/core/registry.js";
-import { assembly, onlyStack } from "./helpers.js";
+import { assembly, foldOnly } from "./helpers.js";
 import type { TestResource } from "./helpers.js";
 
 function folded(resources: Record<string, TestResource>) {
-  const { layout, tree, template } = onlyStack(assembly(resources));
-  const result = fold(extract(layout, tree, template));
+  const { folded: result, absorbedBy } = foldOnly(assembly(resources));
   return {
     elements: result.elements.map((e) => ({ path: e.path, kind: e.kind, cfnTypes: e.cfnTypes })),
-    absorbedBy: Object.fromEntries([...result.absorbedBy].sort(([a], [b]) => (a < b ? -1 : 1))),
+    absorbedBy: Object.fromEntries([...absorbedBy].sort(([a], [b]) => (a < b ? -1 : 1))),
     stackPath: result.stackPath,
   };
 }
@@ -57,8 +55,7 @@ describe("kind and auxiliary registry", () => {
 });
 
 function iconsOf(resources: Record<string, TestResource>) {
-  const { layout, tree, template } = onlyStack(assembly(resources));
-  const result = fold(extract(layout, tree, template));
+  const { folded: result } = foldOnly(assembly(resources));
   return Object.fromEntries(result.elements.map((e) => [e.path, e.icon]));
 }
 

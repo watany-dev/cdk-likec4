@@ -6,13 +6,38 @@ export const SUPPORTED_MANIFEST_MAJORS: readonly number[] = [55];
 
 const RESYNTH = "Re-run `cdk synth` and pass the resulting cdk.out directory.";
 
+/** Every JSON file the generator reads, by path relative to the assembly directory with `/` separators. */
+export type AssemblyFiles = Readonly<Record<string, Json>>;
+
 export interface StackLayout {
   readonly artifactId: string;
   readonly stackPath: ConstructPath;
-  /** Template file, relative to the assembly directory. */
+  /** Construct path of the innermost Stage around the stack, absent outside Stages. */
+  readonly stagePath?: ConstructPath;
+  /** Template file. */
   readonly templateFile: string;
-  /** tree.json file, relative to the assembly directory. */
-  readonly treeFile: string;
+}
+
+export interface StackTemplate {
+  readonly file: string;
+  readonly template: Template;
+  /** For a nested stack: the parent template and the logical id of its AWS::CloudFormation::Stack. */
+  readonly parent?: { readonly file: string; readonly logicalId: string };
+}
+
+export interface StackInput {
+  readonly layout: StackLayout;
+  /** The stack's template first, then each nested stack's template after its parent. */
+  readonly templates: readonly StackTemplate[];
+}
+
+export interface Assembly {
+  /** The root manifest first, then nested assemblies (Stages) depth first. */
+  readonly manifests: readonly Json[];
+  /** tree.json */
+  readonly tree: Json;
+  /** Sorted by stack path. */
+  readonly stacks: readonly StackInput[];
 }
 
 export interface TreeNode {
@@ -36,6 +61,14 @@ export interface Template {
   readonly resources: readonly CfnResource[];
   /** `[Outputs.<key>.Export.Name, Outputs.<key>.Value]` for every literal export name, in template order. */
   readonly exports: readonly (readonly [name: string, value: Json])[];
+  /** `[<key>, Outputs.<key>.Value]` for every output, in template order. */
+  readonly outputs: readonly (readonly [key: string, value: Json])[];
+  /**
+   * `[logical id, template file]` of each AWS::CloudFormation::Stack whose `aws:asset:path`
+   * metadata names its template (a CDK NestedStack), sorted by logical id. The file is relative
+   * to this template's directory.
+   */
+  readonly nestedStacks: readonly (readonly [logicalId: string, file: string])[];
 }
 
 export function parseJson(text: string, file: string): Json {
@@ -65,36 +98,73 @@ function relativeFile(value: Json | undefined, what: string): string {
   const file = expectString(value, what);
   if (/^([\\/]|[A-Za-z]:)/.test(file) || /(^|[\\/])\.\.([\\/]|$)/.test(file))
     throw new InputError(`${what} (${file}) points outside the assembly directory.`, RESYNTH);
+  if (/(^|[\\/])\.?([\\/]|$)/.test(file))
+    throw new InputError(`${what} (${file}) has an empty or "." path segment.`, RESYNTH);
   return file;
 }
 
-function artifacts(manifest: Json): [string, JsonObject][] {
-  const root = expectObject(manifest, "manifest.json");
-  const entries = Object.entries(expectObject(root.artifacts ?? {}, "manifest.json artifacts"));
+function artifacts(manifest: Json, file: string): [string, JsonObject][] {
+  const root = expectObject(manifest, file);
+  const entries = Object.entries(expectObject(root.artifacts ?? {}, `${file} artifacts`));
   return entries
     .map(([id, artifact]): [string, JsonObject] => [
       id,
-      expectObject(artifact, `manifest.json artifact ${id}`),
+      expectObject(artifact, `${file} artifact ${id}`),
     ])
     .sort(([a], [b]) => (a < b ? -1 : 1));
 }
 
-/** Finds every stack with its template, and tree.json, sorted by stack path. */
-export function stackLayouts(manifest: Json): readonly StackLayout[] {
-  const all = artifacts(manifest);
-  const stages = all.filter(([, artifact]) => artifact.type === "cdk:cloud-assembly");
-  if (stages.length > 0)
-    throw new InputError(
-      `The assembly contains nested assemblies (Stages: ${stages.map(([id]) => id).join(", ")}).`,
-      "Synthesize an app whose stack is defined directly under the App; Stages are not supported yet.",
-    );
-  const stacks = all.filter(([, artifact]) => artifact.type === "aws:cloudformation:stack");
-  if (stacks.length === 0)
-    throw new InputError(
-      "manifest.json has no aws:cloudformation:stack artifact.",
-      "Synthesize an app that defines at least one Stack and pass its cdk.out directory.",
-    );
-  const tree = all.find(([, artifact]) => artifact.type === "cdk:tree");
+/** `file` resolved against the directory of `from`. */
+function besides(from: string, file: string): string {
+  return from.slice(0, from.lastIndexOf("/") + 1) + file;
+}
+
+/**
+ * Follows the root manifest into nested assemblies (Stages), each stack's template, and each
+ * nested stack's template (`aws:asset:path` of its AWS::CloudFormation::Stack). `get` returns
+ * undefined for a file it does not have; the walk then skips what that file would lead to.
+ */
+function walk(get: (file: string) => Json | undefined): Assembly | undefined {
+  const manifests: Json[] = [];
+  const layouts: StackLayout[] = [];
+  const readManifest = (file: string, stagePath?: ConstructPath): void => {
+    const manifest = get(file);
+    if (manifest === undefined) return;
+    manifests.push(manifest);
+    for (const [id, artifact] of artifacts(manifest, file)) {
+      const what = `${file} artifact ${id}`;
+      if (artifact.type === "aws:cloudformation:stack")
+        layouts.push({
+          artifactId: id,
+          stackPath: constructPath(optionalString(artifact.displayName) ?? id),
+          ...(stagePath === undefined ? {} : { stagePath }),
+          templateFile: besides(
+            file,
+            relativeFile(
+              expectObject(artifact.properties, `${what} properties`).templateFile,
+              `${what} properties.templateFile`,
+            ),
+          ),
+        });
+      if (artifact.type === "cdk:cloud-assembly") {
+        const properties = expectObject(artifact.properties, `${what} properties`);
+        const directory = relativeFile(
+          properties.directoryName,
+          `${what} properties.directoryName`,
+        );
+        readManifest(
+          besides(file, `${directory}/manifest.json`),
+          constructPath(optionalString(properties.displayName) ?? id),
+        );
+      }
+    }
+  };
+  readManifest("manifest.json");
+  const root = manifests[0];
+  if (root === undefined) return undefined;
+  const tree = artifacts(root, "manifest.json").find(
+    ([, artifact]) => artifact.type === "cdk:tree",
+  );
   if (tree === undefined)
     throw new InputError(
       "manifest.json has no cdk:tree artifact (tree.json).",
@@ -104,20 +174,52 @@ export function stackLayouts(manifest: Json): readonly StackLayout[] {
     expectObject(tree[1].properties, `manifest.json artifact ${tree[0]} properties`).file,
     `manifest.json artifact ${tree[0]} properties.file`,
   );
-  return stacks
-    .map(([artifactId, stack]): StackLayout => {
-      const what = `manifest.json artifact ${artifactId}`;
-      return {
-        artifactId,
-        stackPath: constructPath(optionalString(stack.displayName) ?? artifactId),
-        templateFile: relativeFile(
-          expectObject(stack.properties, `${what} properties`).templateFile,
-          `${what} properties.templateFile`,
-        ),
-        treeFile,
+  const treeJson = get(treeFile);
+  const seen = new Set<string>();
+  const stacks = layouts
+    .sort((a, b) => (a.stackPath < b.stackPath ? -1 : 1))
+    .map((layout): StackInput => {
+      const templates: StackTemplate[] = [];
+      const readTemplate = (file: string, parent?: StackTemplate["parent"]): void => {
+        if (seen.has(file))
+          throw new InputError(`${file} is used as the template of more than one stack.`, RESYNTH);
+        seen.add(file);
+        const json = get(file);
+        if (json === undefined) return;
+        const template = parseTemplate(json, file);
+        templates.push({ file, template, ...(parent === undefined ? {} : { parent }) });
+        for (const [logicalId, nested] of template.nestedStacks)
+          readTemplate(besides(file, nested), { file, logicalId });
       };
-    })
-    .sort((a, b) => (a.stackPath < b.stackPath ? -1 : 1));
+      readTemplate(layout.templateFile);
+      return { layout, templates };
+    });
+  return treeJson === undefined ? undefined : { manifests, tree: treeJson, stacks };
+}
+
+/** Files that `walk` reaches from what `files` already holds, but `files` lacks. Sorted. */
+export function missingFiles(files: AssemblyFiles): string[] {
+  const missing = new Set<string>();
+  walk((file) => {
+    if (Object.hasOwn(files, file)) return files[file];
+    missing.add(file);
+    return undefined;
+  });
+  return [...missing].sort();
+}
+
+/** Every stack of the assembly with its templates, nested stacks and Stages included. */
+export function readAssembly(files: AssemblyFiles): Assembly {
+  const assembly = walk((file) => {
+    if (Object.hasOwn(files, file)) return files[file];
+    throw new InputError(`The assembly has no ${file}.`, RESYNTH);
+  }) as Assembly;
+  if (assembly.stacks.length === 0)
+    throw new InputError(
+      "manifest.json has no aws:cloudformation:stack artifact.",
+      "Synthesize an app that defines at least one Stack and pass its cdk.out directory.",
+    );
+  return assembly;
 }
 
 export function manifestWarnings(manifest: Json): string[] {
@@ -164,24 +266,41 @@ export function parseTree(tree: Json): TreeNode {
 export function parseTemplate(json: Json | undefined, file: string): Template {
   const template = expectObject(json, file);
   const resources = expectObject(template.Resources, `${file} Resources`);
-  const outputs = isJsonObject(template.Outputs) ? Object.values(template.Outputs) : [];
-  return {
-    resources: Object.entries(resources)
-      .map(([logicalId, value]): CfnResource => {
-        const resource = expectObject(value, `${file} resource ${logicalId}`);
-        const metadata = isJsonObject(resource.Metadata) ? resource.Metadata : {};
-        const path = optionalString(metadata["aws:cdk:path"]);
-        return {
+  const outputs = Object.entries(isJsonObject(template.Outputs) ? template.Outputs : {}).filter(
+    (entry): entry is [string, JsonObject] => isJsonObject(entry[1]),
+  );
+  const nestedStacks: [string, string][] = [];
+  const parsed = Object.entries(resources)
+    .map(([logicalId, value]): CfnResource => {
+      const what = `${file} resource ${logicalId}`;
+      const resource = expectObject(value, what);
+      const type = expectString(resource.Type, `${what} Type`);
+      const metadata = isJsonObject(resource.Metadata) ? resource.Metadata : {};
+      const path = optionalString(metadata["aws:cdk:path"]);
+      if (
+        type === "AWS::CloudFormation::Stack" &&
+        metadata["aws:asset:property"] === "TemplateURL" &&
+        metadata["aws:asset:path"] !== undefined
+      )
+        nestedStacks.push([
           logicalId,
-          type: expectString(resource.Type, `${file} resource ${logicalId} Type`),
-          ...(path === undefined ? {} : { path: constructPath(path) }),
-          properties: isJsonObject(resource.Properties) ? resource.Properties : {},
-        };
-      })
-      .sort((a, b) => (a.logicalId < b.logicalId ? -1 : 1)),
-    exports: outputs.filter(isJsonObject).flatMap((output): [string, Json][] => {
+          relativeFile(metadata["aws:asset:path"], `${what} Metadata aws:asset:path`),
+        ]);
+      return {
+        logicalId,
+        type,
+        ...(path === undefined ? {} : { path: constructPath(path) }),
+        properties: isJsonObject(resource.Properties) ? resource.Properties : {},
+      };
+    })
+    .sort((a, b) => (a.logicalId < b.logicalId ? -1 : 1));
+  return {
+    resources: parsed,
+    exports: outputs.flatMap(([, output]): [string, Json][] => {
       const name = isJsonObject(output.Export) ? output.Export.Name : undefined;
       return typeof name === "string" ? [[name, output.Value ?? null]] : [];
     }),
+    outputs: outputs.map(([key, output]) => [key, output.Value ?? null]),
+    nestedStacks: nestedStacks.sort(([a], [b]) => (a < b ? -1 : 1)),
   };
 }
