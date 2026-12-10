@@ -23,6 +23,18 @@ describe("kind and auxiliary registry", () => {
     ["AWS::Lambda::Function", "function"],
     ["AWS::DynamoDB::Table", "database"],
     ["AWS::RDS::DBCluster", "database"],
+    ["AWS::RDS::DBInstance", "database"],
+    ["AWS::RDS::EventSubscription", "rule"],
+    ["AWS::RDS::DBSubnetGroup", "resource"],
+    ["AWS::Events::Rule", "rule"],
+    ["AWS::ElasticLoadBalancingV2::LoadBalancer", "loadbalancer"],
+    ["AWS::ElasticLoadBalancing::LoadBalancer", "loadbalancer"],
+    ["AWS::ElasticLoadBalancingV2::TargetGroup", "resource"],
+    ["AWS::CloudFront::Distribution", "cdn"],
+    ["AWS::ECS::Cluster", "container"],
+    ["AWS::ECS::TaskDefinition", "container"],
+    ["AWS::ECR::Repository", "container"],
+    ["AWS::KMS::Key", "key"],
     ["AWS::S3::Bucket", "bucket"],
     ["AWS::SQS::Queue", "queue"],
     ["AWS::SNS::Topic", "topic"],
@@ -209,7 +221,7 @@ describe("fold rule 1: a construct with a Resource/Default child is a leaf eleme
       }).elements,
     ).toEqual([
       { path: "Both", kind: "bucket", cfnTypes: ["AWS::S3::Bucket", "AWS::SQS::Queue"] },
-      { path: "Group", kind: "database", cfnTypes: ["AWS::RDS::DBSubnetGroup"] },
+      { path: "Group", kind: "resource", cfnTypes: ["AWS::RDS::DBSubnetGroup"] },
     ]);
   });
   it("takes the kind from a non-auxiliary Default when Resource is auxiliary", () => {

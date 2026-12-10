@@ -51,6 +51,10 @@ const folded = (paths: [string, string][], stackPath = "Stack"): Folded => ({
   absorbedBy: new Map(),
 });
 
+/** The kinds that the specification block declares, in order. */
+const declarations = (text: string) =>
+  [...text.matchAll(/^ {2}((?:element|relationship) \w+)/gm)].map((match) => match[1] as string);
+
 const edge = (from: string, to: string, kind: Edge["kind"], evidence: string[]): Edge => ({
   from: p(from),
   to: p(to),
@@ -79,9 +83,19 @@ describe("emit", () => {
       [
         HEADER,
         "specification {",
-        "  element bucket",
+        "  element bucket {",
+        "    style {",
+        "      color green",
+        "      shape bucket",
+        "    }",
+        "  }",
         "  element module",
-        "  element resource",
+        "  element resource {",
+        "    style {",
+        "      color gray",
+        "      shape rectangle",
+        "    }",
+        "  }",
         "  tag generated",
         "}",
         "",
@@ -100,8 +114,9 @@ describe("emit", () => {
         "      }",
         "    }",
         "",
-        "    zetaResource = bucket 'Zeta/Resource' {",
+        "    zetaResource = bucket 'Resource' {",
         "      #generated",
+        "      description 'Zeta'",
         "      metadata {",
         "        cdkPath 'Sample/Zeta/Resource'",
         "        cfnTypes 'T::Zeta/Resource, AWS::IAM::Role'",
@@ -135,15 +150,27 @@ describe("emit", () => {
         edge("Stack/A", "Stack/C", "publish", ["P4: sns:Publish"]),
       ],
     );
+    expect(declarations(text)).toEqual([
+      "element database",
+      "element function",
+      "element module",
+      "relationship invoke",
+      "relationship publish",
+      "relationship read",
+      "relationship write",
+    ]);
     expect(text).toContain(
       [
-        "  element database",
-        "  element function",
-        "  element module",
-        "  relationship invoke",
-        "  relationship publish",
-        "  relationship read",
-        "  relationship write",
+        "  relationship read {",
+        "    technology 'reads'",
+        "    color green",
+        "    line solid",
+        "  }",
+        "  relationship write {",
+        "    technology 'writes'",
+        "    color amber",
+        "    line solid",
+        "  }",
         "  tag generated",
       ].join("\n"),
     );
@@ -222,7 +249,7 @@ describe("emit", () => {
       ],
       [],
     );
-    expect(text).toContain("  element alarm\n");
+    expect(declarations(text)).toContain("element alarm");
     expect(text.slice(text.indexOf("views {"))).toBe(
       [
         "views {",
@@ -305,27 +332,23 @@ describe("emit", () => {
     const data = folded([["Orders", "database"]], "Data");
 
     it("writes one module per stack, cross-module relations after the modules, and a view per module", () => {
-      expect(
-        emit(
-          [api, data],
-          [
-            edge("Api/Handler", "Data/Orders", "write", ["P: dynamodb:PutItem"]),
-            edge("Api/Endpoint", "Api/Handler", "route", ["M: AWS::ApiGateway::Method"]),
-          ],
-        ),
-      ).toBe(
+      const text = emit(
+        [api, data],
         [
-          HEADER,
-          "specification {",
-          "  element api",
-          "  element database",
-          "  element function",
-          "  element module",
-          "  relationship route",
-          "  relationship write",
-          "  tag generated",
-          "}",
-          "",
+          edge("Api/Handler", "Data/Orders", "write", ["P: dynamodb:PutItem"]),
+          edge("Api/Endpoint", "Api/Handler", "route", ["M: AWS::ApiGateway::Method"]),
+        ],
+      );
+      expect(declarations(text)).toEqual([
+        "element api",
+        "element database",
+        "element function",
+        "element module",
+        "relationship route",
+        "relationship write",
+      ]);
+      expect(text.slice(text.indexOf("\nmodel {\n") + 1)).toBe(
+        [
           "model {",
           "  api = module 'Api' {",
           "    #generated",
@@ -419,9 +442,12 @@ describe("emit", () => {
         "  api.handler -[write]-> data.orders {",
         "  data.orders -[trigger]-> api.handler {",
       ]);
-      expect(text).toContain(
-        "  relationship read\n  relationship trigger\n  relationship uses\n  relationship write\n",
-      );
+      expect(declarations(text).filter((line) => line.startsWith("relationship"))).toEqual([
+        "relationship read",
+        "relationship trigger",
+        "relationship uses",
+        "relationship write",
+      ]);
     });
     it("checks leaf ids per module, so two stacks may hold the same construct path", () => {
       const text = emit(

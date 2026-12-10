@@ -6,7 +6,9 @@ import { describe, expect, it } from "vite-plus/test";
 import { emit } from "../src/core/emit.js";
 import type { Folded } from "../src/core/fold.js";
 import { constructPath } from "../src/core/ir.js";
-import { ICON_RULES } from "../src/core/registry.js";
+import type { EdgeKind } from "../src/core/ir.js";
+import { ICON_RULES, KIND_STYLES, RELATION_STYLES } from "../src/core/registry.js";
+import type { ElementKind } from "../src/core/registry.js";
 
 function likec4Keywords(): string[] {
   const entry = createRequire(import.meta.url).resolve("likec4");
@@ -91,6 +93,31 @@ describe("emitted model.c4 is accepted by the LikeC4 parser", () => {
       ],
     );
     expect(text).not.toMatch(/[\r\t]/);
+    expect(await errorsOf(text)).toEqual([]);
+  }, 60000);
+
+  it("for the style of every element kind and every relationship kind, and nested titles", async () => {
+    const kinds = Object.keys(KIND_STYLES) as ElementKind[];
+    const folded: Folded = {
+      stackPath: constructPath("Stack"),
+      elements: kinds.map((kind) => ({
+        path: constructPath(`Group/${kind}/Resource`),
+        kind,
+        icon: undefined,
+        cfnTypes: [],
+      })),
+      absorbedBy: new Map(),
+    };
+    const edges = (Object.keys(RELATION_STYLES) as EdgeKind[]).map((kind, index) => ({
+      from: constructPath(`Stack/Group/${kinds[index] as string}/Resource`),
+      to: constructPath(`Stack/Group/${kinds[index + 1] as string}/Resource`),
+      kind,
+      via: "iam" as const,
+      confidence: "high" as const,
+      evidence: ["P: s3:GetObject"],
+    }));
+    const text = emit([folded], edges);
+    expect(text).toContain("description 'Group/function'");
     expect(await errorsOf(text)).toEqual([]);
   }, 60000);
 

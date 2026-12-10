@@ -373,7 +373,7 @@ describe("IAM policy inference", () => {
       'IAM policy FnPolicy: Resource "*" for xray:Put*; no relation inferred.',
       'IAM policy FnPolicy: resource "arn:aws:s3:::a" is not in this stack; no relation inferred.',
     ]);
-    expect(model).toContain("  relationship write\n");
+    expect(model).toContain("  relationship write {\n");
     expect(model).toContain(
       [
         "    fn -[write]-> table {",
