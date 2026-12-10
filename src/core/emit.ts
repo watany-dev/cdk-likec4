@@ -155,7 +155,10 @@ function relationLines(indent: string, relation: Edge & { fromRef: string; toRef
  * One module per stack, in the given order (stack path order). Edges name full construct paths;
  * relations inside a module use short ids, relations between modules follow the modules.
  */
-export function emit(unmaskedStacks: readonly Folded[], unmaskedEdges: readonly Edge[]): string {
+export function emit(
+  unmaskedStacks: readonly Pick<Folded, "stackPath" | "elements">[],
+  unmaskedEdges: readonly Edge[],
+): string {
   const mask = (path: string) => constructPath(maskAccountIds(path));
   const several = unmaskedStacks.length > 1;
   const stackOfModule = new Map<string, ConstructPath>();

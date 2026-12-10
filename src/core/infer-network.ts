@@ -6,6 +6,8 @@ import type { InferResult } from "./infer-iam.js";
 import type { ConstructPath, Edge } from "./ir.js";
 
 const SECURITY_GROUP = "AWS::EC2::SecurityGroup";
+/** A nested stack names its output with `Fn::GetAtt`; the output's own key resolves the group. */
+const PEERS = new Set([SECURITY_GROUP, "AWS::CloudFormation::Stack"]);
 const RELATION = {
   kind: "connect",
   via: "security-group",
@@ -49,12 +51,12 @@ export function inferNetwork(
 ): InferResult {
   const types = new Map(template.resources.map((r) => [r.logicalId, r.type]));
   // A value that names another kind of resource (the VPC's `DefaultSecurityGroup`) has no element
-  // that stands for the group's members. Imports and literal ids stay, and inference warns about
-  // the ones it cannot resolve.
+  // that stands for the group's members. Parameters, imports, nested stack outputs and literal ids
+  // stay, and inference warns about the ones it cannot resolve.
   const groups = (end: End): End => ({
     name: end.name,
     values: end.values.filter((value) =>
-      referencedIds(value).every((id) => (types.get(id) ?? SECURITY_GROUP) === SECURITY_GROUP),
+      referencedIds(value).every((id) => PEERS.has(types.get(id) ?? SECURITY_GROUP)),
     ),
   });
   const results = tables(groups).map((table) =>

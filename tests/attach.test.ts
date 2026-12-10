@@ -1,9 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
-import { attach } from "../src/core/attach.js";
-import { extract } from "../src/core/extract.js";
-import { fold } from "../src/core/fold.js";
 import type { Json } from "../src/core/ir.js";
-import { assembly, onlyStack } from "./helpers.js";
+import { assembly, attachOnly } from "./helpers.js";
 import type { TestResource } from "./helpers.js";
 
 const ref = (id: string): Json => ({ Ref: id });
@@ -15,8 +12,7 @@ const at = (type: string, path: string, properties?: Record<string, Json>): Test
 });
 
 function run(resources: Record<string, TestResource>) {
-  const { layout, tree, template } = onlyStack(assembly(resources));
-  const result = attach(fold(extract(layout, tree, template)), template);
+  const { after: result } = attachOnly(assembly(resources));
   return {
     elements: result.elements.map((e) => ({ path: e.path, kind: e.kind, cfnTypes: e.cfnTypes })),
     absorbedBy: Object.fromEntries(result.absorbedBy),

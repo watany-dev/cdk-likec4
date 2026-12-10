@@ -1,20 +1,24 @@
-import { manifestWarnings, parseTemplate, parseTree, stackLayouts } from "./assembly.js";
+import { manifestWarnings, parseTree, readAssembly } from "./assembly.js";
+import type { AssemblyFiles } from "./assembly.js";
 import { attach } from "./attach.js";
 import { resolveStacks } from "./cross-stack.js";
-import { emit } from "./emit.js";
-import { extract } from "./extract.js";
+import { compare, emit } from "./emit.js";
+import { extract, resourcePaths, scopeTemplates } from "./extract.js";
 import { fold } from "./fold.js";
+import type { Element, Folded } from "./fold.js";
 import { inferEvents } from "./infer-events.js";
 import { inferIam } from "./infer-iam.js";
 import { inferIntegrations } from "./infer-integrations.js";
 import { inferNetwork } from "./infer-network.js";
 import { inferRefs } from "./infer-refs.js";
 import { hideInternal } from "./internal.js";
-import type { Edge, Json } from "./ir.js";
+import { constructPath } from "./ir.js";
+import type { ConstructPath, Edge } from "./ir.js";
+import { InputError } from "./errors.js";
 import { maskAccountIds } from "./mask.js";
 
-export { parseJson, stackLayouts } from "./assembly.js";
-export type { StackLayout } from "./assembly.js";
+export { missingFiles, parseJson } from "./assembly.js";
+export type { AssemblyFiles } from "./assembly.js";
 export { firstDifferentLine } from "./diff.js";
 export { compare } from "./emit.js";
 export { InputError } from "./errors.js";
@@ -22,10 +26,8 @@ export { maskAccountIds } from "./mask.js";
 export { oneLine } from "./one-line.js";
 
 export interface GenerateInput {
-  readonly manifest: Json;
-  readonly tree: Json;
-  /** Templates by `templateFile`, relative to the assembly directory. */
-  readonly templates: Readonly<Record<string, Json>>;
+  /** At least every file that `missingFiles` asks for. */
+  readonly files: AssemblyFiles;
 }
 
 export interface GenerateResult {
@@ -35,25 +37,75 @@ export interface GenerateResult {
   readonly warnings: readonly string[];
 }
 
-function firstPerDirection(...groups: readonly (readonly Edge[])[]): Edge[] {
+/** Edges in priority order; the first edge of each direction wins. */
+function firstPerDirection(edges: readonly Edge[]): Edge[] {
   const taken = new Set<string>();
-  return groups.flat().filter((edge) => {
+  return edges.filter((edge) => {
     const key = JSON.stringify([edge.from, edge.to]);
     return !taken.has(key) && taken.add(key);
   });
 }
 
-export function generate(input: GenerateInput): GenerateResult {
-  const warnings = manifestWarnings(input.manifest);
-  const layouts = stackLayouts(input.manifest);
-  const tree = parseTree(input.tree);
-  const stacks = layouts.map((layout) => {
-    const template = hideInternal(
-      layout.stackPath,
-      tree,
-      parseTemplate(input.templates[layout.templateFile], layout.templateFile),
+/**
+ * Stacks with the same path below their Stage are one stack of the logical model: its elements are
+ * the union over the Stages. Returns the merged stacks by stack path, and each element's logical
+ * construct path by its full one.
+ */
+function mergeStages(stacks: readonly { stagePath: string | undefined; folded: Folded }[]) {
+  const merged = new Map<ConstructPath, Map<ConstructPath, Element>>();
+  const firstFullPath = new Map<ConstructPath, string>();
+  const logical = new Map<ConstructPath, ConstructPath>();
+  for (const { stagePath, folded } of stacks) {
+    const stackPath = constructPath(
+      stagePath === undefined ? folded.stackPath : folded.stackPath.slice(stagePath.length + 1),
     );
-    return { template, folded: attach(fold(extract(layout, tree, template)), template) };
+    const elements = merged.get(stackPath) ?? new Map();
+    merged.set(stackPath, elements);
+    for (const element of folded.elements) {
+      const full = `${folded.stackPath}/${element.path}`;
+      const other = elements.get(element.path);
+      const path = constructPath(`${stackPath}/${element.path}`);
+      if (other !== undefined && (other.kind !== element.kind || other.icon !== element.icon))
+        throw new InputError(
+          `Constructs ${firstFullPath.get(path)} and ${full} are one element of the logical model, but their ` +
+            "primary resources give different kinds or icons.",
+          "Give the construct the same primary resource type in every Stage, or rename it in one Stage.",
+        );
+      logical.set(constructPath(full), path);
+      if (other === undefined) firstFullPath.set(path, full);
+      elements.set(element.path, {
+        ...element,
+        cfnTypes: [...new Set([...(other?.cfnTypes ?? []), ...element.cfnTypes])].sort(compare),
+      });
+    }
+  }
+  return {
+    stacks: [...merged]
+      .sort(([a], [b]) => (a < b ? -1 : 1))
+      .map(([stackPath, elements]) => ({
+        stackPath,
+        elements: [...elements.values()].sort((a, b) => (a.path < b.path ? -1 : 1)),
+      })),
+    logical,
+  };
+}
+
+export function generate(input: GenerateInput): GenerateResult {
+  const assembly = readAssembly(input.files);
+  const warnings = assembly.manifests.flatMap(manifestWarnings);
+  const tree = parseTree(assembly.tree);
+  const stacks = assembly.stacks.map(({ layout, templates }) => {
+    const roots = scopeTemplates(layout, tree, templates).map(({ root }) => root.path);
+    const visible = templates.map((each, index) => ({
+      ...each,
+      template: hideInternal(roots[index] as ConstructPath, tree, each.template),
+    }));
+    const model = extract(layout, tree, visible);
+    const folded = attach(
+      fold(model),
+      visible.map(({ file, template }) => ({ template, paths: resourcePaths(model, file) })),
+    );
+    return { stack: { layout, templates: visible }, model, folded };
   });
   const resolved = resolveStacks(stacks);
   // For one direction, event sources win over integrations, integrations over IAM, IAM over
@@ -61,11 +113,20 @@ export function generate(input: GenerateInput): GenerateResult {
   const results = [inferEvents, inferIntegrations, inferIam, inferRefs, inferNetwork].flatMap(
     (infer) => resolved.map(({ template, absorbedBy }) => infer(template, absorbedBy)),
   );
+  const merged = mergeStages(
+    stacks.map(({ stack, folded }) => ({ stagePath: stack.layout.stagePath, folded })),
+  );
+  const edges = results.flatMap((result) =>
+    result.edges
+      .map((edge) => ({
+        ...edge,
+        from: merged.logical.get(edge.from) as ConstructPath,
+        to: merged.logical.get(edge.to) as ConstructPath,
+      }))
+      .filter((edge) => edge.from !== edge.to),
+  );
   return {
-    model: emit(
-      stacks.map(({ folded }) => folded),
-      firstPerDirection(...results.map((result) => result.edges)),
-    ),
+    model: emit(merged.stacks, firstPerDirection(edges)),
     warnings: [
       ...new Set(
         [...warnings, ...results.flatMap((result) => result.warnings)].map(maskAccountIds),

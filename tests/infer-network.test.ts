@@ -1,11 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
-import { attach } from "../src/core/attach.js";
-import { extract } from "../src/core/extract.js";
-import { fold } from "../src/core/fold.js";
 import { generate } from "../src/core/index.js";
 import { inferNetwork } from "../src/core/infer-network.js";
 import type { Json } from "../src/core/ir.js";
-import { assembly, multiStackAssembly, onlyStack } from "./helpers.js";
+import { assembly, attachOnly, multiStackAssembly, nestedStackId } from "./helpers.js";
 import type { TestResource } from "./helpers.js";
 
 const groupId = (id: string): Json => ({ "Fn::GetAtt": [id, "GroupId"] });
@@ -41,9 +38,8 @@ const app: Record<string, TestResource> = {
 };
 
 function infer(resources: Record<string, TestResource>) {
-  const { layout, tree, template } = onlyStack(assembly(resources));
-  const folded = attach(fold(extract(layout, tree, template)), template);
-  return inferNetwork(template, folded.absorbedBy);
+  const { template, after } = attachOnly(assembly(resources));
+  return inferNetwork(template, after.absorbedBy);
 }
 
 const connect = (from: string, to: string, ...evidence: string[]) => ({
@@ -174,6 +170,43 @@ describe("security group inference", () => {
       }),
     );
     expect(model).toContain("  web.appService -[connect]-> data.dbCluster {");
+    expect(warnings).toEqual([]);
+  });
+
+  it("follows SGs into and out of a nested stack through its parameters and outputs", () => {
+    const { model, warnings } = generate(
+      multiStackAssembly({
+        Api: {
+          resources: {
+            AppSg: app.AppSg as TestResource,
+            Service: app.Service as TestResource,
+            AppFromWorker: ingress("App/Sg/from Worker", {
+              GroupId: groupId("AppSg"),
+              SourceSecurityGroupId: {
+                "Fn::GetAtt": [nestedStackId("Data"), "Outputs.WorkerSgId"],
+              },
+            }),
+          },
+          nested: {
+            Data: {
+              parameters: { AppSgId: groupId("AppSg") },
+              outputs: { WorkerSgId: { Value: groupId("WorkerSg") } },
+              resources: {
+                DbSg: app.DbSg as TestResource,
+                Db: app.Db as TestResource,
+                WorkerSg: sg("WorkerSg/Resource"),
+                DbFromApp: ingress("Db/Sg/from App", {
+                  GroupId: groupId("DbSg"),
+                  SourceSecurityGroupId: { Ref: "AppSgId" },
+                }),
+              },
+            },
+          },
+        },
+      }),
+    );
+    expect(model).toContain("    appService -[connect]-> dataDbCluster {");
+    expect(model).toContain("    dataWorkerSg -[connect]-> appService {");
     expect(warnings).toEqual([]);
   });
 
