@@ -70,6 +70,7 @@ describe("IAM action classification", () => {
     ["dynamodb:DescribeTable", []],
     ["sqs:GetQueueUrl", []],
     ["sqs:GetQueueAttributes", []],
+    ["s3:GetBucketLocation", []],
     ["dynamodb:BatchGetItem", []],
     ["dynamodb:QueryX", []],
     ["s3:Abort*", []],
@@ -91,6 +92,7 @@ describe("IAM action classification", () => {
     ],
     [["dynamodb:DescribeTable", "dynamodb:PutItem", "dynamodb:DeleteItem"], "write"],
     [["sqs:GetQueueAttributes", "sqs:GetQueueUrl", "sqs:SendMessage"], "write"],
+    [["s3:GetBucketLocation", "s3:PutObject"], "write"],
     [["dynamodb:DescribeTable", "dynamodb:GetItem"], "read"],
     [[], "uses"],
   ])("%j → %s", (actions, kind) => {

@@ -5,7 +5,7 @@
 | Workflow     | trigger               | 実行                                                                                                                                                                                                                                   |
 | ------------ | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | ci.yml       | main push / PR / 手動 | 両 npm lock の install、typecheck、lint、format、INV trace、unit+ゴールデン+PBT+coverage、fold の有界全探索+negative control、既定 fixture の synth、全 fixture の LikeC4 validate、formal 型+モデル検査+negative control、Vite+ build |
-| mutation.yml | 手動 / 日曜04:17 UTC  | Stryker、HTML/JSON report artifact                                                                                                                                                                                                     |
+| mutation.yml | 手動 / 日曜04:17 UTC  | src 全体の Stryker（`--force` で incremental の結果を使わない）、HTML/JSON report artifact                                                                                                                                             |
 | diagram.yml  | main push / PR / 手動 | 全 fixture の validate、LikeC4 DOT → 同梱 Graphviz WASM SVG、LikeC4 UI → AWS アイコン付き PNG、artifact                                                                                                                                |
 
 いずれも timeout / concurrency を設定し、権限は job の contents:read のみ。
@@ -20,13 +20,13 @@ Vite+ 関連は group 化するが、core alias / Vitest pin の整合性は更�
 npm ci
 npm run formal:install
 FC_RUNS=100 FC_SEED=42 npm run check
-FC_RUNS=100 FC_SEED=42 npm run mutation
+FC_RUNS=100 FC_SEED=42 npm run mutation -- --force
 npm run diagram:export
 npx playwright install chromium   # 初回のみ
 npm run diagram:png
 ```
 
-カバレッジは `src/`（生成器）全体95%以上、mutation は `src/` 全体90%以上を要求する。`fixtures/` のサンプルアプリは対象外。
+カバレッジは `src/`（生成器）全体95%以上、mutation は `src/` 全体90%以上を要求する。mutation は PR ごとの CI では回さず、PR 前は変更したファイルに絞って手元で回し（AGENTS.md の「必要環境とコマンド」）、src 全体は週次の mutation.yml とリリース前に確かめる。`fixtures/` のサンプルアプリは対象外。
 ゴールデンテストは Vitest の globalSetup で全 fixture を一度だけ in-process synth する。
 formal は別プロジェクトで検査し、通常の Vitest や Stryker の対象に混ぜない。
 fold の有界全探索（`npm run verify:fold`、1コアで約30秒）も Vitest の外の tsx スクリプトで、coverage と Stryker の対象に入れない。
