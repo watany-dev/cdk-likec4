@@ -22,6 +22,12 @@ export interface GenerateResult {
   readonly warnings: readonly string[];
 }
 
+const ACCOUNT_ID = /(?<![0-9])[0-9]{12}(?![0-9])/g;
+
+export function maskAccountIds(text: string): string {
+  return text.replace(ACCOUNT_ID, "************");
+}
+
 export function generate(input: GenerateInput): GenerateResult {
   const warnings = manifestWarnings(input.manifest);
   const layout = stackLayout(input.manifest);
@@ -30,6 +36,6 @@ export function generate(input: GenerateInput): GenerateResult {
   const iam = inferIam(template, folded.absorbedBy);
   return {
     model: emit(folded, iam.edges),
-    warnings: [...new Set([...warnings, ...iam.warnings])].sort(),
+    warnings: [...new Set([...warnings, ...iam.warnings].map(maskAccountIds))].sort(),
   };
 }

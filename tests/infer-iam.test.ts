@@ -268,6 +268,83 @@ describe("IAM policy inference", () => {
     };
     expect(infer(noDocument)).toEqual({ edges: [], warnings: [] });
   });
+  it("reads managed policies attached through Roles or ManagedPolicyArns and inline role policies", () => {
+    const resources: Record<string, TestResource> = {
+      Fn: fn("Fn/Resource"),
+      FnRole: {
+        type: "AWS::IAM::Role",
+        path: "Fn/ServiceRole/Resource",
+        properties: {
+          ManagedPolicyArns: [{ Ref: "Attached" }, "arn:aws:iam::aws:policy/ReadOnlyAccess"],
+          Policies: [
+            {
+              PolicyName: "Inline",
+              PolicyDocument: { Statement: [allow("sqs:SendMessage", arn("Queue"))] },
+            },
+            { PolicyDocument: { Statement: [allow("sns:Publish", { Ref: "Topic" })] } },
+          ],
+        },
+      },
+      ByRoles: {
+        type: "AWS::IAM::ManagedPolicy",
+        path: "ByRoles/Resource",
+        properties: {
+          Roles: [{ Ref: "FnRole" }],
+          PolicyDocument: { Statement: [allow("s3:PutObject", arn("Bucket"))] },
+        },
+      },
+      Attached: {
+        type: "AWS::IAM::ManagedPolicy",
+        path: "Attached/Resource",
+        properties: {
+          PolicyDocument: { Statement: [allow("dynamodb:GetItem", arn("Table"))] },
+        },
+      },
+      Bucket: { type: "AWS::S3::Bucket", path: "Bucket/Resource" },
+      Queue: { type: "AWS::SQS::Queue", path: "Queue/Resource" },
+      Table: { type: "AWS::DynamoDB::Table", path: "Table/Resource" },
+      Topic: { type: "AWS::SNS::Topic", path: "Topic/Resource" },
+    };
+    const edge = (to: string, kind: string, evidence: string) => ({
+      from: "Fn",
+      to,
+      kind,
+      via: "iam",
+      confidence: "high",
+      evidence: [evidence],
+    });
+    expect(infer(resources)).toEqual({
+      edges: [
+        edge("Bucket", "write", "ByRoles: s3:PutObject"),
+        edge("Queue", "write", "FnRole/Inline: sqs:SendMessage"),
+        edge("Table", "read", "Attached: dynamodb:GetItem"),
+        edge("Topic", "publish", "FnRole/inline: sns:Publish"),
+      ],
+      warnings: [],
+    });
+  });
+  it("warns about a managed policy that no role in the stack uses", () => {
+    expect(
+      infer({
+        Unused: {
+          type: "AWS::IAM::ManagedPolicy",
+          path: "Unused/Resource",
+          properties: { PolicyDocument: { Statement: [allow("s3:GetObject", arn("Bucket"))] } },
+        },
+        Bucket: { type: "AWS::S3::Bucket", path: "Bucket/Resource" },
+      }).warnings,
+    ).toEqual([
+      "IAM policy Unused: no element in this stack uses its roles; no relation inferred.",
+    ]);
+  });
+  it("masks account ids in warnings", () => {
+    const { warnings } = generate(
+      assembly(base([allow("sqs:SendMessage", "arn:aws:sqs:us-east-1:123456789012:ext")])),
+    );
+    expect(warnings).toEqual([
+      'IAM policy FnPolicy: resource "arn:aws:sqs:us-east-1:************:ext" is not in this stack; no relation inferred.',
+    ]);
+  });
   it("emits inferred relations and sorted, distinct warnings through generate", () => {
     const resources = base([
       allow("dynamodb:PutItem", arn("Table")),

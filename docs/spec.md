@@ -68,7 +68,7 @@ construct木のノードが持つ項目は、[toolkit-libの型定義](https://c
 - `manifest.json` のスタックは `type: aws:cloudformation:stack` のartifactで、`displayName` がスタックのconstruct path、`properties.templateFile` がテンプレートのファイル名。construct木は `type: cdk:tree` のartifactの `properties.file`(既定 `tree.json`)
 - `tree.json` のノードは `id`、`path`(Appは空文字)、子のidをキーにした `children`、`constructInfo.fqn` を持つ。L1のノードは `attributes` に `aws:cdk:cloudformation:type` と `aws:cdk:cloudformation:logicalId` を持つ
 - `*.metadata.json` は `aws:cdk:creationStack` に絶対パスを含むため読まない
-- 現在の実装(P0)は既存の `cdk.out` だけを `node:fs` で読む。Stage(ネストしたassembly)や2つ以上のスタックを含むassembly、`aws:cdk:path` のないリソース、`tree.json` とテンプレートの不一致は、原因と直し方を示して終了コード2で止める。manifestのメジャーバージョンが55以外なら警告する
+- 現在の実装(P0)は既存の `cdk.out` だけを `node:fs` で読む。Stage(ネストしたassembly)や2つ以上のスタックを含むassembly、`aws:cdk:path` のないリソース、`tree.json` とテンプレートの不一致は、原因と直し方を示して終了コード2で止める。manifestのメジャーバージョンが55以外なら警告する。`--out` に書き込めない場合も終了コード2で止める。警告はstderrに出し、12桁のaccount IDはマスクする
 
 ## 4. 中間モデル(IR)
 
@@ -194,7 +194,8 @@ L2/L3 constructを論理モデルの要素に、StageとStackをデプロイモ�
 
 **IAMポリシーからの推論(P0の実装)**
 
-- 対象は `AWS::IAM::Policy` の `Effect: Allow` の文。`NotAction`・`NotResource` の文は警告して飛ばす
+- 対象は `AWS::IAM::Policy`、`AWS::IAM::ManagedPolicy`(`Roles` か、ロールの `ManagedPolicyArns` で付いたもの)、`AWS::IAM::Role` の `Policies`(インラインポリシー)の `Effect: Allow` の文。`NotAction`・`NotResource` の文は警告して飛ばす
+- 根拠は `<ポリシーのlogicalId>: <アクション>`。インラインポリシーは `<ロールのlogicalId>/<PolicyName>` を使う
 - 呼び出す側は、ポリシーの `Roles` が参照するロールを、トップレベルのプロパティ名が `Role` または `RoleArn` で終わるプロパティ(Lambdaの `Role`、ECSタスク定義の `TaskRoleArn`・`ExecutionRoleArn` など)で参照するリソースの要素。ECSでは関係の起点はタスク定義の要素になる。該当がなければロールを吸収した要素、それもなければ警告する
 - 呼び出される側は、Resourceの `Ref`・`Fn::GetAtt`・`Fn::Join`・`Fn::Sub` が指すlogicalIdを吸収した要素。スタック外のARNは警告して飛ばす
 - 根拠は `<ポリシーのlogicalId>: <アクション, ...>` の形で、ポリシーごとに1件

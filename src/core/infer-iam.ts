@@ -76,6 +76,58 @@ export function referencedIds(value: Json | undefined): string[] {
   });
 }
 
+interface PolicySource {
+  readonly logicalId: string;
+  readonly roles: readonly string[];
+  readonly document: Json | undefined;
+}
+
+function policySources(
+  template: Template,
+  resolve: (value: Json | undefined) => string[],
+): PolicySource[] {
+  const roles = template.resources.filter((resource) => resource.type === "AWS::IAM::Role");
+  return template.resources.flatMap((resource): PolicySource[] => {
+    switch (resource.type) {
+      case "AWS::IAM::Policy":
+        return [
+          {
+            logicalId: resource.logicalId,
+            roles: resolve(resource.properties.Roles),
+            document: resource.properties.PolicyDocument,
+          },
+        ];
+      case "AWS::IAM::ManagedPolicy":
+        return [
+          {
+            logicalId: resource.logicalId,
+            roles: [
+              ...new Set([
+                ...resolve(resource.properties.Roles),
+                ...roles
+                  .filter((role) =>
+                    resolve(role.properties.ManagedPolicyArns).includes(resource.logicalId),
+                  )
+                  .map((role) => role.logicalId),
+              ]),
+            ],
+            document: resource.properties.PolicyDocument,
+          },
+        ];
+      case "AWS::IAM::Role":
+        return list(resource.properties.Policies)
+          .filter(isJsonObject)
+          .map((inline) => ({
+            logicalId: `${resource.logicalId}/${typeof inline.PolicyName === "string" ? inline.PolicyName : "inline"}`,
+            roles: [resource.logicalId],
+            document: inline.PolicyDocument,
+          }));
+      default:
+        return [];
+    }
+  });
+}
+
 export interface InferResult {
   readonly edges: readonly Edge[];
   readonly warnings: readonly string[];
@@ -104,18 +156,15 @@ export function inferIam(
     return users.length > 0 ? users : own === undefined ? [] : [own];
   };
 
-  for (const policy of template.resources.filter(
-    (resource) => resource.type === "AWS::IAM::Policy",
-  )) {
-    const roles = resolve(policy.properties.Roles);
-    const principals = [...new Set(roles.flatMap(principalsOf))];
+  for (const policy of policySources(template, resolve)) {
+    const principals = [...new Set(policy.roles.flatMap(principalsOf))];
     if (principals.length === 0) {
       warnings.push(
         `IAM policy ${policy.logicalId}: no element in this stack uses its roles; no relation inferred.`,
       );
       continue;
     }
-    const document = policy.properties.PolicyDocument;
+    const document = policy.document;
     const statements = list(isJsonObject(document) ? document.Statement : undefined);
     for (const statement of statements.filter(isJsonObject)) {
       if (statement.Effect !== "Allow") continue;
