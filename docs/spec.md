@@ -199,7 +199,7 @@ L2/L3 constructを論理モデルの要素に、StageとStackをデプロイモ�
 - readとwriteの両方があれば `readwrite` にまとめる
 - 1つの関係にinvokeがあれば `invoke`、なければpublishがあれば `publish` を優先する
 - `*` と `<service>:*` はreadとwriteの両方として扱う
-- メタデータ取得の `Describe*`、`GetQueueUrl`、`GetQueueAttributes` は、grantが書き込み権限にも付けるためどの分類にも数えない。`grantWriteData` は `write`、`grantSendMessages` は `write`、KMSキーだけへの権限(`kms:Describe*` を含む)は `uses` になる
+- メタデータ取得の `Describe*`、`GetQueueUrl`、`GetQueueAttributes`、`GetBucketLocation` は、grantが書き込み権限にも付けるためどの分類にも数えない。`grantWriteData` は `write`、`grantSendMessages` は `write`、`s3:PutObject` と `s3:GetBucketLocation` だけの権限は `write`、KMSキーだけへの権限(`kms:Describe*` を含む)は `uses` になる
 - どの分類にも当たらないアクション(`kms:Decrypt`、`dynamodb:BatchGetItem`、`s3:Abort*` など)はkindを決めないが、根拠には残す。当たらないアクションだけの関係は `uses` にする
 
 **IAMポリシーからの推論(P0の実装)**

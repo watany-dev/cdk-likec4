@@ -6,6 +6,8 @@
   "mutate": ["src/**/*.ts"],
   "coverageAnalysis": "perTest",
   "concurrency": 2,
+  "incremental": true,
+  "incrementalFile": ".cache/stryker-incremental.json",
   "thresholds": { "high": 95, "low": 90, "break": 90 },
   "reporters": ["clear-text", "html", "json"],
   "htmlReporter": { "fileName": "reports/mutation/index.html" },

@@ -11,5 +11,5 @@ description: ゴールデンテスト用サンプルの CDK construct や stack 
 4. `npm run golden:update` で `fixtures/<name>/expected/model.c4` を再生成し、差分（要素・kind・関係の向き）をレビューする。期待図は手編集しない。生成結果が誤っていれば、期待図ではなく生成器（`src/`）を直す。
 5. INV の本文・PBT 名・アサーションを同期する。`npm run trace` を実行。削除 ID は履歴に残し再利用しない。
 6. 依存関係や状態遷移が変わるなら `formal/src/deployment.ts` の有限状態モデル・negative control を更新する。抽象化の境界と有限インスタンスを `formal/README.md` に記録する。生成 `.tla/.cfg` は編集しない。
-7. `npm run check && npm run mutation && npm run diagram:export` を実行。失敗時の fast-check seed/path とモデル検査の反例を保存し、閾値を下げず原因を直す。
+7. `npm run check && npm run diagram:export` を実行し、`src/` を変えたなら AGENTS.md の手順で変更したファイルに絞った mutation を回す。失敗時の fast-check seed/path とモデル検査の反例を保存し、閾値を下げず原因を直す。
 8. AGENTS.md の構成・コマンドを同期し、利用者に見える挙動が変わるなら README も直す。変更した INV、検証結果、証明していないこと、push/CI の実態を報告する。
