@@ -1,7 +1,15 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, inject, it } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, inject, it, vi } from "vite-plus/test";
 import { main, USAGE } from "../src/cli/main.js";
 import { assembly } from "./helpers.js";
 
@@ -110,7 +118,8 @@ describe("cdk-likec4 gen", () => {
       "Usage: cdk-likec4 <gen|check> [--assembly <dir>] [--out <dir>]",
       "",
       "  gen               write model.c4 from the cloud assembly",
-      "  check             exit 1 if model.c4 differs from what gen would write; writes nothing",
+      "  check             exit 1 if model.c4 differs from what gen would write, or if a .c4 file",
+      "                    in the parent of --out has LikeC4 errors; writes nothing",
       "  --assembly <dir>  cloud assembly to read (default: cdk.out)",
       "  --out <dir>       directory for model.c4 (default: architecture/generated)",
     ]);
@@ -167,7 +176,7 @@ describe("cdk-likec4 check", () => {
     err = [];
   }
 
-  it("exits 0 when the committed model.c4 matches a fresh generation, and writes nothing", async () => {
+  it("exits 0 when model.c4 matches a fresh generation and is the only .c4 file, and writes nothing", async () => {
     const assemblyDir = join(inject("assemblies"), "artifact-store");
     const target = join("fixtures", "artifact-store", "expected");
     const before = readFileSync(join(target, "model.c4"), "utf8");
@@ -233,5 +242,104 @@ describe("cdk-likec4 check", () => {
   it("prints usage and exits 2 for extra positionals", async () => {
     expect(await main(["check", "gen"], io)).toBe(2);
     expect(err[0]).toMatch(/got "check gen"/);
+  });
+});
+
+describe("cdk-likec4 check with hand-written files in the parent of --out", () => {
+  const generated = join("architecture", "generated");
+
+  async function workspace(files: Record<string, string>): Promise<void> {
+    writeTestAssembly();
+    expect(await main(["gen"], io, dir)).toBe(0);
+    for (const [file, text] of Object.entries(files))
+      writeFileSync(join(dir, "architecture", file), text);
+    out = [];
+    err = [];
+  }
+
+  it("exits 0 when the hand-written views reference generated ids", async () => {
+    await workspace({ "views.c4": "views {\n  view bucket {\n    include s, s.b\n  }\n}\n" });
+    expect(await main(["check"], io, dir)).toBe(0);
+    expect(out).toEqual([`${join(generated, "model.c4")} is up to date`]);
+    expect(err).toEqual([]);
+  });
+  it("exits 1 with each file:line once, in file, line and message order, and writes nothing", async () => {
+    const views = [
+      "views {",
+      "  view bucket {",
+      "    include s.b",
+      "    include s.zeta, s.alpha, s.zeta",
+      "  }",
+      "  view gone {",
+      "    include s.gone111122223333",
+      "  }",
+      "}",
+      "",
+    ].join("\n");
+    await workspace({
+      "views.c4": views,
+      "context.c4": "model {\n  extend s.old {\n    #generated\n  }\n}\n",
+    });
+    expect(await main(["check"], io, dir)).toBe(1);
+    expect(err.join("\n")).toBe(
+      [
+        "cdk-likec4: architecture/context.c4:2: Could not resolve reference to Element named 'old'.",
+        "cdk-likec4: architecture/views.c4:4: Could not resolve reference to Referenceable named 'alpha'.",
+        "cdk-likec4: architecture/views.c4:4: Could not resolve reference to Referenceable named 'zeta'.",
+        'cdk-likec4: architecture/views.c4:4: Validation failed: Element "s.alpha" is not resolved',
+        'cdk-likec4: architecture/views.c4:4: Validation failed: Element "s.zeta" is not resolved',
+        "cdk-likec4: architecture/views.c4:7: Could not resolve reference to Referenceable named 'gone************'.",
+        'cdk-likec4: architecture/views.c4:7: Validation failed: Element "s.gone************" is not resolved',
+        "Fix: Update the listed lines so the hand-written files reference only ids in architecture/generated/model.c4.",
+      ].join("\n"),
+    );
+    expect(out).toEqual([]);
+    expect(readdirSync(join(dir, "architecture")).sort()).toEqual([
+      "context.c4",
+      "generated",
+      "views.c4",
+    ]);
+    expect(readdirSync(join(dir, generated))).toEqual(["model.c4"]);
+  });
+  it("shows file paths relative to the working directory, never absolute", async () => {
+    await workspace({ "views.c4": "views {\n  view v {\n    include s.gone\n  }\n}\n" });
+    const cwd = join(dir, generated);
+    // LikeC4's own report names files by absolute path; it must stay silent.
+    const consoles = (["log", "info", "warn", "error", "debug"] as const).map((method) =>
+      vi.spyOn(console, method).mockImplementation(() => {}),
+    );
+    try {
+      expect(await main(["check", "--assembly", "../../cdk.out", "--out", "."], io, cwd)).toBe(1);
+      for (const spy of consoles) expect(spy).not.toHaveBeenCalled();
+    } finally {
+      for (const spy of consoles) spy.mockRestore();
+    }
+    expect(err[0]).toMatch(/^cdk-likec4: \.\.\/views\.c4:3: /);
+    expect([...out, ...err].join("\n")).not.toContain(dir);
+  });
+  it("checks the workspace only after model.c4 matches", async () => {
+    await workspace({ "views.c4": "views {\n  view v {\n    include s.gone\n  }\n}\n" });
+    writeFileSync(join(dir, generated, "model.c4"), "stale");
+    expect(await main(["check"], io, dir)).toBe(1);
+    expect(err.join("\n")).toMatch(/^cdk-likec4: \S+model\.c4 is out of date/);
+    expect(err.join("\n")).not.toContain("views.c4");
+  });
+  it("exits 2 with cause and fix when the likec4 package cannot be loaded", async () => {
+    await workspace({});
+    vi.doMock("likec4", () => {
+      throw Object.assign(new Error("Cannot find package 'likec4'"), {
+        code: "ERR_MODULE_NOT_FOUND",
+      });
+    });
+    try {
+      expect(await main(["check"], io, dir)).toBe(2);
+    } finally {
+      vi.doUnmock("likec4");
+    }
+    expect(err.join("\n")).toBe(
+      "cdk-likec4: error: Cannot load the likec4 package, which check uses to read the hand-written files.\n" +
+        "Fix: Install it next to cdk-likec4 with `npm i -D likec4`.",
+    );
+    expect(out).toEqual([]);
   });
 });
