@@ -168,8 +168,7 @@ describe("cdk-likec4 gen", () => {
       ...manifest,
       artifacts: {
         ...manifest.artifacts,
-        "App-111122223333": manifest.artifacts.S,
-        "App-444455556666": manifest.artifacts.S,
+        S: { ...(manifest.artifacts.S as object), displayName: "App-111122223333" },
       },
     });
     expect(await main(["gen", "--assembly", assemblyDir, "--out", join(dir, "o")], io)).toBe(2);

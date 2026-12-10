@@ -1,5 +1,5 @@
 import { manifestWarnings, parseTemplate, parseTree, stackLayouts } from "./assembly.js";
-import type { StackLayout } from "./assembly.js";
+import { resolveStacks } from "./cross-stack.js";
 import { emit } from "./emit.js";
 import { extract } from "./extract.js";
 import { fold } from "./fold.js";
@@ -41,19 +41,25 @@ function firstPerDirection(...groups: readonly (readonly Edge[])[]): Edge[] {
 
 export function generate(input: GenerateInput): GenerateResult {
   const warnings = manifestWarnings(input.manifest);
-  const [layout] = stackLayouts(input.manifest) as [StackLayout];
-  const template = parseTemplate(input.templates[layout.templateFile], layout.templateFile);
-  const folded = fold(extract(layout, parseTree(input.tree), template));
-  const iam = inferIam(template, folded.absorbedBy);
-  const events = inferEvents(template, folded.absorbedBy);
-  const integrations = inferIntegrations(template, folded.absorbedBy);
+  const layouts = stackLayouts(input.manifest);
+  const tree = parseTree(input.tree);
+  const stacks = layouts.map((layout) => {
+    const template = parseTemplate(input.templates[layout.templateFile], layout.templateFile);
+    return { template, folded: fold(extract(layout, tree, template)) };
+  });
+  const resolved = resolveStacks(stacks);
+  // For one direction, event sources win over integrations, and both over IAM.
+  const results = [inferEvents, inferIntegrations, inferIam].flatMap((infer) =>
+    resolved.map(({ template, absorbedBy }) => infer(template, absorbedBy)),
+  );
   return {
-    model: emit(folded, firstPerDirection(events.edges, integrations.edges, iam.edges)),
+    model: emit(
+      stacks.map(({ folded }) => folded),
+      firstPerDirection(...results.map((result) => result.edges)),
+    ),
     warnings: [
       ...new Set(
-        [...warnings, ...iam.warnings, ...events.warnings, ...integrations.warnings].map(
-          maskAccountIds,
-        ),
+        [...warnings, ...results.flatMap((result) => result.warnings)].map(maskAccountIds),
       ),
     ].sort(),
   };

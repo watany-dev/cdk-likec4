@@ -1,8 +1,9 @@
 # cdk-likec4
 
 CDK の cloud assembly（`cdk.out`）から LikeC4 DSL を生成し、インフラ変更と図を同じ PR で同期させる CLI を目指すリポジトリです。
-仕様とロードマップは [docs/spec.md](docs/spec.md)。**現状は P1（v0.1 MVP）の途中です。** 単一 Stage・単一スタックの `cdk.out` から
-`model.c4` を決定的に生成します。畳み込みは既定規則の1と3、関係推論は IAM ポリシー、イベントソース、統合設定です。
+仕様とロードマップは [docs/spec.md](docs/spec.md)。**現状は P1（v0.1 MVP）の途中です。** 単一 Stage の `cdk.out` から、
+スタックごとに `module` を1つ置いた `model.c4` を決定的に生成します。畳み込みは既定規則の1と3、関係推論は IAM ポリシー、イベントソース、統合設定です。
+スタックが2つ以上なら、`Fn::ImportValue` と相手スタックの export を名前で照合し、スタックをまたぐ関係も描きます。
 
 ```sh
 npx cdk synth
@@ -17,7 +18,7 @@ LikeC4 のワークスペースとして読み、手書きのビューなどが�
 終了コードは 0 = 成功（`check` では一致）、1 = `check` で差分あり・`model.c4` が未生成・LikeC4 のエラーあり、2 = 入力または引数のエラー（原因と直し方を stderr に出す）。警告も stderr に出し、生成物には含めません。
 npm には未公開のため、`bin` はまだ定義していません（TypeScript をそのまま `tsx` で実行します）。
 
-ゴールデンテスト用のサンプル CDK アプリ 4 種が `fixtures/` にあり、それぞれの生成済み期待図 `expected/model.c4` を
+ゴールデンテスト用のサンプル CDK アプリ 5 種が `fixtures/` にあり、それぞれの生成済み期待図 `expected/model.c4` を
 バイト単位で比較します。資格情報なしで synth・図の検証・テストが可能で、AWS への deploy は行いません。
 CI は [docs/ci.md](docs/ci.md)。
 
@@ -38,7 +39,7 @@ npm run check
 
 ```text
 bin/cdk-likec4.ts             CLI の薄い入口
-src/core/                     I/O なしの生成器 (assembly 解析、IR、extract、fold、IAM・イベントソース・統合設定推論、emit)
+src/core/                     I/O なしの生成器 (assembly 解析、IR、extract、fold、スタック間参照の解決、IAM・イベントソース・統合設定推論、emit)
 src/cli/                      Loader (cdk.out 読み込み)、model.c4 の読み書き、LikeC4 ワークスペースの検証、gen と check コマンド
 fixtures/<name>/app.ts        環境に依存しないサンプル CDK app (インラインコード、lookup なし)
 fixtures/<name>/expected/     生成済み期待図 model.c4 (1 fixture = 1 LikeC4 workspace)
@@ -91,7 +92,8 @@ cd formal && npm ci && npm test
 ゴールデンテストは各 fixture を in-process で synth し、実際の Loader と生成器の出力を `expected/model.c4` と
 バイト単位で比べます。生成器の PBT は、JSON のキー順・リソース順を入れ替えても出力が変わらないこと、
 補助型でないリソースがちょうど1つの葉要素に入ること、ID 衝突がエラーになること、関係がすべて根拠と確度を持ち
-IAM の関係は principal → 対象、イベントソースの関係はイベントを出す側 → 受け取る側、統合設定の関係は振り分ける側 → 振り分け先を向くことを検査します。artifact-store の PBT は、生成した project/stage ごとに synth し、
+IAM の関係は principal → 対象、イベントソースの関係はイベントを出す側 → 受け取る側、統合設定の関係は振り分ける側 → 振り分け先を向くこと、
+スタックが2つ以上なら要素が自分のスタックの module にだけ入り、import がちょうど1つの export の要素にだけ解決されることを検査します。artifact-store の PBT は、生成した project/stage ごとに synth し、
 タグ、S3 の保護設定、SSM 名、CloudFormation Ref と生成図の関係を検査します。
 fold の性質（INV-7 と、主リソースを持つ construct を分割しない INV-10）は、5ノードまでの construct ツリーとリソース配置の
 全通り（777,105 通り）でも `npm run verify:fold` が実際の `extract`/`fold` を通して検査し、fold を壊した変種で反例が出ることも確かめます。
