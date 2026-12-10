@@ -6,7 +6,9 @@ import { describe, expect, it } from "vite-plus/test";
 import { emit } from "../src/core/emit.js";
 import type { Folded } from "../src/core/fold.js";
 import { constructPath } from "../src/core/ir.js";
-import { ICON_RULES } from "../src/core/registry.js";
+import type { EdgeKind } from "../src/core/ir.js";
+import { ICON_RULES, KIND_STYLES, RELATION_STYLES } from "../src/core/registry.js";
+import type { ElementKind } from "../src/core/registry.js";
 
 function likec4Keywords(): string[] {
   const entry = createRequire(import.meta.url).resolve("likec4");
@@ -67,12 +69,14 @@ describe("emitted model.c4 is accepted by the LikeC4 parser", () => {
     }
   }, 60000);
 
-  it("for titles and evidence with quotes, backslashes, braces and control characters", async () => {
+  it("for titles, descriptions and evidence with quotes, backslashes, braces and control characters", async () => {
     const odd = "It's a \\ {x} ${y} // \r\n\tz";
+    // The last path segment is the title and the rest the description, so each gets the odd text.
+    const path = `P ${odd}/A ${odd.replaceAll("/", "")}`;
     const folded: Folded = {
       stackPath: constructPath("Stack"),
       elements: [
-        { path: constructPath(`A ${odd}`), kind: "function", icon: undefined, cfnTypes: [odd] },
+        { path: constructPath(path), kind: "function", icon: undefined, cfnTypes: [odd] },
         { path: constructPath("B"), kind: "bucket", icon: undefined, cfnTypes: [] },
       ],
       absorbedBy: new Map(),
@@ -81,7 +85,7 @@ describe("emitted model.c4 is accepted by the LikeC4 parser", () => {
       [folded],
       [
         {
-          from: constructPath(`Stack/A ${odd}`),
+          from: constructPath(`Stack/${path}`),
           to: constructPath("Stack/B"),
           kind: "read",
           via: "iam",
@@ -91,7 +95,68 @@ describe("emitted model.c4 is accepted by the LikeC4 parser", () => {
       ],
     );
     expect(text).not.toMatch(/[\r\t]/);
+    expect(text).toContain("= function 'A It\\'s a \\\\ {x} ${y}     z' {");
     expect(await errorsOf(text)).toEqual([]);
+  }, 60000);
+
+  it("applies the color and shape of every element kind and the label, color and line of every relationship kind", async () => {
+    const kinds = Object.keys(KIND_STYLES) as ElementKind[];
+    const folded: Folded = {
+      stackPath: constructPath("Stack"),
+      elements: kinds.map((kind) => ({
+        path: constructPath(`Group/${kind}/Resource`),
+        kind,
+        icon: undefined,
+        cfnTypes: [],
+      })),
+      absorbedBy: new Map(),
+    };
+    const edges = (Object.keys(RELATION_STYLES) as EdgeKind[]).map((kind, index) => ({
+      from: constructPath(`Stack/Group/${kinds[index] as string}/Resource`),
+      to: constructPath(`Stack/Group/${kinds[index + 1] as string}/Resource`),
+      kind,
+      via: "iam" as const,
+      confidence: "high" as const,
+      evidence: ["P: s3:GetObject"],
+    }));
+    const text = emit([folded], edges);
+    expect(await errorsOf(text)).toEqual([]);
+    const likec4 = await LikeC4.fromSource(text);
+    try {
+      const model = await likec4.computedModel();
+      const nodes = new Map(
+        [...model.views()].flatMap((view) =>
+          [...view.nodes()].map((node) => [String(node.id), node]),
+        ),
+      );
+      expect(nodes.size).toBe(kinds.length + 1);
+      for (const kind of kinds) {
+        const node = nodes.get(
+          `stack.group${kind.charAt(0).toUpperCase()}${kind.slice(1)}Resource`,
+        );
+        expect(node?.title).toBe("Resource");
+        expect(node?.$node.description).toEqual({ txt: `Group/${kind}` });
+        expect([node?.color, node?.shape]).toEqual([
+          KIND_STYLES[kind].color,
+          KIND_STYLES[kind].shape,
+        ]);
+      }
+      const relations = [...model.relationships()];
+      expect(relations).toHaveLength(edges.length);
+      for (const relation of relations) {
+        const style = RELATION_STYLES[relation.kind as EdgeKind];
+        expect([relation.technology, relation.color, relation.line]).toEqual([
+          style.title,
+          style.color,
+          style.line,
+        ]);
+      }
+      const titles = Object.values(RELATION_STYLES).map((style) => style.title);
+      expect(new Set(titles).size).toBe(titles.length);
+      expect(titles).not.toContain("");
+    } finally {
+      await likec4.dispose();
+    }
   }, 60000);
 
   it("for every icon in the registry, and rejects an icon LikeC4 does not bundle", async () => {

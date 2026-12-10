@@ -128,7 +128,7 @@ describe("generator invariants", () => {
           expect(primary).toBeDefined();
           expect(element.icon).toBe(iconOf((primary as PlacedResource).type));
           const block = text
-            .split(`= ${element.kind} '${element.path}' {\n`)[1]
+            .split(`\n    ${toId(element.path)} = ${element.kind} '`)[1]
             ?.split("\n    }")[0];
           const lines =
             block?.split("\n").filter((line) => line.trimStart().startsWith("icon ")) ?? [];
@@ -669,7 +669,7 @@ describe("generator invariants", () => {
           expect(metadata.confidence).toBe("high");
           expect([metadata.evidence].flat().length).toBeGreaterThan(0);
           if (metadata.via === "iam") {
-            expect(relation.source.kind).toMatch(/^(function|resource|service)$/);
+            expect(relation.source.kind).toMatch(/^(function|ecs|service)$/);
           } else {
             expect([metadata.via, relation.kind].join(" ")).toMatch(
               /^(event-source trigger|integration route)$/,
