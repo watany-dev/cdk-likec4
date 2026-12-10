@@ -1,0 +1,64 @@
+import type { CfnResource, Template, TreeNode } from "./assembly.js";
+import { PRINCIPAL_PROPERTY, referencedIds } from "./infer-iam.js";
+import type { ConstructPath } from "./ir.js";
+import { isInternalConstruct } from "./registry.js";
+
+const POLICY_TYPES: readonly string[] = ["AWS::IAM::Policy", "AWS::IAM::ManagedPolicy"];
+
+function nodes(node: TreeNode): TreeNode[] {
+  return [node, ...node.children.flatMap(nodes)];
+}
+
+export function hideInternal(
+  stackPath: ConstructPath,
+  tree: TreeNode,
+  template: Template,
+): Template {
+  const stack = nodes(tree).find((node) => node.path === stackPath);
+  // extract reports a stack missing from tree.json.
+  if (stack === undefined) return template;
+  const internal = stack.children
+    .filter((child) => isInternalConstruct(child.id, child.fqn))
+    .map((child) => `${child.path}/`);
+  const treePaths = new Map(nodes(stack).map((node) => [node.logicalId, node.path]));
+  const hidden = new Set(
+    template.resources
+      .filter((resource) => {
+        const path = resource.path ?? treePaths.get(resource.logicalId);
+        return path !== undefined && internal.some((prefix) => path.startsWith(prefix));
+      })
+      .map((resource) => resource.logicalId),
+  );
+
+  const usersOf = (role: string) =>
+    template.resources.filter((resource) =>
+      Object.entries(resource.properties).some(
+        ([key, value]) => PRINCIPAL_PROPERTY.test(key) && referencedIds(value).includes(role),
+      ),
+    );
+  // A user's role that only hidden handlers run with goes too, inline policies included.
+  for (const role of template.resources) {
+    if (role.type !== "AWS::IAM::Role") continue;
+    const users = usersOf(role.logicalId);
+    if (users.length > 0 && users.every((user) => hidden.has(user.logicalId)))
+      hidden.add(role.logicalId);
+  }
+  const attachedOnlyToHidden = (resource: CfnResource) => {
+    if (!POLICY_TYPES.includes(resource.type)) return false;
+    const roles = [
+      ...referencedIds(resource.properties.Roles),
+      ...template.resources
+        .filter((role) =>
+          referencedIds(role.properties.ManagedPolicyArns).includes(resource.logicalId),
+        )
+        .map((role) => role.logicalId),
+    ];
+    return roles.length > 0 && roles.every((role) => hidden.has(role));
+  };
+  return {
+    ...template,
+    resources: template.resources.filter(
+      (resource) => !hidden.has(resource.logicalId) && !attachedOnlyToHidden(resource),
+    ),
+  };
+}

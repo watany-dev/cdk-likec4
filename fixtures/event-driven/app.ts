@@ -1,11 +1,12 @@
-import { Duration, Stack } from "aws-cdk-lib";
+import { Duration, RemovalPolicy, Stack } from "aws-cdk-lib";
 import type { App } from "aws-cdk-lib";
 import { AttributeType, BillingMode, Table } from "aws-cdk-lib/aws-dynamodb";
 import { Rule, Schedule } from "aws-cdk-lib/aws-events";
 import { LambdaFunction } from "aws-cdk-lib/aws-events-targets";
 import { Code, Function, Runtime } from "aws-cdk-lib/aws-lambda";
 import { SqsEventSource } from "aws-cdk-lib/aws-lambda-event-sources";
-import { Bucket } from "aws-cdk-lib/aws-s3";
+import { Bucket, EventType } from "aws-cdk-lib/aws-s3";
+import { SqsDestination } from "aws-cdk-lib/aws-s3-notifications";
 import { Topic } from "aws-cdk-lib/aws-sns";
 import { SqsSubscription } from "aws-cdk-lib/aws-sns-subscriptions";
 import { Queue } from "aws-cdk-lib/aws-sqs";
@@ -22,7 +23,11 @@ export function defineApp(app: App): void {
     partitionKey: { name: "jobId", type: AttributeType.STRING },
     billingMode: BillingMode.PAY_PER_REQUEST,
   });
-  const archive = new Bucket(stack, "Archive");
+  const archive = new Bucket(stack, "Archive", {
+    removalPolicy: RemovalPolicy.DESTROY,
+    autoDeleteObjects: true,
+  });
+  archive.addEventNotification(EventType.OBJECT_CREATED, new SqsDestination(audit));
 
   const producer = new Function(stack, "Producer", {
     runtime: Runtime.NODEJS_22_X,
