@@ -176,6 +176,47 @@ export const AUXILIARY_TYPES: readonly string[] = [
 export const CDK_PROVIDER_FQN = "aws-cdk-lib.CustomResourceProviderBase";
 
 /**
+ * An element whose kind comes from an `accessory` type folds into its one owner. Every element
+ * whose property named in `incoming` references the accessory uses it, and so does every element
+ * of an `owners` type that the accessory's property named in `outgoing` references. The
+ * accessory folds only when exactly one element uses it and that element is of an `owners` type.
+ * The name is the nearest property above the `Ref`/`Fn::GetAtt`.
+ */
+export interface AttachRule {
+  readonly accessory: string;
+  readonly owners: readonly string[];
+  readonly outgoing?: readonly string[];
+  readonly incoming?: readonly string[];
+}
+
+export const ATTACH_RULES: readonly AttachRule[] = [
+  {
+    accessory: "AWS::EC2::SecurityGroup",
+    owners: ["*"],
+    incoming: [
+      "SecurityGroups",
+      "SecurityGroupIds",
+      "VpcSecurityGroupIds",
+      "VPCSecurityGroups",
+      "GroupSet",
+      "Groups",
+    ],
+  },
+  {
+    accessory: "AWS::ECS::TaskDefinition",
+    owners: ["AWS::ECS::Service"],
+    incoming: ["TaskDefinition", "TaskDefinitionArn"],
+  },
+  { accessory: "AWS::SNS::Subscription", owners: ["AWS::SNS::Topic"], outgoing: ["TopicArn"] },
+  { accessory: "AWS::EC2::NetworkAcl", owners: ["AWS::EC2::VPC"], outgoing: ["VpcId"] },
+  {
+    accessory: "AWS::ApplicationAutoScaling::ScalableTarget",
+    owners: ["AWS::ECS::Service", "AWS::DynamoDB::*", "AWS::Lambda::*", "AWS::RDS::*"],
+    outgoing: ["ResourceId"],
+  },
+];
+
+/**
  * Constructs CDK adds directly under a stack for its own handlers, by id and, where the id alone
  * could be a user's, by fqn: the Lambda of `logRetention`, of `addEventNotification`, of
  * `AwsCustomResource`, and the providers of `autoDeleteObjects`, cross-region references,
@@ -198,6 +239,10 @@ export function kindOf(type: string): ElementKind {
 
 export function iconOf(type: string): AwsIcon | undefined {
   return ICON_RULES.find(([pattern]) => matches(pattern, type))?.[1];
+}
+
+export function attachRuleOf(type: string): AttachRule | undefined {
+  return ATTACH_RULES.find((rule) => matches(rule.accessory, type));
 }
 
 export function isAuxiliary(type: string): boolean {

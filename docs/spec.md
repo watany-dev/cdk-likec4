@@ -196,6 +196,25 @@ L2/L3 constructを論理モデルの要素に、StageとStackをデプロイモ�
 - パスはテンプレートの `aws:cdk:path` を使い、なければtree.jsonのlogicalIdから引く(要素への対応づけと同じ)
 - 利用者が書いたリソースから隠したリソースへの関係(`Custom::S3BucketNotifications` の `ServiceToken` など)は、もともと推論の根拠にしない
 
+**付属物の畳み込み**
+
+construct の木で決めた要素のうち、単独では構成を説明しない付属物は、それを使う要素がちょうど1つなら、その要素に畳む。規則は `src/core/registry.ts` の `ATTACH_RULES`。
+
+| 付属物(kind を決めた型)                       | 所有者になれる型                                                         | 使う要素                                                                                                                |
+| --------------------------------------------- | ------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------- |
+| `AWS::EC2::SecurityGroup`                     | 付属物以外すべて                                                         | `SecurityGroups`・`SecurityGroupIds`・`VpcSecurityGroupIds`・`VPCSecurityGroups`・`GroupSet`・`Groups` で SG を指す要素 |
+| `AWS::ECS::TaskDefinition`                    | `AWS::ECS::Service`                                                      | `TaskDefinition`・`TaskDefinitionArn`(EventBridge の ECS ターゲットなど)でタスク定義を指す要素                          |
+| `AWS::SNS::Subscription`                      | `AWS::SNS::Topic`                                                        | Subscription の `TopicArn` が指す Topic                                                                                 |
+| `AWS::EC2::NetworkAcl`                        | `AWS::EC2::VPC`                                                          | NetworkAcl の `VpcId` が指す VPC                                                                                        |
+| `AWS::ApplicationAutoScaling::ScalableTarget` | `AWS::ECS::Service`、`AWS::DynamoDB::*`、`AWS::Lambda::*`、`AWS::RDS::*` | ScalableTarget の `ResourceId` が指す、所有者になれる型の要素(Cluster は数えない)                                       |
+
+- 付属物を指す側のプロパティ(SG、TaskDefinition)では、指す要素を型を問わずすべて数える。付属物から指す側のプロパティ(Subscription、NetworkAcl、ScalableTarget)では、所有者になれる型の要素だけを数える
+- プロパティ名は `Ref`・`Fn::GetAtt`・`Fn::Sub` のすぐ上の名前で見る(`NetworkConfiguration.AwsvpcConfiguration.SecurityGroups` は `SecurityGroups`)。`Fn::Join`・`Fn::If` などは、それを持つプロパティの名前を引き継ぐ。SG ingress・egress の `SourceSecurityGroupId` などは使う側に数えない
+- 使う要素がちょうど1つで、それが所有者になれる型のときだけ畳む。0個か2個以上(SG の共有、サービスとスケジュール実行の両方が使うタスク定義など)なら要素のまま残す。付属物を付属物に畳まない
+- 判定はスタックごとに行う。他スタックが `Fn::ImportValue` で使っていても数えない
+- 畳んだ要素の吸収リソースは所有者の要素に移り、関係もそこに付け替わる。所有者の kind・icon は変えない
+- `ApplicationLoadBalancedFargateService` では、タスク定義とサービスの SG がサービスの要素に入り、タスクロールの IAM 関係はサービスから出る
+
 **アイコンの既定対応**
 
 - kindを決めたリソース(主リソース、なければ要素自身のリソース)のCloudFormation種別から、LikeC4同梱のAWSアイコン(`aws:` で始まるもの)を1つ選び、要素に `icon aws:<名前>` を出力する。表は `src/core/registry.ts` の `ICON_RULES` で、先に合った規則を使う
@@ -234,7 +253,7 @@ L2/L3 constructを論理モデルの要素に、StageとStackをデプロイモ�
 
 - 対象は `AWS::IAM::Policy`、`AWS::IAM::ManagedPolicy`(`Roles` か、ロールの `ManagedPolicyArns` で付いたもの)、`AWS::IAM::Role` の `Policies`(インラインポリシー)の `Effect: Allow` の文。`NotAction`・`NotResource` の文は警告して飛ばす
 - 根拠は `<ポリシーのlogicalId>: <アクション>`。インラインポリシーは `<ロールのlogicalId>/<PolicyName>` を使う
-- 呼び出す側は、ポリシーの `Roles` が参照するロールを、トップレベルのプロパティ名が `Role` または `RoleArn` で終わるプロパティ(Lambdaの `Role`、ECSタスク定義の `TaskRoleArn`・`ExecutionRoleArn` など)で参照するリソースの要素。ECSでは関係の起点はタスク定義の要素になる。該当がなければロールを吸収した要素、それもなければ警告する
+- 呼び出す側は、ポリシーの `Roles` が参照するロールを、トップレベルのプロパティ名が `Role` または `RoleArn` で終わるプロパティ(Lambdaの `Role`、ECSタスク定義の `TaskRoleArn`・`ExecutionRoleArn` など)で参照するリソースの要素。ECSでは関係の起点はタスク定義の要素で、タスク定義がサービスに畳まれていればサービスの要素になる。該当がなければロールを吸収した要素、それもなければ警告する
 - 呼び出される側は、Resourceの `Ref`・`Fn::GetAtt`・`Fn::Join`・`Fn::Sub` が指すlogicalIdを吸収した要素と、`Fn::ImportValue` が指す他スタックの要素(後述の解決の規則)。スタック外のARNは警告して飛ばす
 - 根拠は `<ポリシーのlogicalId>: <アクション, ...>` の形で、ポリシーごとに1件
 

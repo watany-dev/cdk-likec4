@@ -88,32 +88,13 @@ model {
       }
     }
 
-    webServiceSecurityGroup = resource 'SecurityGroup' {
-      #generated
-      description 'Web/Service'
-      metadata {
-        cdkPath 'WebService/Web/Service/SecurityGroup'
-        cfnTypes 'AWS::EC2::SecurityGroup, AWS::EC2::SecurityGroupIngress'
-      }
-    }
-
     webServiceService = service 'Service' {
       #generated
       description 'Web/Service'
       icon aws:elastic-container-service
       metadata {
         cdkPath 'WebService/Web/Service/Service'
-        cfnTypes 'AWS::ECS::Service'
-      }
-    }
-
-    webTaskDef = ecs 'TaskDef' {
-      #generated
-      description 'Web'
-      icon aws:elastic-container-service
-      metadata {
-        cdkPath 'WebService/Web/TaskDef'
-        cfnTypes 'AWS::ECS::TaskDefinition, AWS::IAM::Policy, AWS::IAM::Role, AWS::Logs::LogGroup'
+        cfnTypes 'AWS::EC2::SecurityGroup, AWS::EC2::SecurityGroupIngress, AWS::ECS::Service, AWS::ECS::TaskDefinition, AWS::IAM::Policy, AWS::IAM::Role, AWS::Logs::LogGroup'
       }
     }
 
@@ -124,7 +105,7 @@ model {
         evidence 'WebServiceD04B5F3E: AWS::ECS::Service'
       }
     }
-    webTaskDef -[readwrite]-> uploads {
+    webServiceService -[readwrite]-> uploads {
       metadata {
         via 'iam'
         confidence 'high'

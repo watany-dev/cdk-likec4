@@ -1,0 +1,77 @@
+import type { Template } from "./assembly.js";
+import type { Element, Folded } from "./fold.js";
+import { referencedIds } from "./infer-iam.js";
+import { isJsonObject } from "./ir.js";
+import type { ConstructPath, Json } from "./ir.js";
+import { attachRuleOf, matches } from "./registry.js";
+import type { AttachRule } from "./registry.js";
+
+interface Reference {
+  readonly from: string;
+  readonly key: string;
+  readonly to: string;
+}
+
+const LEAF_INTRINSICS = new Set(["Ref", "Fn::GetAtt", "Fn::Sub"]);
+
+/**
+ * Each logical id that `value` names, with the nearest property name above it. Other intrinsics
+ * (`Fn::Join`, `Fn::If`, ...) keep the name of the property that holds them.
+ */
+function keyedIds(value: Json | undefined, key: string, found: Reference[], from: string): void {
+  if (Array.isArray(value)) for (const item of value) keyedIds(item, key, found, from);
+  else if (isJsonObject(value))
+    for (const [name, inner] of Object.entries(value)) {
+      if (LEAF_INTRINSICS.has(name))
+        for (const to of referencedIds({ [name]: inner })) found.push({ from, key, to });
+      else keyedIds(inner, name.startsWith("Fn::") ? key : name, found, from);
+    }
+}
+
+const ownsFor = (rule: AttachRule, element: Element) =>
+  attachRuleOf(element.primaryType) === undefined &&
+  rule.owners.some((pattern) => matches(pattern, element.primaryType));
+
+/**
+ * Folds each accessory element into its one owner by `ATTACH_RULES`. Every decision reads the
+ * folded elements as they came in, so the result does not depend on resource order.
+ */
+export function attach(folded: Folded, template: Template): Folded {
+  const elementOf = folded.absorbedBy;
+  const references: Reference[] = [];
+  for (const resource of template.resources)
+    keyedIds(resource.properties, "", references, resource.logicalId);
+
+  const byPath = new Map(folded.elements.map((element) => [element.path, element]));
+  const elementAt = (id: string) => byPath.get(elementOf.get(id) as ConstructPath);
+  const ownerOf = new Map<ConstructPath, ConstructPath>();
+  for (const accessory of folded.elements) {
+    const rule = attachRuleOf(accessory.primaryType);
+    if (rule === undefined) continue;
+    const users = new Set<Element | undefined>();
+    for (const { from, key, to } of references) {
+      if (rule.incoming?.includes(key) && elementAt(to) === accessory) users.add(elementAt(from));
+      const target = elementAt(to);
+      if (rule.outgoing?.includes(key) && elementAt(from) === accessory && target !== undefined)
+        if (ownsFor(rule, target)) users.add(target);
+    }
+    users.delete(undefined);
+    users.delete(accessory);
+    const [owner, ...others] = users;
+    if (others.length === 0 && owner !== undefined && ownsFor(rule, owner))
+      ownerOf.set(accessory.path, owner.path);
+  }
+
+  const absorbedBy = new Map<string, ConstructPath>();
+  for (const [id, path] of elementOf) absorbedBy.set(id, ownerOf.get(path) ?? path);
+  const elements = folded.elements
+    .filter((element) => !ownerOf.has(element.path))
+    .map((owner): Element => {
+      const absorbed = folded.elements.filter(
+        (element) => ownerOf.get(element.path) === owner.path,
+      );
+      const types = [owner, ...absorbed].flatMap((element) => element.cfnTypes);
+      return { ...owner, cfnTypes: [...new Set(types)].sort() };
+    });
+  return { stackPath: folded.stackPath, elements, absorbedBy };
+}
