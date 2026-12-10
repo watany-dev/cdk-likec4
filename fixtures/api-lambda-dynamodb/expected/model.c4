@@ -18,6 +18,7 @@ model {
 
     api = api 'Api' {
       #generated
+      icon aws:api-gateway
       metadata {
         cdkPath 'OrdersApi/Api'
         cfnTypes 'AWS::ApiGateway::Account, AWS::ApiGateway::Deployment, AWS::ApiGateway::Method, AWS::ApiGateway::Resource, AWS::ApiGateway::RestApi, AWS::ApiGateway::Stage, AWS::IAM::Role, AWS::Lambda::Permission'
@@ -26,6 +27,7 @@ model {
 
     handler = function 'Handler' {
       #generated
+      icon aws:lambda
       metadata {
         cdkPath 'OrdersApi/Handler'
         cfnTypes 'AWS::IAM::Policy, AWS::IAM::Role, AWS::Lambda::Function'
@@ -34,6 +36,7 @@ model {
 
     orders = database 'Orders' {
       #generated
+      icon aws:dynamo-db
       metadata {
         cdkPath 'OrdersApi/Orders'
         cfnTypes 'AWS::DynamoDB::Table'

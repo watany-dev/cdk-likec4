@@ -26,6 +26,69 @@ export const KIND_RULES: readonly Rule<ElementKind>[] = [
   ["AWS::StepFunctions::StateMachine", "workflow"],
 ];
 
+/** An icon bundled with LikeC4 (`@likec4/icons/aws`). */
+export type AwsIcon = `aws:${string}`;
+
+/** First matching rule wins; a type that matches none gets no icon. */
+export const ICON_RULES: readonly Rule<AwsIcon>[] = [
+  ["AWS::Lambda::*", "aws:lambda"],
+  ["AWS::DynamoDB::*", "aws:dynamo-db"],
+  ["AWS::RDS::*", "aws:rds"],
+  ["AWS::S3::*", "aws:simple-storage-service"],
+  ["AWS::SQS::*", "aws:simple-queue-service"],
+  ["AWS::SNS::*", "aws:simple-notification-service"],
+  ["AWS::Events::*", "aws:event-bridge"],
+  ["AWS::ApiGateway::*", "aws:api-gateway"],
+  ["AWS::ApiGatewayV2::*", "aws:api-gateway"],
+  ["AWS::AppSync::*", "aws:app-sync"],
+  ["AWS::ECS::*", "aws:elastic-container-service"],
+  ["AWS::ECR::*", "aws:elastic-container-registry"],
+  ["AWS::EKS::*", "aws:elastic-kubernetes-service"],
+  ["AWS::StepFunctions::*", "aws:step-functions"],
+  ["AWS::CloudFront::*", "aws:cloud-front"],
+  ["AWS::ElasticLoadBalancing::*", "aws:elastic-load-balancing"],
+  ["AWS::ElasticLoadBalancingV2::*", "aws:elastic-load-balancing"],
+  ["AWS::AutoScaling::*", "aws:ec2-auto-scaling"],
+  ["AWS::ApplicationAutoScaling::*", "aws:application-auto-scaling"],
+  ["AWS::EC2::Instance", "aws:ec2"],
+  ["AWS::EC2::LaunchTemplate", "aws:ec2"],
+  ["AWS::EC2::VPC", "aws:virtual-private-cloud"],
+  ["AWS::EC2::Subnet", "aws:virtual-private-cloud"],
+  ["AWS::EC2::NatGateway", "aws:virtual-private-cloud"],
+  ["AWS::EC2::InternetGateway", "aws:virtual-private-cloud"],
+  ["AWS::EC2::VPCEndpoint", "aws:private-link"],
+  ["AWS::EFS::*", "aws:efs"],
+  ["AWS::ElastiCache::*", "aws:elasti-cache"],
+  ["AWS::OpenSearchService::*", "aws:open-search-service"],
+  ["AWS::DocDB::*", "aws:document-db"],
+  ["AWS::Neptune::*", "aws:neptune"],
+  ["AWS::Redshift::*", "aws:redshift"],
+  ["AWS::Kinesis::*", "aws:kinesis-data-streams"],
+  ["AWS::KinesisFirehose::*", "aws:kinesis-firehose"],
+  ["AWS::MSK::*", "aws:managed-streaming-for-apache-kafka"],
+  ["AWS::AmazonMQ::*", "aws:mq"],
+  ["AWS::Glue::*", "aws:glue"],
+  ["AWS::Athena::*", "aws:athena"],
+  ["AWS::SES::*", "aws:simple-email-service"],
+  ["AWS::Cognito::*", "aws:cognito"],
+  ["AWS::KMS::*", "aws:key-management-service"],
+  ["AWS::SecretsManager::*", "aws:secrets-manager"],
+  ["AWS::SSM::*", "aws:systems-manager"],
+  ["AWS::CertificateManager::*", "aws:certificate-manager"],
+  ["AWS::WAFv2::*", "aws:waf"],
+  ["AWS::Route53::*", "aws:route-53"],
+  ["AWS::CloudWatch::*", "aws:cloud-watch"],
+  ["AWS::Logs::*", "aws:cloud-watch"],
+  ["AWS::Synthetics::*", "aws:cloud-watch"],
+  ["AWS::CloudTrail::*", "aws:cloud-trail"],
+  ["AWS::Chatbot::*", "aws:chatbot"],
+  ["AWS::Backup::*", "aws:backup"],
+  ["AWS::Batch::*", "aws:batch"],
+  ["AWS::CodeBuild::*", "aws:code-build"],
+  ["AWS::CodePipeline::*", "aws:code-pipeline"],
+  ["AWS::SageMaker::*", "aws:sage-maker"],
+];
+
 export const AUXILIARY_TYPES: readonly string[] = [
   "AWS::IAM::*",
   "AWS::Logs::LogGroup",
@@ -40,6 +103,10 @@ export function matches(pattern: string, type: string): boolean {
 
 export function kindOf(type: string): ElementKind {
   return KIND_RULES.find(([pattern]) => matches(pattern, type))?.[1] ?? "resource";
+}
+
+export function iconOf(type: string): AwsIcon | undefined {
+  return ICON_RULES.find(([pattern]) => matches(pattern, type))?.[1];
 }
 
 export function isAuxiliary(type: string): boolean {

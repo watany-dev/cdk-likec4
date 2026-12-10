@@ -23,6 +23,7 @@ model {
 
     archive = bucket 'Archive' {
       #generated
+      icon aws:simple-storage-service
       metadata {
         cdkPath 'EventPipeline/Archive'
         cfnTypes 'AWS::S3::Bucket'
@@ -31,6 +32,7 @@ model {
 
     auditQueue = queue 'AuditQueue' {
       #generated
+      icon aws:simple-queue-service
       metadata {
         cdkPath 'EventPipeline/AuditQueue'
         cfnTypes 'AWS::SNS::Subscription, AWS::SQS::Queue, AWS::SQS::QueuePolicy'
@@ -39,6 +41,7 @@ model {
 
     jobs = queue 'Jobs' {
       #generated
+      icon aws:simple-queue-service
       metadata {
         cdkPath 'EventPipeline/Jobs'
         cfnTypes 'AWS::SQS::Queue'
@@ -47,6 +50,7 @@ model {
 
     nightly = resource 'Nightly' {
       #generated
+      icon aws:event-bridge
       metadata {
         cdkPath 'EventPipeline/Nightly'
         cfnTypes 'AWS::Events::Rule, AWS::Lambda::Permission'
@@ -55,6 +59,7 @@ model {
 
     notifications = topic 'Notifications' {
       #generated
+      icon aws:simple-notification-service
       metadata {
         cdkPath 'EventPipeline/Notifications'
         cfnTypes 'AWS::SNS::Topic'
@@ -63,6 +68,7 @@ model {
 
     producer = function 'Producer' {
       #generated
+      icon aws:lambda
       metadata {
         cdkPath 'EventPipeline/Producer'
         cfnTypes 'AWS::IAM::Policy, AWS::IAM::Role, AWS::Lambda::Function'
@@ -71,6 +77,7 @@ model {
 
     results = database 'Results' {
       #generated
+      icon aws:dynamo-db
       metadata {
         cdkPath 'EventPipeline/Results'
         cfnTypes 'AWS::DynamoDB::Table'
@@ -79,6 +86,7 @@ model {
 
     worker = function 'Worker' {
       #generated
+      icon aws:lambda
       metadata {
         cdkPath 'EventPipeline/Worker'
         cfnTypes 'AWS::IAM::Policy, AWS::IAM::Role, AWS::Lambda::EventSourceMapping, AWS::Lambda::Function'

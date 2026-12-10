@@ -45,7 +45,7 @@ fixtures/<name>/expected/     生成済み期待図 model.c4 (1 fixture = 1 Like
 fixtures/fixtures.ts          fixture 一覧と in-process synth
 fixtures/cdk-app.ts           cdk.json 用の入口 (FIXTURE で選択、既定 artifact-store)
 tests/                        unit + ゴールデン + fast-check PBT
-scripts/                      INV trace、fold の有界全探索、ゴールデン再生成、fixture ごとの LikeC4 validate/DOT、SVG export
+scripts/                      INV trace、fold の有界全探索、ゴールデン再生成、fixture ごとの LikeC4 validate/DOT、SVG/PNG export
 formal/                       別 npm/lock/tsconfig の tla-ts 仕様
 web/                          Vite+ の最小説明ページ
 docs/spec.md                  CLI の仕様とロードマップ
@@ -75,6 +75,7 @@ CLAUDE.md                     steering
 | `npm run synth`                                         | `cdk synth --no-lookups --quiet`、既定 fixture を cdk.out に生成（`FIXTURE=<name>` で切替）                                                     |
 | `npm run diagram:validate`                              | 各 `fixtures/*/expected` を `likec4 validate`                                                                                                   |
 | `npm run diagram:export`                                | 各 fixture の LikeC4 DOT + SVG を `diagrams/<name>/` に生成（WASM Graphviz 表現）                                                               |
+| `npm run diagram:png`                                   | 各 fixture の view を LikeC4 の UI で描画し、AWS アイコン付き PNG を `diagrams/<name>/` に生成（初回は `npx playwright install chromium`）      |
 | `npm run formal:install`                                | 独立 formal の `npm ci`                                                                                                                         |
 | `npm run formal:check`                                  | formal の型検査 + 全状態モデル検査 + negative control                                                                                           |
 | `npm run mutation`                                      | src 全体の Stryker、90%以上、reports/mutation に HTML/JSON                                                                                      |

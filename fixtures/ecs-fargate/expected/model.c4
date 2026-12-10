@@ -18,6 +18,7 @@ model {
 
     cluster = resource 'Cluster' {
       #generated
+      icon aws:elastic-container-service
       metadata {
         cdkPath 'WebService/Cluster'
         cfnTypes 'AWS::ECS::Cluster'
@@ -26,6 +27,7 @@ model {
 
     uploads = bucket 'Uploads' {
       #generated
+      icon aws:simple-storage-service
       metadata {
         cdkPath 'WebService/Uploads'
         cfnTypes 'AWS::S3::Bucket'
@@ -34,6 +36,7 @@ model {
 
     vpc = resource 'Vpc' {
       #generated
+      icon aws:virtual-private-cloud
       metadata {
         cdkPath 'WebService/Vpc'
         cfnTypes 'AWS::EC2::EIP, AWS::EC2::InternetGateway, AWS::EC2::NatGateway, AWS::EC2::Route, AWS::EC2::RouteTable, AWS::EC2::Subnet, AWS::EC2::SubnetRouteTableAssociation, AWS::EC2::VPC, AWS::EC2::VPCGatewayAttachment'
@@ -42,6 +45,7 @@ model {
 
     webLB = resource 'Web/LB' {
       #generated
+      icon aws:elastic-load-balancing
       metadata {
         cdkPath 'WebService/Web/LB'
         cfnTypes 'AWS::EC2::SecurityGroup, AWS::EC2::SecurityGroupEgress, AWS::ElasticLoadBalancingV2::Listener, AWS::ElasticLoadBalancingV2::LoadBalancer, AWS::ElasticLoadBalancingV2::TargetGroup'
@@ -58,6 +62,7 @@ model {
 
     webServiceService = service 'Web/Service/Service' {
       #generated
+      icon aws:elastic-container-service
       metadata {
         cdkPath 'WebService/Web/Service/Service'
         cfnTypes 'AWS::ECS::Service'
@@ -66,6 +71,7 @@ model {
 
     webTaskDef = resource 'Web/TaskDef' {
       #generated
+      icon aws:elastic-container-service
       metadata {
         cdkPath 'WebService/Web/TaskDef'
         cfnTypes 'AWS::ECS::TaskDefinition, AWS::IAM::Policy, AWS::IAM::Role, AWS::Logs::LogGroup'

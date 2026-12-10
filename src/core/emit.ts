@@ -182,6 +182,7 @@ export function emit(unmasked: Folded, unmaskedEdges: readonly Edge[]): string {
       "",
       `    ${element.id} = ${element.kind} ${quote(element.path)} {`,
       "      #generated",
+      ...(element.icon === undefined ? [] : [`      icon ${element.icon}`]),
       "      metadata {",
       `        cdkPath ${quote(`${folded.stackPath}/${element.path}`)}`,
       `        cfnTypes ${quote(element.cfnTypes.join(", "))}`,
