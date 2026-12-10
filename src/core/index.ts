@@ -47,18 +47,18 @@ export function generate(input: GenerateInput): GenerateResult {
   const layouts = stackLayouts(input.manifest);
   const tree = parseTree(input.tree);
   const stacks = layouts.map((layout) => {
-    const template = hideInternal(
+    const { template, hidden } = hideInternal(
       layout.stackPath,
       tree,
       parseTemplate(input.templates[layout.templateFile], layout.templateFile),
     );
-    return { template, folded: attach(fold(extract(layout, tree, template)), template) };
+    return { template, hidden, folded: attach(fold(extract(layout, tree, template)), template) };
   });
   const resolved = resolveStacks(stacks);
   // For one direction, event sources win over integrations, integrations over IAM, and IAM over
   // property references.
   const results = [inferEvents, inferIntegrations, inferIam, inferRefs].flatMap((infer) =>
-    resolved.map(({ template, absorbedBy }) => infer(template, absorbedBy)),
+    resolved.map(({ template, absorbedBy, hidden }) => infer(template, absorbedBy, hidden)),
   );
   return {
     model: emit(

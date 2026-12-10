@@ -161,8 +161,12 @@ describe("event-source inference", () => {
       Topic: { type: "AWS::SNS::Topic", path: "Topic/Resource" },
       Sub: {
         type: "AWS::SNS::Subscription",
-        path: "Topic/Mail/Resource",
-        properties: { Protocol: "email", TopicArn: { Ref: "Topic" }, Endpoint: "ops@example.com" },
+        path: "Topic/Queue/Resource",
+        properties: {
+          Protocol: "sqs",
+          TopicArn: { Ref: "Topic" },
+          Endpoint: "arn:aws:sqs:us-east-1:123456789012:example-com",
+        },
       },
       Esm: {
         type: "AWS::Lambda::EventSourceMapping",
@@ -175,8 +179,28 @@ describe("event-source inference", () => {
       "Event source Esm (AWS::Lambda::EventSourceMapping): EventSourceArn is not in this stack; no relation inferred.",
       "Event source Sub (AWS::SNS::Subscription): Endpoint is not in this stack; no relation inferred.",
     ]);
-    expect(warnings.join("\n")).not.toContain("example.com");
+    expect(warnings.join("\n")).not.toContain("example-com");
   });
+
+  it.each(["email", "email-json", "sms", "http", "https"])(
+    "neither warns nor relates a %s subscription, whose endpoint is an address",
+    (protocol) => {
+      const subscription = (endpoint: Json) => ({
+        Topic: { type: "AWS::SNS::Topic", path: "Topic/Resource" },
+        Fn: fn("Fn/Resource"),
+        Sub: {
+          type: "AWS::SNS::Subscription",
+          path: "Topic/Sub/Resource",
+          properties: { Protocol: protocol, TopicArn: { Ref: "Topic" }, Endpoint: endpoint },
+        },
+      });
+      expect(infer(subscription("ops@example.com"))).toEqual({ edges: [], warnings: [] });
+      expect(infer(subscription({ "Fn::GetAtt": ["Fn", "Url"] }))).toEqual({
+        edges: [],
+        warnings: [],
+      });
+    },
+  );
 
   it("names the property when a destination ARN is built outside the stack", () => {
     const outside: Json = {

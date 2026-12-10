@@ -192,7 +192,8 @@ L2/L3 constructを論理モデルの要素に、StageとStackをデプロイモ�
 - 照合するのはスタックの直下のconstructだけ。同じIDでも、ほかのconstructの下にあれば隠さない
 - 隠したロールを `Roles` で指すか、`ManagedPolicyArns` で付けられたIAMポリシー(`AWS::IAM::Policy`・`AWS::IAM::ManagedPolicy`)のうち、付いた先がすべて隠したロールのものも取り除く(`addEventNotification` がバケットの下に置く `HandlerPolicy`、`AwsCustomResource` の `CustomResourcePolicy` など)。利用者のロールにも付いたポリシーは残す
 - 利用者が作ったロールでも、`Role`・`RoleArn` で終わるプロパティでそれを使うリソースがすべて隠したリソースなら、そのロールもインラインポリシーごと取り除く(`AwsCustomResource` の `role`、`logRetentionRole`、`notificationsHandlerRole`)
-- 範囲外: 利用者のリソースが隠したリソースを指す場合(隠したLambdaへの `grantInvoke` など)は、スタック外と同じ警告を出す。`BucketDeployment` と `custom_resources.Provider` のLambdaは隠さない
+- 利用者のリソースが隠したリソースを指す場合(隠したLambdaへの `grantInvoke`、EventBridgeルールのターゲット、隠したリソースだけを指すexportの `Fn::ImportValue` など)は、関係も警告も出さずに参照を捨てる。端点のほかの値がスタック内の要素を指せば、その関係は作る
+- 範囲外: `BucketDeployment` と `custom_resources.Provider` のLambdaは隠さない
 - パスはテンプレートの `aws:cdk:path` を使い、なければtree.jsonのlogicalIdから引く(要素への対応づけと同じ)
 - 利用者が書いたリソースから隠したリソースへの関係(`Custom::S3BucketNotifications` の `ServiceToken` など)は、もともと推論の根拠にしない
 
@@ -207,8 +208,9 @@ construct の木で決めた要素のうち、単独では構成を説明しな�
 | `AWS::SNS::Subscription`                      | `AWS::SNS::Topic`                                                        | Subscription の `TopicArn` が指す Topic                                                                                 |
 | `AWS::EC2::NetworkAcl`                        | `AWS::EC2::VPC`                                                          | NetworkAcl の `VpcId` が指す VPC                                                                                        |
 | `AWS::ApplicationAutoScaling::ScalableTarget` | `AWS::ECS::Service`、`AWS::DynamoDB::*`、`AWS::Lambda::*`、`AWS::RDS::*` | ScalableTarget の `ResourceId` が指す、所有者になれる型の要素(Cluster は数えない)                                       |
+| `AWS::WAFv2::WebACLAssociation`               | 付属物以外すべて                                                         | WebACLAssociation の `ResourceArn` が指す要素(ALB、API Gateway のステージなど)。`WebACLArn` の Web ACL は数えない       |
 
-- 付属物を指す側のプロパティ(SG、TaskDefinition)では、指す要素を型を問わずすべて数える。付属物から指す側のプロパティ(Subscription、NetworkAcl、ScalableTarget)では、所有者になれる型の要素だけを数える
+- 付属物を指す側のプロパティ(SG、TaskDefinition)では、指す要素を型を問わずすべて数える。付属物から指す側のプロパティ(Subscription、NetworkAcl、ScalableTarget、WebACLAssociation)では、所有者になれる型の要素だけを数える
 - プロパティ名は `Ref`・`Fn::GetAtt`・`Fn::Sub` のすぐ上の名前で見る(`NetworkConfiguration.AwsvpcConfiguration.SecurityGroups` は `SecurityGroups`)。`Fn::Join`・`Fn::If` などは、それを持つプロパティの名前を引き継ぐ。SG ingress・egress の `SourceSecurityGroupId` などは使う側に数えない
 - 使う要素がちょうど1つで、それが所有者になれる型のときだけ畳む。0個か2個以上(SG の共有、サービスとスケジュール実行の両方が使うタスク定義など)なら要素のまま残す。付属物を付属物に畳まない
 - 判定はスタックごとに行う。他スタックが `Fn::ImportValue` で使っていても数えない
@@ -263,7 +265,7 @@ construct の木で決めた要素のうち、単独では構成を説明しな�
 - 関係はイベントを出す側の要素 → 受け取る側の要素を向き、kindは `trigger`、確度はhigh
 - 端点は型ごとに次のプロパティの `Ref`・`Fn::GetAtt`・`Fn::Join`・`Fn::Sub` が指すlogicalIdを吸収した要素
   - `AWS::Lambda::EventSourceMapping`: `EventSourceArn` → `FunctionName`
-  - `AWS::SNS::Subscription`: `TopicArn` → `Endpoint`
+  - `AWS::SNS::Subscription`: `TopicArn` → `Endpoint`。`Protocol` が `email`・`email-json`・`sms`・`http`・`https` なら Endpoint は宛先のアドレスなので、関係も警告も出さない
   - `AWS::S3::Bucket`: バケット自身 → `NotificationConfiguration` の `LambdaFunctionConfigurations[].Function`・`QueueConfigurations[].Queue`・`TopicConfigurations[].Topic`
   - `Custom::S3BucketNotifications`(CDKの `addEventNotification`): `BucketName` → `NotificationConfiguration` の `LambdaFunctionArn`・`QueueArn`・`TopicArn`。`ServiceToken` のハンドラは端点にしない
   - `AWS::Events::Rule`: ルール自身 → `Targets[].Arn`。`DeadLetterConfig` と `RoleArn` は端点にしない

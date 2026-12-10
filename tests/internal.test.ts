@@ -2,7 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { generate, InputError } from "../src/core/index.js";
 import type { Json } from "../src/core/ir.js";
 import { CDK_PROVIDER_FQN, isInternalConstruct } from "../src/core/registry.js";
-import { assembly } from "./helpers.js";
+import { assembly, multiStackAssembly } from "./helpers.js";
 import type { TestResource } from "./helpers.js";
 
 const HEX = "aae0aa3c5b4d4f87b02d85b201efdd8a";
@@ -235,6 +235,45 @@ describe("hiding CDK internal handlers", () => {
       },
     });
     expect(generate(input).model).toContain("attach = resource 'Attach'");
+  });
+
+  it("drops a user's reference to a hidden handler without a warning", () => {
+    const rule: TestResource = {
+      type: "AWS::Events::Rule",
+      path: "Rule/Resource",
+      properties: { Targets: [{ Id: "t", Arn: getAtt("LrFn") }] },
+    };
+    const grant = policy("Fn/ServiceRole/DefaultPolicy/Resource", ["FnRole"], getAtt("LrFn"));
+    const input = asm({ ...user, ...handler("Lr", `LogRetention${HEX}`), Rule: rule, grant });
+    const { model, warnings } = generate(input);
+    expect(warnings).toEqual([]);
+    expect(model).not.toContain("LogRetention");
+    expect(model).not.toContain(" -[");
+  });
+
+  it("drops an import of a hidden handler from another stack without a warning", () => {
+    const outputs = {
+      HandlerArn: { Value: getAtt("LrFn"), Export: { Name: "Lr:Arn" } },
+    };
+    const consumer = {
+      resources: {
+        ...user,
+        grant: policy("Fn/ServiceRole/DefaultPolicy/Resource", ["FnRole"], {
+          "Fn::ImportValue": "Lr:Arn",
+        }),
+      },
+    };
+    const { warnings } = generate(
+      multiStackAssembly({
+        Prov: {
+          resources: { ...handler("Lr", `LogRetention${HEX}`) },
+          fqns: FQNS,
+          outputs,
+        },
+        Use: consumer,
+      }),
+    );
+    expect(warnings).toEqual([]);
   });
 
   it("finds a handler without path metadata by its logical id in tree.json", () => {

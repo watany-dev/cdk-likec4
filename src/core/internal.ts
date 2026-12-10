@@ -9,14 +9,16 @@ function nodes(node: TreeNode): TreeNode[] {
   return [node, ...node.children.flatMap(nodes)];
 }
 
-export function hideInternal(
-  stackPath: ConstructPath,
-  tree: TreeNode,
-  template: Template,
-): Template {
+export interface Hidden {
+  readonly template: Template;
+  /** Logical ids of the removed resources. */
+  readonly hidden: ReadonlySet<string>;
+}
+
+export function hideInternal(stackPath: ConstructPath, tree: TreeNode, template: Template): Hidden {
   const stack = nodes(tree).find((node) => node.path === stackPath);
   // extract reports a stack missing from tree.json.
-  if (stack === undefined) return template;
+  if (stack === undefined) return { template, hidden: new Set() };
   const internal = stack.children
     .filter((child) => isInternalConstruct(child.id, child.fqn))
     .map((child) => `${child.path}/`);
@@ -55,10 +57,13 @@ export function hideInternal(
     ];
     return roles.length > 0 && roles.every((role) => hidden.has(role));
   };
+  for (const resource of template.resources)
+    if (attachedOnlyToHidden(resource)) hidden.add(resource.logicalId);
   return {
-    ...template,
-    resources: template.resources.filter(
-      (resource) => !hidden.has(resource.logicalId) && !attachedOnlyToHidden(resource),
-    ),
+    template: {
+      ...template,
+      resources: template.resources.filter((resource) => !hidden.has(resource.logicalId)),
+    },
+    hidden,
   };
 }

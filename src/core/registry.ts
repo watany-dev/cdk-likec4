@@ -214,6 +214,7 @@ export const ATTACH_RULES: readonly AttachRule[] = [
     owners: ["AWS::ECS::Service", "AWS::DynamoDB::*", "AWS::Lambda::*", "AWS::RDS::*"],
     outgoing: ["ResourceId"],
   },
+  { accessory: "AWS::WAFv2::WebACLAssociation", owners: ["*"], outgoing: ["ResourceArn"] },
 ];
 
 /**

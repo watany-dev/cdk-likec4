@@ -24,6 +24,9 @@ function dig(value: Json | undefined, keys: readonly string[]): Json[] {
   return isJsonObject(value) ? dig(value[key as string], rest) : [];
 }
 
+/** An end that names nothing, so the resource gives no relation and no warning. */
+export const none = (name: string): End => ({ name, values: [] });
+
 export const at = (resource: CfnResource, path: string, ...more: readonly string[]): End => ({
   name: path.split(".")[0] as string,
   values: [path, ...more].flatMap((each) => dig(resource.properties, each.split("."))),
@@ -40,6 +43,8 @@ export function inferFromEnds(
   relation: Relation,
   template: Template,
   absorbedBy: ReadonlyMap<string, ConstructPath>,
+  /** References to resources `hideInternal` removed; an end that names one is dropped silently. */
+  hidden: ReadonlySet<string>,
 ): InferResult {
   const elementsOf = (end: End): ConstructPath[] => [
     ...new Set(
@@ -63,6 +68,7 @@ export function inferFromEnds(
     const targets = elementsOf(target);
     const missing = sources.length === 0 ? source : targets.length === 0 ? target : undefined;
     if (missing !== undefined) {
+      if (referencedIds(missing.values).some((id) => hidden.has(id))) continue;
       warnings.push(
         `${relation.warningSubject} ${resource.logicalId} (${resource.type}): ${missing.name} is not in this stack; no relation inferred.`,
       );

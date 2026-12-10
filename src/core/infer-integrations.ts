@@ -46,11 +46,13 @@ const INTEGRATIONS: Readonly<Record<string, Ends>> = {
 export function inferIntegrations(
   template: Template,
   absorbedBy: ReadonlyMap<string, ConstructPath>,
+  hidden: ReadonlySet<string> = new Set(),
 ): InferResult {
   return inferFromEnds(
     INTEGRATIONS,
     { kind: "route", via: "integration", warningSubject: "Integration" },
     template,
     absorbedBy,
+    hidden,
   );
 }

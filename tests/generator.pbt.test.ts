@@ -753,7 +753,7 @@ describe("generator invariants", () => {
     }
   });
 
-  it("INV-18: handlers CDK adds directly under a stack, and policies attached only to their roles, change neither model.c4 nor warnings", () => {
+  it("INV-18: handlers CDK adds directly under a stack, policies attached only to their roles, and a user's references to them change neither model.c4 nor warnings", () => {
     const hex = fc.stringMatching(/^[0-9a-f]{32}$/);
     const internalId = fc.oneof(
       hex.map((h) => `LogRetention${h}`),
@@ -772,20 +772,46 @@ describe("generator invariants", () => {
       target,
       userPolicy: fc.option(target, { nil: undefined }),
       primary: fc.constantFrom("Resource", "Handler"),
+      pointer: fc.option(fc.constantFrom("rule", "grant"), { nil: undefined }),
     });
     const getAtt = (id: string): Json => ({ "Fn::GetAtt": [id, "Arn"] });
-    const policy = (path: string, role: string, to: string): TestResource => ({
+    const policy = (path: string, role: string, to: string | Json[]): TestResource => ({
       type: "AWS::IAM::Policy",
       path,
       properties: {
         Roles: [{ Ref: role }],
         PolicyDocument: {
           Statement: [
-            { Effect: "Allow", Action: "s3:PutObject", Resource: to === "*" ? "*" : getAtt(to) },
+            {
+              Effect: "Allow",
+              Action: "s3:PutObject",
+              Resource: typeof to !== "string" ? to : to === "*" ? "*" : getAtt(to),
+            },
           ],
         },
       },
     });
+    // A user's rule or grant that points at handler `i`, or the same resource pointing nowhere.
+    const pointers = (handlers: readonly { pointer: string | undefined }[], at: boolean) =>
+      Object.fromEntries(
+        handlers.flatMap(({ pointer }, i): [string, TestResource][] => {
+          const to = at ? [getAtt(`H${i}Fn`)] : [];
+          if (pointer === "rule")
+            return [
+              [
+                `P${i}Rule`,
+                {
+                  type: "AWS::Events::Rule",
+                  path: `Rule${i}/Resource`,
+                  properties: { Targets: to.map((Arn) => ({ Id: "t", Arn })) },
+                },
+              ],
+            ];
+          if (pointer === "grant")
+            return [[`P${i}Grant`, policy(`Fn/Grant${i}/Resource`, "FnRole", to)]];
+          return [];
+        }),
+      );
     fc.assert(
       fc.property(
         fc.uniqueArray(handlerArb, { selector: (handler) => handler.id, maxLength: 4 }),
@@ -805,7 +831,7 @@ describe("generator invariants", () => {
               : { FnPolicy: policy("Fn/ServiceRole/DefaultPolicy/Resource", "FnRole", userGrant) }),
           };
           const withHandlers = (rename: (id: string, i: number) => string) => {
-            const resources = { ...user };
+            const resources = { ...user, ...pointers(handlers, true) };
             handlers.forEach(({ id, target: to, userPolicy, primary }, i) => {
               const at = rename(id, i);
               resources[`H${i}Fn`] = {
@@ -834,7 +860,9 @@ describe("generator invariants", () => {
             );
             return generate(assembly(resources, "S", fqns));
           };
-          expect(withHandlers((id) => id)).toEqual(generate(assembly(user)));
+          expect(withHandlers((id) => id)).toEqual(
+            generate(assembly({ ...user, ...pointers(handlers, false) })),
+          );
           const shown = withHandlers((_, i) => `Shown${i}`).model;
           handlers.forEach((_, i) => expect(shown).toContain(`'Shown${i}`));
         },
@@ -933,6 +961,7 @@ describe("generator invariants", () => {
     "AWS::ECS::Cluster",
     "AWS::ECS::TaskDefinition",
     "AWS::ApplicationAutoScaling::ScalableTarget",
+    "AWS::WAFv2::WebACLAssociation",
     "AWS::IAM::Role",
   ];
   const ATTACH_KEYS = [
@@ -941,6 +970,7 @@ describe("generator invariants", () => {
     "ResourceId",
     "TaskDefinition",
     "SecurityGroups",
+    "ResourceArn",
     "Other",
   ];
   const attachStackArb = fc.array(

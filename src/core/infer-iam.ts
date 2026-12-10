@@ -150,6 +150,7 @@ export interface InferResult {
 export function inferIam(
   template: Template,
   absorbedBy: ReadonlyMap<string, ConstructPath>,
+  hidden: ReadonlySet<string> = new Set(),
 ): InferResult {
   const ids = new Set(template.resources.map((resource) => resource.logicalId));
   const resolve = (value: Json | undefined) =>
@@ -202,6 +203,7 @@ export function inferIam(
           (id) => ids.has(id) || absorbedBy.has(id),
         );
         if (targets.length === 0) {
+          if (referencedIds(resource).some((id) => hidden.has(id))) continue;
           warnings.push(
             `IAM policy ${policy.logicalId}: resource ${JSON.stringify(resource)} is not in this stack; no relation inferred.`,
           );
