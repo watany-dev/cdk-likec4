@@ -504,4 +504,51 @@ describe("generator invariants", () => {
       }
     }
   });
+
+  it("INV-15: alarms stay out of the index view and fill a view of their own, which exists only when there are alarms", async () => {
+    const numRuns = Math.ceil((fc.readConfigureGlobal().numRuns ?? 100) / 10);
+    await fc.assert(
+      fc.asyncProperty(
+        fc.uniqueArray(
+          fc.record({
+            name: fc.constantFrom("A", "B", "C", "D", "E"),
+            type: fc.constantFrom(
+              "AWS::CloudWatch::Alarm",
+              "AWS::CloudWatch::CompositeAlarm",
+              "AWS::CloudWatch::Dashboard",
+              "AWS::Lambda::Function",
+              "AWS::SQS::Queue",
+            ),
+          }),
+          { selector: (resource) => resource.name, minLength: 1, maxLength: 5 },
+        ),
+        async (list) => {
+          const resources: Record<string, TestResource> = Object.fromEntries(
+            list.map(({ name, type }) => [name, { type, path: `${name}/Resource` }]),
+          );
+          const likec4 = await LikeC4.fromSource(generate(assembly(resources)).model);
+          try {
+            expect(likec4.getErrors()).toEqual([]);
+            const model = await likec4.computedModel();
+            const nodes = (id: string) =>
+              [...(model.findView(id)?.nodes() ?? [])]
+                .map((node) => node.id)
+                .filter((node) => node.includes("."))
+                .sort();
+            const ids = (alarm: boolean) =>
+              list
+                .filter(({ type }) => type.endsWith("Alarm") === alarm)
+                .map(({ name }) => `s.${toId(name)}`)
+                .sort();
+            expect(nodes("index")).toEqual(ids(false));
+            expect(nodes("alarms")).toEqual(ids(true));
+            expect(model.findView("alarms") !== null).toBe(ids(true).length > 0);
+          } finally {
+            await likec4.dispose();
+          }
+        },
+      ),
+      { numRuns },
+    );
+  }, 120000);
 });

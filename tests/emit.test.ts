@@ -180,6 +180,32 @@ describe("emit", () => {
       ].join("\n"),
     );
   });
+  it("leaves alarms out of the index view and gives them a view of their own", () => {
+    const text = emit(
+      folded([
+        ["Fn", "function"],
+        ["Errors", "alarm"],
+      ]),
+      [],
+    );
+    expect(text).toContain("  element alarm\n");
+    expect(text.slice(text.indexOf("views {"))).toBe(
+      [
+        "views {",
+        "  view index of stack {",
+        "    include *",
+        "    exclude stack.* where kind is alarm",
+        "  }",
+        "",
+        "  view alarms of stack {",
+        "    title 'Alarms'",
+        "    include stack.* where kind is alarm",
+        "  }",
+        "}",
+        "",
+      ].join("\n"),
+    );
+  });
   it("quotes backslashes and single quotes, and takes the module id from the last stack path segment", () => {
     const text = emit(folded([["It's\\x", "resource"]], "Stage/My-Stack"), []);
     expect(text).toContain("  myStack = module 'My-Stack' {");

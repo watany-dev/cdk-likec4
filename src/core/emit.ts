@@ -201,6 +201,8 @@ export function emit(unmasked: Folded, unmaskedEdges: readonly Edge[]): string {
       "    }",
     );
   }
+  const alarms = `${moduleId}.* where kind is alarm`;
+  const hasAlarms = elements.some((element) => element.kind === "alarm");
   lines.push(
     "  }",
     "}",
@@ -208,6 +210,16 @@ export function emit(unmasked: Folded, unmaskedEdges: readonly Edge[]): string {
     "views {",
     `  view index of ${moduleId} {`,
     "    include *",
+    ...(hasAlarms
+      ? [
+          `    exclude ${alarms}`,
+          "  }",
+          "",
+          `  view alarms of ${moduleId} {`,
+          "    title 'Alarms'",
+          `    include ${alarms}`,
+        ]
+      : []),
     "  }",
     "}",
     "",
