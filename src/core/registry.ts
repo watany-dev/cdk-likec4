@@ -219,15 +219,23 @@ export const ATTACH_RULES: readonly AttachRule[] = [
 /**
  * Constructs CDK adds directly under a stack for its own handlers, by id and, where the id alone
  * could be a user's, by fqn: the Lambda of `logRetention`, of `addEventNotification`, of
- * `AwsCustomResource`, and the providers of `autoDeleteObjects`, cross-region references,
- * `Trigger`, `CfnJson` and so on.
+ * `AwsCustomResource`, of `BucketDeployment` (its fixed uuid, then the memory, storage and VPC it
+ * runs with), and the providers of `autoDeleteObjects`, cross-region references, `Trigger`,
+ * `CfnJson` and so on.
  */
 export const INTERNAL_CONSTRUCT_RULES: readonly (readonly [id: RegExp, fqn?: string])[] = [
   [/^LogRetention[0-9a-f]{32}$/, "constructs.Construct"],
   [/^BucketNotificationsHandler[0-9a-f]{32}$/, "constructs.Construct"],
   [/^AWS679f53fac002430cb0da5b7982bd2287$/],
   [/CustomResourceProvider$/, CDK_PROVIDER_FQN],
+  [
+    /^Custom::CDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C[0-9A-Za-z]*$/,
+    "aws-cdk-lib.aws_lambda.Function",
+  ],
 ];
+
+/** Constructs that fold into one element with everything below them, like a primary resource's. */
+export const UNSPLIT_CONSTRUCT_FQNS: readonly string[] = ["aws-cdk-lib.custom_resources.Provider"];
 
 export function matches(pattern: string, type: string): boolean {
   return pattern.endsWith("*") ? type.startsWith(pattern.slice(0, -1)) : type === pattern;

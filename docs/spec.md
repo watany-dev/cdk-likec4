@@ -184,6 +184,7 @@ L2/L3 constructを論理モデルの要素に、StageとStackをデプロイモ�
 
 - 主リソースの子IDは、多くのL2で `Resource`。`Default` は `CfnResource` を直接使うconstruct(CustomResourceなど)、RDSの `SubnetGroup`、`VpnGateway` などが使う。ECSの `FargateService`/`Ec2Service` は子ID `Service` のL1を持つため規則1に当たらず、`Web/Service/Service` のような単独の葉要素になる
 - 主リソースが補助リソースの場合(例: 単独の `Role`)、そのconstructは葉要素にしない
+- fqnが `aws-cdk-lib.custom_resources.Provider` のconstructは、主リソースを持つconstructと同じく分割しない(表は `src/core/registry.ts` の `UNSPLIT_CONSTRUCT_FQNS`)。framework-onEvent・framework-isComplete・framework-onTimeoutのLambda、waiterのステートマシン、それらのロールをまとめて1つの葉要素にし、kindとアイコンは配下でパス順に最初の補助型でないリソース(実際はframeworkのLambda)から決める。frameworkのロールの `lambda:InvokeFunction` から、Providerの要素 → 利用者のonEvent・isCompleteハンドラの `invoke` が残る。配下が補助型だけなら葉要素にしない。fqnで照合するので、利用者が自作したproviderのconstructは分割される(INV-26)
 - 規則1の葉要素の外にある補助リソース以外のリソースは、それ自体を葉要素にし、配下のリソースを吸収する。葉要素は入れ子にしない
 - 規則2(コンテナ要素)を入れるまでは、葉要素はスタックの `module` の直下に平らに並ぶ
 
@@ -193,11 +194,13 @@ L2/L3 constructを論理モデルの要素に、StageとStackをデプロイモ�
   - `LogRetention<32桁の16進>` でfqnが `constructs.Construct` のもの(`logRetention` のLambda。利用者が `lambdaPurpose: "LogRetention"` で作る `SingletonFunction` はfqnが `aws-cdk-lib.aws_lambda.Function` なので隠さない)
   - `BucketNotificationsHandler<32桁の16進>` でfqnが `constructs.Construct` のもの(`addEventNotification` のLambda)
   - `AWS679f53fac002430cb0da5b7982bd2287`(`AwsCustomResource` のLambda)
+  - `Custom::CDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C` で始まり、残りが英数字だけで、fqnが `aws-cdk-lib.aws_lambda.Function` のもの(`BucketDeployment` のシングルトンLambda。続く英数字は `memoryLimit`・`ephemeralStorageSize`・VPCごとの別のシングルトン)。uuidは `BucketDeployment` が固定で渡す値なので、利用者が `lambdaPurpose: "Custom::CDKBucketDeployment"` と別のuuidで作る `SingletonFunction` は隠さない。配備先バケットへの `readwrite` は配備時だけのデータの流れなので出さない
   - IDが `CustomResourceProvider` で終わり、fqnが `aws-cdk-lib.CustomResourceProviderBase` のもの。aws-cdk-libが自分で定義するprovider(`autoDeleteObjects`、VPCの `restrictDefaultSecurityGroup`、クロスリージョン参照、`Trigger`、`CfnJson`、OIDCプロバイダなど)はこのfqnになる。利用者が `CustomResourceProvider.getOrCreateProvider` で作るproviderはfqnが `aws-cdk-lib.CustomResourceProvider` なので隠さない
 - 照合するのはスタックの直下のconstructだけ。同じIDでも、ほかのconstructの下にあれば隠さない
 - 隠したロールを `Roles` で指すか、`ManagedPolicyArns` で付けられたIAMポリシー(`AWS::IAM::Policy`・`AWS::IAM::ManagedPolicy`)のうち、付いた先がすべて隠したロールのものも取り除く(`addEventNotification` がバケットの下に置く `HandlerPolicy`、`AwsCustomResource` の `CustomResourcePolicy` など)。利用者のロールにも付いたポリシーは残す
 - 利用者が作ったロールでも、`Role`・`RoleArn` で終わるプロパティでそれを使うリソースがすべて隠したリソースなら、そのロールもインラインポリシーごと取り除く(`AwsCustomResource` の `role`、`logRetentionRole`、`notificationsHandlerRole`)
-- 範囲外: 利用者のリソースが隠したリソースを指す場合(隠したLambdaへの `grantInvoke` など)は、スタック外と同じ警告を出す。`BucketDeployment` と `custom_resources.Provider` のLambdaは隠さない
+- `Layers` でLambdaレイヤー(`AWS::Lambda::LayerVersion`)を読み込むリソースがすべて隠したリソースなら、そのレイヤーも取り除く(`BucketDeployment` が自分の下に置く `AwsCliLayer`)。利用者のLambdaも読み込むレイヤーは残す
+- 範囲外: 利用者のリソースが隠したリソースを指す場合(隠したLambdaへの `grantInvoke` など)は、スタック外と同じ警告を出す。`custom_resources.Provider` のLambdaは隠さず、Providerごと1つの要素に畳む(「PoCで確定した畳み込みの挙動」)
 - パスはテンプレートの `aws:cdk:path` を使い、なければtree.jsonのlogicalIdから引く(要素への対応づけと同じ)
 - 利用者が書いたリソースから隠したリソースへの関係(`Custom::S3BucketNotifications` の `ServiceToken` など)は、もともと推論の根拠にしない
 
@@ -222,7 +225,7 @@ construct の木で決めた要素のうち、単独では構成を説明しな�
 
 **アイコンの既定対応**
 
-- kindを決めたリソース(主リソース、なければ要素自身のリソース)のCloudFormation種別から、LikeC4同梱のAWSアイコン(`aws:` で始まるもの)を1つ選び、要素に `icon aws:<名前>` を出力する。表は `src/core/registry.ts` の `ICON_RULES` で、先に合った規則を使う
+- kindを決めたリソース(主リソース、なければ要素自身のリソース、Providerなら配下でパス順に最初の補助型でないリソース)のCloudFormation種別から、LikeC4同梱のAWSアイコン(`aws:` で始まるもの)を1つ選び、要素に `icon aws:<名前>` を出力する。表は `src/core/registry.ts` の `ICON_RULES` で、先に合った規則を使う
 - 規則はおおむねサービスの名前空間単位(`AWS::Lambda::*` → `aws:lambda`)。`AWS::EC2::*` は名前空間が広いため、`VPC`・`Subnet`・`NatGateway`・`InternetGateway`(`aws:virtual-private-cloud`)、`VPCEndpoint`(`aws:private-link`)、`Instance`・`LaunchTemplate`(`aws:ec2`)だけを対応させる
 - 合うアイコンがない種別(`AWS::EC2::SecurityGroup` など)の要素は `icon` 行を出さない。推測でアイコンを当てない
 - 表のアイコンはすべて同梱パッケージ(`@likec4/icons`)にあることをunit testで、LikeC4のパーサが受け付けることをパーステストで確かめる
@@ -506,7 +509,7 @@ v1.0まで準備 + 5フェーズ、合計約21週を見込みます。期間は1
 
 - `gen` と `check`、決定的な出力、ゴールデンテスト
 - 畳み込みの既定規則すべて。IAM、イベントソース、統合設定、プロパティの参照(表)からの推論
-- CDKが足す内部のハンドラ(LogRetention、S3通知、`AwsCustomResource`、`CustomResourceProvider`)を図から隠す(5章「CDK内部リソースを隠す規則」)
+- CDKが足す内部のハンドラ(LogRetention、S3通知、`AwsCustomResource`、`BucketDeployment`、`CustomResourceProvider`)を図から隠し、`custom_resources.Provider` は1つの要素に畳む(5章「CDK内部リソースを隠す規則」「PoCで確定した畳み込みの挙動」)
 - npm公開とREADME
 - kindを決めたCloudFormationの種別からLikeC4同梱のAWSアイコン(`aws:` で始まるもの)を割り当てて出力する(5章「アイコンの既定対応」)。`diagram:export` はGraphviz経由のSVGでアイコンを描かないため、`diagram:png` でLikeC4のUIを描画して確かめる
 - 完了条件: 実案件1件で、生成物を手で直さずに使える図になる

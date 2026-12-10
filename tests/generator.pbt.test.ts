@@ -29,6 +29,8 @@ import type { PlacedResource, Violation } from "./fold-contract.js";
 import { assembly, attachOnly, foldOnly, multiStackAssembly } from "./helpers.js";
 import type { TestResource, TestStack } from "./helpers.js";
 
+const BUCKET_DEPLOYMENT_HANDLER = "Custom::CDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C";
+
 function shuffleKeys(value: Json, seed: number): Json {
   let state = seed >>> 0 || 1;
   const next = () => {
@@ -99,36 +101,59 @@ describe("generator invariants", () => {
     { selector: (resource) => resource.path, maxLength: 12 },
   );
 
-  const violations = (list: readonly PlacedResource[], inv: Violation["inv"]) =>
-    foldViolations(list, foldPlaced(list)).filter((violation) => violation.inv === inv);
+  const providersArb = fc.uniqueArray(
+    fc.array(segment, { minLength: 1, maxLength: 3 }).map((s) => s.join("/")),
+    { maxLength: 3 },
+  );
+
+  const violations = (
+    list: readonly PlacedResource[],
+    inv: Violation["inv"],
+    providers: readonly string[] = [],
+  ) =>
+    foldViolations(list, foldPlaced(list, undefined, providers), providers).filter(
+      (violation) => violation.inv === inv,
+    );
 
   it("INV-7: every non-auxiliary resource is absorbed into exactly one element", () => {
     fc.assert(
-      fc.property(resourcesArb, (list) => {
-        expect(violations(list, "INV-7")).toEqual([]);
+      fc.property(resourcesArb, providersArb, (list, providers) => {
+        expect(violations(list, "INV-7", providers)).toEqual([]);
       }),
     );
   });
 
-  it("INV-10: rule-1 constructs are never split, and every element is a rule-1 construct or a non-auxiliary resource", () => {
+  it("INV-10: rule-1 constructs are never split, and every element is a rule-1 construct, a Provider or a non-auxiliary resource", () => {
     fc.assert(
-      fc.property(resourcesArb, (list) => {
-        expect(violations(list, "INV-10")).toEqual([]);
+      fc.property(resourcesArb, providersArb, (list, providers) => {
+        expect(violations(list, "INV-10", providers)).toEqual([]);
+      }),
+    );
+  });
+
+  it("INV-26: a custom_resources.Provider with a non-auxiliary resource below it is never split", () => {
+    fc.assert(
+      fc.property(resourcesArb, providersArb, (list, providers) => {
+        expect(violations(list, "INV-26", providers)).toEqual([]);
       }),
     );
   });
 
   it("INV-17: an element's icon comes from the resource that decides its kind, and model.c4 writes exactly that icon", () => {
     fc.assert(
-      fc.property(resourcesArb, (list) => {
-        const folded = foldPlaced(list);
+      fc.property(resourcesArb, providersArb, (list, providers) => {
+        const folded = foldPlaced(list, undefined, providers);
         const text = emit([folded], []);
         for (const element of folded.elements) {
+          const below = list
+            .filter((r) => !isAuxiliary(r.type) && r.path.startsWith(`${element.path}/`))
+            .sort((a, b) => (a.path < b.path ? -1 : 1));
           const primary =
             ["Resource", "Default"]
               .map((id) => list.find((r) => r.path === `${element.path}/${id}`))
               .find((r) => r !== undefined && !isAuxiliary(r.type)) ??
-            list.find((r) => r.path === element.path);
+            list.find((r) => r.path === element.path) ??
+            (providers.includes(element.path) ? below[0] : undefined);
           expect(primary).toBeDefined();
           expect(element.icon).toBe(iconOf((primary as PlacedResource).type));
           const block = text
@@ -744,9 +769,12 @@ describe("generator invariants", () => {
     }
   });
 
-  it("INV-18: handlers CDK adds directly under a stack, and policies attached only to their roles, change neither model.c4 nor warnings", () => {
+  it("INV-18: handlers CDK adds directly under a stack, and policies attached only to their roles and layers only they load, change neither model.c4 nor warnings", () => {
     const hex = fc.stringMatching(/^[0-9a-f]{32}$/);
     const internalId = fc.oneof(
+      fc
+        .stringMatching(/^(\d{3,5}MiB){0,2}([0-9a-f]{42})?$/)
+        .map((suffix) => `${BUCKET_DEPLOYMENT_HANDLER}${suffix}`),
       hex.map((h) => `LogRetention${h}`),
       hex.map((h) => `BucketNotificationsHandler${h}`),
       fc.constant("AWS679f53fac002430cb0da5b7982bd2287"),
@@ -763,6 +791,7 @@ describe("generator invariants", () => {
       target,
       userPolicy: fc.option(target, { nil: undefined }),
       primary: fc.constantFrom("Resource", "Handler"),
+      layer: fc.boolean(),
     });
     const getAtt = (id: string): Json => ({ "Fn::GetAtt": [id, "Arn"] });
     const policy = (path: string, role: string, to: string): TestResource => ({
@@ -797,13 +826,21 @@ describe("generator invariants", () => {
           };
           const withHandlers = (rename: (id: string, i: number) => string) => {
             const resources = { ...user };
-            handlers.forEach(({ id, target: to, userPolicy, primary }, i) => {
+            handlers.forEach(({ id, target: to, userPolicy, primary, layer }, i) => {
               const at = rename(id, i);
               resources[`H${i}Fn`] = {
                 type: "AWS::Lambda::Function",
                 path: `${at}/${primary}`,
-                properties: { Role: getAtt(`H${i}Role`) },
+                properties: {
+                  Role: getAtt(`H${i}Role`),
+                  ...(layer ? { Layers: [{ Ref: `H${i}Layer` }] } : {}),
+                },
               };
+              if (layer)
+                resources[`H${i}Layer`] = {
+                  type: "AWS::Lambda::LayerVersion",
+                  path: `Deploy${i}/AwsCliLayer/Resource`,
+                };
               resources[`H${i}Role`] = { type: "AWS::IAM::Role", path: `${at}/Role/Resource` };
               resources[`H${i}Policy`] = policy(
                 `${at}/Role/DefaultPolicy/Resource`,
@@ -820,7 +857,11 @@ describe("generator invariants", () => {
             const fqns = Object.fromEntries(
               handlers.map(({ id }, i) => [
                 rename(id, i),
-                id.endsWith("CustomResourceProvider") ? CDK_PROVIDER_FQN : "constructs.Construct",
+                id.endsWith("CustomResourceProvider")
+                  ? CDK_PROVIDER_FQN
+                  : id.startsWith(BUCKET_DEPLOYMENT_HANDLER)
+                    ? "aws-cdk-lib.aws_lambda.Function"
+                    : "constructs.Construct",
               ]),
             );
             return generate(assembly(resources, "S", fqns));

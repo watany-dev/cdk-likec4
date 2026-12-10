@@ -101,7 +101,7 @@ CLAUDE.md                     Claude Code 用。AGENTS.md の import と pstack 
 | `npm run lint`                                          | `vp lint`、Oxlint + type-aware/typecheck                                                                                                        |
 | `npm run format` / `npm run format:check`               | Oxfmt の書き込み / チェック                                                                                                                     |
 | `npm run trace`                                         | docs の INV と PBT テスト名の対応                                                                                                               |
-| `npm run verify:fold`                                   | fold の有界全探索 (5ノードまでの全 construct ツリーで INV-7/INV-10) + negative control                                                          |
+| `npm run verify:fold`                                   | fold の有界全探索 (5ノードまでの全 construct ツリーで INV-7/INV-10/INV-26) + negative control                                                   |
 | `npm test`                                              | unit + ゴールデン + PBT + coverage (src 全体95%以上)                                                                                            |
 | `npm run test:watch` / `npm run test:pbt`               | watch / PBT のみ                                                                                                                                |
 | `npm run synth`                                         | `cdk synth --no-lookups --quiet`、既定 fixture を cdk.out に生成（`FIXTURE=<name>` で切替）                                                     |
@@ -126,8 +126,8 @@ IAM の関係は principal → 対象、イベントソースの関係はイベ�
 スタックが2つ以上なら要素が自分のスタックの module にだけ入り、import がちょうど1つの export の要素にだけ解決されること、
 Stage ごとのスタックが Stage なしの和集合と同じ図になり、NestedStack が普通の construct と同じ図になる（Parameters・Outputs 経由の参照も直接参照と同じ関係になる）ことを検査します。artifact-store の PBT は、生成した project/stage ごとに synth し、
 タグ、S3 の保護設定、SSM 名、CloudFormation Ref と生成図の関係を検査します。
-fold の性質（INV-7 と、主リソースを持つ construct を分割しない INV-10）は、5ノードまでの construct ツリーとリソース配置の
-全通り（777,105 通り）でも `npm run verify:fold` が実際の `extract`/`fold` を通して検査し、fold を壊した変種で反例が出ることも確かめます。
+fold の性質（INV-7 と、主リソースを持つ construct を分割しない INV-10、`custom_resources.Provider` を分割しない INV-26）は、5ノードまでの construct ツリーとリソース配置の
+全通り（777,105 通り、Provider の有無で2回）でも `npm run verify:fold` が実際の `extract`/`fold` を通して検査し、fold を壊した変種で反例が出ることも確かめます。
 INV 番号は再利用しません。[不変条件](docs/invariants.md)を参照してください。
 
 形式検査は「参照元 catalog があるなら参照先 bucket が存在する」という有限モデルの安全性。

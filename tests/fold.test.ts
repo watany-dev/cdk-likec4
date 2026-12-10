@@ -7,8 +7,8 @@ import { ICON_RULES, iconOf, isAuxiliary, kindOf } from "../src/core/registry.js
 import { assembly, foldOnly } from "./helpers.js";
 import type { TestResource } from "./helpers.js";
 
-function folded(resources: Record<string, TestResource>) {
-  const { folded: result, absorbedBy } = foldOnly(assembly(resources));
+function folded(resources: Record<string, TestResource>, fqns: Record<string, string> = {}) {
+  const { folded: result, absorbedBy } = foldOnly(assembly(resources, "S", fqns));
   return {
     elements: result.elements.map((e) => ({ path: e.path, kind: e.kind, cfnTypes: e.cfnTypes })),
     absorbedBy: Object.fromEntries([...absorbedBy].sort(([a], [b]) => (a < b ? -1 : 1))),
@@ -314,5 +314,64 @@ describe("fold: standalone leaves", () => {
       ],
       absorbedBy: { Aux: "Raw", Inner: "Raw", Nested: "Raw", Outer: "Raw" },
     });
+  });
+});
+
+describe("fold: custom_resources.Provider", () => {
+  const PROVIDER = "aws-cdk-lib.custom_resources.Provider";
+  const framework = {
+    OnEvent: { type: "AWS::Lambda::Function", path: "Prov/framework-onEvent/Resource" },
+    OnEventRole: { type: "AWS::IAM::Role", path: "Prov/framework-onEvent/ServiceRole/Resource" },
+    IsComplete: { type: "AWS::Lambda::Function", path: "Prov/framework-isComplete/Resource" },
+    Waiter: {
+      type: "AWS::StepFunctions::StateMachine",
+      path: "Prov/waiter-state-machine/Resource",
+    },
+    Handler: { type: "AWS::Lambda::Function", path: "Handler/Resource" },
+  } satisfies Record<string, TestResource>;
+
+  it("folds the framework into one element whose kind comes from its first non-auxiliary resource by path", () => {
+    expect(folded(framework, { Prov: PROVIDER })).toEqual({
+      stackPath: "S",
+      elements: [
+        { path: "Handler", kind: "function", cfnTypes: ["AWS::Lambda::Function"] },
+        {
+          path: "Prov",
+          kind: "function",
+          cfnTypes: ["AWS::IAM::Role", "AWS::Lambda::Function", "AWS::StepFunctions::StateMachine"],
+        },
+      ],
+      absorbedBy: {
+        Handler: "Handler",
+        IsComplete: "Prov",
+        OnEvent: "Prov",
+        OnEventRole: "Prov",
+        Waiter: "Prov",
+      },
+    });
+  });
+
+  it("leaves a user's provider construct with another fqn split into its Lambdas", () => {
+    const paths = folded(framework, { Prov: "constructs.Construct" }).elements.map((e) => e.path);
+    expect(paths).toEqual([
+      "Handler",
+      "Prov/framework-isComplete",
+      "Prov/framework-onEvent",
+      "Prov/waiter-state-machine",
+    ]);
+  });
+
+  it("is no element when only auxiliary resources are below it, and yields to an outer element", () => {
+    expect(
+      folded({ Role: { type: "AWS::IAM::Role", path: "Prov/Role/Resource" } }, { Prov: PROVIDER }),
+    ).toEqual({ stackPath: "S", elements: [], absorbedBy: {} });
+    const outer = folded(
+      { ...framework, Main: { type: "AWS::SQS::Queue", path: "Prov/Resource" } },
+      { "Prov/framework-onEvent": PROVIDER },
+    );
+    expect(outer.elements.map((e) => [e.path, e.kind])).toEqual([
+      ["Handler", "function"],
+      ["Prov", "queue"],
+    ]);
   });
 });

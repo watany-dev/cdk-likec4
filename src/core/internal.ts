@@ -5,6 +5,12 @@ import { isInternalConstruct } from "./registry.js";
 
 const POLICY_TYPES: readonly string[] = ["AWS::IAM::Policy", "AWS::IAM::ManagedPolicy"];
 
+/** Resources that go with the handlers using them, by the property name a user refers through. */
+const USED_THROUGH: { readonly [type: string]: RegExp } = {
+  "AWS::IAM::Role": PRINCIPAL_PROPERTY,
+  "AWS::Lambda::LayerVersion": /^Layers$/,
+};
+
 function nodes(node: TreeNode): TreeNode[] {
   return [node, ...node.children.flatMap(nodes)];
 }
@@ -30,18 +36,18 @@ export function hideInternal(
       .map((resource) => resource.logicalId),
   );
 
-  const usersOf = (role: string) =>
-    template.resources.filter((resource) =>
+  // A user's role that only hidden handlers run with goes too, inline policies included, and so
+  // does a layer only they load (the AWS CLI layer of `BucketDeployment`).
+  for (const used of template.resources) {
+    const property = USED_THROUGH[used.type];
+    if (property === undefined) continue;
+    const users = template.resources.filter((resource) =>
       Object.entries(resource.properties).some(
-        ([key, value]) => PRINCIPAL_PROPERTY.test(key) && referencedIds(value).includes(role),
+        ([key, value]) => property.test(key) && referencedIds(value).includes(used.logicalId),
       ),
     );
-  // A user's role that only hidden handlers run with goes too, inline policies included.
-  for (const role of template.resources) {
-    if (role.type !== "AWS::IAM::Role") continue;
-    const users = usersOf(role.logicalId);
     if (users.length > 0 && users.every((user) => hidden.has(user.logicalId)))
-      hidden.add(role.logicalId);
+      hidden.add(used.logicalId);
   }
   const attachedOnlyToHidden = (resource: CfnResource) => {
     if (!POLICY_TYPES.includes(resource.type)) return false;
