@@ -48,19 +48,31 @@ export function fold(model: Model): Folded {
       (resource) => resource !== undefined && !isAuxiliary(resource.type),
     );
 
+  /** The outermost ancestor-or-self path of a resource that passes the test. */
+  const outermost = (resource: Resource, test: (path: string) => boolean): string | undefined => {
+    for (let depth = 1; depth <= resource.segments.length; depth++) {
+      const path = resource.segments.slice(0, depth).join("/");
+      if (test(path)) return path;
+    }
+    return undefined;
+  };
+  const isOwner = (path: string) => primaryOf(path) !== undefined;
+  // A non-auxiliary resource outside every rule-1 element becomes its own leaf, which is kept
+  // (like any leaf) from containing other elements.
+  const standalone = new Set(
+    resources
+      .filter(
+        (resource) => !isAuxiliary(resource.type) && outermost(resource, isOwner) === undefined,
+      )
+      .map((resource) => resource.segments.join("/")),
+  );
+
   const absorbedBy = new Map<string, ConstructPath>();
   const members = new Map<string, Resource[]>();
   for (const resource of resources) {
-    // The outermost construct with a primary resource absorbs everything below it.
-    let owner: string | undefined;
-    for (let depth = 1; depth <= resource.segments.length && owner === undefined; depth++) {
-      const ancestor = resource.segments.slice(0, depth).join("/");
-      if (primaryOf(ancestor) !== undefined) owner = ancestor;
-    }
-    if (owner === undefined) {
-      if (isAuxiliary(resource.type)) continue;
-      owner = resource.segments.join("/");
-    }
+    // The outermost leaf above (or at) the resource absorbs it; auxiliary leftovers are dropped.
+    const owner = outermost(resource, (path) => isOwner(path) || standalone.has(path));
+    if (owner === undefined) continue;
     absorbedBy.set(resource.logicalId, constructPath(owner));
     members.set(owner, [...(members.get(owner) ?? []), resource]);
   }

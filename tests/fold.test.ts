@@ -181,3 +181,26 @@ describe("fold rule 3: auxiliary resources never become elements on their own", 
     });
   });
 });
+
+describe("fold: standalone leaves", () => {
+  it("absorb resources and elements below them, so leaves never nest", () => {
+    expect(
+      folded({
+        Outer: { type: "AWS::SQS::Queue", path: "Raw" },
+        Inner: { type: "AWS::SNS::Topic", path: "Raw/Child" },
+        Nested: { type: "AWS::S3::Bucket", path: "Raw/B/Resource" },
+        Aux: { type: "AWS::IAM::Role", path: "Raw/Role/Resource" },
+      }),
+    ).toEqual({
+      stackPath: "S",
+      elements: [
+        {
+          path: "Raw",
+          kind: "queue",
+          cfnTypes: ["AWS::IAM::Role", "AWS::S3::Bucket", "AWS::SNS::Topic", "AWS::SQS::Queue"],
+        },
+      ],
+      absorbedBy: { Aux: "Raw", Inner: "Raw", Nested: "Raw", Outer: "Raw" },
+    });
+  });
+});
