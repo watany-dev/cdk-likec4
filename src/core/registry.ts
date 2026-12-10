@@ -100,6 +100,18 @@ export const AUXILIARY_TYPES: readonly string[] = [
   "Custom::*",
 ];
 
+/**
+ * Ids of the constructs CDK adds directly under a stack for its own handlers: the Lambda of
+ * `logRetention`, of `addEventNotification`, of `AwsCustomResource`, and every
+ * `CustomResourceProvider` (`autoDeleteObjects`, cross-region references, and so on).
+ */
+export const INTERNAL_CONSTRUCT_RULES: readonly RegExp[] = [
+  /^LogRetention[0-9a-f]{32}$/,
+  /^BucketNotificationsHandler[0-9a-f]{32}$/,
+  /^AWS679f53fac002430cb0da5b7982bd2287$/,
+  /^Custom::.+CustomResourceProvider$/,
+];
+
 export function matches(pattern: string, type: string): boolean {
   return pattern.endsWith("*") ? type.startsWith(pattern.slice(0, -1)) : type === pattern;
 }
@@ -114,4 +126,8 @@ export function iconOf(type: string): AwsIcon | undefined {
 
 export function isAuxiliary(type: string): boolean {
   return AUXILIARY_TYPES.some((pattern) => matches(pattern, type));
+}
+
+export function isInternalConstruct(id: string): boolean {
+  return INTERNAL_CONSTRUCT_RULES.some((rule) => rule.test(id));
 }

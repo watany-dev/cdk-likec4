@@ -682,6 +682,87 @@ describe("generator invariants", () => {
     }
   });
 
+  it("INV-18: handlers CDK adds directly under a stack, and policies attached only to their roles, change neither model.c4 nor warnings", () => {
+    const hex = fc.stringMatching(/^[0-9a-f]{32}$/);
+    const internalId = fc.oneof(
+      hex.map((h) => `LogRetention${h}`),
+      hex.map((h) => `BucketNotificationsHandler${h}`),
+      fc.constant("AWS679f53fac002430cb0da5b7982bd2287"),
+      fc
+        .stringMatching(/^[A-Za-z0-9]{1,8}$/)
+        .map((name) => `Custom::${name}CustomResourceProvider`),
+    );
+    const target = fc.constantFrom("Bucket", "Queue", "*");
+    const handlerArb = fc.record({
+      id: internalId,
+      target,
+      userPolicy: fc.option(target, { nil: undefined }),
+      primary: fc.constantFrom("Resource", "Handler"),
+    });
+    const getAtt = (id: string): Json => ({ "Fn::GetAtt": [id, "Arn"] });
+    const policy = (path: string, role: string, to: string): TestResource => ({
+      type: "AWS::IAM::Policy",
+      path,
+      properties: {
+        Roles: [{ Ref: role }],
+        PolicyDocument: {
+          Statement: [
+            { Effect: "Allow", Action: "s3:PutObject", Resource: to === "*" ? "*" : getAtt(to) },
+          ],
+        },
+      },
+    });
+    fc.assert(
+      fc.property(
+        fc.uniqueArray(handlerArb, { selector: (handler) => handler.id, maxLength: 4 }),
+        fc.option(target, { nil: undefined }),
+        (handlers, userGrant) => {
+          const user: Record<string, TestResource> = {
+            Bucket: { type: "AWS::S3::Bucket", path: "Bucket/Resource" },
+            Queue: { type: "AWS::SQS::Queue", path: "Queue/Resource" },
+            Fn: {
+              type: "AWS::Lambda::Function",
+              path: "Fn/Resource",
+              properties: { Role: getAtt("FnRole") },
+            },
+            FnRole: { type: "AWS::IAM::Role", path: "Fn/ServiceRole/Resource" },
+            ...(userGrant === undefined
+              ? {}
+              : { FnPolicy: policy("Fn/ServiceRole/DefaultPolicy/Resource", "FnRole", userGrant) }),
+          };
+          const withHandlers = (rename: (id: string, i: number) => string) => {
+            const resources = { ...user };
+            handlers.forEach(({ id, target: to, userPolicy, primary }, i) => {
+              const at = rename(id, i);
+              resources[`H${i}Fn`] = {
+                type: "AWS::Lambda::Function",
+                path: `${at}/${primary}`,
+                properties: { Role: getAtt(`H${i}Role`) },
+              };
+              resources[`H${i}Role`] = { type: "AWS::IAM::Role", path: `${at}/Role/Resource` };
+              resources[`H${i}Policy`] = policy(
+                `${at}/Role/DefaultPolicy/Resource`,
+                `H${i}Role`,
+                to,
+              );
+              if (userPolicy !== undefined)
+                resources[`H${i}UserPolicy`] = policy(
+                  `Bucket/Handler${i}Policy/Resource`,
+                  `H${i}Role`,
+                  userPolicy,
+                );
+            });
+            return generate(assembly(resources));
+          };
+          expect(withHandlers((id) => id)).toEqual(generate(assembly(user)));
+          // Negative control: the same handlers below an ordinary id each become an element.
+          const shown = withHandlers((_, i) => `Shown${i}`).model;
+          handlers.forEach((_, i) => expect(shown).toContain(`'Shown${i}`));
+        },
+      ),
+    );
+  });
+
   it("INV-15: alarms stay out of each module's default view and fill one view of their own, which exists only when there are alarms", async () => {
     const numRuns = Math.ceil((fc.readConfigureGlobal().numRuns ?? 100) / 10);
     await fc.assert(
