@@ -13,6 +13,7 @@
     "dev": "vp dev",
     "build": "vp build",
     "preview": "vp preview",
+    "cli": "tsx bin/cdk-likec4.ts",
     "typecheck": "tsc --noEmit",
     "lint": "vp lint --deny-warnings",
     "format": "vp fmt",
@@ -21,13 +22,15 @@
     "test:watch": "vp test watch",
     "test:pbt": "vp test run pbt",
     "synth": "cdk synth --no-lookups --quiet",
-    "diagram:validate": "likec4 validate architecture",
-    "diagram:export": "likec4 gen dot architecture -o diagrams && node scripts/export-svg.mjs",
+    "diagram:validate": "node scripts/fixture-diagrams.mjs validate",
+    "diagram:export": "node scripts/fixture-diagrams.mjs dot && node scripts/export-svg.mjs",
     "formal:install": "npm --prefix formal ci",
     "formal:check": "npm --prefix formal test",
     "trace": "node scripts/check-invariants.mjs",
+    "verify:fold": "tsx scripts/verify-fold.ts",
     "mutation": "stryker run",
-    "check": "npm run typecheck && npm run lint && npm run format:check && npm run trace && npm test && npm run synth && npm run diagram:validate && npm run formal:check && npm run build"
+    "check": "npm run typecheck && npm run lint && npm run format:check && npm run trace && npm test && npm run verify:fold && npm run synth && npm run diagram:validate && npm run formal:check && npm run build",
+    "golden:update": "tsx scripts/update-goldens.ts"
   },
   "dependencies": {
     "aws-cdk-lib": "2.278.0",

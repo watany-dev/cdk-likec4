@@ -1,0 +1,99 @@
+import { parseTemplate, parseTree, stackLayout } from "../src/core/assembly.js";
+import { extract } from "../src/core/extract.js";
+import { fold } from "../src/core/fold.js";
+import type { Folded } from "../src/core/fold.js";
+import { isAuxiliary } from "../src/core/registry.js";
+import { assembly } from "./helpers.js";
+
+/** A template resource by stack-relative construct path. Its logical id is `R<index>`. */
+export interface PlacedResource {
+  readonly path: string;
+  readonly type: string;
+}
+
+export interface Violation {
+  readonly inv: "INV-7" | "INV-10";
+  readonly message: string;
+}
+
+const PRIMARY_CHILD_IDS = ["Resource", "Default"];
+
+const covers = (ancestor: string, path: string) =>
+  path === ancestor || path.startsWith(`${ancestor}/`);
+
+export function foldPlaced(resources: readonly PlacedResource[], foldImpl = fold): Folded {
+  const input = assembly(Object.fromEntries(resources.map((resource, i) => [`R${i}`, resource])));
+  return foldImpl(
+    extract(stackLayout(input.manifest), parseTree(input.tree), parseTemplate(input.template, "t")),
+  );
+}
+
+export function foldViolations(resources: readonly PlacedResource[], folded: Folded): Violation[] {
+  const violations: Violation[] = [];
+  const inv7 = (message: string) => violations.push({ inv: "INV-7", message });
+  const inv10 = (message: string) => violations.push({ inv: "INV-10", message });
+  const name = (resource: PlacedResource, i: number) =>
+    `R${i} (${resource.type} at ${resource.path})`;
+  const paths: string[] = folded.elements.map((element) => element.path);
+
+  paths.forEach((a, i) =>
+    paths.forEach((b, j) => {
+      if (i < j && a === b) inv7(`element ${a} appears twice`);
+      if (a !== b && covers(a, b)) inv7(`element ${a} contains element ${b}`);
+    }),
+  );
+  const ids = new Set(resources.map((_, i) => `R${i}`));
+  for (const id of folded.absorbedBy.keys())
+    if (!ids.has(id)) inv7(`absorbedBy names ${id}, which is not a resource`);
+
+  const members = new Map<string, string[]>();
+  resources.forEach((resource, i) => {
+    const owner = folded.absorbedBy.get(`R${i}`);
+    if (owner === undefined) {
+      const around = paths.find((path) => covers(path, resource.path));
+      if (!isAuxiliary(resource.type)) inv7(`${name(resource, i)} is in no element`);
+      else if (around !== undefined)
+        inv7(`${name(resource, i)} is dropped although element ${around} contains it`);
+      return;
+    }
+    if (!paths.includes(owner))
+      inv7(`${name(resource, i)} is absorbed by ${owner}, which is not an element`);
+    else if (!covers(owner, resource.path))
+      inv7(
+        `${name(resource, i)} is absorbed by ${owner}, which is neither its path nor an ancestor`,
+      );
+    members.set(owner, [...(members.get(owner) ?? []), resource.type]);
+  });
+  for (const element of folded.elements) {
+    const types = members.get(element.path) ?? [];
+    if (!types.some((type) => !isAuxiliary(type)))
+      inv7(`element ${element.path} absorbs no non-auxiliary resource`);
+    const listed = element.cfnTypes.join(", ");
+    const expected = [...new Set(types)].sort().join(", ");
+    if (listed !== expected)
+      inv7(`element ${element.path} lists cfnTypes [${listed}], not [${expected}]`);
+  }
+
+  const owners = new Map<string, string>();
+  resources.forEach((resource, i) => {
+    const cut = resource.path.lastIndexOf("/");
+    if (cut === -1 || isAuxiliary(resource.type)) return;
+    if (PRIMARY_CHILD_IDS.includes(resource.path.slice(cut + 1)))
+      owners.set(resource.path.slice(0, cut), name(resource, i));
+  });
+  for (const [construct, primary] of owners)
+    if (!paths.some((path) => covers(path, construct)))
+      inv10(
+        `construct ${construct} has the primary ${primary}, but no element is it or an ancestor`,
+      );
+  const placed = new Map(resources.map((resource) => [resource.path, resource]));
+  for (const path of paths) {
+    const own = placed.get(path);
+    if (!owners.has(path) && (own === undefined || isAuxiliary(own.type)))
+      inv10(
+        `element ${path} is neither a construct with a non-auxiliary Resource or Default child ` +
+          "nor a non-auxiliary resource",
+      );
+  }
+  return violations;
+}

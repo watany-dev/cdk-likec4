@@ -1,7 +1,12 @@
 import { readFileSync, readdirSync } from "node:fs";
 
+export function retiredIds(doc) {
+  return new Set([...doc.matchAll(/^\|\s*(INV-\d+)\s*\|\s*廃止/gm)].map((match) => match[1]));
+}
+
 export function checkTrace(doc, tests) {
-  const ids = [...new Set(doc.match(/INV-\d+/g) ?? [])];
+  const retired = retiredIds(doc);
+  const ids = [...new Set(doc.match(/INV-\d+/g) ?? [])].filter((id) => !retired.has(id));
   if (ids.length === 0) throw new Error("No invariants documented");
   const missing = ids.filter((id) => !new RegExp(`\\bit\\(\\s*["'][^"']*\\b${id}\\b`).test(tests));
   if (missing.length) throw new Error(`Missing PBT test titles: ${missing.join(", ")}`);
@@ -14,5 +19,7 @@ if (process.argv[1]?.endsWith("check-invariants.mjs")) {
     .filter((file) => file.endsWith(".pbt.test.ts"))
     .map((file) => readFileSync(`tests/${file}`, "utf8"))
     .join("\n");
-  console.log(`Invariant trace: ${checkTrace(doc, tests)} documented IDs have PBT test titles.`);
+  console.log(
+    `Invariant trace: ${checkTrace(doc, tests)} active documented IDs have PBT test titles.`,
+  );
 }

@@ -19,6 +19,7 @@ export default defineConfig({
     root: ".",
     include: ["tests/**/*.test.ts"],
     setupFiles: ["./tests/setup.ts"],
+    globalSetup: ["./tests/global-setup.ts"],
     // Deep PBT runs synthesize once per case; scale their budget with FC_RUNS.
     testTimeout: 30000 * Math.max(1, Number(process.env.FC_RUNS ?? 100) / 100),
     maxWorkers: 2,
