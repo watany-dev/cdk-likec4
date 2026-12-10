@@ -170,13 +170,13 @@ L2/L3 constructを論理モデルの要素に、StageとStackをデプロイモ�
 **CDK内部リソースを隠す規則**
 
 - CDKが自前のハンドラ用にスタック直下へ足すconstructの配下にあるリソースは、畳み込みと推論の前に取り除く。図には要素も関係も出さず、そこから警告も出さない。表は `src/core/registry.ts` の `INTERNAL_CONSTRUCT_RULES` で、construct IDの正規表現と、必要ならtree.jsonのfqnで照合する
-  - `LogRetention<32桁の16進>`(`logRetention` のLambda)
-  - `BucketNotificationsHandler<32桁の16進>`(`addEventNotification` のLambda)
+  - `LogRetention<32桁の16進>` でfqnが `constructs.Construct` のもの(`logRetention` のLambda。利用者が `lambdaPurpose: "LogRetention"` で作る `SingletonFunction` はfqnが `aws-cdk-lib.aws_lambda.Function` なので隠さない)
+  - `BucketNotificationsHandler<32桁の16進>` でfqnが `constructs.Construct` のもの(`addEventNotification` のLambda)
   - `AWS679f53fac002430cb0da5b7982bd2287`(`AwsCustomResource` のLambda)
   - IDが `CustomResourceProvider` で終わり、fqnが `aws-cdk-lib.CustomResourceProviderBase` のもの。aws-cdk-libが自分で定義するprovider(`autoDeleteObjects`、VPCの `restrictDefaultSecurityGroup`、クロスリージョン参照、`Trigger`、`CfnJson`、OIDCプロバイダなど)はこのfqnになる。利用者が `CustomResourceProvider.getOrCreateProvider` で作るproviderはfqnが `aws-cdk-lib.CustomResourceProvider` なので隠さない
 - 照合するのはスタックの直下のconstructだけ。同じIDでも、ほかのconstructの下にあれば隠さない
-- 隠したロールを `Roles` で指すか、`ManagedPolicyArns` で付けられたIAMポリシーのうち、付いた先がすべて隠したロールのものも取り除く(`addEventNotification` がバケットの下に置く `HandlerPolicy`、`AwsCustomResource` の `CustomResourcePolicy` など)。利用者のロールにも付いたポリシーは残す
-- 利用者が作ったロールでも、`Role`・`RoleArn` で終わるプロパティでそれを使うリソースがすべて隠したリソースなら、隠したロールと同じに扱う(`AwsCustomResource` の `role`、`logRetentionRole`、`notificationsHandlerRole`)。ロール自身は補助リソースなので要素にはならない
+- 隠したロールを `Roles` で指すか、`ManagedPolicyArns` で付けられたIAMポリシー(`AWS::IAM::Policy`・`AWS::IAM::ManagedPolicy`)のうち、付いた先がすべて隠したロールのものも取り除く(`addEventNotification` がバケットの下に置く `HandlerPolicy`、`AwsCustomResource` の `CustomResourcePolicy` など)。利用者のロールにも付いたポリシーは残す
+- 利用者が作ったロールでも、`Role`・`RoleArn` で終わるプロパティでそれを使うリソースがすべて隠したリソースなら、そのロールもインラインポリシーごと取り除く(`AwsCustomResource` の `role`、`logRetentionRole`、`notificationsHandlerRole`)
 - 範囲外: 利用者のリソースが隠したリソースを指す場合(隠したLambdaへの `grantInvoke` など)は、スタック外と同じ警告を出す。`BucketDeployment` と `custom_resources.Provider` のLambdaは隠さない
 - パスはテンプレートの `aws:cdk:path` を使い、なければtree.jsonのlogicalIdから引く(要素への対応づけと同じ)
 - 利用者が書いたリソースから隠したリソースへの関係(`Custom::S3BucketNotifications` の `ServiceToken` など)は、もともと推論の根拠にしない
