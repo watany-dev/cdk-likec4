@@ -13,6 +13,7 @@
     "dev": "vp dev",
     "build": "vp build",
     "preview": "vp preview",
+    "cli": "tsx bin/cdk-likec4.ts",
     "typecheck": "tsc --noEmit",
     "lint": "vp lint --deny-warnings",
     "format": "vp fmt",
