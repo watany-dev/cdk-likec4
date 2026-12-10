@@ -403,6 +403,7 @@ v1.0まで準備 + 5フェーズ、合計約21週を見込みます。期間は1
 
 - 複数Stageとデプロイモデル(`instanceOf`)
 - スタック間参照の解決、設定ファイル、`explain`
+- kindとCloudFormationの種別からLikeC4同梱のAWSアイコン(`aws:` で始まるもの)を割り当てて出力する。`diagram:export` はGraphviz経由のSVGでアイコンを描かないため、アイコン付きで確かめる描画方法も合わせて決める
 - 完了条件: DevとProdの2 Stageを持つアプリで、デプロイビューの配置が正しい
 
 **P3 v0.3(約4週)**
@@ -437,7 +438,7 @@ v1.0まで準備 + 5フェーズ、合計約21週を見込みます。期間は1
 - [ ] Stackを論理モデルのグループにも使うか、平坦化するか
 - [ ] `extend` で説明文を上書きできるか(LikeC4のドキュメントでは未確認)
 - [ ] DSLテキストを直接出力するか、LikeC4のBuilder APIを経由するか
-- [ ] LikeC4同梱のAWSアイコンとkindの対応表
+- [ ] LikeC4同梱のAWSアイコンとkindの対応表(P2で決める)
 - [ ] `DescribeTable`、`GetQueueUrl`、`GetQueueAttributes` のようなメタデータ取得のアクションもreadに数えるか。現在の規則では `grantWriteData` や `grantSendMessages` の関係が `readwrite` になる
 - [ ] ECSのサービス(子ID `Service`)を主リソースとして扱う慣例を足すか
 - [ ] Mermaidなど他形式のEmitterをどのフェーズで入れるか
