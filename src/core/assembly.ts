@@ -34,6 +34,8 @@ export interface CfnResource {
 
 export interface Template {
   readonly resources: readonly CfnResource[];
+  /** `[Outputs.<key>.Export.Name, Outputs.<key>.Value]` for every literal export name, in template order. */
+  readonly exports: readonly (readonly [name: string, value: Json])[];
 }
 
 export function parseJson(text: string, file: string): Json {
@@ -77,8 +79,8 @@ function artifacts(manifest: Json): [string, JsonObject][] {
     .sort(([a], [b]) => (a < b ? -1 : 1));
 }
 
-/** Finds the single stack, its template and tree.json. P0 handles one stage with one stack. */
-export function stackLayout(manifest: Json): StackLayout {
+/** Finds every stack with its template, and tree.json, sorted by stack path. */
+export function stackLayouts(manifest: Json): readonly StackLayout[] {
   const all = artifacts(manifest);
   const stages = all.filter(([, artifact]) => artifact.type === "cdk:cloud-assembly");
   if (stages.length > 0)
@@ -87,33 +89,35 @@ export function stackLayout(manifest: Json): StackLayout {
       "Synthesize an app whose stack is defined directly under the App; Stages are not supported yet.",
     );
   const stacks = all.filter(([, artifact]) => artifact.type === "aws:cloudformation:stack");
-  if (stacks.length !== 1)
+  if (stacks.length === 0)
     throw new InputError(
-      stacks.length === 0
-        ? "manifest.json has no aws:cloudformation:stack artifact."
-        : `manifest.json has ${stacks.length} stacks (${stacks.map(([id]) => id).join(", ")}).`,
-      "Pass an assembly that contains exactly one stack; multiple stacks are not supported yet.",
+      "manifest.json has no aws:cloudformation:stack artifact.",
+      "Synthesize an app that defines at least one Stack and pass its cdk.out directory.",
     );
-  const [artifactId, stack] = stacks[0] as [string, JsonObject];
   const tree = all.find(([, artifact]) => artifact.type === "cdk:tree");
   if (tree === undefined)
     throw new InputError(
       "manifest.json has no cdk:tree artifact (tree.json).",
       "Do not disable tree metadata (App `treeMetadata: false`) and re-run `cdk synth`.",
     );
-  const what = `manifest.json artifact ${artifactId}`;
-  return {
-    artifactId,
-    stackPath: constructPath(optionalString(stack.displayName) ?? artifactId),
-    templateFile: relativeFile(
-      expectObject(stack.properties, `${what} properties`).templateFile,
-      `${what} properties.templateFile`,
-    ),
-    treeFile: relativeFile(
-      expectObject(tree[1].properties, `manifest.json artifact ${tree[0]} properties`).file,
-      `manifest.json artifact ${tree[0]} properties.file`,
-    ),
-  };
+  const treeFile = relativeFile(
+    expectObject(tree[1].properties, `manifest.json artifact ${tree[0]} properties`).file,
+    `manifest.json artifact ${tree[0]} properties.file`,
+  );
+  return stacks
+    .map(([artifactId, stack]): StackLayout => {
+      const what = `manifest.json artifact ${artifactId}`;
+      return {
+        artifactId,
+        stackPath: constructPath(optionalString(stack.displayName) ?? artifactId),
+        templateFile: relativeFile(
+          expectObject(stack.properties, `${what} properties`).templateFile,
+          `${what} properties.templateFile`,
+        ),
+        treeFile,
+      };
+    })
+    .sort((a, b) => (a.stackPath < b.stackPath ? -1 : 1));
 }
 
 export function manifestWarnings(manifest: Json): string[] {
@@ -157,8 +161,10 @@ export function parseTree(tree: Json): TreeNode {
   return treeNode(expectObject(tree, "tree.json").tree, "root");
 }
 
-export function parseTemplate(template: Json, file: string): Template {
-  const resources = expectObject(expectObject(template, file).Resources, `${file} Resources`);
+export function parseTemplate(json: Json | undefined, file: string): Template {
+  const template = expectObject(json, file);
+  const resources = expectObject(template.Resources, `${file} Resources`);
+  const outputs = isJsonObject(template.Outputs) ? Object.values(template.Outputs) : [];
   return {
     resources: Object.entries(resources)
       .map(([logicalId, value]): CfnResource => {
@@ -173,5 +179,9 @@ export function parseTemplate(template: Json, file: string): Template {
         };
       })
       .sort((a, b) => (a.logicalId < b.logicalId ? -1 : 1)),
+    exports: outputs.filter(isJsonObject).flatMap((output): [string, Json][] => {
+      const name = isJsonObject(output.Export) ? output.Export.Name : undefined;
+      return typeof name === "string" ? [[name, output.Value ?? null]] : [];
+    }),
   };
 }

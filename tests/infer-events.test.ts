@@ -1,11 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
-import { parseTemplate, parseTree, stackLayout } from "../src/core/assembly.js";
 import { extract } from "../src/core/extract.js";
 import { fold } from "../src/core/fold.js";
 import { inferEvents } from "../src/core/infer-events.js";
 import { generate } from "../src/core/index.js";
 import type { Json } from "../src/core/ir.js";
-import { assembly } from "./helpers.js";
+import { assembly, onlyStack } from "./helpers.js";
 import type { TestResource } from "./helpers.js";
 
 const arn = (id: string): Json => ({ "Fn::GetAtt": [id, "Arn"] });
@@ -13,9 +12,8 @@ const fn = (path: string): TestResource => ({ type: "AWS::Lambda::Function", pat
 const queue = (path: string): TestResource => ({ type: "AWS::SQS::Queue", path });
 
 function infer(resources: Record<string, TestResource>) {
-  const input = assembly(resources);
-  const template = parseTemplate(input.template, "t");
-  const folded = fold(extract(stackLayout(input.manifest), parseTree(input.tree), template));
+  const { layout, tree, template } = onlyStack(assembly(resources));
+  const folded = fold(extract(layout, tree, template));
   return inferEvents(template, folded.absorbedBy);
 }
 
