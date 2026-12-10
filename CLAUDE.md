@@ -3,7 +3,7 @@
 ## 目的・構成
 
 CDK の cloud assembly（`cdk.out`）から LikeC4 DSL を生成し、インフラ変更と図を同じ PR で同期させる CLI。
-仕様は `docs/spec.md`、フェーズと完了条件は同ファイルの「ロードマップ」。現在は **P0（PoC）**。
+仕様は `docs/spec.md`、フェーズと完了条件は同ファイルの「ロードマップ」。現在は **P1（v0.1 MVP）**。
 Node 24 / npm / strict TypeScript / Vite+。単一 npm パッケージで始め、分割は P3 で再検討する。
 
 - 図のモデル部分の正本は CDK（cloud assembly）。人が書くのはビュー・説明文・外部システムと利用者だけ。

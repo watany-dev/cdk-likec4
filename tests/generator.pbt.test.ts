@@ -11,6 +11,7 @@ import { emit, RESERVED_IDS, toId } from "../src/core/emit.js";
 import { InputError } from "../src/core/errors.js";
 import { extract } from "../src/core/extract.js";
 import { fold } from "../src/core/fold.js";
+import { inferEvents } from "../src/core/infer-events.js";
 import { inferIam } from "../src/core/infer-iam.js";
 import { generate } from "../src/core/index.js";
 import type { GenerateInput } from "../src/core/index.js";
@@ -255,6 +256,140 @@ describe("generator invariants", () => {
     );
   });
 
+  const ELEMENTS = ["Fn0", "Fn1", "Q", "T"] as const;
+  const elementTypes: Record<(typeof ELEMENTS)[number], string> = {
+    Fn0: "AWS::Lambda::Function",
+    Fn1: "AWS::Lambda::Function",
+    Q: "AWS::SQS::Queue",
+    T: "AWS::SNS::Topic",
+  };
+  const endArb = fc.option(fc.constantFrom(...ELEMENTS), { nil: undefined });
+  const sourceArb = fc.record({
+    type: fc.constantFrom("esm", "subscription", "s3-custom", "s3-inline", "rule"),
+    from: endArb,
+    to: endArb,
+  });
+
+  it("INV-13: event sources point emitter → receiver with trigger, high confidence and evidence", () => {
+    fc.assert(
+      fc.property(fc.array(sourceArb, { maxLength: 6 }), (sources) => {
+        const resources: Record<string, TestResource> = {};
+        for (const id of ELEMENTS)
+          resources[id] = { type: elementTypes[id], path: `${id}/Resource` };
+        const arn = (end: string | undefined): Json =>
+          end === undefined
+            ? "arn:aws:sqs:us-east-1:123456789012:outside"
+            : { "Fn::GetAtt": [end, "Arn"] };
+        const expected = new Map<string, string[]>();
+        let outside = 0;
+        sources.forEach((source, g) => {
+          const id = `Src${g}`;
+          const selfEmits = source.type === "s3-inline" || source.type === "rule";
+          const from = selfEmits ? id : source.from;
+          const path =
+            selfEmits || source.to === undefined ? `${id}/Resource` : `${source.to}/${id}/Resource`;
+          const properties: Record<string, Json> = {
+            esm: { EventSourceArn: arn(source.from), FunctionName: arn(source.to) },
+            subscription: { TopicArn: arn(source.from), Endpoint: arn(source.to) },
+            "s3-custom": {
+              BucketName: arn(source.from),
+              NotificationConfiguration: { QueueConfigurations: [{ QueueArn: arn(source.to) }] },
+            },
+            "s3-inline": {
+              NotificationConfiguration: {
+                LambdaFunctionConfigurations: [{ Function: arn(source.to) }],
+              },
+            },
+            rule: { Targets: [{ Arn: arn(source.to), Id: "T0" }] },
+          }[source.type] as Record<string, Json>;
+          const type = {
+            esm: "AWS::Lambda::EventSourceMapping",
+            subscription: "AWS::SNS::Subscription",
+            "s3-custom": "Custom::S3BucketNotifications",
+            "s3-inline": "AWS::S3::Bucket",
+            rule: "AWS::Events::Rule",
+          }[source.type];
+          resources[id] = { type, path, properties };
+          if (from === undefined || source.to === undefined) {
+            outside++;
+            return;
+          }
+          if (from === source.to) return;
+          const key = `${from}->${source.to}`;
+          expected.set(key, [...(expected.get(key) ?? []), `${id}: ${type}`].sort());
+        });
+        const input = assembly(resources);
+        const template = parseTemplate(input.template, "t");
+        const folded = fold(extract(stackLayout(input.manifest), parseTree(input.tree), template));
+        const { edges, warnings } = inferEvents(template, folded.absorbedBy);
+        expect(new Map(edges.map((e) => [`${e.from}->${e.to}`, [...e.evidence]]))).toEqual(
+          expected,
+        );
+        expect(edges).toHaveLength(expected.size);
+        for (const edge of edges) {
+          expect(edge).toMatchObject({ kind: "trigger", via: "event-source", confidence: "high" });
+        }
+        expect(warnings).toHaveLength(outside);
+        for (const warning of warnings) expect(warning).not.toMatch(/arn:|\d{12}/);
+      }),
+    );
+  });
+
+  it("INV-13: no two generated relationships share a direction between the same elements", () => {
+    fc.assert(
+      fc.property(
+        fc.array(fc.tuple(fc.nat(6), fc.nat(6)), { maxLength: 4 }),
+        fc.array(grantArb, { maxLength: 4 }),
+        (mappings, grants) => {
+          const resources: Record<string, TestResource> = {};
+          for (let i = 0; i < 3; i++) {
+            resources[`F${i}`] = {
+              type: "AWS::Lambda::Function",
+              path: `F${i}/Resource`,
+              properties: { Role: { "Fn::GetAtt": [`F${i}Role`, "Arn"] } },
+            };
+            resources[`F${i}Role`] = { type: "AWS::IAM::Role", path: `F${i}/Role/Resource` };
+          }
+          targetTypes.forEach((t, i) => (resources[`T${i}`] = { type: t, path: `T${i}/Resource` }));
+          const ids = ["F0", "F1", "F2", "T0", "T1", "T2", "T3"];
+          grants.forEach((grant, g) => {
+            resources[`P${g}`] = {
+              type: "AWS::IAM::Policy",
+              path: `F${grant.principal}/Role/P${g}/Resource`,
+              properties: {
+                Roles: [{ Ref: `F${grant.principal}Role` }],
+                PolicyDocument: {
+                  Statement: [
+                    {
+                      Effect: "Allow",
+                      Action: grant.actions,
+                      Resource: { Ref: `T${grant.target}` },
+                    },
+                  ],
+                },
+              },
+            };
+          });
+          mappings.forEach(([from, to], g) => {
+            resources[`E${g}`] = {
+              type: "AWS::Lambda::EventSourceMapping",
+              path: `E${g}/Resource`,
+              properties: {
+                EventSourceArn: { Ref: ids[from] as string },
+                FunctionName: { Ref: ids[to] as string },
+              },
+            };
+          });
+          const { model } = generate(assembly(resources));
+          const arrows = [...model.matchAll(/^ {4}(\S+) -\[\w+\]-> (\S+) \{$/gm)].map(
+            (m) => `${m[1]}->${m[2]}`,
+          );
+          expect(new Set(arrows).size).toBe(arrows.length);
+        },
+      ),
+    );
+  });
+
   it("INV-9: every relationship in the fixture goldens carries via, confidence and evidence", async () => {
     for (const name of FIXTURE_NAMES) {
       const workspace = await LikeC4.fromWorkspace(join("fixtures", name, "expected"));
@@ -262,10 +397,14 @@ describe("generator invariants", () => {
         const model = await workspace.computedModel();
         for (const relation of model.relationships()) {
           const metadata = relation.getMetadata();
-          expect(metadata.via).toBe("iam");
           expect(metadata.confidence).toBe("high");
           expect([metadata.evidence].flat().length).toBeGreaterThan(0);
-          expect(relation.source.kind).toMatch(/^(function|resource|service)$/);
+          if (metadata.via === "iam") {
+            expect(relation.source.kind).toMatch(/^(function|resource|service)$/);
+          } else {
+            expect(metadata.via).toBe("event-source");
+            expect(relation.kind).toBe("trigger");
+          }
         }
       } finally {
         await workspace.dispose();
