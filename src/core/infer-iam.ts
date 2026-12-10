@@ -57,12 +57,21 @@ function list(value: Json | undefined): Json[] {
   return value === undefined ? [] : Array.isArray(value) ? value : [value];
 }
 
-/** Logical ids named by `Ref`, `Fn::GetAtt` and `${...}` in `Fn::Sub`, anywhere inside a value. */
+/** Reference to `{"Fn::ImportValue": name}`. The `:` keeps it apart from every logical id. */
+export function importKey(name: string): string {
+  return `Fn::ImportValue:${name}`;
+}
+
+/**
+ * Logical ids named by `Ref`, `Fn::GetAtt` and `${...}` in `Fn::Sub`, and the `importKey` of each
+ * literal `Fn::ImportValue`, anywhere inside a value.
+ */
 export function referencedIds(value: Json | undefined): string[] {
   if (Array.isArray(value)) return value.flatMap(referencedIds);
   if (!isJsonObject(value)) return [];
   return Object.entries(value).flatMap(([key, inner]): string[] => {
     if (key === "Ref" && typeof inner === "string") return [inner];
+    if (key === "Fn::ImportValue" && typeof inner === "string") return [importKey(inner)];
     if (key === "Fn::GetAtt") {
       if (typeof inner === "string") return [inner.split(".")[0] as string];
       if (Array.isArray(inner) && typeof inner[0] === "string") return [inner[0]];
@@ -187,7 +196,10 @@ export function inferIam(
           );
           continue;
         }
-        const targets = resolve(resource);
+        // Roles are this stack's own; a target may also be an element another stack exports.
+        const targets = [...new Set(referencedIds(resource))].filter(
+          (id) => ids.has(id) || absorbedBy.has(id),
+        );
         if (targets.length === 0) {
           warnings.push(
             `IAM policy ${policy.logicalId}: resource ${JSON.stringify(resource)} is not in this stack; no relation inferred.`,

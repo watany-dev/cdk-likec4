@@ -104,6 +104,9 @@ export function toId(path: string): string {
   return /^[0-9]/.test(id) || RESERVED_IDS.has(id) ? `_${id}` : id;
 }
 
+/** View names that `emit` writes beside one view per module when there are several stacks. */
+const SEVERAL_STACK_VIEWS: readonly string[] = ["index", "alarms"];
+
 function quote(value: string): string {
   const escaped = Array.from(value, (char) => (char < " " || char === "\u007f" ? " " : char))
     .join("")
@@ -116,51 +119,111 @@ export function compare(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-export function emit(unmasked: Folded, unmaskedEdges: readonly Edge[]): string {
-  const mask = (path: ConstructPath) => constructPath(maskAccountIds(path));
-  const folded: Folded = {
-    ...unmasked,
-    stackPath: mask(unmasked.stackPath),
-    elements: unmasked.elements.map((element) => ({
-      ...element,
-      path: mask(element.path),
-      cfnTypes: element.cfnTypes.map(maskAccountIds),
-    })),
-  };
-  const edges = unmaskedEdges.map((edge) => ({
-    ...edge,
-    from: mask(edge.from),
-    to: mask(edge.to),
-    evidence: edge.evidence.map(maskAccountIds),
-  }));
-  const stackId = folded.stackPath.split("/").at(-1) as string;
-  const moduleId = toId(stackId);
-  const ids = new Map<string, string>();
-  for (const element of folded.elements) {
-    const id = toId(element.path);
-    const other = ids.get(id);
+/** Where a relation end is written: its module, its id there, and its full construct path. */
+interface End {
+  readonly module: string;
+  readonly id: string;
+  readonly path: ConstructPath;
+}
+
+/** `<module>.<id>` for a relation between modules. */
+function dotted(end: End): string {
+  if (/^_[0-9]/.test(end.id))
+    throw new InputError(
+      `Construct ${end.path} has the LikeC4 id ${end.id}, which a relation from another stack cannot reference.`,
+      "Rename the construct so that its stack-relative path starts with a letter; LikeC4 does not " +
+        "resolve an id that starts with _ and a digit after a dot.",
+    );
+  return `${end.module}.${end.id}`;
+}
+
+function relationLines(indent: string, relation: Edge & { fromRef: string; toRef: string }) {
+  return [
+    `${indent}${relation.fromRef} -[${relation.kind}]-> ${relation.toRef} {`,
+    `${indent}  metadata {`,
+    `${indent}    via ${quote(relation.via)}`,
+    `${indent}    confidence ${quote(relation.confidence)}`,
+    ...relation.evidence.map((evidence) => `${indent}    evidence ${quote(evidence)}`),
+    `${indent}  }`,
+    `${indent}}`,
+  ];
+}
+
+/**
+ * One module per stack, in the given order (stack path order). Edges name full construct paths;
+ * relations inside a module use short ids, relations between modules follow the modules.
+ */
+export function emit(unmaskedStacks: readonly Folded[], unmaskedEdges: readonly Edge[]): string {
+  const mask = (path: string) => constructPath(maskAccountIds(path));
+  const several = unmaskedStacks.length > 1;
+  const stackOfModule = new Map<string, ConstructPath>();
+  const ends = new Map<ConstructPath, End>();
+  const modules = unmaskedStacks.map((unmasked) => {
+    const stackPath = mask(unmasked.stackPath);
+    const title = stackPath.split("/").at(-1) as string;
+    const moduleId = toId(title);
+    const other = stackOfModule.get(moduleId);
     if (other !== undefined)
       throw new InputError(
-        `Constructs ${folded.stackPath}/${other} and ${folded.stackPath}/${element.path} both normalize to the LikeC4 id ${id}.`,
-        "Rename one of the constructs; ids are never numbered because numbering would change with construct order.",
+        `Stacks ${other} and ${stackPath} both normalize to the LikeC4 module id ${moduleId}.`,
+        "Rename one of the stacks; ids are never numbered because numbering would change with stack order.",
       );
-    ids.set(id, element.path);
-  }
-  const idOf = new Map([...ids].map(([id, path]) => [path, id]));
-  const elements = folded.elements
-    .map((element) => ({ ...element, id: idOf.get(element.path) as string }))
-    .sort((a, b) => compare(a.id, b.id));
-  const relations = edges
-    .map((edge) => ({
-      ...edge,
-      fromId: idOf.get(edge.from) as string,
-      toId: idOf.get(edge.to) as string,
-    }))
+    if (several && SEVERAL_STACK_VIEWS.includes(moduleId))
+      throw new InputError(
+        `Stack ${stackPath} has the LikeC4 module id ${moduleId}, which names a view of several stacks.`,
+        "Rename the stack.",
+      );
+    stackOfModule.set(moduleId, stackPath);
+    const ids = new Map<string, ConstructPath>();
+    const elements = unmasked.elements.map((element) => {
+      const path = mask(element.path);
+      const id = toId(path);
+      const clash = ids.get(id);
+      if (clash !== undefined)
+        throw new InputError(
+          `Constructs ${stackPath}/${clash} and ${stackPath}/${path} both normalize to the LikeC4 id ${id}.`,
+          "Rename one of the constructs; ids are never numbered because numbering would change with construct order.",
+        );
+      ids.set(id, path);
+      const cdkPath = constructPath(`${stackPath}/${path}`);
+      ends.set(cdkPath, { module: moduleId, id, path: cdkPath });
+      return {
+        id,
+        kind: element.kind,
+        icon: element.icon,
+        path,
+        cdkPath,
+        cfnTypes: element.cfnTypes.map(maskAccountIds),
+      };
+    });
+    return {
+      id: moduleId,
+      title,
+      stackPath,
+      elements: elements.sort((a, b) => compare(a.id, b.id)),
+    };
+  });
+  const relations = unmaskedEdges
+    .map((edge) => {
+      const from = ends.get(mask(edge.from)) as End;
+      const to = ends.get(mask(edge.to)) as End;
+      const inner = from.module === to.module;
+      return {
+        ...edge,
+        evidence: edge.evidence.map(maskAccountIds),
+        module: inner ? from.module : undefined,
+        fromRef: inner ? from.id : dotted(from),
+        toRef: inner ? to.id : dotted(to),
+      };
+    })
     .sort(
-      (a, b) => compare(a.fromId, b.fromId) || compare(a.toId, b.toId) || compare(a.kind, b.kind),
+      (a, b) =>
+        compare(a.fromRef, b.fromRef) || compare(a.toRef, b.toRef) || compare(a.kind, b.kind),
     );
 
-  const kinds = [...new Set(["module", ...elements.map((element) => element.kind)])].sort(compare);
+  const kinds = [
+    ...new Set(["module", ...modules.flatMap((module) => module.elements.map((e) => e.kind))]),
+  ].sort(compare);
   const relationKinds = [...new Set(relations.map((relation) => relation.kind))].sort(compare);
   const lines = [
     HEADER,
@@ -171,59 +234,68 @@ export function emit(unmasked: Folded, unmaskedEdges: readonly Edge[]): string {
     "}",
     "",
     "model {",
-    `  ${moduleId} = module ${quote(stackId)} {`,
-    "    #generated",
-    "    metadata {",
-    `      cdkPath ${quote(folded.stackPath)}`,
-    "    }",
   ];
-  for (const element of elements) {
+  modules.forEach((module, index) => {
+    if (index > 0) lines.push("");
     lines.push(
-      "",
-      `    ${element.id} = ${element.kind} ${quote(element.path)} {`,
-      "      #generated",
-      ...(element.icon === undefined ? [] : [`      icon ${element.icon}`]),
-      "      metadata {",
-      `        cdkPath ${quote(`${folded.stackPath}/${element.path}`)}`,
-      `        cfnTypes ${quote(element.cfnTypes.join(", "))}`,
-      "      }",
+      `  ${module.id} = module ${quote(module.title)} {`,
+      "    #generated",
+      "    metadata {",
+      `      cdkPath ${quote(module.stackPath)}`,
       "    }",
     );
-  }
-  if (relations.length > 0) lines.push("");
-  for (const relation of relations) {
-    lines.push(
-      `    ${relation.fromId} -[${relation.kind}]-> ${relation.toId} {`,
-      "      metadata {",
-      `        via ${quote(relation.via)}`,
-      `        confidence ${quote(relation.confidence)}`,
-      ...relation.evidence.map((evidence) => `        evidence ${quote(evidence)}`),
-      "      }",
-      "    }",
-    );
-  }
-  const alarms = `${moduleId}.* where kind is alarm`;
-  const hasAlarms = elements.some((element) => element.kind === "alarm");
-  lines.push(
-    "  }",
-    "}",
-    "",
-    "views {",
-    `  view index of ${moduleId} {`,
-    "    include *",
-    ...(hasAlarms
+    for (const element of module.elements) {
+      lines.push(
+        "",
+        `    ${element.id} = ${element.kind} ${quote(element.path)} {`,
+        "      #generated",
+        ...(element.icon === undefined ? [] : [`      icon ${element.icon}`]),
+        "      metadata {",
+        `        cdkPath ${quote(element.cdkPath)}`,
+        `        cfnTypes ${quote(element.cfnTypes.join(", "))}`,
+        "      }",
+        "    }",
+      );
+    }
+    const inner = relations.filter((relation) => relation.module === module.id);
+    if (inner.length > 0) lines.push("");
+    for (const relation of inner) lines.push(...relationLines("    ", relation));
+    lines.push("  }");
+  });
+  const between = relations.filter((relation) => relation.module === undefined);
+  if (between.length > 0) lines.push("");
+  for (const relation of between) lines.push(...relationLines("  ", relation));
+  lines.push("}", "", "views {");
+  const alarmsOf = (module: { id: string }) => `${module.id}.* where kind is alarm`;
+  const hasAlarms = (module: (typeof modules)[number]) =>
+    module.elements.some((element) => element.kind === "alarm");
+  const moduleView = (name: string, module: (typeof modules)[number]) => ({
+    head: `${name} of ${module.id}`,
+    body: ["include *", ...(hasAlarms(module) ? [`exclude ${alarmsOf(module)}`] : [])],
+  });
+  const withAlarms = modules.filter(hasAlarms);
+  // One stack: its module. Several: the modules and the relations between them, then each module.
+  // Alarms go to their own view either way.
+  const views = [
+    ...(several
       ? [
-          `    exclude ${alarms}`,
-          "  }",
-          "",
-          `  view alarms of ${moduleId} {`,
-          "    title 'Alarms'",
-          `    include ${alarms}`,
+          { head: "index", body: ["include *"] },
+          ...modules.map((module) => moduleView(module.id, module)),
         ]
-      : []),
-    "  }",
-    "}",
-    "",
-  );
+      : modules.map((module) => moduleView("index", module))),
+    ...(withAlarms.length === 0
+      ? []
+      : [
+          {
+            head: several ? "alarms" : `alarms of ${(withAlarms[0] as { id: string }).id}`,
+            body: ["title 'Alarms'", ...withAlarms.map((module) => `include ${alarmsOf(module)}`)],
+          },
+        ]),
+  ];
+  views.forEach(({ head, body }, index) => {
+    if (index > 0) lines.push("");
+    lines.push(`  view ${head} {`, ...body.map((line) => `    ${line}`), "  }");
+  });
+  lines.push("}", "");
   return lines.join("\n");
 }

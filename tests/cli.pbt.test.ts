@@ -20,14 +20,21 @@ const edit = (text: string) =>
     .map(({ at, remove, insert }) => text.slice(0, at) + insert + text.slice(at + remove))
     .filter((edited) => edited !== text);
 
+/** Every module id and every leaf as `<module>.<leaf>`. */
 function elementIds(model: string): string[] {
-  const module = /^ {2}(\w+) = module /m.exec(model)?.[1];
-  const leaves = [...model.matchAll(/^ {4}(\w+) = \w+ '/gm)].map(
-    (match) => `${module}.${match[1]}`,
-  );
-  if (module === undefined || leaves.length === 0)
-    throw new Error("model.c4 has no module or leaf");
-  return [module, ...leaves];
+  const ids: string[] = [];
+  let module = "";
+  for (const line of model.split("\n")) {
+    const opened = /^ {2}(\w+) = module /.exec(line)?.[1];
+    if (opened !== undefined) {
+      module = opened;
+      ids.push(opened);
+    }
+    const leaf = /^ {4}(\w+) = \w+ '/.exec(line)?.[1];
+    if (leaf !== undefined) ids.push(`${module}.${leaf}`);
+  }
+  if (module === "" || ids.length === 1) throw new Error("model.c4 has no module or leaf");
+  return ids;
 }
 
 const view = (id: string) => `views {\n  view v {\n    include ${id}\n  }\n}\n`;

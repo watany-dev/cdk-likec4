@@ -64,13 +64,15 @@ describe("emit", () => {
   it("writes a module with sorted elements, used kinds, and no relationships when there are none", () => {
     expect(
       emit(
-        folded(
-          [
-            ["Zeta/Resource", "bucket"],
-            ["Alpha", "resource"],
-          ],
-          "Sample",
-        ),
+        [
+          folded(
+            [
+              ["Zeta/Resource", "bucket"],
+              ["Alpha", "resource"],
+            ],
+            "Sample",
+          ),
+        ],
         [],
       ),
     ).toBe(
@@ -119,16 +121,18 @@ describe("emit", () => {
   });
   it("writes relationships sorted by (from, to, kind) with via, confidence and every evidence", () => {
     const text = emit(
-      folded([
-        ["B", "function"],
-        ["A", "function"],
-        ["C", "database"],
-      ]),
       [
-        edge("B", "C", "write", ["P2: s3:PutObject"]),
-        edge("A", "C", "read", ["P1: s3:GetObject", "P3: s3:ListBucket"]),
-        edge("A", "B", "invoke", ["P1: lambda:InvokeFunction"]),
-        edge("A", "C", "publish", ["P4: sns:Publish"]),
+        folded([
+          ["B", "function"],
+          ["A", "function"],
+          ["C", "database"],
+        ]),
+      ],
+      [
+        edge("Stack/B", "Stack/C", "write", ["P2: s3:PutObject"]),
+        edge("Stack/A", "Stack/C", "read", ["P1: s3:GetObject", "P3: s3:ListBucket"]),
+        edge("Stack/A", "Stack/B", "invoke", ["P1: lambda:InvokeFunction"]),
+        edge("Stack/A", "Stack/C", "publish", ["P4: sns:Publish"]),
       ],
     );
     expect(text).toContain(
@@ -187,10 +191,12 @@ describe("emit", () => {
       ["Other", "resource"],
     ]);
     const text = emit(
-      {
-        ...base,
-        elements: base.elements.map((e) => (e.path === "Fn" ? { ...e, icon: "aws:lambda" } : e)),
-      },
+      [
+        {
+          ...base,
+          elements: base.elements.map((e) => (e.path === "Fn" ? { ...e, icon: "aws:lambda" } : e)),
+        },
+      ],
       [],
     );
     expect(text).toContain(
@@ -208,10 +214,12 @@ describe("emit", () => {
   });
   it("leaves alarms out of the index view and gives them a view of their own", () => {
     const text = emit(
-      folded([
-        ["Fn", "function"],
-        ["Errors", "alarm"],
-      ]),
+      [
+        folded([
+          ["Fn", "function"],
+          ["Errors", "alarm"],
+        ]),
+      ],
       [],
     );
     expect(text).toContain("  element alarm\n");
@@ -233,7 +241,7 @@ describe("emit", () => {
     );
   });
   it("quotes backslashes and single quotes, and takes the module id from the last stack path segment", () => {
-    const text = emit(folded([["It's\\x", "resource"]], "Stage/My-Stack"), []);
+    const text = emit([folded([["It's\\x", "resource"]], "Stage/My-Stack")], []);
     expect(text).toContain("  myStack = module 'My-Stack' {");
     expect(text).toContain("      cdkPath 'Stage/My-Stack'");
     expect(text).toContain("    itSX = resource 'It\\'s\\\\x' {");
@@ -241,14 +249,20 @@ describe("emit", () => {
   });
   it("masks account ids in ids, titles, paths and evidence", () => {
     const text = emit(
-      folded(
-        [
-          ["Logs-123456789012", "bucket"],
-          ["Fn", "function"],
-        ],
-        "Prod-123456789012",
-      ),
-      [edge("Fn", "Logs-123456789012", "read", ["P: arn:aws:s3:::logs-123456789012"])],
+      [
+        folded(
+          [
+            ["Logs-123456789012", "bucket"],
+            ["Fn", "function"],
+          ],
+          "Prod-123456789012",
+        ),
+      ],
+      [
+        edge("Prod-123456789012/Fn", "Prod-123456789012/Logs-123456789012", "read", [
+          "P: arn:aws:s3:::logs-123456789012",
+        ]),
+      ],
     );
     expect(text).not.toMatch(/[0-9]{12}/);
     expect(text).toContain("  prod = module 'Prod-************' {");
@@ -257,7 +271,7 @@ describe("emit", () => {
     expect(text).toContain("        evidence 'P: arn:aws:s3:::logs-************'");
   });
   it("uses LF only, ends with one newline, and has no timestamps", () => {
-    const text = emit(folded([["A", "resource"]]), []);
+    const text = emit([folded([["A", "resource"]])], []);
     expect(text).not.toContain("\r");
     expect(text.endsWith("}\n")).toBe(true);
     expect(text.endsWith("\n\n")).toBe(false);
@@ -266,15 +280,263 @@ describe("emit", () => {
   it("stops on ids that collide after normalization instead of numbering them", () => {
     const run = () =>
       emit(
-        folded([
-          ["My-Bucket", "bucket"],
-          ["MyBucket", "bucket"],
-        ]),
+        [
+          folded([
+            ["My-Bucket", "bucket"],
+            ["MyBucket", "bucket"],
+          ]),
+        ],
         [],
       );
     expect(run).toThrow(InputError);
     expect(run).toThrow(
       /^Constructs Stack\/My-Bucket and Stack\/MyBucket both normalize to the LikeC4 id myBucket\.\nFix: Rename one/,
     );
+  });
+
+  describe("with several stacks", () => {
+    const api = folded(
+      [
+        ["Handler", "function"],
+        ["Endpoint", "api"],
+      ],
+      "Api",
+    );
+    const data = folded([["Orders", "database"]], "Data");
+
+    it("writes one module per stack, cross-module relations after the modules, and a view per module", () => {
+      expect(
+        emit(
+          [api, data],
+          [
+            edge("Api/Handler", "Data/Orders", "write", ["P: dynamodb:PutItem"]),
+            edge("Api/Endpoint", "Api/Handler", "route", ["M: AWS::ApiGateway::Method"]),
+          ],
+        ),
+      ).toBe(
+        [
+          HEADER,
+          "specification {",
+          "  element api",
+          "  element database",
+          "  element function",
+          "  element module",
+          "  relationship route",
+          "  relationship write",
+          "  tag generated",
+          "}",
+          "",
+          "model {",
+          "  api = module 'Api' {",
+          "    #generated",
+          "    metadata {",
+          "      cdkPath 'Api'",
+          "    }",
+          "",
+          "    endpoint = api 'Endpoint' {",
+          "      #generated",
+          "      metadata {",
+          "        cdkPath 'Api/Endpoint'",
+          "        cfnTypes 'T::Endpoint, AWS::IAM::Role'",
+          "      }",
+          "    }",
+          "",
+          "    handler = function 'Handler' {",
+          "      #generated",
+          "      metadata {",
+          "        cdkPath 'Api/Handler'",
+          "        cfnTypes 'T::Handler, AWS::IAM::Role'",
+          "      }",
+          "    }",
+          "",
+          "    endpoint -[route]-> handler {",
+          "      metadata {",
+          "        via 'iam'",
+          "        confidence 'high'",
+          "        evidence 'M: AWS::ApiGateway::Method'",
+          "      }",
+          "    }",
+          "  }",
+          "",
+          "  data = module 'Data' {",
+          "    #generated",
+          "    metadata {",
+          "      cdkPath 'Data'",
+          "    }",
+          "",
+          "    orders = database 'Orders' {",
+          "      #generated",
+          "      metadata {",
+          "        cdkPath 'Data/Orders'",
+          "        cfnTypes 'T::Orders, AWS::IAM::Role'",
+          "      }",
+          "    }",
+          "  }",
+          "",
+          "  api.handler -[write]-> data.orders {",
+          "    metadata {",
+          "      via 'iam'",
+          "      confidence 'high'",
+          "      evidence 'P: dynamodb:PutItem'",
+          "    }",
+          "  }",
+          "}",
+          "",
+          "views {",
+          "  view index {",
+          "    include *",
+          "  }",
+          "",
+          "  view api of api {",
+          "    include *",
+          "  }",
+          "",
+          "  view data of data {",
+          "    include *",
+          "  }",
+          "}",
+          "",
+        ].join("\n"),
+      );
+    });
+    it("writes no cross-module section when every relation stays inside its module", () => {
+      const text = emit([api, data], []);
+      expect(text).toContain("    }\n  }\n}\n\nviews {\n  view index {\n");
+    });
+    it("sorts cross-module relations by (from, to, kind) of their dotted references", () => {
+      const text = emit(
+        [api, data],
+        [
+          edge("Data/Orders", "Api/Handler", "trigger", ["E: AWS::Lambda::EventSourceMapping"]),
+          edge("Api/Handler", "Data/Orders", "write", ["P: dynamodb:PutItem"]),
+          edge("Api/Endpoint", "Data/Orders", "uses", ["P2: kms:Decrypt"]),
+          edge("Api/Handler", "Data/Orders", "read", ["P: dynamodb:GetItem"]),
+        ],
+      );
+      expect(text.match(/^ {2}\S+ -\[\w+\]-> \S+ \{$/gm)).toEqual([
+        "  api.endpoint -[uses]-> data.orders {",
+        "  api.handler -[read]-> data.orders {",
+        "  api.handler -[write]-> data.orders {",
+        "  data.orders -[trigger]-> api.handler {",
+      ]);
+      expect(text).toContain(
+        "  relationship read\n  relationship trigger\n  relationship uses\n  relationship write\n",
+      );
+    });
+    it("checks leaf ids per module, so two stacks may hold the same construct path", () => {
+      const text = emit(
+        [folded([["Handler", "function"]], "A"), folded([["Handler", "function"]], "B")],
+        [edge("A/Handler", "B/Handler", "invoke", ["P: lambda:InvokeFunction"])],
+      );
+      expect(text.match(/^ {4}handler = function 'Handler' \{$/gm)).toHaveLength(2);
+      expect(text).toContain("  a.handler -[invoke]-> b.handler {");
+    });
+    it("stops on stacks whose module ids collide instead of numbering them", () => {
+      const run = (first: string, second: string) => () =>
+        emit([folded([["A", "resource"]], first), folded([["B", "resource"]], second)], []);
+      expect(run("My-Api", "MyApi")).toThrow(InputError);
+      expect(run("My-Api", "MyApi")).toThrow(
+        /^Stacks My-Api and MyApi both normalize to the LikeC4 module id myApi\.\nFix: Rename one of the stacks/,
+      );
+      expect(run("Api", "Team/Api")).toThrow(/^Stacks Api and Team\/Api both normalize/);
+    });
+    it.each(["Index", "Alarms"])(
+      "stops on a stack whose module id names a view of several stacks (%s)",
+      (stack) => {
+        const id = stack.toLowerCase();
+        const run = () =>
+          emit([folded([["A", "resource"]], "Data"), folded([["B", "resource"]], stack)], []);
+        expect(run).toThrow(InputError);
+        expect(run).toThrow(
+          new RegExp(`^Stack ${stack} has the LikeC4 module id ${id}, .*\\nFix: Rename the stack`),
+        );
+        expect(emit([folded([["B", "resource"]], stack)], [])).toContain(
+          `  view index of ${id} {\n`,
+        );
+      },
+    );
+    it("gathers the alarms of several stacks into one view", () => {
+      const model = emit(
+        [
+          folded(
+            [
+              ["Fn", "function"],
+              ["Alarm", "alarm"],
+            ],
+            "Api",
+          ),
+          folded([["Table", "database"]], "Data"),
+          folded([["Alarm", "alarm"]], "Ops"),
+        ],
+        [],
+      );
+      expect(model).toContain(
+        [
+          "  view api of api {",
+          "    include *",
+          "    exclude api.* where kind is alarm",
+          "  }",
+          "",
+          "  view data of data {",
+          "    include *",
+          "  }",
+          "",
+          "  view ops of ops {",
+          "    include *",
+          "    exclude ops.* where kind is alarm",
+          "  }",
+          "",
+          "  view alarms {",
+          "    title 'Alarms'",
+          "    include api.* where kind is alarm",
+          "    include ops.* where kind is alarm",
+          "  }",
+          "}",
+          "",
+        ].join("\n"),
+      );
+    });
+    it("stops on a cross-module relation to an id that LikeC4 cannot resolve after a dot", () => {
+      const stacks = [
+        folded([["Fn", "function"]], "Api"),
+        folded(
+          [
+            ["1st", "queue"],
+            ["2nd", "queue"],
+          ],
+          "Data",
+        ),
+      ];
+      const run = (from: string, to: string) => () =>
+        emit(stacks, [edge(from, to, "write", ["P: sqs:SendMessage"])]);
+      expect(run("Api/Fn", "Data/1st")).toThrow(InputError);
+      expect(run("Api/Fn", "Data/1st")).toThrow(
+        /^Construct Data\/1st has the LikeC4 id _1st, which a relation from another stack cannot reference\.\nFix: Rename the construct so that its stack-relative path starts with a letter; LikeC4 does not resolve an id that starts with _ and a digit after a dot\.$/,
+      );
+      expect(run("Data/2nd", "Api/Fn")).toThrow(/^Construct Data\/2nd has the LikeC4 id _2nd/);
+      expect(run("Data/2nd", "Data/1st")()).toContain("    _2nd -[write]-> _1st {");
+      expect(
+        emit(
+          [folded([["Fn", "function"]], "Api"), folded([["Task_1", "queue"]], "Data")],
+          [edge("Api/Fn", "Data/Task_1", "write", ["P: sqs:SendMessage"])],
+        ),
+      ).toContain("  api.fn -[write]-> data.task_1 {");
+    });
+    it("masks account ids in module ids and cross-module references", () => {
+      const text = emit(
+        [
+          folded([["Fn", "function"]], "Prod-123456789012"),
+          folded([["Logs-123456789012", "bucket"]], "Data"),
+        ],
+        [
+          edge("Prod-123456789012/Fn", "Data/Logs-123456789012", "read", [
+            "P: arn:aws:s3:::logs-123456789012",
+          ]),
+        ],
+      );
+      expect(text).not.toMatch(/[0-9]{12}/);
+      expect(text).toContain("  prod.fn -[read]-> data.logs {");
+      expect(text).toContain("  view prod of prod {");
+    });
   });
 });

@@ -157,6 +157,9 @@ views {
 }
 ```
 
+スタックが 2 つ以上なら、スタックごとの `module` に加えて、`Fn::ImportValue` と相手スタックの export を名前で照合した、スタックをまたぐ関係（`api.handler -[readwrite]-> data.orders`）も出します。
+ビューは全体の `view index` とスタックごとの `view <module> of <module>` になります。照合できない import（同じ名前の export が複数ある、export が assembly にないなど）は警告して飛ばします。
+
 要素の ID は、スタックからの construct path を lowerCamelCase にしたものです（`Artifacts/Bucket` → `artifactsBucket`）。
 construct の名前を変えると ID も変わり、`check` が手書きファイルの参照切れとして知らせます。
 
@@ -164,7 +167,7 @@ construct の名前を変えると ID も変わり、`check` が手書きファ�
 
 ## 今の制限
 
-- 対応する `cdk.out` は **Stage なし・スタック 1 つ**だけです。Stage や複数スタック、`NestedStack` を含む場合は終了コード 2 で止まります。
+- 対応する `cdk.out` は **Stage なし**のものだけです。Stage や `NestedStack` を含む場合は終了コード 2 で止まります。スタックは複数あってもかまいません。
 - `aws:cdk:path` metadata が必要です。`cdk synth` は既定で付けます。コード内で `new App()` から synth する場合は context `aws:cdk:enable-path-metadata: true` を渡してください。
 - 出力は `model.c4` だけです。デプロイモデルはまだありません。
 - 要素には LikeC4 同梱の AWS アイコン（`icon aws:lambda` など）を付けます。合うアイコンがない種別（`AWS::EC2::SecurityGroup` など）には付けません。アイコンは LikeC4 の UI（`likec4 start`）で描かれ、Graphviz の SVG には描かれません。

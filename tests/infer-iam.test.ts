@@ -1,11 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
-import { parseTemplate, parseTree, stackLayout } from "../src/core/assembly.js";
 import { extract } from "../src/core/extract.js";
 import { fold } from "../src/core/fold.js";
-import { classify, inferIam, kindFor, referencedIds } from "../src/core/infer-iam.js";
+import { classify, importKey, inferIam, kindFor, referencedIds } from "../src/core/infer-iam.js";
 import { generate } from "../src/core/index.js";
 import type { Json } from "../src/core/ir.js";
-import { assembly } from "./helpers.js";
+import { assembly, onlyStack } from "./helpers.js";
 import type { TestResource } from "./helpers.js";
 
 const arn = (id: string): Json => ({ "Fn::GetAtt": [id, "Arn"] });
@@ -38,9 +37,8 @@ function base(statements: Json): Record<string, TestResource> {
 }
 
 function infer(resources: Record<string, TestResource>) {
-  const input = assembly(resources);
-  const template = parseTemplate(input.template, "t");
-  const folded = fold(extract(stackLayout(input.manifest), parseTree(input.tree), template));
+  const { layout, tree, template } = onlyStack(assembly(resources));
+  const folded = fold(extract(layout, tree, template));
   return inferIam(template, folded.absorbedBy);
 }
 
@@ -117,6 +115,12 @@ describe("referencedIds", () => {
     );
     expect(referencedIds(["*", 1, null, true])).toEqual([]);
     expect(referencedIds(undefined)).toEqual([]);
+  });
+  it("names a literal Fn::ImportValue by a key no logical id can equal, and reads inside a computed one", () => {
+    expect(referencedIds({ "Fn::ImportValue": "Data:Arn" })).toEqual([importKey("Data:Arn")]);
+    expect(importKey("Data:Arn")).not.toMatch(/^[A-Za-z0-9]+$/);
+    expect(importKey("A")).not.toBe(importKey("B"));
+    expect(referencedIds({ "Fn::ImportValue": { "Fn::Sub": "${Env}-arn" } })).toEqual(["Env"]);
   });
 });
 

@@ -4,7 +4,7 @@ import {
   parseJson,
   parseTemplate,
   parseTree,
-  stackLayout,
+  stackLayouts,
 } from "../src/core/assembly.js";
 import { InputError } from "../src/core/errors.js";
 import type { Json } from "../src/core/ir.js";
@@ -39,53 +39,82 @@ describe("parseJson", () => {
   });
 });
 
-describe("stackLayout", () => {
+describe("stackLayouts", () => {
   it("finds the single stack, its template and tree", () => {
     const manifest = { version: "55.0.0", artifacts: { Tree: tree, S: stack("Sample") } };
-    expect(stackLayout(manifest)).toEqual({
-      artifactId: "S",
-      stackPath: "Sample",
-      templateFile: "S.template.json",
-      treeFile: "tree.json",
-    });
+    expect(stackLayouts(manifest)).toEqual([
+      {
+        artifactId: "S",
+        stackPath: "Sample",
+        templateFile: "S.template.json",
+        treeFile: "tree.json",
+      },
+    ]);
+  });
+  it("lists every stack sorted by stack path, all sharing tree.json", () => {
+    const manifest = {
+      artifacts: {
+        A: { ...stack("Zeta"), properties: { templateFile: "A.template.json" } },
+        B: { ...stack("Team/Api"), properties: { templateFile: "B.template.json" } },
+        C: { ...stack("Data"), properties: { templateFile: "C.template.json" } },
+        Tree: tree,
+      },
+    };
+    expect(stackLayouts(manifest)).toEqual([
+      {
+        artifactId: "C",
+        stackPath: "Data",
+        templateFile: "C.template.json",
+        treeFile: "tree.json",
+      },
+      {
+        artifactId: "B",
+        stackPath: "Team/Api",
+        templateFile: "B.template.json",
+        treeFile: "tree.json",
+      },
+      {
+        artifactId: "A",
+        stackPath: "Zeta",
+        templateFile: "A.template.json",
+        treeFile: "tree.json",
+      },
+    ]);
   });
   it("falls back to the artifact id when displayName is missing", () => {
-    expect(stackLayout({ artifacts: { S: stack(), Tree: tree } }).stackPath).toBe("S");
+    expect(stackLayouts({ artifacts: { S: stack(), Tree: tree } })[0]?.stackPath).toBe("S");
   });
-  it("rejects zero stacks, several stacks and stages with the cause and a fix", () => {
-    expect(inputError(() => stackLayout({ artifacts: { Tree: tree } })).message).toMatch(
-      /no aws:cloudformation:stack artifact\.\nFix: .*exactly one stack/,
+  it("rejects zero stacks and stages with the cause and a fix", () => {
+    expect(inputError(() => stackLayouts({ artifacts: { Tree: tree } })).message).toMatch(
+      /^manifest\.json has no aws:cloudformation:stack artifact\.\nFix: .*at least one Stack/,
     );
-    expect(inputError(() => stackLayout({})).message).toMatch(/no aws:cloudformation:stack/);
-    expect(
-      inputError(() => stackLayout({ artifacts: { B: stack(), A: stack(), Tree: tree } })).message,
-    ).toMatch(/has 2 stacks \(A, B\)\.\nFix: /);
+    expect(inputError(() => stackLayouts({})).message).toMatch(/no aws:cloudformation:stack/);
     expect(
       inputError(() =>
-        stackLayout({
+        stackLayouts({
           artifacts: { S: stack(), Tree: tree, Dev: { type: "cdk:cloud-assembly" } },
         }),
       ).message,
     ).toMatch(/nested assemblies \(Stages: Dev\)\.\nFix: .*Stages are not supported/);
   });
   it("requires tree.json and a template file", () => {
-    expect(inputError(() => stackLayout({ artifacts: { S: stack() } })).message).toMatch(
+    expect(inputError(() => stackLayouts({ artifacts: { S: stack() } })).message).toMatch(
       /no cdk:tree artifact.*\nFix: .*treeMetadata/,
     );
     expect(
       inputError(() =>
-        stackLayout({ artifacts: { S: { type: "aws:cloudformation:stack" }, Tree: tree } }),
+        stackLayouts({ artifacts: { S: { type: "aws:cloudformation:stack" }, Tree: tree } }),
       ).message,
     ).toMatch(/artifact S properties must be a JSON object/);
     expect(
       inputError(() =>
-        stackLayout({
+        stackLayouts({
           artifacts: { S: { type: "aws:cloudformation:stack", properties: {} }, Tree: tree },
         }),
       ).message,
     ).toMatch(/properties\.templateFile must be a non-empty string/);
     expect(
-      inputError(() => stackLayout({ artifacts: { S: stack(), Tree: { type: "cdk:tree" } } }))
+      inputError(() => stackLayouts({ artifacts: { S: stack(), Tree: { type: "cdk:tree" } } }))
         .message,
     ).toMatch(/artifact Tree properties must be a JSON object/);
   });
@@ -98,7 +127,7 @@ describe("stackLayout", () => {
           Tree: tree,
         },
       };
-      expect(inputError(() => stackLayout(manifest)).message).toMatch(/points outside/);
+      expect(inputError(() => stackLayouts(manifest)).message).toMatch(/points outside/);
     },
   );
   it.each(["a..b.json", "sub/x.json", "..x.json"])("accepts inner relative files: %s", (file) => {
@@ -108,14 +137,14 @@ describe("stackLayout", () => {
         Tree: tree,
       },
     };
-    expect(stackLayout(manifest).templateFile).toBe(file);
+    expect(stackLayouts(manifest)[0]?.templateFile).toBe(file);
   });
   it("rejects non-object manifests and artifacts", () => {
-    expect(inputError(() => stackLayout([] as Json)).message).toMatch(
+    expect(inputError(() => stackLayouts([] as Json)).message).toMatch(
       /^manifest\.json must be a JSON object/,
     );
-    expect(inputError(() => stackLayout({ artifacts: [] })).message).toMatch(/artifacts must be/);
-    expect(inputError(() => stackLayout({ artifacts: { S: 1 } })).message).toMatch(
+    expect(inputError(() => stackLayouts({ artifacts: [] })).message).toMatch(/artifacts must be/);
+    expect(inputError(() => stackLayouts({ artifacts: { S: 1 } })).message).toMatch(
       /artifact S must be/,
     );
   });
@@ -212,6 +241,31 @@ describe("parseTemplate", () => {
       { logicalId: "B", type: "AWS::S3::Bucket", path: "S/B/Resource", properties: {} },
       { logicalId: "C", type: "AWS::SQS::Queue", properties: {} },
     ]);
+  });
+  it("reads literal export names with their values and ignores other outputs", () => {
+    const parsed = parseTemplate(
+      {
+        Resources: {},
+        Outputs: {
+          Arn: { Value: { "Fn::GetAtt": ["Q", "Arn"] }, Export: { Name: "S:Arn" } },
+          Plain: { Value: { Ref: "Q" } },
+          Computed: { Value: "x", Export: { Name: { "Fn::Sub": "${AWS::StackName}-x" } } },
+          NoValue: { Export: { Name: "S:NoValue" } },
+          Odd: 3,
+          Null: null,
+          OddExport: { Value: "y", Export: "S:Odd" },
+          Name: { Value: "literal", Export: { Name: "S:Name" } },
+        },
+      },
+      "S.template.json",
+    );
+    expect(parsed.exports).toEqual([
+      ["S:Arn", { "Fn::GetAtt": ["Q", "Arn"] }],
+      ["S:NoValue", null],
+      ["S:Name", "literal"],
+    ]);
+    expect(parseTemplate({ Resources: {} }, "t.json").exports).toEqual([]);
+    expect(parseTemplate({ Resources: {}, Outputs: [] }, "t.json").exports).toEqual([]);
   });
   it("rejects templates without resources or types", () => {
     expect(inputError(() => parseTemplate({}, "S.template.json")).message).toMatch(

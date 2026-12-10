@@ -44,15 +44,16 @@ describe("emitted model.c4 is accepted by the LikeC4 parser", () => {
       })),
       absorbedBy: new Map(),
     };
+    const full = (path: string) => constructPath(`Stack/${path}`);
     const edges = paths.slice(1).map((to, index) => ({
-      from: paths[index] as (typeof paths)[number],
-      to,
+      from: full(paths[index] as string),
+      to: full(to),
       kind: "read" as const,
       via: "iam" as const,
       confidence: "high" as const,
       evidence: [`P${index}: s3:GetObject`],
     }));
-    expect(await errorsOf(emit(folded, edges))).toEqual([]);
+    expect(await errorsOf(emit([folded], edges))).toEqual([]);
   }, 120000);
 
   it("for module names that are LikeC4 keywords", async () => {
@@ -62,7 +63,7 @@ describe("emitted model.c4 is accepted by the LikeC4 parser", () => {
         elements: [{ path: constructPath("Fn"), kind: "function", icon: undefined, cfnTypes: [] }],
         absorbedBy: new Map(),
       };
-      expect(await errorsOf(emit(folded, []))).toEqual([]);
+      expect(await errorsOf(emit([folded], []))).toEqual([]);
     }
   }, 60000);
 
@@ -76,16 +77,19 @@ describe("emitted model.c4 is accepted by the LikeC4 parser", () => {
       ],
       absorbedBy: new Map(),
     };
-    const text = emit(folded, [
-      {
-        from: constructPath(`A ${odd}`),
-        to: constructPath("B"),
-        kind: "read",
-        via: "iam",
-        confidence: "high",
-        evidence: [`Raw: ${odd}`],
-      },
-    ]);
+    const text = emit(
+      [folded],
+      [
+        {
+          from: constructPath(`Stack/A ${odd}`),
+          to: constructPath("Stack/B"),
+          kind: "read",
+          via: "iam",
+          confidence: "high",
+          evidence: [`Raw: ${odd}`],
+        },
+      ],
+    );
     expect(text).not.toMatch(/[\r\t]/);
     expect(await errorsOf(text)).toEqual([]);
   }, 60000);
@@ -102,9 +106,68 @@ describe("emitted model.c4 is accepted by the LikeC4 parser", () => {
       })),
       absorbedBy: new Map(),
     });
-    expect(await errorsOf(emit(folded(icons), []))).toEqual([]);
-    expect(await errorsOf(emit(folded(["aws:not-a-real-icon"]), []))).toEqual([
+    expect(await errorsOf(emit([folded(icons)], []))).toEqual([]);
+    expect(await errorsOf(emit([folded(["aws:not-a-real-icon"])], []))).toEqual([
       expect.stringMatching(/not-a-real-icon/),
     ]);
+  }, 60000);
+
+  it("for several modules with relations inside and across modules", async () => {
+    const stack = (stackPath: string, ...paths: string[]): Folded => ({
+      stackPath: constructPath(stackPath),
+      elements: paths.map((path) => ({
+        path: constructPath(path),
+        kind: "function",
+        icon: "aws:lambda",
+        cfnTypes: ["AWS::Lambda::Function"],
+      })),
+      absorbedBy: new Map(),
+    });
+    const relation = (from: string, to: string) => ({
+      from: constructPath(from),
+      to: constructPath(to),
+      kind: "read" as const,
+      via: "iam" as const,
+      confidence: "high" as const,
+      evidence: ["P: s3:GetObject"],
+    });
+    const text = emit(
+      [
+        stack("Api", "Data", "Handler", "View"),
+        stack("Data", "Orders", "Task_1"),
+        stack("9", "Model", "1st"),
+      ],
+      [
+        relation("Api/Handler", "Api/Data"),
+        relation("Api/Handler", "Data/Orders"),
+        relation("Data/Orders", "Api/View"),
+        relation("Api/Handler", "Data/Task_1"),
+        relation("9/Model", "Api/Handler"),
+        relation("9/1st", "9/Model"),
+      ],
+    );
+    expect(await errorsOf(text)).toEqual([]);
+    const likec4 = await LikeC4.fromSource(text);
+    try {
+      const model = await likec4.computedModel();
+      expect(
+        [...model.relationships()].map((r) => `${r.source.id} -> ${r.target.id}`).sort(),
+      ).toEqual([
+        "_9._1st -> _9.model",
+        "_9.model -> api.handler",
+        "api.handler -> api.data",
+        "api.handler -> data.orders",
+        "api.handler -> data.task_1",
+        "data.orders -> api._view",
+      ]);
+      expect([...model.views()].map((view) => view.id).sort()).toEqual([
+        "_9",
+        "api",
+        "data",
+        "index",
+      ]);
+    } finally {
+      await likec4.dispose();
+    }
   }, 60000);
 });
