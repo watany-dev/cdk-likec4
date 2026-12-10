@@ -548,7 +548,7 @@ describe("generator invariants", () => {
     target: fc.option(fc.constantFrom(...REF_TARGETS), { nil: undefined }),
   });
 
-  it("INV-18: listed property references point the owner of the relation → the other end with the table's kind, high confidence and evidence; unlisted ones make nothing", () => {
+  it("INV-20: listed property references point the owner of the relation → the other end with the table's kind, high confidence and evidence; unlisted ones make nothing", () => {
     fc.assert(
       fc.property(fc.array(referrerArb, { maxLength: 6 }), (referrers) => {
         const resources: Record<string, TestResource> = {};
