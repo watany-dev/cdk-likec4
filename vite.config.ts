@@ -5,6 +5,7 @@ const generated = [
   "formal/node_modules/**",
   "cdk.out/**",
   "dist/**",
+  "lib/**",
   "coverage/**",
   "reports/**",
   "diagrams/**",
