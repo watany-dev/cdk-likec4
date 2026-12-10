@@ -46,7 +46,8 @@ interface Paths {
 async function check(io: Io, model: string, out: string, shown: Paths): Promise<number> {
   const file = join(shown.out, "model.c4");
   const committed = readModel(out, shown.out);
-  if (committed === model) {
+  const generated = Buffer.from(model, "utf8");
+  if (committed?.equals(generated)) {
     const workspaceRoot = dirname(out);
     const shownWorkspaceRoot = join(shown.out, "..");
     const errors = await validateWorkspace(workspaceRoot, shownWorkspaceRoot);
@@ -67,7 +68,7 @@ async function check(io: Io, model: string, out: string, shown: Paths): Promise<
   const cause =
     committed === undefined
       ? "does not exist."
-      : `is out of date (first difference at line ${firstDifferentLine(committed, model)}).`;
+      : `is out of date (first difference at line ${firstDifferentLine(committed.toString("latin1"), generated.toString("latin1"))}).`;
   io.stderr(
     maskAccountIds(
       `cdk-likec4: ${file} ${cause}\n` +

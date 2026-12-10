@@ -2,9 +2,9 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { InputError } from "../core/index.js";
 
-export function readModel(out: string, shown = out): string | undefined {
+export function readModel(out: string, shown = out): Buffer | undefined {
   try {
-    return readFileSync(join(out, "model.c4"), "utf8");
+    return readFileSync(join(out, "model.c4"));
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     if (code === "ENOENT") return undefined;
