@@ -1,7 +1,10 @@
+import { readdirSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 import { extract } from "../src/core/extract.js";
 import { fold } from "../src/core/fold.js";
-import { kindOf, isAuxiliary } from "../src/core/registry.js";
+import { ICON_RULES, iconOf, isAuxiliary, kindOf } from "../src/core/registry.js";
 import { assembly, onlyStack } from "./helpers.js";
 import type { TestResource } from "./helpers.js";
 
@@ -50,6 +53,103 @@ describe("kind and auxiliary registry", () => {
     ["AWS::IAMX::Role", false],
   ])("%s auxiliary: %s", (type, auxiliary) => {
     expect(isAuxiliary(type)).toBe(auxiliary);
+  });
+});
+
+function iconsOf(resources: Record<string, TestResource>) {
+  const { layout, tree, template } = onlyStack(assembly(resources));
+  const result = fold(extract(layout, tree, template));
+  return Object.fromEntries(result.elements.map((e) => [e.path, e.icon]));
+}
+
+describe("icon registry", () => {
+  it.each([
+    ["AWS::Lambda::Example", "aws:lambda"],
+    ["AWS::DynamoDB::Example", "aws:dynamo-db"],
+    ["AWS::RDS::Example", "aws:rds"],
+    ["AWS::S3::Example", "aws:simple-storage-service"],
+    ["AWS::SQS::Example", "aws:simple-queue-service"],
+    ["AWS::SNS::Example", "aws:simple-notification-service"],
+    ["AWS::Events::Example", "aws:event-bridge"],
+    ["AWS::ApiGateway::Example", "aws:api-gateway"],
+    ["AWS::ApiGatewayV2::Example", "aws:api-gateway"],
+    ["AWS::AppSync::Example", "aws:app-sync"],
+    ["AWS::ECS::Example", "aws:elastic-container-service"],
+    ["AWS::ECR::Example", "aws:elastic-container-registry"],
+    ["AWS::EKS::Example", "aws:elastic-kubernetes-service"],
+    ["AWS::StepFunctions::Example", "aws:step-functions"],
+    ["AWS::CloudFront::Example", "aws:cloud-front"],
+    ["AWS::ElasticLoadBalancing::Example", "aws:elastic-load-balancing"],
+    ["AWS::ElasticLoadBalancingV2::Example", "aws:elastic-load-balancing"],
+    ["AWS::AutoScaling::Example", "aws:ec2-auto-scaling"],
+    ["AWS::ApplicationAutoScaling::Example", "aws:application-auto-scaling"],
+    ["AWS::EC2::Instance", "aws:ec2"],
+    ["AWS::EC2::LaunchTemplate", "aws:ec2"],
+    ["AWS::EC2::VPC", "aws:virtual-private-cloud"],
+    ["AWS::EC2::Subnet", "aws:virtual-private-cloud"],
+    ["AWS::EC2::NatGateway", "aws:virtual-private-cloud"],
+    ["AWS::EC2::InternetGateway", "aws:virtual-private-cloud"],
+    ["AWS::EC2::VPCEndpoint", "aws:private-link"],
+    ["AWS::EFS::Example", "aws:efs"],
+    ["AWS::ElastiCache::Example", "aws:elasti-cache"],
+    ["AWS::OpenSearchService::Example", "aws:open-search-service"],
+    ["AWS::DocDB::Example", "aws:document-db"],
+    ["AWS::Neptune::Example", "aws:neptune"],
+    ["AWS::Redshift::Example", "aws:redshift"],
+    ["AWS::Kinesis::Example", "aws:kinesis-data-streams"],
+    ["AWS::KinesisFirehose::Example", "aws:kinesis-firehose"],
+    ["AWS::MSK::Example", "aws:managed-streaming-for-apache-kafka"],
+    ["AWS::AmazonMQ::Example", "aws:mq"],
+    ["AWS::Glue::Example", "aws:glue"],
+    ["AWS::Athena::Example", "aws:athena"],
+    ["AWS::SES::Example", "aws:simple-email-service"],
+    ["AWS::Cognito::Example", "aws:cognito"],
+    ["AWS::KMS::Example", "aws:key-management-service"],
+    ["AWS::SecretsManager::Example", "aws:secrets-manager"],
+    ["AWS::SSM::Example", "aws:systems-manager"],
+    ["AWS::CertificateManager::Example", "aws:certificate-manager"],
+    ["AWS::WAFv2::Example", "aws:waf"],
+    ["AWS::Route53::Example", "aws:route-53"],
+    ["AWS::CloudWatch::Example", "aws:cloud-watch"],
+    ["AWS::Logs::Example", "aws:cloud-watch"],
+    ["AWS::Synthetics::Example", "aws:cloud-watch"],
+    ["AWS::CloudTrail::Example", "aws:cloud-trail"],
+    ["AWS::Chatbot::Example", "aws:chatbot"],
+    ["AWS::Backup::Example", "aws:backup"],
+    ["AWS::Batch::Example", "aws:batch"],
+    ["AWS::CodeBuild::Example", "aws:code-build"],
+    ["AWS::CodePipeline::Example", "aws:code-pipeline"],
+    ["AWS::SageMaker::Example", "aws:sage-maker"],
+    ["AWS::Lambda::Url", "aws:lambda"],
+  ])("%s has icon %s", (type, icon) => {
+    expect(iconOf(type)).toBe(icon);
+  });
+  it.each([
+    "AWS::EC2::SecurityGroup",
+    "AWS::EC2::VPCX",
+    "AWS::Bedrock::Agent",
+    "Custom::Thing",
+    "XAWS::Lambda::Function",
+  ])("%s has no icon", (type) => {
+    expect(iconOf(type)).toBeUndefined();
+  });
+  it("names only icons that the installed @likec4/icons package bundles", () => {
+    const dir = dirname(createRequire(import.meta.url).resolve("@likec4/icons/aws/lambda"));
+    const bundled = new Set(readdirSync(dir).map((file) => `aws:${file.replace(/\.js$/, "")}`));
+    expect(ICON_RULES.map(([, icon]) => icon).filter((icon) => !bundled.has(icon))).toEqual([]);
+  });
+});
+
+describe("fold icons", () => {
+  it("takes the icon from the resource that decides the kind", () => {
+    expect(
+      iconsOf({
+        Fn: { type: "AWS::Lambda::Function", path: "Fn/Resource" },
+        Role: { type: "AWS::IAM::Role", path: "Fn/ServiceRole/Resource" },
+        Queue: { type: "AWS::SQS::Queue", path: "Fn/Dlq/Resource" },
+        Sg: { type: "AWS::EC2::SecurityGroup", path: "Sg" },
+      }),
+    ).toEqual({ Fn: "aws:lambda", Sg: undefined });
   });
 });
 

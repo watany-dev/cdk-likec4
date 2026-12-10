@@ -15,6 +15,7 @@ model {
 
     artifactsBucket = bucket 'Artifacts/Bucket' {
       #generated
+      icon aws:simple-storage-service
       metadata {
         cdkPath 'CdkLikec4Sample/Artifacts/Bucket'
         cfnTypes 'AWS::S3::Bucket'
@@ -23,6 +24,7 @@ model {
 
     artifactsCatalog = resource 'Artifacts/Catalog' {
       #generated
+      icon aws:systems-manager
       metadata {
         cdkPath 'CdkLikec4Sample/Artifacts/Catalog'
         cfnTypes 'AWS::SSM::Parameter'

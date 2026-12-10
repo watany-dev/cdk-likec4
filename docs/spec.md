@@ -166,7 +166,14 @@ L2/L3 constructを論理モデルの要素に、StageとStackをデプロイモ�
 - 主リソースが補助リソースの場合(例: 単独の `Role`)、そのconstructは葉要素にしない
 - 規則1の葉要素の外にある補助リソース以外のリソースは、それ自体を葉要素にし、配下のリソースを吸収する。葉要素は入れ子にしない
 - 規則2(コンテナ要素)を入れるまでは、葉要素はスタックの `module` の直下に平らに並ぶ
-- 各kindに割り当てるアイコンは未決で、P0の出力はアイコンを付けない
+
+**アイコンの既定対応**
+
+- kindを決めたリソース(主リソース、なければ要素自身のリソース)のCloudFormation種別から、LikeC4同梱のAWSアイコン(`aws:` で始まるもの)を1つ選び、要素に `icon aws:<名前>` を出力する。表は `src/core/registry.ts` の `ICON_RULES` で、先に合った規則を使う
+- 規則はおおむねサービスの名前空間単位(`AWS::Lambda::*` → `aws:lambda`)。`AWS::EC2::*` は名前空間が広いため、`VPC`・`Subnet`・`NatGateway`・`InternetGateway`(`aws:virtual-private-cloud`)、`VPCEndpoint`(`aws:private-link`)、`Instance`・`LaunchTemplate`(`aws:ec2`)だけを対応させる
+- 合うアイコンがない種別(`AWS::EC2::SecurityGroup` など)の要素は `icon` 行を出さない。推測でアイコンを当てない
+- 表のアイコンはすべて同梱パッケージ(`@likec4/icons`)にあることをunit testで、LikeC4のパーサが受け付けることをパーステストで確かめる
+- アイコンはGraphvizのDOT/SVG(`diagram:export`)には描かれない。アイコン付きの図は `npm run diagram:png` でLikeC4のUIを描画して確かめる(`likec4 export png` はアイコンの読み込み前に撮るため使わない)
 
 ## 6. 関係推論
 
@@ -433,7 +440,7 @@ v1.0まで準備 + 5フェーズ、合計約21週を見込みます。期間は1
 - `gen` と `check`、決定的な出力、ゴールデンテスト
 - 畳み込みの既定規則すべて。IAM、イベントソース、統合設定からの推論
 - npm公開とREADME
-- kindとCloudFormationの種別からLikeC4同梱のAWSアイコン(`aws:` で始まるもの)を割り当てて出力する。`diagram:export` はGraphviz経由のSVGでアイコンを描かないため、アイコン付きで確かめる描画方法も合わせて決める
+- kindを決めたCloudFormationの種別からLikeC4同梱のAWSアイコン(`aws:` で始まるもの)を割り当てて出力する(5章「アイコンの既定対応」)。`diagram:export` はGraphviz経由のSVGでアイコンを描かないため、`diagram:png` でLikeC4のUIを描画して確かめる
 - 完了条件: 実案件1件で、生成物を手で直さずに使える図になる
 
 **P2 v0.2(約4週)**

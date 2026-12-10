@@ -117,6 +117,7 @@ model {
   ordersApi = module 'OrdersApi' {
     handler = function 'Handler' {
       #generated
+      icon aws:lambda
       metadata {
         cdkPath 'OrdersApi/Handler'
         cfnTypes 'AWS::IAM::Policy, AWS::IAM::Role, AWS::Lambda::Function'
@@ -168,7 +169,8 @@ construct の名前を変えると ID も変わり、`check` が手書きファ�
 
 - 対応する `cdk.out` は **Stage なし**のものだけです。Stage や `NestedStack` を含む場合は終了コード 2 で止まります。スタックは複数あってもかまいません。
 - `aws:cdk:path` metadata が必要です。`cdk synth` は既定で付けます。コード内で `new App()` から synth する場合は context `aws:cdk:enable-path-metadata: true` を渡してください。
-- 出力は `model.c4` だけです。デプロイモデルと AWS アイコンはまだありません。
+- 出力は `model.c4` だけです。デプロイモデルはまだありません。
+- 要素には LikeC4 同梱の AWS アイコン（`icon aws:lambda` など）を付けます。合うアイコンがない種別（`AWS::EC2::SecurityGroup` など）には付けません。アイコンは LikeC4 の UI（`likec4 start`）で描かれ、Graphviz の SVG には描かれません。
 - 推論できない関係（IAM の `Resource: "*"`、スタック外の ARN や外部 URL など）は警告して飛ばします。環境変数の参照からの推論もまだありません。
 
 今後の予定は [docs/spec.md のロードマップ](docs/spec.md#10-ロードマップ) にあります。仕様の詳細も同じ文書を参照してください。

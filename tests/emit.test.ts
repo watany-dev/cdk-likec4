@@ -45,6 +45,7 @@ const folded = (paths: [string, string][], stackPath = "Stack"): Folded => ({
   elements: paths.map(([path, kind]) => ({
     path: p(path),
     kind: kind as Folded["elements"][number]["kind"],
+    icon: undefined,
     cfnTypes: [`T::${path}`, "AWS::IAM::Role"],
   })),
   absorbedBy: new Map(),
@@ -183,6 +184,33 @@ describe("emit", () => {
         "}",
       ].join("\n"),
     );
+  });
+  it("writes the icon after the tag, and no icon line for an element without one", () => {
+    const base = folded([
+      ["Fn", "function"],
+      ["Other", "resource"],
+    ]);
+    const text = emit(
+      [
+        {
+          ...base,
+          elements: base.elements.map((e) => (e.path === "Fn" ? { ...e, icon: "aws:lambda" } : e)),
+        },
+      ],
+      [],
+    );
+    expect(text).toContain(
+      [
+        "    fn = function 'Fn' {",
+        "      #generated",
+        "      icon aws:lambda",
+        "      metadata {",
+      ].join("\n"),
+    );
+    expect(text).toContain(
+      ["    other = resource 'Other' {", "      #generated", "      metadata {"].join("\n"),
+    );
+    expect(text.match(/icon /g)).toHaveLength(1);
   });
   it("leaves alarms out of the index view and gives them a view of their own", () => {
     const text = emit(

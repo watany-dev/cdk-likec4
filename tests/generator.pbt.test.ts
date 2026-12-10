@@ -16,6 +16,7 @@ import { inferIam } from "../src/core/infer-iam.js";
 import { generate } from "../src/core/index.js";
 import type { GenerateInput } from "../src/core/index.js";
 import { constructPath, isJsonObject } from "../src/core/ir.js";
+import { iconOf, isAuxiliary } from "../src/core/registry.js";
 import type { Json } from "../src/core/ir.js";
 import { foldPlaced, foldViolations } from "./fold-contract.js";
 import type { PlacedResource, Violation } from "./fold-contract.js";
@@ -78,6 +79,7 @@ describe("generator invariants", () => {
     "AWS::S3::Bucket",
     "AWS::SQS::Queue",
     "AWS::EC2::Subnet",
+    "AWS::EC2::SecurityGroup",
     "AWS::IAM::Role",
     "AWS::IAM::Policy",
     "AWS::Logs::LogGroup",
@@ -112,6 +114,30 @@ describe("generator invariants", () => {
     );
   });
 
+  it("INV-17: an element's icon comes from the resource that decides its kind, and model.c4 writes exactly that icon", () => {
+    fc.assert(
+      fc.property(resourcesArb, (list) => {
+        const folded = foldPlaced(list);
+        const text = emit([folded], []);
+        for (const element of folded.elements) {
+          const primary =
+            ["Resource", "Default"]
+              .map((id) => list.find((r) => r.path === `${element.path}/${id}`))
+              .find((r) => r !== undefined && !isAuxiliary(r.type)) ??
+            list.find((r) => r.path === element.path);
+          expect(primary).toBeDefined();
+          expect(element.icon).toBe(iconOf((primary as PlacedResource).type));
+          const block = text
+            .split(`= ${element.kind} '${element.path}' {\n`)[1]
+            ?.split("\n    }")[0];
+          const lines =
+            block?.split("\n").filter((line) => line.trimStart().startsWith("icon ")) ?? [];
+          expect(lines).toEqual(element.icon === undefined ? [] : [`      icon ${element.icon}`]);
+        }
+      }),
+    );
+  });
+
   const word = fc.stringMatching(/^[a-z][a-z0-9]{0,5}$/);
   const capital = (w: string) => w.charAt(0).toUpperCase() + w.slice(1);
 
@@ -128,6 +154,7 @@ describe("generator invariants", () => {
             elements: paths.map((path) => ({
               path: constructPath(path),
               kind: "resource" as const,
+              icon: undefined,
               cfnTypes: ["AWS::SQS::Queue"],
             })),
             absorbedBy: new Map(),

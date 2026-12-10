@@ -24,6 +24,7 @@
     "synth": "cdk synth --no-lookups --quiet",
     "diagram:validate": "node scripts/fixture-diagrams.mjs validate",
     "diagram:export": "node scripts/fixture-diagrams.mjs dot && node scripts/export-svg.mjs",
+    "diagram:png": "node scripts/export-png.mjs",
     "formal:install": "npm --prefix formal ci",
     "formal:check": "npm --prefix formal test",
     "trace": "node scripts/check-invariants.mjs",
@@ -44,6 +45,7 @@
     "aws-cdk": "2.1149.0",
     "fast-check": "4.11.0",
     "likec4": "1.61.1",
+    "playwright": "1.64.1",
     "tsx": "4.23.15",
     "typescript": "6.0.3",
     "vite-plus": "1.8.0"

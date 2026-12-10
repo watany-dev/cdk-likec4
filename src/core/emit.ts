@@ -190,6 +190,7 @@ export function emit(unmaskedStacks: readonly Folded[], unmaskedEdges: readonly 
       return {
         id,
         kind: element.kind,
+        icon: element.icon,
         path,
         cdkPath,
         cfnTypes: element.cfnTypes.map(maskAccountIds),
@@ -248,6 +249,7 @@ export function emit(unmaskedStacks: readonly Folded[], unmaskedEdges: readonly 
         "",
         `    ${element.id} = ${element.kind} ${quote(element.path)} {`,
         "      #generated",
+        ...(element.icon === undefined ? [] : [`      icon ${element.icon}`]),
         "      metadata {",
         `        cdkPath ${quote(element.cdkPath)}`,
         `        cfnTypes ${quote(element.cfnTypes.join(", "))}`,

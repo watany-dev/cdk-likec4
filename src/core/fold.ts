@@ -1,7 +1,7 @@
 import { constructPath } from "./ir.js";
 import type { ConstructPath, Model, Node } from "./ir.js";
-import { isAuxiliary, kindOf } from "./registry.js";
-import type { ElementKind } from "./registry.js";
+import { iconOf, isAuxiliary, kindOf } from "./registry.js";
+import type { AwsIcon, ElementKind } from "./registry.js";
 
 export const PRIMARY_CHILD_IDS: readonly string[] = ["Resource", "Default"];
 
@@ -9,6 +9,8 @@ export interface Element {
   /** Stack-relative construct path, e.g. `Artifacts/Bucket`. */
   readonly path: ConstructPath;
   readonly kind: ElementKind;
+  /** Decided by the same resource as `kind`; absent when no bundled icon fits. */
+  readonly icon: AwsIcon | undefined;
   /** Sorted, distinct CloudFormation types of the absorbed resources. */
   readonly cfnTypes: readonly string[];
 }
@@ -75,6 +77,7 @@ export function fold(model: Model): Folded {
       return {
         path: constructPath(path),
         kind: kindOf(kindSource.type),
+        icon: iconOf(kindSource.type),
         cfnTypes: [...new Set(absorbed.map((resource) => resource.type))].sort(),
       };
     })

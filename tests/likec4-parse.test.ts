@@ -6,6 +6,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { emit } from "../src/core/emit.js";
 import type { Folded } from "../src/core/fold.js";
 import { constructPath } from "../src/core/ir.js";
+import { ICON_RULES } from "../src/core/registry.js";
 
 function likec4Keywords(): string[] {
   const entry = createRequire(import.meta.url).resolve("likec4");
@@ -38,6 +39,7 @@ describe("emitted model.c4 is accepted by the LikeC4 parser", () => {
       elements: paths.map((path) => ({
         path,
         kind: "function",
+        icon: "aws:lambda",
         cfnTypes: ["AWS::Lambda::Function"],
       })),
       absorbedBy: new Map(),
@@ -58,7 +60,7 @@ describe("emitted model.c4 is accepted by the LikeC4 parser", () => {
     for (const word of ["Model", "View", "Tag", "Title"]) {
       const folded: Folded = {
         stackPath: constructPath(word),
-        elements: [{ path: constructPath("Fn"), kind: "function", cfnTypes: [] }],
+        elements: [{ path: constructPath("Fn"), kind: "function", icon: undefined, cfnTypes: [] }],
         absorbedBy: new Map(),
       };
       expect(await errorsOf(emit([folded], []))).toEqual([]);
@@ -70,8 +72,8 @@ describe("emitted model.c4 is accepted by the LikeC4 parser", () => {
     const folded: Folded = {
       stackPath: constructPath("Stack"),
       elements: [
-        { path: constructPath(`A ${odd}`), kind: "function", cfnTypes: [odd] },
-        { path: constructPath("B"), kind: "bucket", cfnTypes: [] },
+        { path: constructPath(`A ${odd}`), kind: "function", icon: undefined, cfnTypes: [odd] },
+        { path: constructPath("B"), kind: "bucket", icon: undefined, cfnTypes: [] },
       ],
       absorbedBy: new Map(),
     };
@@ -92,12 +94,31 @@ describe("emitted model.c4 is accepted by the LikeC4 parser", () => {
     expect(await errorsOf(text)).toEqual([]);
   }, 60000);
 
+  it("for every icon in the registry, and rejects an icon LikeC4 does not bundle", async () => {
+    const icons = [...new Set(ICON_RULES.map(([, icon]) => icon))];
+    const folded = (list: readonly `aws:${string}`[]): Folded => ({
+      stackPath: constructPath("Stack"),
+      elements: list.map((icon, index) => ({
+        path: constructPath(`E${index}`),
+        kind: "resource",
+        icon,
+        cfnTypes: [],
+      })),
+      absorbedBy: new Map(),
+    });
+    expect(await errorsOf(emit([folded(icons)], []))).toEqual([]);
+    expect(await errorsOf(emit([folded(["aws:not-a-real-icon"])], []))).toEqual([
+      expect.stringMatching(/not-a-real-icon/),
+    ]);
+  }, 60000);
+
   it("for several modules with relations inside and across modules", async () => {
     const stack = (stackPath: string, ...paths: string[]): Folded => ({
       stackPath: constructPath(stackPath),
       elements: paths.map((path) => ({
         path: constructPath(path),
         kind: "function",
+        icon: "aws:lambda",
         cfnTypes: ["AWS::Lambda::Function"],
       })),
       absorbedBy: new Map(),
