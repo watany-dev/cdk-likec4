@@ -1,7 +1,7 @@
 /** `cdk-likec4 gen`: exit 0 on success, 2 on input or usage errors (spec §8). */
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { generate, InputError } from "../core/index.js";
+import { generate, InputError, maskAccountIds } from "../core/index.js";
 import { loadAssembly } from "./load.js";
 import { writeModel } from "./write.js";
 
@@ -58,7 +58,7 @@ export function main(argv: readonly string[], io: Io = processIo, cwd = process.
     return 0;
   } catch (error) {
     if (!(error instanceof InputError)) throw error;
-    io.stderr(`cdk-likec4: error: ${error.message}`);
+    io.stderr(`cdk-likec4: error: ${maskAccountIds(error.message)}`);
     return 2;
   }
 }

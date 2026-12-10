@@ -56,7 +56,7 @@ construct木のノードが持つ項目は、[toolkit-libの型定義](https://c
 **突き合わせの規則**
 
 - テンプレートの各リソースは、`Metadata` の `aws:cdk:path` でconstruct木のノードに紐づける
-- `aws:cdk:path` が無効化されている場合はエラーで停止し、有効化の方法を案内する
+- `aws:cdk:path` のないリソースは、`tree.json` のノードの `attributes` にある `aws:cdk:cloudformation:logicalId` で探す(`CfnInclude` のリソースや、`cfnOptions.metadata` を置き換えたL1はパスを持たない)。どちらにもなければエラーで停止し、有効化の方法を案内する
 - Stageはネストしたcloud assemblyとして現れる。Stageがないアプリは `default` という1つのStageとして扱う
 - 未解決のTokenはテンプレート上で `Ref`、`Fn::GetAtt`、`Fn::ImportValue` などの組み込み関数になっている。これを参照として解析する
 - `manifest.json` のスキーマバージョンを検査し、未対応のバージョンは警告する
@@ -68,7 +68,7 @@ construct木のノードが持つ項目は、[toolkit-libの型定義](https://c
 - `manifest.json` のスタックは `type: aws:cloudformation:stack` のartifactで、`displayName` がスタックのconstruct path、`properties.templateFile` がテンプレートのファイル名。construct木は `type: cdk:tree` のartifactの `properties.file`(既定 `tree.json`)
 - `tree.json` のノードは `id`、`path`(Appは空文字)、子のidをキーにした `children`、`constructInfo.fqn` を持つ。L1のノードは `attributes` に `aws:cdk:cloudformation:type` と `aws:cdk:cloudformation:logicalId` を持つ
 - `*.metadata.json` は `aws:cdk:creationStack` に絶対パスを含むため読まない
-- 現在の実装(P0)は既存の `cdk.out` だけを `node:fs` で読む。Stage(ネストしたassembly)や2つ以上のスタックを含むassembly、`aws:cdk:path` のないリソース、`tree.json` とテンプレートの不一致は、原因と直し方を示して終了コード2で止める。manifestのメジャーバージョンが55以外なら警告する。`--out` に書き込めない場合も終了コード2で止める。警告はstderrに出し、12桁のaccount IDはマスクする
+- 現在の実装(P0)は既存の `cdk.out` だけを `node:fs` で読む。Stage(ネストしたassembly)や2つ以上のスタックを含むassembly、`NestedStack`(`aws-cdk-lib.NestedStack`)を含むスタック、パスを特定できないリソース、`tree.json` とテンプレートの不一致は、原因と直し方を示して終了コード2で止める。manifestのメジャーバージョンが55以外なら警告する。`--out` に書き込めない場合も終了コード2で止める。警告とエラーはstderrに出す。12桁のaccount IDは、`model.c4`(ID、タイトル、`cdkPath`、根拠)と警告・エラーのどれでも `************` にマスクする
 
 ## 4. 中間モデル(IR)
 
@@ -279,7 +279,7 @@ views {
 - 関係は `module` のブロックの中に短いIDで書き、metadataに `via`・`confidence`・`evidence` を持たせる。根拠が複数あれば `evidence` を1件1行で繰り返す(LikeC4は配列として読む)
 - ビューは `view index of <module> { include * }` を1つだけ出す。最上位の `include *` はmoduleしか描かないため
 - `module.child` のような点区切りの参照は、`_` と数字で始まるID(`_1abc`)を解決できない。手書きファイルからそのような要素を参照する場合はconstructの名前を変える
-- 環境変数の値、account ID、時刻、絶対パスは出力しない。P0はデプロイモデルを出さないため、account IDはそもそも出力に現れない
+- 環境変数の値、account ID、時刻、絶対パスは出力しない。P0はデプロイモデルを出さない。construct IDやARNに含まれる12桁の数字はaccount IDとみなしてマスクする
 
 **IDと順序の規則**
 

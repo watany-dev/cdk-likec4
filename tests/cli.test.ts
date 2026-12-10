@@ -120,6 +120,21 @@ describe("cdk-likec4 gen", () => {
     );
     expect(out).toEqual([]);
   });
+  it("masks account ids in error messages", () => {
+    const input = assembly({ B: { type: "AWS::S3::Bucket", path: "B/Resource" } });
+    const manifest = input.manifest as { artifacts: Record<string, unknown> };
+    const assemblyDir = writeTestAssembly({
+      ...manifest,
+      artifacts: {
+        ...manifest.artifacts,
+        "App-111122223333": manifest.artifacts.S,
+        "App-444455556666": manifest.artifacts.S,
+      },
+    });
+    expect(main(["gen", "--assembly", assemblyDir, "--out", join(dir, "o")], io)).toBe(2);
+    expect(err.join("\n")).not.toMatch(/[0-9]{12}/);
+    expect(err.join("\n")).toContain("App-************");
+  });
   it("rethrows unexpected errors instead of hiding them behind exit 2", () => {
     const failing = {
       stdout: () => {

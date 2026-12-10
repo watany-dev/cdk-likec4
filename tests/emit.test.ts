@@ -187,6 +187,23 @@ describe("emit", () => {
     expect(text).toContain("    itSX = resource 'It\\'s\\\\x' {");
     expect(text).toContain("        cdkPath 'Stage/My-Stack/It\\'s\\\\x'");
   });
+  it("masks account ids in ids, titles, paths and evidence", () => {
+    const text = emit(
+      folded(
+        [
+          ["Logs-123456789012", "bucket"],
+          ["Fn", "function"],
+        ],
+        "Prod-123456789012",
+      ),
+      [edge("Fn", "Logs-123456789012", "read", ["P: arn:aws:s3:::logs-123456789012"])],
+    );
+    expect(text).not.toMatch(/[0-9]{12}/);
+    expect(text).toContain("  prod = module 'Prod-************' {");
+    expect(text).toContain("    logs = bucket 'Logs-************' {");
+    expect(text).toContain("    fn -[read]-> logs {");
+    expect(text).toContain("        evidence 'P: arn:aws:s3:::logs-************'");
+  });
   it("uses LF only, ends with one newline, and has no timestamps", () => {
     const text = emit(folded([["A", "resource"]]), []);
     expect(text).not.toContain("\r");

@@ -4,10 +4,12 @@ import { extract } from "./extract.js";
 import { fold } from "./fold.js";
 import { inferIam } from "./infer-iam.js";
 import type { Json } from "./ir.js";
+import { maskAccountIds } from "./mask.js";
 
 export { parseJson, stackLayout } from "./assembly.js";
 export type { StackLayout } from "./assembly.js";
 export { InputError } from "./errors.js";
+export { maskAccountIds } from "./mask.js";
 
 export interface GenerateInput {
   readonly manifest: Json;
@@ -20,12 +22,6 @@ export interface GenerateResult {
   readonly model: string;
   /** Sorted, distinct; for stderr, never part of the output. */
   readonly warnings: readonly string[];
-}
-
-const ACCOUNT_ID = /(?<![0-9])[0-9]{12}(?![0-9])/g;
-
-export function maskAccountIds(text: string): string {
-  return text.replace(ACCOUNT_ID, "************");
 }
 
 export function generate(input: GenerateInput): GenerateResult {
