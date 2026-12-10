@@ -46,7 +46,7 @@ interface Paths {
 async function check(io: Io, model: string, out: string, shown: Paths): Promise<number> {
   const file = join(shown.out, "model.c4");
   const committed = readModel(out, shown.out);
-  const generated = Buffer.from(model, "utf8");
+  const generated = Buffer.from(model);
   if (committed?.equals(generated)) {
     const workspaceRoot = dirname(out);
     const shownWorkspaceRoot = join(shown.out, "..");
