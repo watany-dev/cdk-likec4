@@ -58,14 +58,20 @@ function list(value: Json | undefined): Json[] {
   return value === undefined ? [] : Array.isArray(value) ? value : [value];
 }
 
-/** Reference to `{"Fn::ImportValue": name}`. The `:` keeps it apart from every logical id. */
+/**
+ * Reference to an export by name: `{"Fn::ImportValue": name}`, or a `crossRegionReferences` reader
+ * attribute named by its SSM parameter path. The `:` keeps it apart from every logical id.
+ */
 export function importKey(name: string): string {
   return `Fn::ImportValue:${name}`;
 }
 
+/** The SSM parameter path prefix of every `crossRegionReferences` export, and so of every reader attribute. */
+const CROSS_REGION_EXPORT_PREFIX = "/cdk/exports/";
+
 /**
  * Logical ids named by `Ref`, `Fn::GetAtt` and `${...}` in `Fn::Sub`, and the `importKey` of each
- * literal `Fn::ImportValue`, anywhere inside a value.
+ * literal `Fn::ImportValue` and each cross-region reader attribute, anywhere inside a value.
  */
 export function referencedIds(value: Json | undefined): string[] {
   if (Array.isArray(value)) return value.flatMap(referencedIds);
@@ -75,7 +81,12 @@ export function referencedIds(value: Json | undefined): string[] {
     if (key === "Fn::ImportValue" && typeof inner === "string") return [importKey(inner)];
     if (key === "Fn::GetAtt") {
       if (typeof inner === "string") return [inner.split(".")[0] as string];
-      if (Array.isArray(inner) && typeof inner[0] === "string") return [inner[0]];
+      if (Array.isArray(inner) && typeof inner[0] === "string") {
+        const [id, attribute] = inner;
+        return typeof attribute === "string" && attribute.startsWith(CROSS_REGION_EXPORT_PREFIX)
+          ? [importKey(attribute)]
+          : [id];
+      }
     }
     if (key === "Fn::Sub") {
       const [text, variables] = Array.isArray(inner) ? inner : [inner];

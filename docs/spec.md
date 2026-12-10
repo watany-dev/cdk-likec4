@@ -234,7 +234,7 @@ construct の木で決めた要素のうち、単独では構成を説明しな�
 | イベントソース           | EventSourceMapping、S3通知、SNSサブスクリプション、EventsルールのTargets | queue -\[trigger\]-> function  | high   |
 | 統合設定                 | API GatewayのIntegration、CloudFrontのOrigin、ALBのTargetGroup           | api -\[route\]-> function      | high   |
 | プロパティの参照(表)     | Alarmの `AlarmActions`、テーブルの `KMSMasterKeyId`                      | alarm -\[trigger\]-> topic     | high   |
-| 環境変数の参照           | Lambdaの環境変数がテーブル名を参照(IAMの裏付けなし)                      | function -\[uses\]-> database  | medium |
+| 環境変数の参照           | Canaryの環境変数がCloudFrontのドメイン名を参照                           | canary -\[uses\]-> cdn         | medium |
 | 表にない `Ref`・`GetAtt` | セキュリティグループの参照など                                           | depends                        | low    |
 | ヒント                   | `Diagram.relate(a, b, 'calls')`                                          | 指定どおり                     | high   |
 
@@ -294,6 +294,7 @@ construct の木で決めた要素のうち、単独では構成を説明しな�
   - `trigger`(状態の変化を知らせる側 → 受け取る側): `AWS::CloudWatch::Alarm`・`CompositeAlarm` 自身 → `AlarmActions`・`OKActions`・`InsufficientDataActions`。`AWS::RDS::EventSubscription` 自身 → `SnsTopicArn`。`AWS::Chatbot::SlackChannelConfiguration`・`MicrosoftTeamsChannelConfiguration` の `SnsTopicArns` → 自身
   - `uses`(使う側 → KMSキーやWeb ACL): リソース自身 → DynamoDBの `SSESpecification.KMSMasterKeyId`、S3の `BucketEncryption` の `KMSMasterKeyID`、SQS・SNSの `KmsMasterKeyId`、RDSの `KmsKeyId`・`PerformanceInsightsKmsKeyId`(DBInstanceは `PerformanceInsightsKMSKeyId`)、Lambdaの `KmsKeyArn`、Secrets Manager・EFSの `KmsKeyId`、Kinesisの `StreamEncryption.KeyId`、ECRの `EncryptionConfiguration.KmsKey`、Step Functionsの `EncryptionConfiguration.KmsKeyId`、CloudFrontの `DistributionConfig.WebACLId`。`AWS::WAFv2::WebACLAssociation` の `ResourceArn` → `WebACLArn`
   - `write`(ログを書く側 → 書き込み先): リソース自身 → CloudFrontの `DistributionConfig.Logging.Bucket`、`AWS::EC2::FlowLog` の `LogDestination`、S3の `LoggingConfiguration.DestinationBucketName`、ELBv2のロードバランサの `LoadBalancerAttributes` のうちキーが `.s3.bucket` で終わるものの `Value`
+- 環境変数の参照は `AWS::Synthetics::Canary` の `RunConfig.EnvironmentVariables` だけを読む(`ENV` の表)。Canaryのスクリプトは見に行く先を環境変数で受け取るため、スタックのリソースを指す変数ごとに Canary → 指す先を via `env`・確度medium・kind `uses` で作る。リテラルと疑似パラメータだけの変数は関係も警告も作らない。警告の主語は `Environment variable`。Lambdaの環境変数は呼び出さない値(テーブル名をログに出すだけなど)も入るため読まない
 - `Fn::ImportValue` の端点はほかの推論と同じ規則でスタックをまたぐ。AWS管理キーのエイリアス(`alias/aws/` で始まるリテラル)はスタックに置けないため、関係も警告も出さない。それ以外のリテラルはスタック外として警告し、警告には `DistributionConfig.WebACLId` のように点区切りのプロパティのパスを出す
 - 補助リソース(`AWS::Logs::LogGroup` など)は表に載せない。単独のロググループは要素にならず、起点がないため
 
@@ -303,7 +304,7 @@ construct の木で決めた要素のうち、単独では構成を説明しな�
 - スタック間の参照は、リテラルの `Fn::ImportValue` の名前を、assemblyの全スタックの `Outputs.<キー>.Export.Name`(リテラルの文字列だけ)と照合して解決する。その名前のexportがassembly全体でちょうど1つあり、その `Value` の `Ref`・`Fn::GetAtt`・`Fn::Join`・`Fn::Sub` が出力元スタックのちょうど1つの要素を指すときだけ、importはその要素を指す(`AWS::Region` などの疑似パラメータは数えない)。IAMのResource、イベントソースと統合設定の端点は、どれもこの1つの規則で解決する(`src/core/cross-stack.ts`)
 - 解決しないimportは関係を作らず、スタック外の参照と同じ警告を出す。どのスタックもexportしていない名前、同じ名前のexportが2つ以上(同じスタックの中でも)、`Value` が要素を指さない(リテラルや捨てた補助リソース)か2つ以上の要素を指す場合がこれに当たる。名前を組み込み関数(`Fn::Sub` など)で作るimportはexportと照合しない
 - ポリシーの呼び出す側(ロールを使う要素)は、ポリシーと同じスタックのロールだけで決める。他スタックからimportしたロールに付けたポリシーは、使う要素がないと警告する
-- リージョンをまたぐ参照(SSMパラメータ経由の `crossRegionReferences`)は解決しない
+- リージョンをまたぐ参照(`crossRegionReferences`)は、SSMパラメータを引かずにテンプレートだけで解決する。書く側の `Custom::CrossRegionExportWriter` の `WriterProps.exports` の各キー(`/cdk/exports/` で始まるSSMパラメータのパス)を export 名、その値を `Value` とみなし、読む側の `Fn::GetAtt: [<Reader>, <パス>]`(属性名が `/cdk/exports/` で始まるもの)をその名前の `Fn::ImportValue` とみなす。あとは上の import と同じ1つの規則で解決し、解決しないものは同じ警告を出す
 - 同じ両端の関係は1本にまとめ、確度の高い根拠を優先する。向きは区別する。確度が同じなら、イベントソース、統合設定、IAM、プロパティの参照の順に優先する(EventBridgeルールがStep Functionsを起動する権限は、起動そのものを表すルールの関係に含める)
 - 既定では確度medium以上だけを出力する。`depends` は出力しない
 - SDK経由の実行時呼び出しのうちIAMにも環境変数にも現れないものは検出できない。ヒントで補う

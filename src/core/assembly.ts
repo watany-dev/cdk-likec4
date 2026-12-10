@@ -34,7 +34,10 @@ export interface CfnResource {
 
 export interface Template {
   readonly resources: readonly CfnResource[];
-  /** `[Outputs.<key>.Export.Name, Outputs.<key>.Value]` for every literal export name, in template order. */
+  /**
+   * `[Outputs.<key>.Export.Name, Outputs.<key>.Value]` for every literal export name, in template
+   * order, then `[<SSM parameter path>, <value>]` for every `crossRegionReferences` writer export.
+   */
   readonly exports: readonly (readonly [name: string, value: Json])[];
 }
 
@@ -165,23 +168,32 @@ export function parseTemplate(json: Json | undefined, file: string): Template {
   const template = expectObject(json, file);
   const resources = expectObject(template.Resources, `${file} Resources`);
   const outputs = isJsonObject(template.Outputs) ? Object.values(template.Outputs) : [];
+  const parsed = Object.entries(resources)
+    .map(([logicalId, value]): CfnResource => {
+      const resource = expectObject(value, `${file} resource ${logicalId}`);
+      const metadata = isJsonObject(resource.Metadata) ? resource.Metadata : {};
+      const path = optionalString(metadata["aws:cdk:path"]);
+      return {
+        logicalId,
+        type: expectString(resource.Type, `${file} resource ${logicalId} Type`),
+        ...(path === undefined ? {} : { path: constructPath(path) }),
+        properties: isJsonObject(resource.Properties) ? resource.Properties : {},
+      };
+    })
+    .sort((a, b) => (a.logicalId < b.logicalId ? -1 : 1));
   return {
-    resources: Object.entries(resources)
-      .map(([logicalId, value]): CfnResource => {
-        const resource = expectObject(value, `${file} resource ${logicalId}`);
-        const metadata = isJsonObject(resource.Metadata) ? resource.Metadata : {};
-        const path = optionalString(metadata["aws:cdk:path"]);
-        return {
-          logicalId,
-          type: expectString(resource.Type, `${file} resource ${logicalId} Type`),
-          ...(path === undefined ? {} : { path: constructPath(path) }),
-          properties: isJsonObject(resource.Properties) ? resource.Properties : {},
-        };
-      })
-      .sort((a, b) => (a.logicalId < b.logicalId ? -1 : 1)),
-    exports: outputs.filter(isJsonObject).flatMap((output): [string, Json][] => {
-      const name = isJsonObject(output.Export) ? output.Export.Name : undefined;
-      return typeof name === "string" ? [[name, output.Value ?? null]] : [];
-    }),
+    resources: parsed,
+    exports: [
+      ...outputs.filter(isJsonObject).flatMap((output): [string, Json][] => {
+        const name = isJsonObject(output.Export) ? output.Export.Name : undefined;
+        return typeof name === "string" ? [[name, output.Value ?? null]] : [];
+      }),
+      ...parsed
+        .filter((resource) => resource.type === "Custom::CrossRegionExportWriter")
+        .flatMap(({ properties }) => {
+          const writer = isJsonObject(properties.WriterProps) ? properties.WriterProps : {};
+          return Object.entries(isJsonObject(writer.exports) ? writer.exports : {});
+        }),
+    ],
   };
 }

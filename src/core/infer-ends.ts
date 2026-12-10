@@ -32,6 +32,7 @@ export const at = (resource: CfnResource, path: string, ...more: readonly string
 export interface Relation {
   readonly kind: Edge["kind"];
   readonly via: Edge["via"];
+  readonly confidence: Edge["confidence"];
   readonly warningSubject: string;
 }
 
@@ -83,7 +84,7 @@ export function inferFromEnds(
     to,
     kind: relation.kind,
     via: relation.via,
-    confidence: "high",
+    confidence: relation.confidence,
     evidence: [...evidence],
   }));
   return { edges, warnings };

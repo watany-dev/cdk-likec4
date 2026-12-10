@@ -1,0 +1,118 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { App, Stack } from "aws-cdk-lib";
+import { Distribution } from "aws-cdk-lib/aws-cloudfront";
+import { FunctionUrlOrigin } from "aws-cdk-lib/aws-cloudfront-origins";
+import { Code, Function, FunctionUrlAuthType, Runtime } from "aws-cdk-lib/aws-lambda";
+import {
+  Canary,
+  Code as CanaryCode,
+  Runtime as CanaryRuntime,
+  Test,
+} from "aws-cdk-lib/aws-synthetics";
+import { afterAll, describe, expect, it } from "vite-plus/test";
+import { loadAssembly } from "../src/cli/load.js";
+import { generate } from "../src/core/index.js";
+import type { Json } from "../src/core/ir.js";
+import { multiStackAssembly } from "./helpers.js";
+
+const dirs: string[] = [];
+afterAll(() => {
+  for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+});
+
+/** An app in two regions, as CDK synthesizes `crossRegionReferences`: SSM parameters, no exports. */
+function synthCrossRegion(): string {
+  const outdir = mkdtempSync(join(tmpdir(), "cdk-likec4-cross-region-"));
+  dirs.push(outdir);
+  const app = new App({
+    outdir,
+    analyticsReporting: false,
+    context: { "aws:cdk:enable-path-metadata": true },
+  });
+  const crossRegionReferences = true;
+  const origin = new Stack(app, "Origin", {
+    env: { region: "ap-northeast-1" },
+    crossRegionReferences,
+  });
+  const site = new Function(origin, "Site", {
+    runtime: Runtime.NODEJS_22_X,
+    handler: "index.handler",
+    code: Code.fromInline("exports.handler = async () => ({ statusCode: 200, body: '' });"),
+  });
+  const url = site.addFunctionUrl({ authType: FunctionUrlAuthType.NONE });
+  const edge = new Stack(app, "Edge", { env: { region: "us-east-1" }, crossRegionReferences });
+  const cdn = new Distribution(edge, "Cdn", {
+    defaultBehavior: { origin: new FunctionUrlOrigin(url) },
+  });
+  const watch = new Stack(app, "Watch", {
+    env: { region: "ap-northeast-1" },
+    crossRegionReferences,
+  });
+  new Canary(watch, "Probe", {
+    runtime: CanaryRuntime.SYNTHETICS_NODEJS_PUPPETEER_9_1,
+    test: Test.custom({
+      code: CanaryCode.fromInline("exports.handler = async () => {};"),
+      handler: "index.handler",
+    }),
+    environmentVariables: { TARGETHOST: cdn.distributionDomainName },
+  });
+  app.synth();
+  return outdir;
+}
+
+const crossArrows = (model: string) => model.match(/^ {2}\S+ -\[\w+\]-> \S+ \{$/gm) ?? [];
+
+describe("crossRegionReferences", () => {
+  it("resolves the reader's attributes to the elements the writer in the other region names", () => {
+    const { model, warnings } = generate(loadAssembly(synthCrossRegion()));
+    // The canary's own policy grants on `*` and log groups by name; nothing else is unresolved.
+    expect(warnings.filter((warning) => !warning.includes("/canaryPolicy:"))).toEqual([]);
+    expect(crossArrows(model)).toEqual([
+      "  edge.cdn -[route]-> origin.site {",
+      "  watch.probe -[uses]-> edge.cdn {",
+    ]);
+    expect(model).toContain(
+      "  watch.probe -[uses]-> edge.cdn {\n    metadata {\n      via 'env'\n" +
+        "      confidence 'medium'\n      evidence 'ProbeB22986FB: AWS::Synthetics::Canary'\n    }\n  }\n",
+    );
+  });
+
+  it("warns as for any reference outside the stack when no writer, or more than one, has the path", () => {
+    const path = "/cdk/exports/Edge/Originapnortheast1FnGetAttSiteUrl";
+    const twice = "/cdk/exports/Edge/Twice";
+    const writer = (exports: Record<string, Json>) => ({
+      type: "Custom::CrossRegionExportWriter",
+      path: "ExportsWriteruseast1/Resource/Default",
+      properties: { WriterProps: { region: "us-east-1", exports } },
+    });
+    const origin = (id: string, domain: Json) => ({
+      type: "AWS::CloudFront::Distribution",
+      path: `${id}/Resource`,
+      properties: { DistributionConfig: { Origins: [{ Id: "o", DomainName: domain }] } },
+    });
+    const reader = (attribute: string): Json => ({
+      "Fn::GetAtt": ["ExportsReader8B249524", attribute],
+    });
+    const site = { type: "AWS::Lambda::Function", path: "Site/Resource" };
+    const { model, warnings } = generate(
+      multiStackAssembly({
+        Origin: {
+          resources: { Site: site, Writer: writer({ [twice]: { "Fn::GetAtt": ["Site", "Arn"] } }) },
+        },
+        Other: {
+          resources: { Site: site, Writer: writer({ [twice]: { "Fn::GetAtt": ["Site", "Arn"] } }) },
+        },
+        Edge: {
+          resources: { Cdn: origin("Cdn", reader(path)), Cdn2: origin("Cdn2", reader(twice)) },
+        },
+      }),
+    );
+    expect(crossArrows(model)).toEqual([]);
+    expect(warnings).toEqual([
+      "Integration Cdn (AWS::CloudFront::Distribution): DistributionConfig is not in this stack; no relation inferred.",
+      "Integration Cdn2 (AWS::CloudFront::Distribution): DistributionConfig is not in this stack; no relation inferred.",
+    ]);
+  });
+});

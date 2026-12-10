@@ -1,6 +1,7 @@
 import type { CfnResource, Template } from "./assembly.js";
 import { at, inferFromEnds, self } from "./infer-ends.js";
 import type { End, Ends } from "./infer-ends.js";
+import { referencedIds } from "./infer-iam.js";
 import type { InferResult } from "./infer-iam.js";
 import { isJsonObject } from "./ir.js";
 import type { ConstructPath, EdgeKind, Json } from "./ir.js";
@@ -71,13 +72,42 @@ const REFS: readonly (readonly [EdgeKind, Readonly<Record<string, Ends>>])[] = [
   ],
 ];
 
+/**
+ * Environment variables that name a stack resource. Only a canary's: its script reads the host it
+ * probes from them, while a function's may name anything it never calls.
+ */
+const ENV: Readonly<Record<string, Ends>> = {
+  "AWS::Synthetics::Canary": (r) => [
+    self(r),
+    {
+      name: "RunConfig.EnvironmentVariables",
+      values: at(r, "RunConfig.EnvironmentVariables").values.filter((variables) =>
+        referencedIds(variables).some((id) => !id.startsWith("AWS::")),
+      ),
+    },
+  ],
+};
+
 export function inferRefs(
   template: Template,
   absorbedBy: ReadonlyMap<string, ConstructPath>,
 ): InferResult {
-  const results = REFS.map(([kind, table]) =>
-    inferFromEnds(table, { kind, via: "ref", warningSubject: "Reference" }, template, absorbedBy),
-  );
+  const results = [
+    ...REFS.map(([kind, table]) =>
+      inferFromEnds(
+        table,
+        { kind, via: "ref", confidence: "high", warningSubject: "Reference" },
+        template,
+        absorbedBy,
+      ),
+    ),
+    inferFromEnds(
+      ENV,
+      { kind: "uses", via: "env", confidence: "medium", warningSubject: "Environment variable" },
+      template,
+      absorbedBy,
+    ),
+  ];
   return {
     edges: results.flatMap((result) => result.edges),
     warnings: results.flatMap((result) => result.warnings),
