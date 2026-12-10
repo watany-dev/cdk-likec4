@@ -1,10 +1,8 @@
-/** Mapper, P0 subset: fold rules 1 and 3 of spec §5 into leaf elements under one module per stack. */
 import { constructPath } from "./ir.js";
 import type { ConstructPath, Model, Node } from "./ir.js";
 import { isAuxiliary, kindOf } from "./registry.js";
 import type { ElementKind } from "./registry.js";
 
-/** Child ids that mark the primary L1 resource of a construct (rule 1). */
 export const PRIMARY_CHILD_IDS: readonly string[] = ["Resource", "Default"];
 
 export interface Element {
@@ -16,7 +14,6 @@ export interface Element {
 }
 
 export interface Folded {
-  /** Construct path of the stack; becomes the top-level `module`. */
   readonly stackPath: ConstructPath;
   /** Sorted by path. */
   readonly elements: readonly Element[];
@@ -42,13 +39,11 @@ export function fold(model: Model): Folded {
     }));
   const byPath = new Map(resources.map((resource) => [resource.segments.join("/"), resource]));
 
-  /** The non-auxiliary primary resource of a construct, if any (rules 1 and 3). */
   const primaryOf = (path: string): Resource | undefined =>
     PRIMARY_CHILD_IDS.map((id) => byPath.get(`${path}/${id}`)).find(
       (resource) => resource !== undefined && !isAuxiliary(resource.type),
     );
 
-  /** The outermost ancestor-or-self path of a resource that passes the test. */
   const outermost = (resource: Resource, test: (path: string) => boolean): string | undefined => {
     for (let depth = 1; depth <= resource.segments.length; depth++) {
       const path = resource.segments.slice(0, depth).join("/");
@@ -57,8 +52,6 @@ export function fold(model: Model): Folded {
     return undefined;
   };
   const isOwner = (path: string) => primaryOf(path) !== undefined;
-  // A non-auxiliary resource outside every rule-1 element becomes its own leaf, which is kept
-  // (like any leaf) from containing other elements.
   const standalone = new Set(
     resources
       .filter(
@@ -70,7 +63,6 @@ export function fold(model: Model): Folded {
   const absorbedBy = new Map<string, ConstructPath>();
   const members = new Map<string, Resource[]>();
   for (const resource of resources) {
-    // The outermost leaf above (or at) the resource absorbs it; auxiliary leftovers are dropped.
     const owner = outermost(resource, (path) => isOwner(path) || standalone.has(path));
     if (owner === undefined) continue;
     absorbedBy.set(resource.logicalId, constructPath(owner));

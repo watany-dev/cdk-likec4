@@ -1,20 +1,13 @@
-/**
- * Boundary parsers for the cloud assembly files. Everything past this module works with typed data;
- * malformed input becomes an InputError that says what is wrong and how to fix it.
- */
 import { InputError } from "./errors.js";
 import { constructPath, isJsonObject } from "./ir.js";
 import type { ConstructPath, Json, JsonObject } from "./ir.js";
 
-/** Cloud assembly schema majors this generator was checked against. Others only warn. */
 export const SUPPORTED_MANIFEST_MAJORS: readonly number[] = [55];
 
 const RESYNTH = "Re-run `cdk synth` and pass the resulting cdk.out directory.";
 
 export interface StackLayout {
-  /** Artifact id in manifest.json. */
   readonly artifactId: string;
-  /** Construct path of the stack, e.g. `ApiStack`. */
   readonly stackPath: ConstructPath;
   /** Template file, relative to the assembly directory. */
   readonly templateFile: string;
@@ -64,7 +57,6 @@ function optionalString(value: Json | undefined): string | undefined {
   return typeof value === "string" ? value : undefined;
 }
 
-/** Only plain files inside the assembly directory are read. */
 function relativeFile(value: Json | undefined, what: string): string {
   const file = expectString(value, what);
   if (/^([\\/]|[A-Za-z]:)/.test(file) || /(^|[\\/])\.\.([\\/]|$)/.test(file))
@@ -122,7 +114,6 @@ export function stackLayout(manifest: Json): StackLayout {
   };
 }
 
-/** Warnings about the manifest schema version; never fatal. */
 export function manifestWarnings(manifest: Json): string[] {
   const version = expectString(
     expectObject(manifest, "manifest.json").version,
@@ -139,7 +130,6 @@ export function manifestWarnings(manifest: Json): string[] {
 
 function treeNode(value: Json | undefined, where: string): TreeNode {
   const node = expectObject(value, `tree.json node ${where}`);
-  // The App root has the empty path.
   if (typeof node.path !== "string")
     throw new InputError(`tree.json node ${where} has no path.`, RESYNTH);
   const path = constructPath(node.path);

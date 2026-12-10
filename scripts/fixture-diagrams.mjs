@@ -1,6 +1,3 @@
-// Runs LikeC4 on every fixture's expected/ directory; each one is its own LikeC4 workspace.
-//   node scripts/fixture-diagrams.mjs validate   → likec4 validate fixtures/<name>/expected
-//   node scripts/fixture-diagrams.mjs dot        → likec4 gen dot ... -o diagrams/<name>
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";

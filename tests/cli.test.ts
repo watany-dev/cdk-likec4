@@ -42,7 +42,6 @@ describe("cdk-likec4 gen", () => {
     expect(written).toBe(readFileSync("fixtures/artifact-store/expected/model.c4", "utf8"));
     expect(out).toEqual([`Wrote ${join(target, "model.c4")}`]);
     expect(err).toEqual([]);
-    // A second run overwrites with identical bytes.
     expect(main(["gen", `--assembly=${assemblyDir}`, `--out=${target}`], io)).toBe(0);
     expect(readFileSync(join(target, "model.c4"), "utf8")).toBe(written);
   });

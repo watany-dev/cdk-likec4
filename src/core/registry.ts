@@ -1,5 +1,3 @@
-/** Lookup tables from spec §5. Patterns are exact types or a prefix ending in `*`. */
-
 export type ElementKind =
   | "function"
   | "database"
@@ -28,7 +26,6 @@ export const KIND_RULES: readonly Rule<ElementKind>[] = [
   ["AWS::StepFunctions::StateMachine", "workflow"],
 ];
 
-/** Auxiliary types never become elements on their own (fold rule 3). */
 export const AUXILIARY_TYPES: readonly string[] = [
   "AWS::IAM::*",
   "AWS::Logs::LogGroup",

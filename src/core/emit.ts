@@ -1,4 +1,3 @@
-/** Emitter: deterministic LikeC4 `model.c4` text (spec §7). */
 import { InputError } from "./errors.js";
 import type { Folded } from "./fold.js";
 import type { Edge } from "./ir.js";
@@ -78,7 +77,6 @@ export const RESERVED_IDS: ReadonlySet<string> = new Set([
   "with",
 ]);
 
-/** `APIHandler` → `apiHandler`, `S3Bucket` → `s3Bucket`, `Bucket` → `bucket`. */
 function lowerFirstWord(word: string): string {
   const upper = /^[A-Z]+/.exec(word)?.[0] ?? "";
   const keep = upper.length > 1 && /^[a-z]/.test(word.slice(upper.length)) ? 1 : 0;

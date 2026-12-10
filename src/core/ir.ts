@@ -1,8 +1,5 @@
-/** Spec §4 intermediate representation. Pure data; no I/O. */
-
 declare const constructPathBrand: unique symbol;
 
-/** A construct path such as `ApiStack/Handler`. Branded so plain strings are not mixed in by accident. */
 export type ConstructPath = string & { readonly [constructPathBrand]: true };
 
 export function constructPath(value: string): ConstructPath {

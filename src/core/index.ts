@@ -1,4 +1,3 @@
-/** Pure pipeline: parsed cloud assembly JSON → `model.c4` text. No I/O. */
 import { manifestWarnings, parseTemplate, parseTree, stackLayout } from "./assembly.js";
 import { emit } from "./emit.js";
 import { extract } from "./extract.js";

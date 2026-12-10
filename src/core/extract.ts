@@ -1,4 +1,3 @@
-/** Extractor: joins the construct tree with template resources into the IR (spec §3, §4). */
 import type { StackLayout, Template, TreeNode } from "./assembly.js";
 import { InputError } from "./errors.js";
 import type { ConstructPath, Model, Node } from "./ir.js";

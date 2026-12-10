@@ -1,4 +1,3 @@
-// Lever: regenerate every fixture's expected/model.c4 through the real CLI. Review the diff.
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

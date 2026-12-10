@@ -26,7 +26,6 @@ const policy = (
 });
 const allow = (Action: Json, Resource: Json): Json => ({ Effect: "Allow", Action, Resource });
 
-/** Lambda `Fn` with role and default policy, plus a table, bucket, topic and queue. */
 function base(statements: Json): Record<string, TestResource> {
   return {
     Fn: fn("Fn/Resource"),
@@ -215,13 +214,11 @@ describe("IAM policy inference", () => {
       properties: { TaskRoleArn: arn("FnRole"), ExecutionRoleArn: arn("ExecRole") },
     };
     resources.ExecRole = role("Web/TaskDef/ExecutionRole/Resource");
-    // Only properties named ...Role or ...RoleArn make a principal.
     resources.Profile = {
       type: "AWS::EC2::LaunchTemplate",
       path: "Profile/Resource",
       properties: { Roles: [{ Ref: "FnRole" }], RoleName: { Ref: "FnRole" } },
     };
-    // A role ARN in an environment variable does not make the resource a principal.
     resources.Reader = {
       type: "AWS::Lambda::Function",
       path: "Reader/Resource",

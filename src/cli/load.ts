@@ -1,4 +1,3 @@
-/** Loader: reads an existing cdk.out with node:fs. No synth, no network, no AWS credentials. */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { InputError, parseJson, stackLayout } from "../core/index.js";

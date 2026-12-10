@@ -10,7 +10,6 @@ import { Queue } from "aws-cdk-lib/aws-sqs";
 
 const code = Code.fromInline("exports.handler = async () => {};");
 
-// Producer → SQS → Worker → DynamoDB / S3 / SNS → audit queue. Inline code only.
 export function defineApp(app: App): void {
   const stack = new Stack(app, "EventPipeline");
   const jobs = new Queue(stack, "Jobs");

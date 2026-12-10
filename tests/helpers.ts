@@ -3,7 +3,6 @@ import type { Json } from "../src/core/ir.js";
 
 export interface TestResource {
   readonly type: string;
-  /** Stack-relative construct path; omit to drop aws:cdk:path metadata. */
   readonly path?: string;
   readonly properties?: { readonly [key: string]: Json };
 }
@@ -14,7 +13,6 @@ interface MutableNode {
   children: Record<string, MutableNode>;
 }
 
-/** A minimal, consistent single-stack cloud assembly built from stack-relative resource paths. */
 export function assembly(resources: Record<string, TestResource>, stack = "S"): GenerateInput {
   const stackNode: MutableNode = { id: stack, path: stack, children: {} };
   for (const resource of Object.values(resources)) {

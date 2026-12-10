@@ -1,4 +1,3 @@
-/** Inference, P0 subset: relations from `AWS::IAM::Policy` statements (spec §6). */
 import type { Template } from "./assembly.js";
 import { isJsonObject } from "./ir.js";
 import type { ConstructPath, Edge, EdgeKind, Json } from "./ir.js";
@@ -6,11 +5,6 @@ import { matches } from "./registry.js";
 
 type ActionClass = "read" | "write" | "publish" | "invoke";
 
-/**
- * Lower-cased action names (the part after `service:`), first match wins. `*` alone means every
- * action, so it counts as read and write. Actions that match no rule are kept as evidence but do
- * not decide the kind; a relation backed only by such actions gets the kind `uses`.
- */
 export const ACTION_RULES: readonly (readonly [
   pattern: string,
   classes: readonly ActionClass[],
@@ -32,7 +26,6 @@ export const ACTION_RULES: readonly (readonly [
   ["*", ["read", "write"]],
 ];
 
-/** Top-level properties through which a resource assumes a role, e.g. Lambda `Role`, ECS `TaskRoleArn`. */
 const PRINCIPAL_PROPERTY = /Role(Arn)?$/;
 
 export function classify(action: string): readonly ActionClass[] {
@@ -94,7 +87,6 @@ export function inferIam(
   const resolve = (value: Json | undefined) =>
     [...new Set(referencedIds(value))].filter((id) => ids.has(id));
   const warnings: string[] = [];
-  /** from → to → policy logical id → actions. */
   const found = new Map<ConstructPath, Map<ConstructPath, Map<string, Set<string>>>>();
 
   const principalsOf = (role: string): ConstructPath[] => {

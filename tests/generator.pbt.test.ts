@@ -20,7 +20,6 @@ import { isAuxiliary } from "../src/core/registry.js";
 import { assembly } from "./helpers.js";
 import type { TestResource } from "./helpers.js";
 
-/** Rebuilds every object with its keys in a seed-dependent order; arrays keep their order. */
 function shuffleKeys(value: Json, seed: number): Json {
   let state = seed >>> 0 || 1;
   const next = () => {
@@ -110,7 +109,6 @@ describe("generator invariants", () => {
         );
         const paths = folded.elements.map((element) => element.path);
         expect(new Set(paths).size).toBe(paths.length);
-        // Elements are leaves: none contains another.
         for (const a of paths)
           for (const b of paths) if (a !== b) expect(isPrefix(a, b)).toBe(false);
         const members = new Map<string, string[]>();
@@ -129,7 +127,6 @@ describe("generator invariants", () => {
           expect(types.some((t) => !isAuxiliary(t))).toBe(true);
           expect(element.cfnTypes).toEqual([...new Set(types)].sort());
         }
-        // A non-auxiliary resource is dropped never; an auxiliary one only without an element above it.
         list.forEach((resource, i) => {
           if (folded.absorbedBy.has(`R${i}`)) return;
           expect(paths.some((path) => isPrefix(path, resource.path))).toBe(false);
@@ -169,7 +166,6 @@ describe("generator invariants", () => {
         },
       ),
     );
-    // End to end: two real constructs that normalize to the same id stop generation.
     expect(() =>
       generate(
         assembly({
@@ -210,7 +206,6 @@ describe("generator invariants", () => {
       fc.property(fc.array(grantArb, { maxLength: 8 }), (grants) => {
         const resources: Record<string, TestResource> = {};
         targetTypes.forEach((t, i) => (resources[`T${i}`] = { type: t, path: `T${i}/Resource` }));
-        // Target 4 is a function that principals may invoke.
         const fnRole = (i: number): Json => ({ "Fn::GetAtt": [`F${i}Role`, "Arn"] });
         for (let i = 0; i < 3; i++) {
           resources[`F${i}`] = {
@@ -257,7 +252,6 @@ describe("generator invariants", () => {
         const template = parseTemplate(input.template, "t");
         const folded = fold(extract(stackLayout(input.manifest), parseTree(input.tree), template));
         const { edges } = inferIam(template, folded.absorbedBy);
-        // Independent expectation: one edge per (principal function, target) with a resolvable grant.
         const expected = new Map<string, Set<string>>();
         grants.forEach((grant, g) => {
           if (grant.form === "star") return;

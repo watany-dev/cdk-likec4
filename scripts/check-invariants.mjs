@@ -1,6 +1,5 @@
 import { readFileSync, readdirSync } from "node:fs";
 
-// A table row whose condition cell starts with "廃止" keeps its ID reserved but needs no test.
 export function retiredIds(doc) {
   return new Set([...doc.matchAll(/^\|\s*(INV-\d+)\s*\|\s*廃止/gm)].map((match) => match[1]));
 }

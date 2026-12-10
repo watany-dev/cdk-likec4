@@ -4,7 +4,6 @@ import { LambdaRestApi } from "aws-cdk-lib/aws-apigateway";
 import { AttributeType, BillingMode, Table } from "aws-cdk-lib/aws-dynamodb";
 import { Code, Function, Runtime } from "aws-cdk-lib/aws-lambda";
 
-// REST API → Lambda → DynamoDB. Inline code: no assets, bundling or Docker.
 export function defineApp(app: App): void {
   const stack = new Stack(app, "OrdersApi");
   const orders = new Table(stack, "Orders", {

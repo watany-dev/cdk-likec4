@@ -85,8 +85,6 @@ function checkStack(project: string, stage: Stage) {
   const catalog = all.find((r) => r.Type === "AWS::SSM::Parameter");
   // INV-4: the SSM name carries the validated prefix without truncation.
   expect(catalog?.Properties.Name).toBe(`/${project}-${stage}/bucket-name`);
-  // INV-5: the SSM value is a real Ref to the bucket (the formal model's dependency). P0 infers
-  // relations from IAM only, so the generated diagram has both elements and no arrow between them.
   expect(catalog?.Properties.Value).toEqual({ Ref: bucketId });
   expect(paths).toEqual({
     cdkLikec4Sample: "CdkLikec4Sample",

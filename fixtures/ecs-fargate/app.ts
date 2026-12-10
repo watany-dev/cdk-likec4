@@ -7,7 +7,6 @@ import type { ICluster } from "aws-cdk-lib/aws-ecs";
 import { ApplicationLoadBalancedFargateService } from "aws-cdk-lib/aws-ecs-patterns";
 import { Bucket } from "aws-cdk-lib/aws-s3";
 
-// ALB + Fargate service in a new VPC. Public registry image: no ECR asset, no lookups.
 export function defineApp(app: App): void {
   const stack = new Stack(app, "WebService");
   // aws-cdk-lib's Vpc/Cluster classes are not assignable to their interfaces under this repo's
