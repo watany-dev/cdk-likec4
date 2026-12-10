@@ -1,4 +1,5 @@
 /** `cdk-likec4 gen`: exit 0 on success, 2 on input or usage errors (spec §8). */
+import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { generate, InputError } from "../core/index.js";
 import { loadAssembly } from "./load.js";
@@ -26,7 +27,8 @@ function usageError(io: Io, message: string): number {
   return 2;
 }
 
-export function main(argv: readonly string[], io: Io = processIo): number {
+/** `cwd` resolves relative --assembly and --out; messages show the paths as given. */
+export function main(argv: readonly string[], io: Io = processIo, cwd = process.cwd()): number {
   let parsed;
   try {
     parsed = parseArgs({
@@ -49,9 +51,10 @@ export function main(argv: readonly string[], io: Io = processIo): number {
   if (positionals.length !== 1 || positionals[0] !== "gen")
     return usageError(io, `expected the command gen, got ${JSON.stringify(positionals.join(" "))}`);
   try {
-    const result = generate(loadAssembly(values.assembly));
+    const result = generate(loadAssembly(resolve(cwd, values.assembly), values.assembly));
     for (const warning of result.warnings) io.stderr(`cdk-likec4: warning: ${warning}`);
-    io.stdout(`Wrote ${writeModel(values.out, result.model)}`);
+    writeModel(resolve(cwd, values.out), result.model);
+    io.stdout(`Wrote ${join(values.out, "model.c4")}`);
     return 0;
   } catch (error) {
     if (!(error instanceof InputError)) throw error;
