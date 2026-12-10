@@ -103,7 +103,11 @@ export function toId(path: string): string {
 }
 
 function quote(value: string): string {
-  return `'${value.replaceAll("\\", "\\\\").replaceAll("'", "\\'")}'`;
+  const escaped = Array.from(value, (char) => (char < " " || char === "\u007f" ? " " : char))
+    .join("")
+    .replaceAll("\\", "\\\\")
+    .replaceAll("'", "\\'");
+  return `'${escaped}'`;
 }
 
 function compare(a: string, b: string): number {
