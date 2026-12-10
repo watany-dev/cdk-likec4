@@ -15,10 +15,9 @@ type Ends = (resource: CfnResource) => readonly [from: End, to: End];
 const self = (resource: CfnResource): End => ({ name: "self", value: { Ref: resource.logicalId } });
 
 function field(items: Json | undefined, keys: readonly string[]): Json[] {
-  const list = items === undefined ? [] : Array.isArray(items) ? items : [items];
-  return list
+  return (Array.isArray(items) ? items : [])
     .filter(isJsonObject)
-    .flatMap((item) => keys.map((key) => item[key]).filter((value) => value !== undefined));
+    .flatMap((item) => keys.flatMap((key) => item[key] ?? []));
 }
 
 /** CloudFormation spells the destination `Function`; the S3 API used by CDK's custom resource spells it `LambdaFunctionArn`. */
@@ -39,7 +38,7 @@ const prop = (resource: CfnResource, name: string): End => ({
 });
 
 /** Event emitter → receiver, per CloudFormation type. */
-export const EVENT_SOURCES: Readonly<Record<string, Ends>> = {
+const EVENT_SOURCES: Readonly<Record<string, Ends>> = {
   "AWS::Lambda::EventSourceMapping": (r) => [prop(r, "EventSourceArn"), prop(r, "FunctionName")],
   "AWS::SNS::Subscription": (r) => [prop(r, "TopicArn"), prop(r, "Endpoint")],
   "AWS::S3::Bucket": (r) => [self(r), notificationTargets(r.properties.NotificationConfiguration)],
@@ -68,6 +67,7 @@ export function inferEvents(
     ),
   ];
   const warnings: string[] = [];
+  // Resources arrive sorted by logical id, so evidence is already in order.
   const evidenceByPair = new Map<
     string,
     { from: ConstructPath; to: ConstructPath; evidence: Set<string> }
@@ -102,8 +102,7 @@ export function inferEvents(
     kind: "trigger",
     via: "event-source",
     confidence: "high",
-    evidence: [...evidence].sort(),
+    evidence: [...evidence],
   }));
-  edges.sort((a, b) => (a.from < b.from || (a.from === b.from && a.to < b.to) ? -1 : 1));
   return { edges, warnings };
 }

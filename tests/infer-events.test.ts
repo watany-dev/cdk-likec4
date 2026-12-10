@@ -62,6 +62,7 @@ describe("event-source inference", () => {
       Q: queue("Q/Resource"),
       Fn: fn("Fn/Resource"),
       Handler: fn("Handler/Resource"),
+      Topic: { type: "AWS::SNS::Topic", path: "Topic/Resource" },
       Notifications: {
         type: "Custom::S3BucketNotifications",
         path: "Bucket/Notifications/Resource",
@@ -73,6 +74,7 @@ describe("event-source inference", () => {
               { Events: ["s3:ObjectRemoved:*"], LambdaFunctionArn: arn("Fn") },
             ],
             QueueConfigurations: [{ Events: ["s3:ObjectCreated:*"], QueueArn: arn("Q") }],
+            TopicConfigurations: [{ Events: ["s3:ObjectCreated:*"], TopicArn: { Ref: "Topic" } }],
           },
         },
       },
@@ -80,6 +82,7 @@ describe("event-source inference", () => {
     expect(edges).toEqual([
       trigger("Bucket", "Fn", "Notifications: Custom::S3BucketNotifications"),
       trigger("Bucket", "Q", "Notifications: Custom::S3BucketNotifications"),
+      trigger("Bucket", "Topic", "Notifications: Custom::S3BucketNotifications"),
     ]);
   });
 
@@ -177,10 +180,39 @@ describe("event-source inference", () => {
     expect(warnings.join("\n")).not.toContain("example.com");
   });
 
-  it("stays silent for a bucket or rule that declares no destinations", () => {
+  it("names the property when a destination ARN is built outside the stack", () => {
+    const outside: Json = {
+      "Fn::Sub": "arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:q",
+    };
+    const { edges, warnings } = infer({
+      Bucket: {
+        type: "AWS::S3::Bucket",
+        path: "Bucket/Resource",
+        properties: { NotificationConfiguration: { QueueConfigurations: [{ Queue: outside }] } },
+      },
+      Rule: {
+        type: "AWS::Events::Rule",
+        path: "Rule/Resource",
+        properties: { Targets: [{ Arn: outside, Id: "T" }] },
+      },
+    });
+    expect(edges).toEqual([]);
+    expect(warnings).toEqual([
+      "Event source Bucket (AWS::S3::Bucket): NotificationConfiguration is not in this stack; no relation inferred.",
+      "Event source Rule (AWS::Events::Rule): Targets is not in this stack; no relation inferred.",
+    ]);
+  });
+
+  it("stays silent for sources that declare no ends", () => {
     const { edges, warnings } = infer({
       Bucket: { type: "AWS::S3::Bucket", path: "Bucket/Resource" },
       Rule: { type: "AWS::Events::Rule", path: "Rule/Resource", properties: {} },
+      Fn: fn("Fn/Resource"),
+      Kafka: {
+        type: "AWS::Lambda::EventSourceMapping",
+        path: "Fn/Kafka/Resource",
+        properties: { FunctionName: { Ref: "Fn" }, SelfManagedEventSource: {} },
+      },
     });
     expect(edges).toEqual([]);
     expect(warnings).toEqual([]);
