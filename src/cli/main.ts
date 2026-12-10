@@ -1,4 +1,3 @@
-/** `cdk-likec4 gen` and `check`: exit 0 on success, 1 when check finds a difference or a broken reference, 2 on input or usage errors (spec §8). */
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { firstDifferentLine, generate, InputError, maskAccountIds } from "../core/index.js";
@@ -44,7 +43,6 @@ interface Paths {
   readonly out: string;
 }
 
-/** Compares model.c4, then has LikeC4 read the workspace: the parent of `out`, as in spec §7. */
 async function check(io: Io, model: string, out: string, shown: Paths): Promise<number> {
   const file = join(shown.out, "model.c4");
   const committed = readModel(out, shown.out);

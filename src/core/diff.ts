@@ -1,4 +1,3 @@
-/** The 1-based line where `a` and `b` first differ, or undefined when they are equal. */
 export function firstDifferentLine(a: string, b: string): number | undefined {
   if (a === b) return undefined;
   const left = a.split("\n");

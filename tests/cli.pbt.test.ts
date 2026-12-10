@@ -10,7 +10,6 @@ const dir = mkdtempSync(join(tmpdir(), "cdk-likec4-check-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 const quiet = { stdout: () => {}, stderr: () => {} };
 
-/** A text edit that always changes `text`. */
 const edit = (text: string) =>
   fc
     .record({
@@ -21,7 +20,6 @@ const edit = (text: string) =>
     .map(({ at, remove, insert }) => text.slice(0, at) + insert + text.slice(at + remove))
     .filter((edited) => edited !== text);
 
-/** Ids a hand-written file can reference in a P0 model.c4: its one module and `module.leaf`. */
 function elementIds(model: string): string[] {
   const module = /^ {2}(\w+) = module /m.exec(model)?.[1];
   const leaves = [...model.matchAll(/^ {4}(\w+) = \w+ '/gm)].map(
@@ -43,7 +41,6 @@ describe("check command invariants", () => {
       "--out",
       join(dir, "edit", name, "generated"),
     ];
-    // Generation is deterministic (INV-6), so the exit-0 half needs one run per fixture.
     for (const name of FIXTURE_NAMES) {
       expect(await main(["gen", ...argsOf(name)], quiet)).toBe(0);
       expect(await main(["check", ...argsOf(name)], quiet)).toBe(0);
@@ -68,7 +65,6 @@ describe("check command invariants", () => {
 
   it("INV-12: check exits 0 when a hand-written view includes a generated id, 1 with file:line when the id is not in the model", async () => {
     const assemblies = inject("assemblies");
-    // Each case loads the LikeC4 workspace twice, so it runs a tenth of FC_RUNS.
     const numRuns = Math.ceil((fc.readConfigureGlobal().numRuns ?? 100) / 10);
     await fc.assert(
       fc.asyncProperty(

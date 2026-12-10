@@ -2,9 +2,7 @@ import { join, relative, sep } from "node:path";
 import { compare, InputError } from "../core/index.js";
 
 export interface WorkspaceError {
-  /** Under the `shown` root, with `/` separators. */
   readonly file: string;
-  /** 1-based. */
   readonly line: number;
   readonly message: string;
 }
@@ -20,10 +18,6 @@ async function loadLikeC4() {
   }
 }
 
-/**
- * LikeC4 errors in the workspace at `root`, such as a hand-written view that references a removed
- * id. `shown` is `root` as the user gave it. Sorted by file, line and message, without duplicates.
- */
 export async function validateWorkspace(
   root: string,
   shown: string,

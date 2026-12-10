@@ -2,7 +2,6 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { InputError } from "../core/index.js";
 
-/** The committed model.c4 in `out`, or undefined when it does not exist. */
 export function readModel(out: string, shown = out): string | undefined {
   try {
     return readFileSync(join(out, "model.c4"), "utf8");
