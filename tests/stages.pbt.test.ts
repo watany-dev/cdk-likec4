@@ -47,7 +47,7 @@ const covers = (outer: Place, inner: Place) =>
   outer === "" || inner === outer || inner.startsWith(`${outer}/`);
 
 describe("Stage and nested stack invariants", () => {
-  it("INV-18: Stages merge into one logical model whose elements are the union over the Stages, with the Stage left out of ids and cdkPath", () => {
+  it("INV-21: Stages merge into one logical model whose elements are the union over the Stages, with the Stage left out of ids and cdkPath", () => {
     const stagesArb = fc.uniqueArray(fc.constantFrom("Dev", "Prod", "Test"), {
       minLength: 1,
       maxLength: 3,
@@ -100,7 +100,7 @@ describe("Stage and nested stack invariants", () => {
     );
   });
 
-  it("INV-19: a nested stack's resources fold into its parent's module as if its construct were plain, and references through Parameters and Outputs resolve like direct ones", () => {
+  it("INV-22: a nested stack's resources fold into its parent's module as if its construct were plain, and references through Parameters and Outputs resolve like direct ones", () => {
     const placesArb = fc.record({
       fn: fc.constantFrom(...PLACES),
       queue: fc.constantFrom(...PLACES),
