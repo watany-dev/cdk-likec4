@@ -189,6 +189,19 @@ describe("attach: accessories", () => {
     ).toEqual(["Nightly", "Svc", "TaskDef"]);
   });
 
+  it("ignores users outside every element and the accessory's own resources", () => {
+    expect(
+      paths({
+        Sg: at("AWS::EC2::SecurityGroup", "Sg/Resource"),
+        Self: at("Custom::Tag", "Sg/Tag/Resource", { SecurityGroupIds: [ref("Sg")] }),
+        Loose: at("Custom::Thing", "Loose/Resource", { SecurityGroupIds: [ref("Sg")] }),
+        Fn: at("AWS::Lambda::Function", "Fn/Resource", {
+          VpcConfig: { SecurityGroupIds: [{ "Fn::Sub": "${Sg.GroupId}" }] },
+        }),
+      }),
+    ).toEqual(["Fn"]);
+  });
+
   it("reads the property name inside a condition that wraps an object", () => {
     expect(
       paths({

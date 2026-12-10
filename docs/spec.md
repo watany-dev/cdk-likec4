@@ -194,7 +194,7 @@ construct の木で決めた要素のうち、単独では構成を説明しな�
 | `AWS::ApplicationAutoScaling::ScalableTarget` | `AWS::ECS::Service`、`AWS::DynamoDB::*`、`AWS::Lambda::*`、`AWS::RDS::*` | ScalableTarget の `ResourceId` が指す、所有者になれる型の要素(Cluster は数えない)                                       |
 
 - 付属物を指す側のプロパティ(SG、TaskDefinition)では、指す要素を型を問わずすべて数える。付属物から指す側のプロパティ(Subscription、NetworkAcl、ScalableTarget)では、所有者になれる型の要素だけを数える
-- プロパティ名は `Ref`・`Fn::GetAtt`・`Fn::Sub`・`Fn::ImportValue` のすぐ上の名前で見る(`NetworkConfiguration.AwsvpcConfiguration.SecurityGroups` は `SecurityGroups`)。`Fn::Join`・`Fn::If` などは、それを持つプロパティの名前を引き継ぐ。SG ingress・egress の `SourceSecurityGroupId` などは使う側に数えない
+- プロパティ名は `Ref`・`Fn::GetAtt`・`Fn::Sub` のすぐ上の名前で見る(`NetworkConfiguration.AwsvpcConfiguration.SecurityGroups` は `SecurityGroups`)。`Fn::Join`・`Fn::If` などは、それを持つプロパティの名前を引き継ぐ。SG ingress・egress の `SourceSecurityGroupId` などは使う側に数えない
 - 使う要素がちょうど1つで、それが所有者になれる型のときだけ畳む。0個か2個以上(SG の共有、サービスとスケジュール実行の両方が使うタスク定義など)なら要素のまま残す。付属物を付属物に畳まない
 - 判定はスタックごとに行う。他スタックが `Fn::ImportValue` で使っていても数えない
 - 畳んだ要素の吸収リソースは所有者の要素に移り、関係もそこに付け替わる。所有者の kind・icon は変えない

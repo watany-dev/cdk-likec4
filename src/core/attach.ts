@@ -12,7 +12,7 @@ interface Reference {
   readonly to: string;
 }
 
-const LEAF_INTRINSICS = new Set(["Ref", "Fn::GetAtt", "Fn::Sub", "Fn::ImportValue"]);
+const LEAF_INTRINSICS = new Set(["Ref", "Fn::GetAtt", "Fn::Sub"]);
 
 /**
  * Each logical id that `value` names, with the nearest property name above it. Other intrinsics
