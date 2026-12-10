@@ -215,6 +215,12 @@ describe("IAM policy inference", () => {
       properties: { TaskRoleArn: arn("FnRole"), ExecutionRoleArn: arn("ExecRole") },
     };
     resources.ExecRole = role("Web/TaskDef/ExecutionRole/Resource");
+    // Only properties named ...Role or ...RoleArn make a principal.
+    resources.Profile = {
+      type: "AWS::EC2::LaunchTemplate",
+      path: "Profile/Resource",
+      properties: { Roles: [{ Ref: "FnRole" }], RoleName: { Ref: "FnRole" } },
+    };
     // A role ARN in an environment variable does not make the resource a principal.
     resources.Reader = {
       type: "AWS::Lambda::Function",
@@ -268,12 +274,14 @@ describe("IAM policy inference", () => {
   it("emits inferred relations and sorted, distinct warnings through generate", () => {
     const resources = base([
       allow("dynamodb:PutItem", arn("Table")),
+      allow("s3:GetObject", "arn:aws:s3:::a"),
       allow("xray:Put*", "*"),
       allow("xray:Put*", "*"),
     ]);
     const { model, warnings } = generate(assembly(resources));
     expect(warnings).toEqual([
       'IAM policy FnPolicy: Resource "*" for xray:Put*; no relation inferred.',
+      'IAM policy FnPolicy: resource "arn:aws:s3:::a" is not in this stack; no relation inferred.',
     ]);
     expect(model).toContain("  relationship write\n");
     expect(model).toContain(
