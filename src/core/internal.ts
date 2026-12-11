@@ -52,9 +52,8 @@ export function hideInternal(stackPath: ConstructPath, tree: TreeNode, template:
       ),
     );
     // Deployments with the same settings share one handler, which loads only the first one's layer.
-    const path = pathOf(used);
-    const unusedPartOfDeployment =
-      path !== undefined && deploymentLayers.some((prefix) => path.startsWith(prefix));
+    const path = pathOf(used) ?? "";
+    const unusedPartOfDeployment = deploymentLayers.some((prefix) => path.startsWith(prefix));
     if (
       (users.length > 0 || unusedPartOfDeployment) &&
       users.every((user) => hidden.has(user.logicalId))

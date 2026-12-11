@@ -235,6 +235,15 @@ describe("hiding CDK internal handlers", () => {
       baseline,
     );
     expect(generate(input("constructs.Construct")).model).toContain("cdkPath 'S/Docs/AwsCliLayer'");
+    const strays = generate(
+      input("aws-cdk-lib.aws_s3_deployment.BucketDeployment", {
+        Stray: layer("Stray/Resource"),
+        Other: layer("Docs/Other/Resource"),
+      }),
+    ).model;
+    expect(strays).toContain("cdkPath 'S/Stray'");
+    expect(strays).toContain("cdkPath 'S/Docs/Other'");
+    expect(strays).not.toContain("cdkPath 'S/Docs/AwsCliLayer'");
     const loaded = input("aws-cdk-lib.aws_s3_deployment.BucketDeployment", {
       Fn: {
         ...(user.Fn as TestResource),
