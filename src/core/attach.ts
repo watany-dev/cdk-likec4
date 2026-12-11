@@ -14,9 +14,14 @@ interface Reference {
 
 const LEAF_INTRINSICS = new Set(["Ref", "Fn::GetAtt", "Fn::Sub"]);
 
+/** A target that runs an ECS task (EventBridge rule, Scheduler schedule) and the task it runs. */
+const RUNS_TASK = "EcsParameters";
+const TASK = "TaskDefinitionArn";
+
 /**
  * Each logical id that `value` names, with the nearest property name above it. Other intrinsics
- * (`Fn::Join`, `Fn::If`, ...) keep the name of the property that holds them.
+ * (`Fn::Join`, `Fn::If`, ...) keep the name of the property that holds them. Inside `EcsParameters`
+ * the other settings belong to the task, so their references come from its one task definition.
  */
 function keyedIds(value: Json | undefined, key: string, found: Reference[], from: string): void {
   if (Array.isArray(value)) for (const item of value) keyedIds(item, key, found, from);
@@ -24,12 +29,16 @@ function keyedIds(value: Json | undefined, key: string, found: Reference[], from
     for (const [name, inner] of Object.entries(value)) {
       if (LEAF_INTRINSICS.has(name))
         for (const to of referencedIds({ [name]: inner })) found.push({ from, key, to });
-      else keyedIds(inner, name.startsWith("Fn::") ? key : name, found, from);
+      else if (name === RUNS_TASK && isJsonObject(inner)) {
+        const [task, ...more] = referencedIds(inner[TASK]);
+        const runner = task !== undefined && more.length === 0 ? task : from;
+        for (const [setting, part] of Object.entries(inner))
+          keyedIds(part, setting, found, setting === TASK ? from : runner);
+      } else keyedIds(inner, name.startsWith("Fn::") ? key : name, found, from);
     }
 }
 
 const ownsFor = (rule: AttachRule, element: Element) =>
-  attachRuleOf(element.primaryType) === undefined &&
   rule.owners.some((pattern) => matches(pattern, element.primaryType));
 
 export interface TemplatePaths {
@@ -60,7 +69,7 @@ export function attach(folded: Folded, templates: readonly TemplatePaths[]): Fol
   const byPath = new Map(folded.elements.map((element) => [element.path, element]));
   const elementAt = (path: string) =>
     byPath.get(elementOf.get(path as ConstructPath) as ConstructPath);
-  const ownerOf = new Map<ConstructPath, ConstructPath>();
+  const chosen = new Map<ConstructPath, ConstructPath>();
   for (const accessory of folded.elements) {
     const rule = attachRuleOf(accessory.primaryType);
     if (rule === undefined) continue;
@@ -75,8 +84,10 @@ export function attach(folded: Folded, templates: readonly TemplatePaths[]): Fol
     users.delete(accessory);
     const [owner, ...others] = users;
     if (others.length === 0 && owner !== undefined && ownsFor(rule, owner))
-      ownerOf.set(accessory.path, owner.path);
+      chosen.set(accessory.path, owner.path);
   }
+  // An accessory whose one user folds away itself stays an element.
+  const ownerOf = new Map([...chosen].filter(([, owner]) => !chosen.has(owner)));
 
   const absorbedBy = new Map<ConstructPath, ConstructPath>();
   for (const [id, path] of elementOf) absorbedBy.set(id, ownerOf.get(path) ?? path);

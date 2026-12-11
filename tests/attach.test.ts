@@ -212,6 +212,47 @@ describe("attach: accessories", () => {
     ).toEqual(["Nightly", "Svc", "TaskDef"]);
   });
 
+  describe("a target that runs an ECS task", () => {
+    const sg = { "Fn::GetAtt": ["Sg", "GroupId"] };
+    const runner = (task: Json) => ({
+      TaskDefinitionArn: task,
+      NetworkConfiguration: { AwsVpcConfiguration: { SecurityGroups: [sg] } },
+    });
+    const job = (target: TestResource) =>
+      run({
+        Sg: at("AWS::EC2::SecurityGroup", "JobSg/Resource"),
+        TaskDef: at("AWS::ECS::TaskDefinition", "Job/TaskDef/Resource"),
+        Run: target,
+      }).absorbedBy;
+
+    it("gives its security group to the task definition it runs, which stays beside the rule", () => {
+      const rule = at("AWS::Events::Rule", "Job/Rule/Resource", {
+        Targets: [{ Arn: arn("Cluster"), EcsParameters: runner(ref("TaskDef")) }],
+      });
+      expect(job(rule)).toEqual({ Run: "Job/Rule", Sg: "Job/TaskDef", TaskDef: "Job/TaskDef" });
+      const schedule = at("AWS::Scheduler::Schedule", "Job/Rule/Resource", {
+        Target: { EcsParameters: runner(arn("TaskDef")) },
+      });
+      expect(job(schedule)).toEqual({
+        Run: "Job/Rule",
+        Sg: "Job/TaskDef",
+        TaskDef: "Job/TaskDef",
+      });
+    });
+
+    it("counts the target itself when it names no task definition, or more than one", () => {
+      const rule = (task: Json) =>
+        at("AWS::Events::Rule", "Job/Rule/Resource", {
+          Targets: [{ EcsParameters: runner(task) }],
+        });
+      for (const task of [
+        "arn:aws:ecs:us-east-1:111111111111:task-definition/job",
+        { "Fn::If": ["Blue", ref("TaskDef"), ref("Other")] },
+      ])
+        expect(job(rule(task)).Sg).toBe("Job/Rule");
+    });
+  });
+
   it("ignores users outside every element and the accessory's own resources", () => {
     expect(
       paths({
@@ -268,13 +309,16 @@ describe("attach: accessories", () => {
     },
   );
 
-  it("never folds an accessory into another accessory", () => {
+  it("folds into another accessory only when that one stays", () => {
+    const odd = at("AWS::ECS::TaskDefinition", "Odd/Resource", { SecurityGroups: [ref("Sg")] });
+    const sg = at("AWS::EC2::SecurityGroup", "Sg/Resource");
+    expect(run({ Sg: sg, Odd: odd }).absorbedBy).toEqual({ Odd: "Odd", Sg: "Odd" });
     expect(
-      paths({
-        TaskDef: at("AWS::ECS::TaskDefinition", "TaskDef/Resource"),
-        Sg: at("AWS::EC2::SecurityGroup", "Sg/Resource"),
-        Odd: at("AWS::ECS::TaskDefinition", "Odd/Resource", { SecurityGroups: [ref("Sg")] }),
-      }),
-    ).toEqual(["Odd", "Sg", "TaskDef"]);
+      run({
+        Sg: sg,
+        Odd: odd,
+        Svc: at("AWS::ECS::Service", "Svc/Resource", { TaskDefinition: ref("Odd") }),
+      }).absorbedBy,
+    ).toEqual({ Odd: "Svc", Sg: "Sg", Svc: "Svc" });
   });
 });

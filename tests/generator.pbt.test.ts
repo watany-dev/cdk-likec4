@@ -1112,6 +1112,7 @@ describe("generator invariants", () => {
     "TaskDefinition",
     "SecurityGroups",
     "ResourceArn",
+    "EcsParameters",
     "Other",
   ];
   const attachStackArb = fc.array(
@@ -1130,7 +1131,7 @@ describe("generator invariants", () => {
     { minLength: 3, maxLength: 10 },
   );
 
-  it("INV-19: each accessory folds into its one owner, never splitting or dropping an element", () => {
+  it("INV-19 and INV-27: each accessory folds into its one owner, never splitting or dropping an element; an ECS target's settings count as used by the task definition it runs", () => {
     fc.assert(
       fc.property(attachStackArb, (specs) => {
         const resources: Record<string, TestResource> = {};
@@ -1140,32 +1141,48 @@ describe("generator invariants", () => {
             type: spec.type,
             path: host === i ? `E${i}/Resource` : `E${host}/Part${i}`,
             properties: Object.fromEntries(
-              [...new Set(spec.refs.map(({ key }) => key))].map((key) => [
-                key,
-                spec.refs
+              [...new Set(spec.refs.map(({ key }) => key))].map((key) => {
+                const [first, ...rest] = spec.refs
                   .filter((ref) => ref.key === key)
-                  .map(({ to }) => ({ Ref: `R${to % specs.length}` })),
-              ]),
+                  .map(({ to }) => ({ Ref: `R${to % specs.length}` }));
+                // A target that runs the first task with the rest as its security groups.
+                return key === "EcsParameters"
+                  ? [
+                      key,
+                      {
+                        TaskDefinitionArn: first as Json,
+                        NetworkConfiguration: { AwsVpcConfiguration: { SecurityGroups: rest } },
+                      },
+                    ]
+                  : [key, [first as Json, ...rest]];
+              }),
             ),
           };
         });
         const { template, before, after } = attachOnly(assembly(resources));
         const typeOf = (id: string) => resources[id]?.type as string;
         const refs = template.resources.flatMap((resource) =>
-          Object.entries(resource.properties).flatMap(([key, value]) =>
-            referencedIds(value).map((to) => ({ from: resource.logicalId, key, to })),
-          ),
+          Object.entries(resource.properties).flatMap(([key, value]) => {
+            const from = resource.logicalId;
+            if (key !== "EcsParameters")
+              return referencedIds(value).map((to) => ({ from, key, to }));
+            // The task definition uses the target's security groups.
+            const [task, ...groups] = referencedIds(value);
+            return [
+              { from, key: "TaskDefinitionArn", to: task as string },
+              ...groups.map((to) => ({ from: task as string, key: "SecurityGroups", to })),
+            ];
+          }),
         );
         const idsOf = (path: string) =>
           [...before.absorbedBy].filter(([, owner]) => owner === path).map(([id]) => id);
         const isOwner = (rule: AttachRule, element: (typeof before.elements)[number]) =>
-          attachRuleOf(element.primaryType) === undefined &&
           rule.owners.some((pattern) => matches(pattern, element.primaryType));
         // Users: anything naming the accessory through an `incoming` property, and owner-typed
         // elements the accessory names through an `outgoing` property.
-        const ownerAfterAttach = (accessory: (typeof before.elements)[number]) => {
+        const candidate = (accessory: (typeof before.elements)[number]) => {
           const rule = attachRuleOf(accessory.primaryType);
-          if (rule === undefined) return accessory.path;
+          if (rule === undefined) return undefined;
           const mine = new Set(idsOf(accessory.path));
           const users = before.elements.filter((other) => {
             if (other === accessory) return false;
@@ -1182,8 +1199,13 @@ describe("generator invariants", () => {
             );
           });
           const [only] = users;
-          return users.length === 1 && only !== undefined && isOwner(rule, only)
-            ? only.path
+          return users.length === 1 && only !== undefined && isOwner(rule, only) ? only : undefined;
+        };
+        // An owner that would fold away itself keeps the accessory as its own element.
+        const ownerAfterAttach = (accessory: (typeof before.elements)[number]) => {
+          const owner = candidate(accessory);
+          return owner !== undefined && candidate(owner) === undefined
+            ? owner.path
             : accessory.path;
         };
 
