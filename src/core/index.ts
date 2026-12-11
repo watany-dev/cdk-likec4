@@ -1,5 +1,5 @@
 import { manifestWarnings, parseTree, readAssembly } from "./assembly.js";
-import type { AssemblyFiles } from "./assembly.js";
+import type { AssemblyFiles, TreeNode } from "./assembly.js";
 import { attach } from "./attach.js";
 import { resolveStacks } from "./cross-stack.js";
 import { compare, emit } from "./emit.js";
@@ -105,10 +105,10 @@ export function generate(input: GenerateInput): GenerateResult {
   const warnings = assembly.manifests.flatMap(manifestWarnings);
   const tree = parseTree(assembly.tree);
   const stacks = assembly.stacks.map(({ layout, templates }) => {
-    const roots = scopeTemplates(layout, tree, templates).map(({ root }) => root.path);
+    const roots = scopeTemplates(layout, tree, templates).map(({ root }) => root);
     const hiddenByFile = new Map<string, ReadonlySet<string>>();
     const visible = templates.map((each, index) => {
-      const { template, hidden } = hideInternal(roots[index] as ConstructPath, tree, each.template);
+      const { template, hidden } = hideInternal(roots[index] as TreeNode, each.template);
       hiddenByFile.set(each.file, hidden);
       return { ...each, template };
     });
