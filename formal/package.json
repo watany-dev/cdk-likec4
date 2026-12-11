@@ -10,7 +10,7 @@
     "test": "npm run typecheck && npm run check && node scripts/negative-control.mjs"
   },
   "devDependencies": {
-    "tla-ts": "0.0.10",
+    "tla-ts": "0.0.14",
     "typescript": "7.0.2"
   },
   "engines": {
