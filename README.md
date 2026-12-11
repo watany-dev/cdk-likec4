@@ -59,7 +59,7 @@ architecture/
   views.c4        手書き: チームのビューなど
 ```
 
-LikeC4 の CLI でそのまま描画できます（例: `npx likec4 start architecture`）。
+LikeC4 の CLI でそのまま描画できます（例: `npx likec4 start architecture`）。他の形式への変換は「[他の形式に変換する](#他の形式に変換する)」を参照してください。
 
 ### `check`: 図が CDK と揃っているか確かめる
 
@@ -77,6 +77,29 @@ CI で `cdk synth` の後に実行する想定のコマンドです。何も書�
 cdk-likec4: architecture/views.c4:2: Could not resolve reference to Referenceable named 'gone'.
 Fix: Update the listed lines so the hand-written files reference only ids in architecture/generated/model.c4.
 ```
+
+### 他の形式に変換する
+
+cdk-likec4 が出力するのは `model.c4` だけですが、LikeC4 の CLI を通せば他の形式に変換できます。
+ワークスペース（例では `architecture/`）を渡すと、ビューごとに 1 ファイルを書きます。
+
+```sh
+npx likec4 gen mermaid  --outdir diagrams/mermaid  architecture   # .mmd
+npx likec4 gen plantuml --outdir diagrams/plantuml architecture   # .puml
+npx likec4 gen d2       --outdir diagrams/d2       architecture   # .d2
+npx likec4 gen dot      --outdir diagrams/dot      architecture   # Graphviz の .dot
+npx likec4 export drawio --outdir diagrams/drawio  architecture   # draw.io で編集できる .drawio
+npx likec4 export png    --outdir diagrams/png     architecture   # PNG（jpg もある）
+npx likec4 export json   --outfile diagrams/model.json architecture
+```
+
+- `gen` はワークスペース内のフォルダ構成を保つので、出力は `diagrams/mermaid/generated/index.mmd` のようになります。
+- `export png` は Playwright の Chromium を使います。初回は `npx playwright install chromium` が必要です。
+  この PNG には AWS アイコンが描かれません（アイコンの読み込み前に撮るため）。アイコン付きの図は `npx likec4 start architecture` の UI で見てください。
+- `.drawio` には書き出した時刻が入るので、同じ `model.c4` からでも毎回差分が出ます。
+- `npx likec4 export markdown architecture` は、ビューを Mermaid で埋め込んだ `architecture/README.md` を書きます。
+
+likec4 1.61.1 で確かめたコマンドです。オプションの詳細は [LikeC4 の CLI のドキュメント](https://likec4.dev/tooling/cli/) を参照してください。
 
 ### 終了コード
 
