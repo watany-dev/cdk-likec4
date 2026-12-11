@@ -180,7 +180,8 @@ export const CDK_PROVIDER_FQN = "aws-cdk-lib.CustomResourceProviderBase";
  * An element whose kind comes from an `accessory` type folds into its one owner. Every element
  * whose property named in `incoming` references the accessory uses it, and so does every element
  * of an `owners` type that the accessory's property named in `outgoing` references. The
- * accessory folds only when exactly one element uses it and that element is of an `owners` type.
+ * accessory folds only when exactly one element uses it, that element is of an `owners` type, and
+ * that element does not fold itself.
  * The name is the nearest property above the `Ref`/`Fn::GetAtt`.
  */
 export interface AttachRule {
