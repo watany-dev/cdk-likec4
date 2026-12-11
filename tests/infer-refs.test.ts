@@ -202,6 +202,37 @@ describe("property reference inference", () => {
     expect(edges).toEqual([ref("uses", "Alb", "Acl", "Assoc: AWS::WAFv2::WebACLAssociation")]);
   });
 
+  it("points a canary at what its environment variables name, with medium confidence via env", () => {
+    const canary = (variables: Record<string, Json>): TestResource => ({
+      type: "AWS::Synthetics::Canary",
+      path: "Probe/Resource",
+      properties: { RunConfig: { EnvironmentVariables: variables } },
+    });
+    const site = bucket("Site/Resource");
+    expect(
+      infer({ Site: site, Probe: canary({ HOST: { "Fn::GetAtt": ["Site", "DomainName"] } }) }),
+    ).toEqual({
+      edges: [
+        {
+          ...ref("uses", "Probe", "Site", "Probe: AWS::Synthetics::Canary"),
+          via: "env",
+          confidence: "medium",
+        },
+      ],
+      warnings: [],
+    });
+    // Literals and pseudo parameters name nothing to point at or to warn about.
+    expect(
+      infer({ Site: site, Probe: canary({ MODE: "probe", REGION: { Ref: "AWS::Region" } }) }),
+    ).toEqual({ edges: [], warnings: [] });
+    expect(infer({ Probe: canary({ HOST: { "Fn::ImportValue": "Missing" } }) })).toEqual({
+      edges: [],
+      warnings: [
+        "Environment variable Probe (AWS::Synthetics::Canary): RunConfig.EnvironmentVariables is not in this stack; no relation inferred.",
+      ],
+    });
+  });
+
   it("ignores properties that the table does not list, such as an SSM parameter's value", () => {
     const { edges, warnings } = infer({
       Data: bucket("Data/Resource"),

@@ -114,6 +114,12 @@ describe("referencedIds", () => {
     expect(referencedIds({ "Fn::GetAtt": ["B", "Arn"] })).toEqual(["B"]);
     expect(referencedIds({ "Fn::GetAtt": "C.Arn" })).toEqual(["C"]);
     expect(referencedIds({ "Fn::GetAtt": "C" })).toEqual(["C"]);
+    // A crossRegionReferences reader attribute is its SSM path, read as an import of that name.
+    expect(referencedIds({ "Fn::GetAtt": ["Reader", "/cdk/exports/E/x"] })).toEqual([
+      importKey("/cdk/exports/E/x"),
+    ]);
+    expect(referencedIds({ "Fn::GetAtt": ["R", "cdk/exports/E/x"] })).toEqual(["R"]);
+    expect(referencedIds({ "Fn::GetAtt": ["R", 1] })).toEqual(["R"]);
     expect(referencedIds({ "Fn::Join": ["", [{ "Fn::GetAtt": ["D", "Arn"] }, "/*"]] })).toEqual([
       "D",
     ]);

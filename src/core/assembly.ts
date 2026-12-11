@@ -61,7 +61,10 @@ export interface CfnResource {
 
 export interface Template {
   readonly resources: readonly CfnResource[];
-  /** `[Outputs.<key>.Export.Name, Outputs.<key>.Value]` for every literal export name, in template order. */
+  /**
+   * `[Outputs.<key>.Export.Name, Outputs.<key>.Value]` for every literal export name, in template
+   * order, then `[<SSM parameter path>, <value>]` for every `crossRegionReferences` writer export.
+   */
   readonly exports: readonly (readonly [name: string, value: Json])[];
   /** `[<key>, Outputs.<key>.Value]` for every output, in template order. */
   readonly outputs: readonly (readonly [key: string, value: Json])[];
@@ -301,10 +304,18 @@ export function parseTemplate(json: Json | undefined, file: string): Template {
     .sort((a, b) => (a.logicalId < b.logicalId ? -1 : 1));
   return {
     resources: parsed,
-    exports: outputs.flatMap(([, output]): [string, Json][] => {
-      const name = isJsonObject(output.Export) ? output.Export.Name : undefined;
-      return typeof name === "string" ? [[name, output.Value ?? null]] : [];
-    }),
+    exports: [
+      ...outputs.flatMap(([, output]): [string, Json][] => {
+        const name = isJsonObject(output.Export) ? output.Export.Name : undefined;
+        return typeof name === "string" ? [[name, output.Value ?? null]] : [];
+      }),
+      ...parsed
+        .filter((resource) => resource.type === "Custom::CrossRegionExportWriter")
+        .flatMap(({ properties }) => {
+          const writer = isJsonObject(properties.WriterProps) ? properties.WriterProps : {};
+          return Object.entries(isJsonObject(writer.exports) ? writer.exports : {});
+        }),
+    ],
     outputs: outputs.map(([key, output]) => [key, output.Value ?? null]),
     nestedStacks: nestedStacks.sort(([a], [b]) => (a < b ? -1 : 1)),
   };
