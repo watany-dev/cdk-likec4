@@ -43,14 +43,18 @@ export function hideInternal(stackPath: ConstructPath, tree: TreeNode, template:
       .map((resource) => resource.logicalId),
   );
 
+  const referrers = new Map<string, { readonly key: string; readonly logicalId: string }[]>();
+  for (const { logicalId, properties } of template.resources)
+    for (const [key, value] of Object.entries(properties))
+      for (const id of referencedIds(value)) {
+        const list = referrers.get(id) ?? [];
+        list.push({ key, logicalId });
+        referrers.set(id, list);
+      }
   for (const used of template.resources) {
     const property = HIDDEN_WHEN_ONLY_HIDDEN_REFER_THROUGH.get(used.type);
     if (property === undefined) continue;
-    const users = template.resources.filter((resource) =>
-      Object.entries(resource.properties).some(
-        ([key, value]) => property.test(key) && referencedIds(value).includes(used.logicalId),
-      ),
-    );
+    const users = referrers.get(used.logicalId)?.filter(({ key }) => property.test(key)) ?? [];
     // Deployments with the same settings share one handler, which loads only the first one's layer.
     const path = pathOf(used) ?? "";
     const unusedPartOfDeployment = deploymentLayers.some((prefix) => path.startsWith(prefix));
