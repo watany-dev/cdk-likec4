@@ -19,12 +19,6 @@ specification {
     }
   }
   element module
-  element resource {
-    style {
-      color gray
-      shape rectangle
-    }
-  }
   relationship invoke {
     technology 'invokes'
     color sky
@@ -45,28 +39,12 @@ model {
       cdkPath 'Site'
     }
 
-    legacy = resource 'Legacy' {
-      #generated
-      metadata {
-        cdkPath 'Site/Legacy'
-        cfnTypes 'AWS::CloudFormation::CustomResource'
-      }
-    }
-
     legacyProvider = function 'LegacyProvider' {
       #generated
       icon aws:lambda
       metadata {
         cdkPath 'Site/LegacyProvider'
         cfnTypes 'AWS::IAM::Role, AWS::Lambda::Function'
-      }
-    }
-
-    seed = resource 'Seed' {
-      #generated
-      metadata {
-        cdkPath 'Site/Seed'
-        cfnTypes 'AWS::CloudFormation::CustomResource'
       }
     }
 

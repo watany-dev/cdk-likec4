@@ -171,6 +171,7 @@ export const AUXILIARY_TYPES: readonly string[] = [
   "AWS::Lambda::Permission",
   "AWS::CDK::Metadata",
   "Custom::*",
+  "AWS::CloudFormation::CustomResource",
 ];
 
 /** The fqn tree.json gives every provider aws-cdk-lib defines for itself; a user's is `CustomResourceProvider`. */

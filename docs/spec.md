@@ -147,7 +147,7 @@ L2/L3 constructを論理モデルの要素に、StageとStackをデプロイモ�
 
 1. 主リソース(子IDが `Resource` または `Default` のL1)を持つconstructを葉要素にする。その配下のリソースはすべて葉要素に吸収する
 2. 主リソースを持たず、葉要素を2つ以上含むconstructをコンテナ要素にする。1つしか含まない場合は葉要素と統合する
-3. 補助リソース(`AWS::IAM::*`、`AWS::Logs::LogGroup`、`AWS::Lambda::Permission`、`AWS::CDK::Metadata`、`Custom::*`)は単独では要素にしない
+3. 補助リソース(`AWS::IAM::*`、`AWS::Logs::LogGroup`、`AWS::Lambda::Permission`、`AWS::CDK::Metadata`、`Custom::*`、`AWS::CloudFormation::CustomResource`)は単独では要素にしない。CustomResourceは `resourceType` を付けると `Custom::*`、付けないと `AWS::CloudFormation::CustomResource` になるが、どちらも同じく隠す。`ServiceToken` は推論の根拠にしないので、残すと矢印のない箱になるため。providerのLambdaや `custom_resources.Provider` の要素、利用者のハンドラは残る
 4. 階層が `maxDepth`(既定3)を超えたら、超えた部分を親に畳む
 5. 畳んだリソースに付く関係は、吸収先の要素に付け替える。自分自身への関係は捨てる
 
@@ -183,7 +183,7 @@ L2/L3 constructを論理モデルの要素に、StageとStackをデプロイモ�
 
 **PoCで確定した畳み込みの挙動**
 
-- 主リソースの子IDは、多くのL2で `Resource`。`Default` は `CfnResource` を直接使うconstruct(CustomResourceなど)、RDSの `SubnetGroup`、`VpnGateway` などが使う。ECSの `FargateService`/`Ec2Service` は子ID `Service` のL1を持つため規則1に当たらず、`Web/Service/Service` のような単独の葉要素になる
+- 主リソースの子IDは、多くのL2で `Resource`。`Default` は `CfnResource` を直接使うconstruct(CustomResourceなど。CustomResourceは補助リソースなので要素にならない)、RDSの `SubnetGroup`、`VpnGateway` などが使う。ECSの `FargateService`/`Ec2Service` は子ID `Service` のL1を持つため規則1に当たらず、`Web/Service/Service` のような単独の葉要素になる
 - 主リソースが補助リソースの場合(例: 単独の `Role`)、そのconstructは葉要素にしない
 - fqnが `aws-cdk-lib.custom_resources.Provider` のconstructは、主リソースを持つconstructと同じく分割しない(表は `src/core/registry.ts` の `UNSPLIT_CONSTRUCT_FQNS`)。framework-onEvent・framework-isComplete・framework-onTimeoutのLambda、waiterのステートマシン、それらのロールをまとめて1つの葉要素にし、kindとアイコンは配下でパス順に最初の補助型でないリソース(実際はframeworkのLambda)から決める。frameworkのロールの `lambda:InvokeFunction` から、Providerの要素 → 利用者のonEvent・isCompleteハンドラの `invoke` が残る。配下が補助型だけなら葉要素にしない。fqnで照合するので、利用者が自作したproviderのconstructは分割される(INV-26)
 - 規則1の葉要素の外にある補助リソース以外のリソースは、それ自体を葉要素にし、配下のリソースを吸収する。葉要素は入れ子にしない
@@ -524,7 +524,7 @@ v1.0まで準備 + 5フェーズ、合計約21週を見込みます。期間は1
 
 - `gen` と `check`、決定的な出力、ゴールデンテスト
 - 畳み込みの既定規則すべて。IAM、イベントソース、統合設定、プロパティの参照(表)、セキュリティグループの規則、Canaryの環境変数からの推論。`crossRegionReferences` を含むスタック間参照の解決
-- CDKが足す内部のハンドラ(LogRetention、S3通知、`AwsCustomResource`、`BucketDeployment`、`CustomResourceProvider`)を図から隠し、`custom_resources.Provider` は1つの要素に畳む(5章「CDK内部リソースを隠す規則」「PoCで確定した畳み込みの挙動」)
+- CDKが足す内部のハンドラ(LogRetention、S3通知、`AwsCustomResource`、`BucketDeployment`、`CustomResourceProvider`)を図から隠し、`custom_resources.Provider` は1つの要素に畳む(5章「CDK内部リソースを隠す規則」「PoCで確定した畳み込みの挙動」)。CustomResource自体は型名の有無によらず隠す(5章「畳み込みの既定規則」の規則3)
 - npm公開とREADME
 - kindを決めたCloudFormationの種別からLikeC4同梱のAWSアイコン(`aws:` で始まるもの)を割り当てて出力する(5章「アイコンの既定対応」)。`diagram:export` はGraphviz経由のSVGでアイコンを描かないため、`diagram:png` でLikeC4のUIを描画して確かめる
 - 完了条件: 実案件1件で、生成物を手で直さずに使える図になる
