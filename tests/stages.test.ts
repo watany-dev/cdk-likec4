@@ -254,3 +254,97 @@ describe("nested stacks", () => {
     );
   });
 });
+
+describe("relations of one direction across Stages", () => {
+  const role = { type: "AWS::IAM::Role", path: "Fn/Role/Resource" };
+  const fn = (properties: Record<string, Json> = {}) => ({
+    type: "AWS::Lambda::Function",
+    path: "Fn/Resource",
+    properties: { Role: { "Fn::GetAtt": ["Role", "Arn"] }, ...properties },
+  });
+  const policy = (action: string, target: string) => ({
+    type: "AWS::IAM::Policy",
+    path: "Fn/Role/Policy/Resource",
+    properties: {
+      Roles: [{ Ref: "Role" }],
+      PolicyDocument: {
+        Statement: [
+          { Effect: "Allow", Action: action, Resource: { "Fn::GetAtt": [target, "Arn"] } },
+        ],
+      },
+    },
+  });
+  const sgRule = (id: string): TestStack => ({
+    resources: {
+      AppSg: { type: "AWS::EC2::SecurityGroup", path: "AppSg/Resource" },
+      DbSg: { type: "AWS::EC2::SecurityGroup", path: "DbSg/Resource" },
+      [id]: {
+        type: "AWS::EC2::SecurityGroupIngress",
+        path: `DbSg/${id}`,
+        properties: {
+          GroupId: { "Fn::GetAtt": ["DbSg", "GroupId"] },
+          SourceSecurityGroupId: { "Fn::GetAtt": ["AppSg", "GroupId"] },
+        },
+      },
+    },
+  });
+
+  it("merges the evidence of the same kind and via into one relation, sorted", () => {
+    const { model } = generate(
+      stagedAssembly({ Dev: { S: sgRule("ZRule") }, Prod: { S: sgRule("ARule") } }),
+    );
+    expect(model).toContain(
+      "        evidence 'ARule: AWS::EC2::SecurityGroupIngress'\n        evidence 'ZRule: AWS::EC2::SecurityGroupIngress'\n",
+    );
+  });
+
+  it("keeps only the first relation's evidence when the kind or the via differs", () => {
+    const key = { type: "AWS::KMS::Key", path: "Key/Resource" };
+    const bucket = { type: "AWS::S3::Bucket", path: "Bucket/Resource" };
+    const byVia = generate(
+      stagedAssembly({
+        Dev: {
+          S: {
+            resources: {
+              Role: role,
+              Key: key,
+              Fn: fn({ KmsKeyArn: { "Fn::GetAtt": ["Key", "Arn"] } }),
+            },
+          },
+        },
+        Prod: {
+          S: { resources: { Role: role, Key: key, Fn: fn(), P: policy("kms:Decrypt", "Key") } },
+        },
+      }),
+    ).model;
+    expect(byVia).toContain("    fn -[uses]-> key {");
+    expect(byVia).toContain("        evidence 'P: kms:Decrypt'\n      }");
+    expect(byVia).not.toContain("evidence 'Fn: AWS::Lambda::Function'");
+    const byKind = generate(
+      stagedAssembly({
+        Dev: {
+          S: {
+            resources: {
+              Role: role,
+              Bucket: bucket,
+              Fn: fn(),
+              P: policy("s3:GetObject", "Bucket"),
+            },
+          },
+        },
+        Prod: {
+          S: {
+            resources: {
+              Role: role,
+              Bucket: bucket,
+              Fn: fn(),
+              Q: policy("s3:PutObject", "Bucket"),
+            },
+          },
+        },
+      }),
+    ).model;
+    expect(byKind).toContain("    fn -[read]-> bucket {");
+    expect(byKind).not.toContain("s3:PutObject");
+  });
+});

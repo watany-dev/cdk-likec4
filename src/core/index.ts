@@ -9,6 +9,7 @@ import type { Element, Folded } from "./fold.js";
 import { inferEvents } from "./infer-events.js";
 import { inferIam } from "./infer-iam.js";
 import { inferIntegrations } from "./infer-integrations.js";
+import { inferNetwork } from "./infer-network.js";
 import { inferRefs } from "./infer-refs.js";
 import { hideInternal } from "./internal.js";
 import { constructPath } from "./ir.js";
@@ -36,13 +37,23 @@ export interface GenerateResult {
   readonly warnings: readonly string[];
 }
 
-/** Edges in priority order; the first edge of each direction wins. */
-function firstPerDirection(edges: readonly Edge[]): Edge[] {
-  const taken = new Set<string>();
-  return edges.filter((edge) => {
+/**
+ * Edges in priority order; the first edge of each direction wins, and later edges of the same kind
+ * and `via` add their evidence to it.
+ */
+function onePerDirection(edges: readonly Edge[]): Edge[] {
+  const taken = new Map<string, Edge>();
+  for (const edge of edges) {
     const key = JSON.stringify([edge.from, edge.to]);
-    return !taken.has(key) && taken.add(key);
-  });
+    const kept = taken.get(key);
+    if (kept === undefined) taken.set(key, edge);
+    else if (kept.kind === edge.kind && kept.via === edge.via)
+      taken.set(key, {
+        ...kept,
+        evidence: [...new Set([...kept.evidence, ...edge.evidence])].sort(compare),
+      });
+  }
+  return [...taken.values()];
 }
 
 /**
@@ -109,11 +120,15 @@ export function generate(input: GenerateInput): GenerateResult {
     return { stack: { layout, templates: visible }, model, folded, hidden: hiddenByFile };
   });
   const resolved = resolveStacks(stacks);
-  // For one direction, event sources win over integrations, integrations over IAM, and IAM over
-  // property references.
-  const results = [inferEvents, inferIntegrations, inferIam, inferRefs].flatMap((infer) =>
-    resolved.map(({ template, absorbedBy, hidden }) => infer(template, absorbedBy, hidden)),
-  );
+  const groups = resolveStacks(stacks, (node) => node.cfnType === "AWS::EC2::SecurityGroup");
+  // For one direction, event sources win over integrations, integrations over IAM, IAM over
+  // property references, and those over security group rules.
+  const results = [
+    ...[inferEvents, inferIntegrations, inferIam, inferRefs].flatMap((infer) =>
+      resolved.map(({ template, absorbedBy, hidden }) => infer(template, absorbedBy, hidden)),
+    ),
+    ...groups.map(({ template, absorbedBy, hidden }) => inferNetwork(template, absorbedBy, hidden)),
+  ];
   const merged = mergeStages(
     stacks.map(({ stack, folded }) => ({ stagePath: stack.layout.stagePath, folded })),
   );
@@ -127,7 +142,7 @@ export function generate(input: GenerateInput): GenerateResult {
       .filter((edge) => edge.from !== edge.to),
   );
   return {
-    model: emit(merged.stacks, firstPerDirection(edges)),
+    model: emit(merged.stacks, onePerDirection(edges)),
     warnings: [
       ...new Set(
         [...warnings, ...results.flatMap((result) => result.warnings)].map(maskAccountIds),

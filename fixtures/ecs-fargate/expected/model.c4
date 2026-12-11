@@ -6,6 +6,12 @@ specification {
       shape bucket
     }
   }
+  element database {
+    style {
+      color blue
+      shape storage
+    }
+  }
   element ecs {
     style {
       color amber
@@ -30,6 +36,11 @@ specification {
       color amber
       shape rectangle
     }
+  }
+  relationship connect {
+    technology 'connects'
+    color slate
+    line dashed
   }
   relationship readwrite {
     technology 'reads/writes'
@@ -57,6 +68,15 @@ model {
       metadata {
         cdkPath 'WebService/Cluster'
         cfnTypes 'AWS::ECS::Cluster'
+      }
+    }
+
+    database = database 'Database' {
+      #generated
+      icon aws:rds
+      metadata {
+        cdkPath 'WebService/Database'
+        cfnTypes 'AWS::EC2::SecurityGroup, AWS::EC2::SecurityGroupIngress, AWS::RDS::DBCluster, AWS::RDS::DBInstance, AWS::RDS::DBSubnetGroup, AWS::SecretsManager::Secret, AWS::SecretsManager::SecretTargetAttachment'
       }
     }
 
@@ -103,6 +123,13 @@ model {
         via 'integration'
         confidence 'high'
         evidence 'WebServiceD04B5F3E: AWS::ECS::Service'
+      }
+    }
+    webServiceService -[connect]-> database {
+      metadata {
+        via 'security-group'
+        confidence 'medium'
+        evidence 'DatabaseSecurityGroupfromWebServiceWebServiceSecurityGroup88BC27D5IndirectPortBF6AB498: AWS::EC2::SecurityGroupIngress'
       }
     }
     webServiceService -[readwrite]-> uploads {

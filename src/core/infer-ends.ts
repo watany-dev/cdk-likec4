@@ -36,11 +36,12 @@ export const at = (resource: CfnResource, path: string, ...more: readonly string
 export interface Relation {
   readonly kind: Edge["kind"];
   readonly via: Edge["via"];
+  readonly confidence: Edge["confidence"];
   readonly warningSubject: string;
 }
 
 export function inferFromEnds(
-  table: Readonly<Record<string, Ends>>,
+  table: Readonly<Record<string, Ends | readonly Ends[]>>,
   relation: Relation,
   template: Template,
   absorbedBy: ReadonlyMap<string, ConstructPath>,
@@ -64,40 +65,39 @@ export function inferFromEnds(
     { from: ConstructPath; to: ConstructPath; evidence: Set<string> }
   >();
 
-  for (const resource of template.resources) {
-    const ends = table[resource.type]?.(resource);
-    if (ends === undefined) continue;
-    const [source, target] = ends.map((end): End => ({
-      ...end,
-      values: end.values.filter((value) => !isHidden(value)),
-    })) as [End, End];
-    if (source.values.length === 0 || target.values.length === 0) continue;
-    const sources = elementsOf(source);
-    const targets = elementsOf(target);
-    const missing = sources.length === 0 ? source : targets.length === 0 ? target : undefined;
-    if (missing !== undefined) {
-      if (missing.quiet) continue;
-      warnings.push(
-        `${relation.warningSubject} ${resource.logicalId} (${resource.type}): ${missing.name} is not in this stack; no relation inferred.`,
-      );
-      continue;
-    }
-    for (const from of sources) {
-      for (const to of targets.filter((target) => target !== from)) {
-        const key = JSON.stringify([from, to]);
-        const pair = evidenceByPair.get(key) ?? { from, to, evidence: new Set<string>() };
-        pair.evidence.add(`${resource.logicalId}: ${resource.type}`);
-        evidenceByPair.set(key, pair);
+  for (const resource of template.resources)
+    for (const endsOf of [table[resource.type] ?? []].flat()) {
+      const [source, target] = endsOf(resource).map((end): End => ({
+        ...end,
+        values: end.values.filter((value) => !isHidden(value)),
+      })) as [End, End];
+      if (source.values.length === 0 || target.values.length === 0) continue;
+      const sources = elementsOf(source);
+      const targets = elementsOf(target);
+      const missing = sources.length === 0 ? source : targets.length === 0 ? target : undefined;
+      if (missing !== undefined) {
+        if (missing.quiet) continue;
+        warnings.push(
+          `${relation.warningSubject} ${resource.logicalId} (${resource.type}): ${missing.name} is not in this stack; no relation inferred.`,
+        );
+        continue;
+      }
+      for (const from of sources) {
+        for (const to of targets.filter((target) => target !== from)) {
+          const key = JSON.stringify([from, to]);
+          const pair = evidenceByPair.get(key) ?? { from, to, evidence: new Set<string>() };
+          pair.evidence.add(`${resource.logicalId}: ${resource.type}`);
+          evidenceByPair.set(key, pair);
+        }
       }
     }
-  }
 
   const edges = [...evidenceByPair.values()].map(({ from, to, evidence }): Edge => ({
     from,
     to,
     kind: relation.kind,
     via: relation.via,
-    confidence: "high",
+    confidence: relation.confidence,
     evidence: [...evidence],
   }));
   return { edges, warnings };

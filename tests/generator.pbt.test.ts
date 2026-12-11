@@ -10,6 +10,7 @@ import { emit, RESERVED_IDS, toId } from "../src/core/emit.js";
 import { InputError } from "../src/core/errors.js";
 import { inferEvents } from "../src/core/infer-events.js";
 import { inferIntegrations } from "../src/core/infer-integrations.js";
+import { inferNetwork } from "../src/core/infer-network.js";
 import { inferIam, referencedIds } from "../src/core/infer-iam.js";
 import { inferRefs } from "../src/core/infer-refs.js";
 import { generate } from "../src/core/index.js";
@@ -753,13 +754,13 @@ describe("generator invariants", () => {
         const model = await workspace.computedModel();
         for (const relation of model.relationships()) {
           const metadata = relation.getMetadata();
-          expect(metadata.confidence).toBe("high");
+          expect(metadata.confidence).toBe(metadata.via === "security-group" ? "medium" : "high");
           expect([metadata.evidence].flat().length).toBeGreaterThan(0);
           if (metadata.via === "iam") {
             expect(relation.source.kind).toMatch(/^(function|ecs|service)$/);
           } else {
             expect([metadata.via, relation.kind].join(" ")).toMatch(
-              /^(event-source trigger|integration route|ref (trigger|uses|write))$/,
+              /^(event-source trigger|integration route|ref (trigger|uses|write)|security-group connect)$/,
             );
           }
         }
@@ -1160,6 +1161,134 @@ describe("generator invariants", () => {
         expect(new Set(after.absorbedBy.values())).toEqual(
           new Set(after.elements.map((element) => element.path)),
         );
+      }),
+    );
+  });
+  const sgRuleArb = fc.record({
+    form: fc.constantFrom("ingress", "egress", "inlineIn", "inlineOut", "cidr", "prefix"),
+    group: fc.nat({ max: 2 }),
+    peer: fc.nat({ max: 2 }),
+    defaultSg: fc.constantFrom(undefined, "peer", "group"),
+  });
+  const sgStackArb = fc.record({
+    serviceGroups: fc.array(fc.option(fc.nat({ max: 2 }), { nil: undefined }), { maxLength: 4 }),
+    rules: fc.array(sgRuleArb, { maxLength: 6 }),
+  });
+
+  it("INV-24: SG-to-SG rules connect the source group's element → the opened group's element with medium confidence; CIDR, prefix list and non-SG peers make nothing", () => {
+    fc.assert(
+      fc.property(sgStackArb, ({ serviceGroups, rules }) => {
+        const groupId = (i: number): Json => ({ "Fn::GetAtt": [`Sg${i}`, "GroupId"] });
+        const inline: Record<string, Json[]>[] = [{}, {}, {}];
+        const resources: Record<string, TestResource> = {
+          Vpc: { type: "AWS::EC2::VPC", path: "Vpc/Resource" },
+        };
+        serviceGroups.forEach((group, j) => {
+          resources[`Svc${j}`] = {
+            type: "AWS::ECS::Service",
+            path: `Svc${j}/Resource`,
+            properties:
+              group === undefined
+                ? {}
+                : {
+                    NetworkConfiguration: {
+                      AwsvpcConfiguration: { SecurityGroups: [groupId(group)] },
+                    },
+                  },
+          };
+        });
+        const expected: (readonly [number, number, string])[] = [];
+        const defaultSgId: Json = { "Fn::GetAtt": ["Vpc", "DefaultSecurityGroup"] };
+        rules.forEach(({ form, group, peer, defaultSg }, r) => {
+          const id = `Rule${r}`;
+          const path = `Sg${group}/Rule${r}`;
+          const inlineForm = form === "inlineIn" || form === "inlineOut";
+          const peerId =
+            defaultSg === "peer" || (inlineForm && defaultSg !== undefined)
+              ? defaultSgId
+              : groupId(peer);
+          const ownId = defaultSg === "group" && !inlineForm ? defaultSgId : groupId(group);
+          const expectRule = (...rule: readonly [number, number, string]) => {
+            if (defaultSg === undefined) expected.push(rule);
+          };
+          const ingress = (source: Record<string, Json>) => {
+            resources[id] = {
+              type: "AWS::EC2::SecurityGroupIngress",
+              path,
+              properties: { GroupId: ownId, IpProtocol: "tcp", ...source },
+            };
+          };
+          const push = (key: string, rule: Json) => {
+            (inline[group] as Record<string, Json[]>)[key] = [
+              ...((inline[group] as Record<string, Json[]>)[key] ?? []),
+              rule,
+            ];
+          };
+          if (form === "ingress") {
+            ingress({ SourceSecurityGroupId: peerId });
+            expectRule(peer, group, id);
+          } else if (form === "egress") {
+            resources[id] = {
+              type: "AWS::EC2::SecurityGroupEgress",
+              path,
+              properties: { GroupId: ownId, DestinationSecurityGroupId: peerId },
+            };
+            expectRule(group, peer, id);
+          } else if (form === "inlineIn") {
+            push("SecurityGroupIngress", {
+              SourceSecurityGroupId: peerId,
+              IpProtocol: "tcp",
+            });
+            expectRule(peer, group, `Sg${group}`);
+          } else if (form === "inlineOut") {
+            push("SecurityGroupEgress", {
+              DestinationSecurityGroupId: peerId,
+              IpProtocol: "tcp",
+            });
+            expectRule(group, peer, `Sg${group}`);
+          } else if (form === "cidr") ingress({ CidrIp: "10.0.0.0/16" });
+          else ingress({ SourcePrefixListId: "pl-1234" });
+        });
+        for (const i of [0, 1, 2])
+          resources[`Sg${i}`] = {
+            type: "AWS::EC2::SecurityGroup",
+            path: `Sg${i}/Resource`,
+            properties: inline[i] as Record<string, Json[]>,
+          };
+
+        const { template, after } = attachOnly(assembly(resources));
+        const { edges, warnings } = inferNetwork(template, after.absorbedBy);
+
+        const elementOf = (i: number) => {
+          const users = serviceGroups.flatMap((group, j) => (group === i ? [`Svc${j}`] : []));
+          return users.length === 1 ? (users[0] as string) : `Sg${i}`;
+        };
+        const want = new Map<string, Set<string>>();
+        for (const [from, to, id] of expected) {
+          if (elementOf(from) === elementOf(to)) continue;
+          const key = JSON.stringify([elementOf(from), elementOf(to)]);
+          want.set(key, (want.get(key) ?? new Set()).add(`${id}: ${resources[id]?.type}`));
+        }
+        expect(warnings).toEqual([]);
+        expect(new Map(edges.map((edge) => [JSON.stringify([edge.from, edge.to]), edge]))).toEqual(
+          new Map(
+            [...want].map(([key, evidence]) => {
+              const [from, to] = JSON.parse(key) as [string, string];
+              return [
+                key,
+                {
+                  from,
+                  to,
+                  kind: "connect",
+                  via: "security-group",
+                  confidence: "medium",
+                  evidence: [...evidence].sort(),
+                },
+              ];
+            }),
+          ),
+        );
+        expect(edges).toHaveLength(want.size);
       }),
     );
   });
