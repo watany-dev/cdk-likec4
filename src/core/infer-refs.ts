@@ -74,9 +74,16 @@ const REFS: readonly (readonly [EdgeKind, Readonly<Record<string, Ends>>])[] = [
 export function inferRefs(
   template: Template,
   absorbedBy: ReadonlyMap<string, ConstructPath>,
+  hidden: ReadonlySet<string> = new Set(),
 ): InferResult {
   const results = REFS.map(([kind, table]) =>
-    inferFromEnds(table, { kind, via: "ref", warningSubject: "Reference" }, template, absorbedBy),
+    inferFromEnds(
+      table,
+      { kind, via: "ref", warningSubject: "Reference" },
+      template,
+      absorbedBy,
+      hidden,
+    ),
   );
   return {
     edges: results.flatMap((result) => result.edges),
