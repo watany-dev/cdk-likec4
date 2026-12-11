@@ -1,6 +1,5 @@
 import type { CfnResource, Template, TreeNode } from "./assembly.js";
 import { PRINCIPAL_PROPERTY, referencedIds } from "./infer-iam.js";
-import type { ConstructPath } from "./ir.js";
 import { BUCKET_DEPLOYMENT_FQNS, isInternalConstruct } from "./registry.js";
 
 const POLICY_TYPES: readonly string[] = ["AWS::IAM::Policy", "AWS::IAM::ManagedPolicy"];
@@ -21,16 +20,15 @@ export interface Hidden {
   readonly hidden: ReadonlySet<string>;
 }
 
-export function hideInternal(stackPath: ConstructPath, tree: TreeNode, template: Template): Hidden {
-  const stack = nodes(tree).find((node) => node.path === stackPath);
-  // extract reports a stack missing from tree.json.
-  if (stack === undefined) return { template, hidden: new Set() };
+/** `stack` is the template's own construct, the stack or the NestedStack, from `scopeTemplates`. */
+export function hideInternal(stack: TreeNode, template: Template): Hidden {
   const internal = stack.children
     .filter((child) => isInternalConstruct(child.id, child.fqn))
     .map((child) => `${child.path}/`);
-  const treePaths = new Map(nodes(stack).map((node) => [node.logicalId, node.path]));
+  const stackNodes = nodes(stack);
+  const treePaths = new Map(stackNodes.map((node) => [node.logicalId, node.path]));
   const pathOf = (resource: CfnResource) => resource.path ?? treePaths.get(resource.logicalId);
-  const deploymentLayers = nodes(stack)
+  const deploymentLayers = stackNodes
     .filter((node) => node.fqn !== undefined && BUCKET_DEPLOYMENT_FQNS.includes(node.fqn))
     .flatMap((node) => node.children.filter((child) => child.fqn === AWS_CLI_LAYER_FQN))
     .map((layer) => `${layer.path}/`);
