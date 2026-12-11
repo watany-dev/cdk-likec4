@@ -144,6 +144,19 @@ model {
 
 views {
   view index of webService {
+    group 'WebService' {
+      include
+        webService.cluster,
+        webService.database,
+        webService.uploads,
+        webService.vpc
+      group 'Web' {
+        include
+          webService.webLB,
+          webService.webServiceService
+      }
+    }
     include *
+    exclude webService
   }
 }

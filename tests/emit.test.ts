@@ -307,6 +307,141 @@ describe("emit", () => {
       ].join("\n"),
     );
   });
+  describe("frames in the default view", () => {
+    const indexView = (text: string) => {
+      const start = text.indexOf("  view index of");
+      return text.slice(start, text.indexOf("\n  }\n", start) + 5);
+    };
+    it("frames each construct that holds two or more shown elements, inside a frame for the stack", () => {
+      const text = emit(
+        [
+          folded([
+            ["Api/Node/Get", "function"],
+            ["Api/Node/Put", "function"],
+            ["Api/Py/Get", "function"],
+            ["Api/Py/Put", "function"],
+            ["Api/RestApi", "api"],
+            ["Cmk", "key"],
+            ["Data/Table", "database"],
+            ["Mon/Chat", "resource"],
+            ["Mon/Errors", "alarm"],
+            ["Mon/Topic", "topic"],
+            ["Root", "function"],
+          ]),
+        ],
+        [],
+      );
+      expect(indexView(text)).toBe(
+        [
+          "  view index of stack {",
+          "    group 'Stack' {",
+          "      include",
+          "        stack.dataTable,",
+          "        stack.root",
+          "      group 'Api' {",
+          "        include",
+          "          stack.apiRestApi",
+          "        group 'Node' {",
+          "          include",
+          "            stack.apiNodeGet,",
+          "            stack.apiNodePut",
+          "        }",
+          "        group 'Py' {",
+          "          include",
+          "            stack.apiPyGet,",
+          "            stack.apiPyPut",
+          "        }",
+          "      }",
+          "      group 'Mon' {",
+          "        include",
+          "          stack.monChat,",
+          "          stack.monTopic",
+          "      }",
+          "    }",
+          "    include *",
+          "    exclude stack",
+          "    exclude stack.* where kind is alarm",
+          "    exclude stack.* where kind is key",
+          "  }",
+          "",
+        ].join("\n"),
+      );
+    });
+    it("orders frames by construct name in code unit order, not by element id", () => {
+      const text = emit(
+        [
+          folded([
+            ["B/X", "function"],
+            ["B/Y", "function"],
+            ["a/W", "function"],
+            ["a/Z", "function"],
+          ]),
+        ],
+        [],
+      );
+      expect(text.indexOf("group 'B'")).toBeGreaterThan(-1);
+      expect(text.indexOf("group 'B'")).toBeLessThan(text.indexOf("group 'a'"));
+    });
+    it("draws no frame when every shown element sits at the stack root or alone under its construct", () => {
+      const text = emit(
+        [
+          folded([
+            ["A/Fn", "function"],
+            ["B/Queue", "queue"],
+            ["B/Errors", "alarm"],
+            ["C/Key", "key"],
+            ["C/Table", "database"],
+            ["Root", "function"],
+          ]),
+        ],
+        [],
+      );
+      expect(indexView(text)).toBe(
+        [
+          "  view index of stack {",
+          "    include *",
+          "    exclude stack.* where kind is alarm",
+          "    exclude stack.* where kind is key",
+          "  }",
+          "",
+        ].join("\n"),
+      );
+    });
+    it("lets a frame give way to the stack's frame or to its only frame when they hold the same elements", () => {
+      const text = emit(
+        [
+          folded([
+            ["Web/Lib/Deep/C", "function"],
+            ["Web/Lib/Deep/D", "function"],
+            ["Web/Svc/A", "function"],
+            ["Web/Svc/B", "function"],
+          ]),
+        ],
+        [],
+      );
+      expect(indexView(text)).toBe(
+        [
+          "  view index of stack {",
+          "    group 'Stack' {",
+          "      group 'Web/Lib/Deep' {",
+          "        include",
+          "          stack.webLibDeepC,",
+          "          stack.webLibDeepD",
+          "      }",
+          "      group 'Web/Svc' {",
+          "        include",
+          "          stack.webSvcA,",
+          "          stack.webSvcB",
+          "      }",
+          "    }",
+          "    include *",
+          "    exclude stack",
+          "  }",
+          "",
+        ].join("\n"),
+      );
+    });
+  });
   it("quotes backslashes and single quotes, and takes the module id from the last stack path segment", () => {
     const text = emit([folded([["It's\\x", "resource"]], "Stage/My-Stack")], []);
     expect(text).toContain("  myStack = module 'My-Stack' {");
