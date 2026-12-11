@@ -88,6 +88,7 @@ const ENV: Readonly<Record<string, Ends>> = {
 export function inferRefs(
   template: Template,
   absorbedBy: ReadonlyMap<string, ConstructPath>,
+  hidden: ReadonlySet<string> = new Set(),
 ): InferResult {
   const results = [
     ...REFS.map(([kind, table]) =>
@@ -96,6 +97,7 @@ export function inferRefs(
         { kind, via: "ref", confidence: "high", warningSubject: "Reference" },
         template,
         absorbedBy,
+        hidden,
       ),
     ),
     inferFromEnds(
@@ -103,6 +105,7 @@ export function inferRefs(
       { kind: "uses", via: "env", confidence: "medium", warningSubject: "Environment variable" },
       template,
       absorbedBy,
+      hidden,
     ),
   ];
   return {

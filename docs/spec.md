@@ -107,9 +107,10 @@ interface Edge {
     | "publish"
     | "trigger"
     | "route"
+    | "connect"
     | "uses"
     | "depends";
-  via: "iam" | "event-source" | "integration" | "env" | "ref" | "hint";
+  via: "iam" | "event-source" | "integration" | "security-group" | "env" | "ref" | "hint";
   confidence: "high" | "medium" | "low";
   evidence: string[]; // 根拠にしたlogicalIdやポリシー文
 }
@@ -178,7 +179,7 @@ L2/L3 constructを論理モデルの要素に、StageとStackをデプロイモ�
 
 - kindごとの色と形は `src/core/registry.ts` の `KIND_STYLES`、関係のkindごとのラベル・色・線種は同じファイルの `RELATION_STYLES` で決め、`model.c4` の `specification` に書く。要素と関係のブロックにはスタイルを書かない
 - 色はおおむねAWSのカテゴリに合わせる(コンピュートはamber、データベースはblue、ストレージはgreen、連携はsecondary、ネットワークの入口はindigo、キーはslate、Alarmはred、その他はgray)。形はdatabaseがstorage、bucketがbucket、queueがqueue、ほかはrectangle
-- 関係のラベルは `technology` で付ける(`reads`、`writes`、`reads/writes`、`invokes`、`routes`、`triggers`、`publishes`、`uses`、`depends on`)。データの読み書きと呼び出し・振り分けは実線、イベント(`trigger`・`publish`)は破線、`uses`・`depends` は点線
+- 関係のラベルは `technology` で付ける(`reads`、`writes`、`reads/writes`、`invokes`、`routes`、`connects`、`triggers`、`publishes`、`uses`、`depends on`)。データの読み書きと呼び出し・振り分けは実線、イベント(`trigger`・`publish`)とセキュリティグループの許可(`connect`)は破線、`uses`・`depends` は点線
 
 **PoCで確定した畳み込みの挙動**
 
@@ -197,7 +198,8 @@ L2/L3 constructを論理モデルの要素に、StageとStackをデプロイモ�
 - 照合するのはスタックの直下のconstructだけ。同じIDでも、ほかのconstructの下にあれば隠さない
 - 隠したロールを `Roles` で指すか、`ManagedPolicyArns` で付けられたIAMポリシー(`AWS::IAM::Policy`・`AWS::IAM::ManagedPolicy`)のうち、付いた先がすべて隠したロールのものも取り除く(`addEventNotification` がバケットの下に置く `HandlerPolicy`、`AwsCustomResource` の `CustomResourcePolicy` など)。利用者のロールにも付いたポリシーは残す
 - 利用者が作ったロールでも、`Role`・`RoleArn` で終わるプロパティでそれを使うリソースがすべて隠したリソースなら、そのロールもインラインポリシーごと取り除く(`AwsCustomResource` の `role`、`logRetentionRole`、`notificationsHandlerRole`)
-- 範囲外: 利用者のリソースが隠したリソースを指す場合(隠したLambdaへの `grantInvoke` など)は、スタック外と同じ警告を出す。`BucketDeployment` と `custom_resources.Provider` のLambdaは隠さない
+- 利用者のリソースが隠したリソースを指す場合(隠したLambdaへの `grantInvoke`、EventBridgeルールのターゲット、隠したリソースだけを指すexportの `Fn::ImportValue` など)は、関係も警告も出さずにその値を捨てる。exportはimporterのStageでの解決の規則(Stageに同名があればそれ、なければassembly全体で1つ)で選んだものを見る。端点のほかの値は今までどおり解決し、スタック内の要素を指せば関係を作り、どれも解決しなければ警告する。NestedStackのParameters・Outputsを経由した隠したリソースへの参照はスタック外として警告する(CDKはハンドラのシングルトンを使うスタック自身に置くため、まれ)
+- 範囲外: `BucketDeployment` と `custom_resources.Provider` のLambdaは隠さない
 - パスはテンプレートの `aws:cdk:path` を使い、なければtree.jsonのlogicalIdから引く(要素への対応づけと同じ)
 - 利用者が書いたリソースから隠したリソースへの関係(`Custom::S3BucketNotifications` の `ServiceToken` など)は、もともと推論の根拠にしない
 
@@ -212,8 +214,9 @@ construct の木で決めた要素のうち、単独では構成を説明しな�
 | `AWS::SNS::Subscription`                      | `AWS::SNS::Topic`                                                        | Subscription の `TopicArn` が指す Topic                                                                                 |
 | `AWS::EC2::NetworkAcl`                        | `AWS::EC2::VPC`                                                          | NetworkAcl の `VpcId` が指す VPC                                                                                        |
 | `AWS::ApplicationAutoScaling::ScalableTarget` | `AWS::ECS::Service`、`AWS::DynamoDB::*`、`AWS::Lambda::*`、`AWS::RDS::*` | ScalableTarget の `ResourceId` が指す、所有者になれる型の要素(Cluster は数えない)                                       |
+| `AWS::WAFv2::WebACLAssociation`               | 付属物以外すべて                                                         | WebACLAssociation の `ResourceArn` が指す要素(ALB、API Gateway のステージなど)。`WebACLArn` の Web ACL は数えない       |
 
-- 付属物を指す側のプロパティ(SG、TaskDefinition)では、指す要素を型を問わずすべて数える。付属物から指す側のプロパティ(Subscription、NetworkAcl、ScalableTarget)では、所有者になれる型の要素だけを数える
+- 付属物を指す側のプロパティ(SG、TaskDefinition)では、指す要素を型を問わずすべて数える。付属物から指す側のプロパティ(Subscription、NetworkAcl、ScalableTarget、WebACLAssociation)では、所有者になれる型の要素だけを数える
 - プロパティ名は `Ref`・`Fn::GetAtt`・`Fn::Sub` のすぐ上の名前で見る(`NetworkConfiguration.AwsvpcConfiguration.SecurityGroups` は `SecurityGroups`)。`Fn::Join`・`Fn::If` などは、それを持つプロパティの名前を引き継ぐ。SG ingress・egress の `SourceSecurityGroupId` などは使う側に数えない
 - 使う要素がちょうど1つで、それが所有者になれる型のときだけ畳む。0個か2個以上(SG の共有、サービスとスケジュール実行の両方が使うタスク定義など)なら要素のまま残す。付属物を付属物に畳まない
 - 判定はスタックごとに行う。他スタックが `Fn::ImportValue` で使っていても数えない。NestedStack を含むスタックでは、参照はテンプレートの中だけで数える(`Parameters`・`Outputs` を通る参照は使う要素にならない)。Stage ごとのスタックは Stage ごとに畳んでから統合する
@@ -232,16 +235,17 @@ construct の木で決めた要素のうち、単独では構成を説明しな�
 
 関係の向きは「呼び出す側 → 呼び出される側」に統一します。CloudFormationの参照(`Ref`)の向きは依存の向きであり、データの流れとは一致しないため、そのままは使いません。
 
-| 根拠                     | 例                                                                       | 導く関係                       | 確度   |
-| ------------------------ | ------------------------------------------------------------------------ | ------------------------------ | ------ |
-| IAMポリシー              | Lambdaのロールに、テーブルARNへの `dynamodb:PutItem`                     | function -\[write\]-> database | high   |
-| リソースポリシー         | `AWS::Lambda::Permission` のPrincipalがAPI Gateway                       | api -\[invoke\]-> function     | high   |
-| イベントソース           | EventSourceMapping、S3通知、SNSサブスクリプション、EventsルールのTargets | queue -\[trigger\]-> function  | high   |
-| 統合設定                 | API GatewayのIntegration、CloudFrontのOrigin、ALBのTargetGroup           | api -\[route\]-> function      | high   |
-| プロパティの参照(表)     | Alarmの `AlarmActions`、テーブルの `KMSMasterKeyId`                      | alarm -\[trigger\]-> topic     | high   |
-| 環境変数の参照           | Canaryの環境変数がCloudFrontのドメイン名を参照                           | canary -\[uses\]-> cdn         | medium |
-| 表にない `Ref`・`GetAtt` | セキュリティグループの参照など                                           | depends                        | low    |
-| ヒント                   | `Diagram.relate(a, b, 'calls')`                                          | 指定どおり                     | high   |
+| 根拠                     | 例                                                                       | 導く関係                        | 確度   |
+| ------------------------ | ------------------------------------------------------------------------ | ------------------------------- | ------ |
+| IAMポリシー              | Lambdaのロールに、テーブルARNへの `dynamodb:PutItem`                     | function -\[write\]-> database  | high   |
+| リソースポリシー         | `AWS::Lambda::Permission` のPrincipalがAPI Gateway                       | api -\[invoke\]-> function      | high   |
+| イベントソース           | EventSourceMapping、S3通知、SNSサブスクリプション、EventsルールのTargets | queue -\[trigger\]-> function   | high   |
+| 統合設定                 | API GatewayのIntegration、CloudFrontのOrigin、ALBのTargetGroup           | api -\[route\]-> function       | high   |
+| プロパティの参照(表)     | Alarmの `AlarmActions`、テーブルの `KMSMasterKeyId`                      | alarm -\[trigger\]-> topic      | high   |
+| セキュリティグループ     | Auroraのセキュリティグループのingressのsourceが、ECSサービスのSG         | service -\[connect\]-> database | medium |
+| 環境変数の参照           | Canaryの環境変数がCloudFrontのドメイン名を参照                           | canary -\[uses\]-> cdn          | medium |
+| 表にない `Ref`・`GetAtt` | SSMパラメータの `Value` など                                             | depends                         | low    |
+| ヒント                   | `Diagram.relate(a, b, 'calls')`                                          | 指定どおり                      | high   |
 
 **IAMアクションの分類**
 
@@ -268,7 +272,7 @@ construct の木で決めた要素のうち、単独では構成を説明しな�
 - 関係はイベントを出す側の要素 → 受け取る側の要素を向き、kindは `trigger`、確度はhigh
 - 端点は型ごとに次のプロパティの `Ref`・`Fn::GetAtt`・`Fn::Join`・`Fn::Sub` が指すlogicalIdを吸収した要素
   - `AWS::Lambda::EventSourceMapping`: `EventSourceArn` → `FunctionName`
-  - `AWS::SNS::Subscription`: `TopicArn` → `Endpoint`
+  - `AWS::SNS::Subscription`: `TopicArn` → `Endpoint`。`Protocol` が `email`・`email-json`・`sms`・`http`・`https` なら Endpoint はふつう宛先のアドレスなので、スタック外でも警告しない。Endpoint がスタック内の要素を指せば(API Gateway のURLなど)関係を作る
   - `AWS::S3::Bucket`: バケット自身 → `NotificationConfiguration` の `LambdaFunctionConfigurations[].Function`・`QueueConfigurations[].Queue`・`TopicConfigurations[].Topic`
   - `Custom::S3BucketNotifications`(CDKの `addEventNotification`): `BucketName` → `NotificationConfiguration` の `LambdaFunctionArn`・`QueueArn`・`TopicArn`。`ServiceToken` のハンドラは端点にしない
   - `AWS::Events::Rule`: ルール自身 → `Targets[].Arn`。`DeadLetterConfig` と `RoleArn` は端点にしない
@@ -294,7 +298,7 @@ construct の木で決めた要素のうち、単独では構成を説明しな�
 
 **プロパティの参照からの推論(P1の実装)**
 
-- 型ごとに「このプロパティは別のリソースを指す」と決めた表(`src/core/infer-refs.ts` の `REFS`)に載ったプロパティだけを読む。表にないプロパティの参照(SSMパラメータの `Value`、セキュリティグループの参照など)からは関係を作らない
+- 型ごとに「このプロパティは別のリソースを指す」と決めた表(`src/core/infer-refs.ts` の `REFS`)に載ったプロパティだけを読む。表にないプロパティの参照(SSMパラメータの `Value` など)からは関係を作らない。セキュリティグループの参照は次の規則で読む
 - via は `ref`、確度はhigh。kindと向きは表の行ごとに次のとおり。端点の読み方、根拠の形(`<logicalId>: <CloudFormationの型>`)、両端ごとのまとめ方、スタック外の端点の警告はイベントソースと同じで、警告の主語は `Reference`
   - `trigger`(状態の変化を知らせる側 → 受け取る側): `AWS::CloudWatch::Alarm`・`CompositeAlarm` 自身 → `AlarmActions`・`OKActions`・`InsufficientDataActions`。`AWS::RDS::EventSubscription` 自身 → `SnsTopicArn`。`AWS::Chatbot::SlackChannelConfiguration`・`MicrosoftTeamsChannelConfiguration` の `SnsTopicArns` → 自身
   - `uses`(使う側 → KMSキーやWeb ACL): リソース自身 → DynamoDBの `SSESpecification.KMSMasterKeyId`、S3の `BucketEncryption` の `KMSMasterKeyID`、SQS・SNSの `KmsMasterKeyId`、RDSの `KmsKeyId`・`PerformanceInsightsKmsKeyId`(DBInstanceは `PerformanceInsightsKMSKeyId`)、Lambdaの `KmsKeyArn`、Secrets Manager・EFSの `KmsKeyId`、Kinesisの `StreamEncryption.KeyId`、ECRの `EncryptionConfiguration.KmsKey`、Step Functionsの `EncryptionConfiguration.KmsKeyId`、CloudFrontの `DistributionConfig.WebACLId`。`AWS::WAFv2::WebACLAssociation` の `ResourceArn` → `WebACLArn`
@@ -302,6 +306,16 @@ construct の木で決めた要素のうち、単独では構成を説明しな�
 - 環境変数の参照は `AWS::Synthetics::Canary` の `RunConfig.EnvironmentVariables` だけを読む(`ENV` の表)。Canaryのスクリプトは見に行く先を環境変数で受け取るため、スタックのリソースを指す変数ごとに Canary → 指す先を via `env`・確度medium・kind `uses` で作る。リテラルと疑似パラメータだけの変数は関係も警告も作らない。警告の主語は `Environment variable`。Lambdaの環境変数は呼び出さない値(テーブル名をログに出すだけなど)も入るため読まない
 - `Fn::ImportValue` の端点はほかの推論と同じ規則でスタックをまたぐ。AWS管理キーのエイリアス(`alias/aws/` で始まるリテラル)はスタックに置けないため、関係も警告も出さない。それ以外のリテラルはスタック外として警告し、警告には `DistributionConfig.WebACLId` のように点区切りのプロパティのパスを出す
 - 補助リソース(`AWS::Logs::LogGroup` など)は表に載せない。単独のロググループは要素にならず、起点がないため
+
+**セキュリティグループの規則からの推論(P1の実装)**
+
+- ルールの相手が別のセキュリティグループ(SG)のときだけ読む。CIDR(`CidrIp`・`CidrIpv6`)とプレフィックスリストのルールからは関係を作らない
+- 関係は通信を許された側の要素 → 許した側の要素を向き、kindは `connect`、viaは `security-group`、確度はmedium(SGは通信を許すだけで、実際に通信するかは示さない)
+  - ingress(`AWS::EC2::SecurityGroupIngress`、SG自身の `SecurityGroupIngress[]`): `SourceSecurityGroupId` のSG → `GroupId` のSG(インラインならSG自身)
+  - egress(`AWS::EC2::SecurityGroupEgress`、SG自身の `SecurityGroupEgress[]`): `GroupId` のSG(インラインならSG自身) → `DestinationSecurityGroupId` のSG
+- SGの端点は、そのSGを吸収した要素。SGを使う要素が1つならSGはその要素に畳まれている(付属物の畳み込み)ので、矢印は使う要素どうしを結ぶ。複数の要素が使うSGや、どの要素も使わないSGは畳まれずに自分の要素として残り、矢印はそのSGの要素に付く。使う要素の1つを選んだり、全員に矢印を広げたりはしない。ただし、construct ツリーの畳み込みですでに要素に入ったSG(Lambdaが自分で作ったSGなど)は、ほかの要素が使い回してもその要素を指す。付属物の畳み込みはSGを使う要素がEventBridgeルール(ECSタスクのターゲット)1つでも畳むので、そのときの矢印はルールに付く
+- 同じテンプレートのSG以外のリソースを指す値(VPCの `DefaultSecurityGroup` など)は端点にせず、警告もしない。ネストしたスタックのパラメータと出力(`Fn::GetAtt` の `Outputs.<名前>`)、`Fn::ImportValue` は、ほかの推論と同じ規則で解決するが、値がSGを指すときだけ解決する。値がSG以外のリソース(他スタックのVPCの `DefaultSecurityGroup` など)を指すなら解決せず、スタック外の端点として警告する。自分自身を許すルール(両端が同じ要素)は関係にしない
+- 端点の読み方、根拠の形(`<logicalId>: <CloudFormationの型>`)、両端ごとのまとめ方、`Fn::ImportValue` の解決、スタック外の端点の警告(リテラルの `sg-...` など)はイベントソースと同じで、警告の主語は `Security group rule`
 
 **解決と整理の規則**
 
@@ -313,7 +327,7 @@ construct の木で決めた要素のうち、単独では構成を説明しな�
 - 解決しないimportは関係を作らず、スタック外の参照と同じ警告を出す。どのスタックもexportしていない名前、同じ名前のexportが2つ以上(同じスタックの中でも)、`Value` が要素を指さない(リテラルや捨てた補助リソース)か2つ以上の要素を指す場合がこれに当たる。名前を組み込み関数(`Fn::Sub` など)で作るimportはexportと照合しない
 - ポリシーの呼び出す側(ロールを使う要素)は、ポリシーと同じスタックのロールだけで決める。他スタックからimportしたロールに付けたポリシーは、使う要素がないと警告する
 - リージョンをまたぐ参照(`crossRegionReferences`)は、SSMパラメータを引かずにテンプレートだけで解決する。書く側の `Custom::CrossRegionExportWriter` の `WriterProps.exports` の各キー(`/cdk/exports/` で始まるSSMパラメータのパス)を export 名、その値を `Value` とみなし、読む側の `Fn::GetAtt: [<Reader>, <パス>]`(属性名が `/cdk/exports/` で始まるもの)をその名前の `Fn::ImportValue` とみなす。あとは上の import と同じ1つの規則で解決し、解決しないものは同じ警告を出す
-- 同じ両端の関係は1本にまとめ、確度の高い根拠を優先する。向きは区別する。確度が同じなら、イベントソース、統合設定、IAM、プロパティの参照の順に優先する(EventBridgeルールがStep Functionsを起動する権限は、起動そのものを表すルールの関係に含める)
+- 同じ両端の関係は1本にまとめ、確度の高い根拠を優先する。向きは区別する。確度が同じなら、イベントソース、統合設定、IAM、プロパティの参照の順に優先する。(EventBridgeルールがStep Functionsを起動する権限は、起動そのものを表すルールの関係に含める)。セキュリティグループの関係(medium)は、同じ向きにほかの関係がないときだけ残る(ALB → ECSサービスは統合設定の `route` になる)。残った関係と kind・via が同じ関係がほかのテンプレートやStageにあれば、その根拠を足す(SGのegressとingressの組が親とネストしたスタックに分かれる場合や、Stageごとのイベントソース)
 - 既定では確度medium以上だけを出力する。`depends` は出力しない
 - SDK経由の実行時呼び出しのうちIAMにも環境変数にも現れないものは検出できない。ヒントで補う
 
@@ -388,7 +402,7 @@ views {
 - 同じスタックの要素どうしの関係は `module` のブロックの中に短いIDで書き、metadataに `via`・`confidence`・`evidence` を持たせる。根拠が複数あれば `evidence` を1件1行で繰り返す(LikeC4は配列として読む)
 - スタックをまたぐ関係は、すべての `module` の後ろ、`model` の直下に `<moduleのID>.<要素のID>` の点区切りで書く。metadataは同じスタックの関係と同じ
 - スタックが1つなら、ビューは `view index of <module> { include * }` を1つだけ出す。最上位の `include *` はmoduleしか描かないため。2つ以上なら、moduleとmodule間の関係を描く `view index { include * }` と、moduleごとの `view <moduleのID> of <moduleのID> { include * }` を出す
-- kind `alarm` の要素があれば、moduleのビュー(スタックが1つなら `index`)からは `exclude <module>.* where kind is alarm` で外し、Alarmだけを集めた `alarms` ビューを出す。スタックが1つなら `view alarms of <module>`、2つ以上なら全moduleのAlarmを `include` する `view alarms`。`alarms` ビューはmoduleごとに `include <module>.* -> * where source.kind is alarm` も持ち、Alarmから出る関係の先(通知先のトピックなど、他のmoduleの要素を含む)も描く。Alarmは監視対象の数だけ増えて既定ビューを埋めるため、モデルには残したままビューを分ける。Alarmがなければ `alarms` ビューは出さない。スタックが2つ以上でmoduleのIDが `index` か `alarms` になる場合は、ビュー名と重なるため生成時に終了コード2で止める
+- kind `alarm` の要素があれば、moduleのビュー(スタックが1つなら `index`)からは `exclude <module>.* where kind is alarm` で外し、Alarmだけを集めた `alarms` ビューを出す。スタックが2つ以上でどこかのmoduleにAlarmがあれば、各moduleのビューと `index` に `exclude * -> * where source.kind is alarm` も足し、他のmoduleのAlarmから入る関係と、それだけでできたmodule間の矢印も既定ビューに出さない。スタックが1つなら `view alarms of <module>`、2つ以上なら全moduleのAlarmを `include` する `view alarms`。`alarms` ビューはmoduleごとに `include <module>.* -> * where source.kind is alarm` も持ち、Alarmから出る関係の先(通知先のトピックなど、他のmoduleの要素を含む)も描く。Alarmは監視対象の数だけ増えて既定ビューを埋めるため、モデルには残したままビューを分ける。Alarmがなければ `alarms` ビューは出さない。スタックが2つ以上でmoduleのIDが `index` か `alarms` になる場合は、ビュー名と重なるため生成時に終了コード2で止める
 - `module.child` のような点区切りの参照は、`_` と数字で始まるID(`_1abc`)を解決できない。手書きファイルからそのような要素を参照する場合はconstructの名前を変える。スタックをまたぐ関係の端点がそのようなIDになる場合は、生成時に原因と直し方を示して終了コード2で止める
 - 環境変数の値、account ID、時刻、絶対パスは出力しない。P0はデプロイモデルを出さない。construct IDやARNに含まれる12桁の数字はaccount IDとみなしてマスクする
 
@@ -506,7 +520,7 @@ v1.0まで準備 + 5フェーズ、合計約21週を見込みます。期間は1
 **P1 v0.1 MVP(約4週)**
 
 - `gen` と `check`、決定的な出力、ゴールデンテスト
-- 畳み込みの既定規則すべて。IAM、イベントソース、統合設定、プロパティの参照(表)、Canaryの環境変数からの推論。`crossRegionReferences` を含むスタック間参照の解決
+- 畳み込みの既定規則すべて。IAM、イベントソース、統合設定、プロパティの参照(表)、セキュリティグループの規則、Canaryの環境変数からの推論。`crossRegionReferences` を含むスタック間参照の解決
 - CDKが足す内部のハンドラ(LogRetention、S3通知、`AwsCustomResource`、`CustomResourceProvider`)を図から隠す(5章「CDK内部リソースを隠す規則」)
 - npm公開とREADME
 - kindを決めたCloudFormationの種別からLikeC4同梱のAWSアイコン(`aws:` で始まるもの)を割り当てて出力する(5章「アイコンの既定対応」)。`diagram:export` はGraphviz経由のSVGでアイコンを描かないため、`diagram:png` でLikeC4のUIを描画して確かめる
