@@ -108,7 +108,6 @@ interface Counterexample {
   readonly violations: readonly Violation[];
 }
 
-/** Every construct whose id is `PROVIDER_ID`, on the second pass over the placements. */
 const PROVIDER_ID = "Fn2";
 function providersOf(resources: readonly PlacedResource[]): string[] {
   const paths = resources.flatMap((resource) =>

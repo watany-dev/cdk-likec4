@@ -185,7 +185,7 @@ L2/L3 constructを論理モデルの要素に、StageとStackをデプロイモ�
 
 - 主リソースの子IDは、多くのL2で `Resource`。`Default` は `CfnResource` を直接使うconstruct(CustomResourceなど)、RDSの `SubnetGroup`、`VpnGateway` などが使う。ECSの `FargateService`/`Ec2Service` は子ID `Service` のL1を持つため規則1に当たらず、`Web/Service/Service` のような単独の葉要素になる
 - 主リソースが補助リソースの場合(例: 単独の `Role`)、そのconstructは葉要素にしない
-- fqnが `aws-cdk-lib.custom_resources.Provider` のconstructは、主リソースを持つconstructと同じく分割しない(表は `src/core/registry.ts` の `UNSPLIT_CONSTRUCT_FQNS`)。framework-onEvent・framework-isComplete・framework-onTimeoutのLambda、waiterのステートマシン、それらのロールをまとめて1つの葉要素にし、kindとアイコンは配下でパス順に最初の補助型でないリソース(実際はframeworkのLambda)から決める。frameworkのロールの `lambda:InvokeFunction` から、Providerの要素 → 利用者のonEvent・isCompleteハンドラの `invoke` が残る。配下が補助型だけなら葉要素にしない。fqnで照合するので、利用者が自作したproviderのconstructは分割される(INV-26)
+- fqnが `aws-cdk-lib.custom_resources.Provider` のconstructは、主リソースを持つconstructと同じく分割しない(表は `src/core/registry.ts` の `UNSPLIT_CONSTRUCT_FQNS`)。framework-onEvent・framework-isComplete・framework-onTimeoutのLambda、waiterのステートマシン、それらのロールをまとめて1つの葉要素にし、kindとアイコンは配下でパス順に最初の補助型でないリソース(実際はframeworkのLambda)から決める。frameworkのロールの `lambda:InvokeFunction` から、Providerの要素 → 利用者のonEvent・isCompleteハンドラの `invoke` が残る。配下が補助型だけなら葉要素にしない。fqnで照合するので、`Provider` を使わずに利用者が自作したproviderのconstructは分割される。`Provider` を継承したクラスはfqnを受け継ぐので畳まれる(INV-26)
 - 規則1の葉要素の外にある補助リソース以外のリソースは、それ自体を葉要素にし、配下のリソースを吸収する。葉要素は入れ子にしない
 - 規則2(コンテナ要素)を入れるまでは、葉要素はスタックの `module` の直下に平らに並ぶ
 
@@ -200,7 +200,8 @@ L2/L3 constructを論理モデルの要素に、StageとStackをデプロイモ�
 - 照合するのはスタックの直下のconstructだけ。同じIDでも、ほかのconstructの下にあれば隠さない
 - 隠したロールを `Roles` で指すか、`ManagedPolicyArns` で付けられたIAMポリシー(`AWS::IAM::Policy`・`AWS::IAM::ManagedPolicy`)のうち、付いた先がすべて隠したロールのものも取り除く(`addEventNotification` がバケットの下に置く `HandlerPolicy`、`AwsCustomResource` の `CustomResourcePolicy` など)。利用者のロールにも付いたポリシーは残す
 - 利用者が作ったロールでも、`Role`・`RoleArn` で終わるプロパティでそれを使うリソースがすべて隠したリソースなら、そのロールもインラインポリシーごと取り除く(`AwsCustomResource` の `role`、`logRetentionRole`、`notificationsHandlerRole`)
-- `Layers` でLambdaレイヤー(`AWS::Lambda::LayerVersion`)を読み込むリソースがすべて隠したリソースなら、そのレイヤーも取り除く(`BucketDeployment` が自分の下に置く `AwsCliLayer`)。利用者のLambdaも読み込むレイヤーは残す
+- `Layers` でLambdaレイヤー(`AWS::Lambda::LayerVersion`)を読み込むリソースがすべて隠したリソースなら、そのレイヤーも取り除く(`BucketDeployment` が自分の下に置く `AwsCliLayer`)。利用者のLambdaも読み込むレイヤーは残す。設定が同じ `BucketDeployment` はハンドラを共有し、ハンドラは最初の1つの `AwsCliLayer` しか読み込まないので、fqnが `BucketDeployment`・`DeployTimeSubstitutedFile` のconstructの直下にある `AwsCliLayer` は、読み込むリソースがなくても取り除く
+- `Role`・`RoleArn` と同じく、利用者が作ったセキュリティグループでも、どのプロパティであれそれを指すリソースがすべて隠したリソースなら取り除く(`BucketDeployment` の `securityGroups`)。ingressルールなど隠していないリソースが指すものは残す
 - 利用者のリソースが隠したリソースを指す場合(隠したLambdaへの `grantInvoke`、EventBridgeルールのターゲット、隠したリソースだけを指すexportの `Fn::ImportValue` など)は、関係も警告も出さずにその値を捨てる。exportはimporterのStageでの解決の規則(Stageに同名があればそれ、なければassembly全体で1つ)で選んだものを見る。端点のほかの値は今までどおり解決し、スタック内の要素を指せば関係を作り、どれも解決しなければ警告する。NestedStackのParameters・Outputsを経由した隠したリソースへの参照はスタック外として警告する(CDKはハンドラのシングルトンを使うスタック自身に置くため、まれ)
 - `custom_resources.Provider` のLambdaは隠さず、Providerごと1つの要素に畳む(「PoCで確定した畳み込みの挙動」)
 - パスはテンプレートの `aws:cdk:path` を使い、なければtree.jsonのlogicalIdから引く(要素への対応づけと同じ)

@@ -23,10 +23,7 @@ const covers = (ancestor: string, path: string) =>
 
 const PROVIDER_FQN = UNSPLIT_CONSTRUCT_FQNS[0] as string;
 
-/**
- * The fold of `resources`, with `absorbedBy` keyed by logical id. Each construct in `providers`
- * gets the fqn of `custom_resources.Provider`.
- */
+/** The fold of `resources`, with `absorbedBy` keyed by logical id. */
 export function foldPlaced(
   resources: readonly PlacedResource[],
   foldImpl = fold,
@@ -44,7 +41,6 @@ export function foldPlaced(
   return { ...folded, absorbedBy: byLogicalId(model, folded) };
 }
 
-/** The constructs of `providers` with a non-auxiliary resource below them. */
 export function unsplitOf(
   resources: readonly PlacedResource[],
   providers: readonly string[],

@@ -219,6 +219,62 @@ describe("hiding CDK internal handlers", () => {
     expect(generate(nearMiss).model).not.toContain("AwsCliLayer");
   });
 
+  it("drops the AwsCliLayer of a BucketDeployment whose shared handler loads another deployment's layer", () => {
+    const layer = (path: string): TestResource => ({ type: "AWS::Lambda::LayerVersion", path });
+    const input = (owner: string, users: Record<string, TestResource> = {}) =>
+      asm(
+        { ...user, ...handler("Bd", DEPLOY), Unused: layer("Docs/AwsCliLayer/Resource"), ...users },
+        {
+          [DEPLOY]: FUNCTION,
+          Docs: owner,
+          "Docs/AwsCliLayer": "aws-cdk-lib.lambda_layer_awscli.AwsCliLayer",
+        },
+      );
+    expect(generate(input("aws-cdk-lib.aws_s3_deployment.BucketDeployment"))).toEqual(baseline);
+    expect(generate(input("aws-cdk-lib.aws_s3_deployment.DeployTimeSubstitutedFile"))).toEqual(
+      baseline,
+    );
+    expect(generate(input("constructs.Construct")).model).toContain("cdkPath 'S/Docs/AwsCliLayer'");
+    const loaded = input("aws-cdk-lib.aws_s3_deployment.BucketDeployment", {
+      Fn: {
+        ...(user.Fn as TestResource),
+        properties: { Role: getAtt("FnRole"), Layers: [{ Ref: "Unused" }] },
+      },
+    });
+    expect(generate(loaded).model).toContain("cdkPath 'S/Docs/AwsCliLayer'");
+  });
+
+  it("drops a user's security group that only hidden handlers refer to", () => {
+    const withSg = (resources: Record<string, TestResource>) => {
+      const input = asm(
+        {
+          ...user,
+          ...handler("Bd", DEPLOY),
+          Sg: { type: "AWS::EC2::SecurityGroup", path: "Sg/Resource" },
+          ...resources,
+        },
+        { [DEPLOY]: FUNCTION },
+      );
+      const template = input.files["S.template.json"] as {
+        Resources: Record<string, { Properties?: Record<string, Json> }>;
+      };
+      (template.Resources.BdFn as { Properties?: Json }).Properties = {
+        ...template.Resources.BdFn?.Properties,
+        VpcConfig: { SecurityGroupIds: [getAtt("Sg")] },
+      };
+      return generate(input);
+    };
+    expect(withSg({})).toEqual(baseline);
+    const ingress = {
+      Ingress: {
+        type: "AWS::EC2::SecurityGroupIngress",
+        path: "Ingress",
+        properties: { GroupId: getAtt("Sg") },
+      },
+    };
+    expect(withSg(ingress).model).toContain("cdkPath 'S/Sg'");
+  });
+
   it("keeps a user's singleton function with the BucketDeployment purpose but its own uuid", () => {
     const mine = "Custom::CDKBucketDeployment0123456789ABCDEF0123456789ABCDEF";
     const input = asm({ ...user, ...handler("Mine", mine) }, { [mine]: FUNCTION });

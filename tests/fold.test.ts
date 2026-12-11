@@ -369,6 +369,14 @@ describe("fold: custom_resources.Provider", () => {
       { ...framework, Main: { type: "AWS::SQS::Queue", path: "Prov/Resource" } },
       { "Prov/framework-onEvent": PROVIDER },
     );
+    const prefixOnly = folded(
+      {
+        Role: { type: "AWS::IAM::Role", path: "Fn/Role/Resource" },
+        Queue: { type: "AWS::SQS::Queue", path: "Fn2" },
+      },
+      { Fn: PROVIDER },
+    );
+    expect(prefixOnly.elements.map((e) => e.path)).toEqual(["Fn2"]);
     expect(outer.elements.map((e) => [e.path, e.kind])).toEqual([
       ["Handler", "function"],
       ["Prov", "queue"],
