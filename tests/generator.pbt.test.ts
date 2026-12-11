@@ -1142,7 +1142,8 @@ describe("generator invariants", () => {
           ["AWS::SQS::Queue", "KeyFoldingQueue", "AWS::CloudWatch::Alarm"].includes(type) &&
           ref !== undefined &&
           ref !== name &&
-          byName(ref)
+          byName(ref) &&
+          !isAlarm(ref)
             ? ref
             : undefined;
         const at = (name: string) => `${toId(byName(name)?.stack as string)}.${toId(name)}`;
