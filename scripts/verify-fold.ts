@@ -46,9 +46,15 @@ const MUTANTS = [
   },
   {
     name: "rule 1 is off: no construct owns its Resource/Default child",
-    find: "const isOwner = (path: string) => primaryOf(path) !== undefined;",
-    replace: "const isOwner = (_path: string) => false;",
+    find: "const isOwner = (path: string) => primaryOf(path) !== undefined || unsplit.has(path);",
+    replace: "const isOwner = (path: string) => unsplit.has(path);",
     expect: "INV-10",
+  },
+  {
+    name: "a Provider splits like any construct",
+    find: "const isOwner = (path: string) => primaryOf(path) !== undefined || unsplit.has(path);",
+    replace: "const isOwner = (path: string) => primaryOf(path) !== undefined;",
+    expect: "INV-26",
   },
   {
     name: "Default is not a primary child id",
@@ -97,27 +103,41 @@ function placementCount(maxNodes: number): number {
 
 interface Counterexample {
   readonly resources: readonly PlacedResource[];
+  readonly providers: readonly string[];
   readonly folded: ReturnType<typeof foldPlaced>;
   readonly violations: readonly Violation[];
 }
 
+const PROVIDER_ID = "Fn2";
+function providersOf(resources: readonly PlacedResource[]): string[] {
+  const paths = resources.flatMap((resource) =>
+    resource.path.split("/").map((_, i, segments) => segments.slice(0, i + 1)),
+  );
+  return [
+    ...new Set(paths.filter((segments) => segments.at(-1) === PROVIDER_ID).map((s) => s.join("/"))),
+  ];
+}
+
 function search(foldImpl: typeof fold): { checked: number; counterexample?: Counterexample } {
   let checked = 0;
-  for (let size = 0; size <= MAX_NODES; size++)
-    for (const resources of forests(size, "")) {
-      checked++;
-      const folded = foldPlaced(resources, foldImpl);
-      const violations = foldViolations(resources, folded);
-      if (violations.length > 0)
-        return { checked, counterexample: { resources, folded, violations } };
-    }
+  for (const withProviders of [false, true])
+    for (let size = 0; size <= MAX_NODES; size++)
+      for (const resources of forests(size, "")) {
+        checked++;
+        const providers = withProviders ? providersOf(resources) : [];
+        const folded = foldPlaced(resources, foldImpl, providers);
+        const violations = foldViolations(resources, folded, providers);
+        if (violations.length > 0)
+          return { checked, counterexample: { resources, providers, folded, violations } };
+      }
   return { checked };
 }
 
-function explain({ resources, folded, violations }: Counterexample): string {
+function explain({ resources, providers, folded, violations }: Counterexample): string {
   return [
     "Counterexample with the fewest construct-tree nodes (paths are relative to stack S):",
     ...resources.map((resource, i) => `  R${i}  ${resource.type}  ${resource.path}`),
+    ...providers.map((path) => `  Provider construct  ${path}`),
     "fold produced:",
     ...folded.elements.map(
       (element) => `  element ${element.path}  [${element.cfnTypes.join(", ")}]`,
@@ -137,11 +157,13 @@ if (counterexample !== undefined) {
   );
   process.exit(1);
 }
-if (checked !== placementCount(MAX_NODES))
-  throw new Error(`Enumerated ${checked} placements, expected ${placementCount(MAX_NODES)}.`);
+if (checked !== 2 * placementCount(MAX_NODES))
+  throw new Error(`Enumerated ${checked} folds, expected 2 × ${placementCount(MAX_NODES)}.`);
 console.log(
-  `INV-7 and INV-10 hold for all ${checked} placements of up to ${MAX_NODES} construct-tree ` +
-    `nodes (child ids ${CHILD_IDS.join(", ")}; one auxiliary and one non-auxiliary type) in ${seconds}s.`,
+  `INV-7, INV-10 and INV-26 hold for all ${checked / 2} placements of up to ${MAX_NODES} ` +
+    `construct-tree nodes (child ids ${CHILD_IDS.join(", ")}; one auxiliary and one non-auxiliary ` +
+    `type), each folded once as plain constructs and once with every ${PROVIDER_ID} a Provider, ` +
+    `in ${seconds}s.`,
 );
 
 const core = fileURLToPath(new URL("../src/core/", import.meta.url));
@@ -167,7 +189,10 @@ try {
         `Negative control "${mutant.name}" was not caught as ${mutant.expect}.` +
           (found === undefined ? "" : `\n${explain(found)}`),
       );
-    const placed = found.resources.map((resource) => `${resource.type} at ${resource.path}`);
+    const placed = [
+      ...found.resources.map((resource) => `${resource.type} at ${resource.path}`),
+      ...found.providers.map((path) => `Provider at ${path}`),
+    ];
     console.log(
       `Negative control caught as ${mutant.expect}: ${mutant.name}. ` +
         `Counterexample: ${placed.join("; ")}.`,

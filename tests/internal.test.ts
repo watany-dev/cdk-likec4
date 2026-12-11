@@ -6,6 +6,8 @@ import { assembly, multiStackAssembly, stagedAssembly } from "./helpers.js";
 import type { TestResource } from "./helpers.js";
 
 const HEX = "aae0aa3c5b4d4f87b02d85b201efdd8a";
+const DEPLOY = "Custom::CDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C";
+const FUNCTION = "aws-cdk-lib.aws_lambda.Function";
 const AUTO_DELETE = "Custom::S3AutoDeleteObjectsCustomResourceProvider";
 const CONSTRUCT = "constructs.Construct";
 const getAtt = (id: string): Json => ({ "Fn::GetAtt": [id, "Arn"] });
@@ -24,6 +26,9 @@ describe("internal construct ids", () => {
     [AUTO_DELETE, CDK_PROVIDER_FQN],
     ["AWSCDKCfnUtilsProviderCustomResourceProvider", CDK_PROVIDER_FQN],
     ["AWSCDK.TriggerCustomResourceProviderCustomResourceProvider", CDK_PROVIDER_FQN],
+    [DEPLOY, FUNCTION],
+    [`${DEPLOY}512MiB`, FUNCTION],
+    [`${DEPLOY}1024MiB2048MiBc8f00e3b5f4c4b9a1c8d02cf2e7a3c1d5b6e7f8a9b`, FUNCTION],
   ])("hides %s (%s)", (id, fqn) => expect(isInternalConstruct(id, fqn)).toBe(true));
 
   it.each([
@@ -45,6 +50,12 @@ describe("internal construct ids", () => {
     [AUTO_DELETE, undefined],
     [`${AUTO_DELETE}X`, CDK_PROVIDER_FQN],
     ["Handler", CDK_PROVIDER_FQN],
+    [DEPLOY, "constructs.Construct"],
+    [DEPLOY, undefined],
+    [DEPLOY.toLowerCase(), FUNCTION],
+    [`X${DEPLOY}`, FUNCTION],
+    [`${DEPLOY}-512MiB`, FUNCTION],
+    ["Custom::CDKBucketDeployment0123456789abcdef0123456789abcdef", FUNCTION],
   ])("keeps %s (%s)", (id, fqn) => expect(isInternalConstruct(id, fqn)).toBe(false));
 });
 
@@ -178,6 +189,105 @@ describe("hiding CDK internal handlers", () => {
       [`LogRetention${HEX}`]: "aws-cdk-lib.aws_lambda.Function",
     });
     expect(generate(input).model).toContain(`/LogRetention${HEX}/Handler'`);
+  });
+
+  it("drops a layer only hidden handlers load, and keeps one a user's function loads too", () => {
+    const layered = (users: readonly string[]) => {
+      const resources: Record<string, TestResource> = {
+        ...user,
+        ...handler("Bd", DEPLOY),
+        Layer: { type: "AWS::Lambda::LayerVersion", path: "Deploy/AwsCliLayer/Resource" },
+      };
+      for (const id of users) {
+        const fn = resources[id] as TestResource;
+        resources[id] = { ...fn, properties: { ...fn.properties, Layers: [{ Ref: "Layer" }] } };
+      }
+      return asm(resources, { [DEPLOY]: FUNCTION });
+    };
+    expect(generate(layered(["BdFn"]))).toEqual(baseline);
+    expect(generate(layered(["BdFn", "Fn"])).model).toContain("cdkPath 'S/Deploy/AwsCliLayer'");
+    expect(generate(layered([])).model).toContain("cdkPath 'S/Deploy/AwsCliLayer'");
+    const nearMiss = layered(["BdFn"]);
+    const template = nearMiss.files["S.template.json"] as {
+      Resources: Record<string, { Properties?: Record<string, Json> }>;
+    };
+    (template.Resources.Fn as { Properties?: Json }).Properties = {
+      ...template.Resources.Fn?.Properties,
+      ExtraLayers: [{ Ref: "Layer" }],
+      LayersBackup: [{ Ref: "Layer" }],
+    };
+    expect(generate(nearMiss).model).not.toContain("AwsCliLayer");
+  });
+
+  it("drops the AwsCliLayer of a BucketDeployment whose shared handler loads another deployment's layer", () => {
+    const layer = (path: string): TestResource => ({ type: "AWS::Lambda::LayerVersion", path });
+    const input = (owner: string, users: Record<string, TestResource> = {}) =>
+      asm(
+        { ...user, ...handler("Bd", DEPLOY), Unused: layer("Docs/AwsCliLayer/Resource"), ...users },
+        {
+          [DEPLOY]: FUNCTION,
+          Docs: owner,
+          "Docs/AwsCliLayer": "aws-cdk-lib.lambda_layer_awscli.AwsCliLayer",
+        },
+      );
+    expect(generate(input("aws-cdk-lib.aws_s3_deployment.BucketDeployment"))).toEqual(baseline);
+    expect(generate(input("aws-cdk-lib.aws_s3_deployment.DeployTimeSubstitutedFile"))).toEqual(
+      baseline,
+    );
+    expect(generate(input("constructs.Construct")).model).toContain("cdkPath 'S/Docs/AwsCliLayer'");
+    const strays = generate(
+      input("aws-cdk-lib.aws_s3_deployment.BucketDeployment", {
+        Stray: layer("Stray/Resource"),
+        Other: layer("Docs/Other/Resource"),
+      }),
+    ).model;
+    expect(strays).toContain("cdkPath 'S/Stray'");
+    expect(strays).toContain("cdkPath 'S/Docs/Other'");
+    expect(strays).not.toContain("cdkPath 'S/Docs/AwsCliLayer'");
+    const loaded = input("aws-cdk-lib.aws_s3_deployment.BucketDeployment", {
+      Fn: {
+        ...(user.Fn as TestResource),
+        properties: { Role: getAtt("FnRole"), Layers: [{ Ref: "Unused" }] },
+      },
+    });
+    expect(generate(loaded).model).toContain("cdkPath 'S/Docs/AwsCliLayer'");
+  });
+
+  it("drops a user's security group that only hidden handlers refer to", () => {
+    const withSg = (resources: Record<string, TestResource>) => {
+      const input = asm(
+        {
+          ...user,
+          ...handler("Bd", DEPLOY),
+          Sg: { type: "AWS::EC2::SecurityGroup", path: "Sg/Resource" },
+          ...resources,
+        },
+        { [DEPLOY]: FUNCTION },
+      );
+      const template = input.files["S.template.json"] as {
+        Resources: Record<string, { Properties?: Record<string, Json> }>;
+      };
+      (template.Resources.BdFn as { Properties?: Json }).Properties = {
+        ...template.Resources.BdFn?.Properties,
+        VpcConfig: { SecurityGroupIds: [getAtt("Sg")] },
+      };
+      return generate(input);
+    };
+    expect(withSg({})).toEqual(baseline);
+    const ingress = {
+      Ingress: {
+        type: "AWS::EC2::SecurityGroupIngress",
+        path: "Ingress",
+        properties: { GroupId: getAtt("Sg") },
+      },
+    };
+    expect(withSg(ingress).model).toContain("cdkPath 'S/Sg'");
+  });
+
+  it("keeps a user's singleton function with the BucketDeployment purpose but its own uuid", () => {
+    const mine = "Custom::CDKBucketDeployment0123456789ABCDEF0123456789ABCDEF";
+    const input = asm({ ...user, ...handler("Mine", mine) }, { [mine]: FUNCTION });
+    expect(generate(input).model).toContain(`cdkPath 'S/${mine}/Handler'`);
   });
 
   it("drops the inline policies of a user's role that only a handler runs with, wherever the role sits", () => {

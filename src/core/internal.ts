@@ -1,9 +1,16 @@
 import type { CfnResource, Template, TreeNode } from "./assembly.js";
 import { PRINCIPAL_PROPERTY, referencedIds } from "./infer-iam.js";
 import type { ConstructPath } from "./ir.js";
-import { isInternalConstruct } from "./registry.js";
+import { BUCKET_DEPLOYMENT_FQNS, isInternalConstruct } from "./registry.js";
 
 const POLICY_TYPES: readonly string[] = ["AWS::IAM::Policy", "AWS::IAM::ManagedPolicy"];
+
+const HIDDEN_WHEN_ONLY_HIDDEN_REFER_THROUGH: ReadonlyMap<string, RegExp> = new Map([
+  ["AWS::IAM::Role", PRINCIPAL_PROPERTY],
+  ["AWS::Lambda::LayerVersion", /^Layers$/],
+  ["AWS::EC2::SecurityGroup", /(?:)/],
+]);
+const AWS_CLI_LAYER_FQN = "aws-cdk-lib.lambda_layer_awscli.AwsCliLayer";
 
 function nodes(node: TreeNode): TreeNode[] {
   return [node, ...node.children.flatMap(nodes)];
@@ -22,27 +29,36 @@ export function hideInternal(stackPath: ConstructPath, tree: TreeNode, template:
     .filter((child) => isInternalConstruct(child.id, child.fqn))
     .map((child) => `${child.path}/`);
   const treePaths = new Map(nodes(stack).map((node) => [node.logicalId, node.path]));
+  const pathOf = (resource: CfnResource) => resource.path ?? treePaths.get(resource.logicalId);
+  const deploymentLayers = nodes(stack)
+    .filter((node) => node.fqn !== undefined && BUCKET_DEPLOYMENT_FQNS.includes(node.fqn))
+    .flatMap((node) => node.children.filter((child) => child.fqn === AWS_CLI_LAYER_FQN))
+    .map((layer) => `${layer.path}/`);
   const hidden = new Set(
     template.resources
       .filter((resource) => {
-        const path = resource.path ?? treePaths.get(resource.logicalId);
+        const path = pathOf(resource);
         return path !== undefined && internal.some((prefix) => path.startsWith(prefix));
       })
       .map((resource) => resource.logicalId),
   );
 
-  const usersOf = (role: string) =>
-    template.resources.filter((resource) =>
+  for (const used of template.resources) {
+    const property = HIDDEN_WHEN_ONLY_HIDDEN_REFER_THROUGH.get(used.type);
+    if (property === undefined) continue;
+    const users = template.resources.filter((resource) =>
       Object.entries(resource.properties).some(
-        ([key, value]) => PRINCIPAL_PROPERTY.test(key) && referencedIds(value).includes(role),
+        ([key, value]) => property.test(key) && referencedIds(value).includes(used.logicalId),
       ),
     );
-  // A user's role that only hidden handlers run with goes too, inline policies included.
-  for (const role of template.resources) {
-    if (role.type !== "AWS::IAM::Role") continue;
-    const users = usersOf(role.logicalId);
-    if (users.length > 0 && users.every((user) => hidden.has(user.logicalId)))
-      hidden.add(role.logicalId);
+    // Deployments with the same settings share one handler, which loads only the first one's layer.
+    const path = pathOf(used) ?? "";
+    const unusedPartOfDeployment = deploymentLayers.some((prefix) => path.startsWith(prefix));
+    if (
+      (users.length > 0 || unusedPartOfDeployment) &&
+      users.every((user) => hidden.has(user.logicalId))
+    )
+      hidden.add(used.logicalId);
   }
   const attachedOnlyToHidden = (resource: CfnResource) => {
     if (!POLICY_TYPES.includes(resource.type)) return false;

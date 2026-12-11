@@ -1,7 +1,7 @@
 import { extract } from "../src/core/extract.js";
 import { fold } from "../src/core/fold.js";
 import type { Folded } from "../src/core/fold.js";
-import { isAuxiliary } from "../src/core/registry.js";
+import { isAuxiliary, UNSPLIT_CONSTRUCT_FQNS } from "../src/core/registry.js";
 import type { ConstructPath } from "../src/core/ir.js";
 import { assembly, byLogicalId, onlyStack } from "./helpers.js";
 
@@ -12,7 +12,7 @@ export interface PlacedResource {
 }
 
 export interface Violation {
-  readonly inv: "INV-7" | "INV-10";
+  readonly inv: "INV-7" | "INV-10" | "INV-26";
   readonly message: string;
 }
 
@@ -21,26 +21,46 @@ const PRIMARY_CHILD_IDS = ["Resource", "Default"];
 const covers = (ancestor: string, path: string) =>
   path === ancestor || path.startsWith(`${ancestor}/`);
 
+const PROVIDER_FQN = UNSPLIT_CONSTRUCT_FQNS[0] as string;
+
 /** The fold of `resources`, with `absorbedBy` keyed by logical id. */
 export function foldPlaced(
   resources: readonly PlacedResource[],
   foldImpl = fold,
+  providers: readonly string[] = [],
 ): Omit<Folded, "absorbedBy"> & { readonly absorbedBy: ReadonlyMap<string, ConstructPath> } {
   const { layout, tree, templates } = onlyStack(
-    assembly(Object.fromEntries(resources.map((resource, i) => [`R${i}`, resource]))),
+    assembly(
+      Object.fromEntries(resources.map((resource, i) => [`R${i}`, resource])),
+      "S",
+      Object.fromEntries(providers.map((path) => [path, PROVIDER_FQN])),
+    ),
   );
   const model = extract(layout, tree, templates);
   const folded = foldImpl(model);
   return { ...folded, absorbedBy: byLogicalId(model, folded) };
 }
 
+export function unsplitOf(
+  resources: readonly PlacedResource[],
+  providers: readonly string[],
+): string[] {
+  return providers.filter((path) =>
+    resources.some(
+      (resource) => !isAuxiliary(resource.type) && resource.path.startsWith(`${path}/`),
+    ),
+  );
+}
+
 export function foldViolations(
   resources: readonly PlacedResource[],
   folded: ReturnType<typeof foldPlaced>,
+  providers: readonly string[] = [],
 ): Violation[] {
   const violations: Violation[] = [];
   const inv7 = (message: string) => violations.push({ inv: "INV-7", message });
   const inv10 = (message: string) => violations.push({ inv: "INV-10", message });
+  const inv26 = (message: string) => violations.push({ inv: "INV-26", message });
   const name = (resource: PlacedResource, i: number) =>
     `R${i} (${resource.type} at ${resource.path})`;
   const paths: string[] = folded.elements.map((element) => element.path);
@@ -95,13 +115,23 @@ export function foldViolations(
       inv10(
         `construct ${construct} has the primary ${primary}, but no element is it or an ancestor`,
       );
+  const unsplit = unsplitOf(resources, providers);
+  for (const construct of unsplit)
+    if (!paths.some((path) => covers(path, construct)))
+      inv26(
+        `Provider ${construct} has a non-auxiliary resource, but no element is it or an ancestor`,
+      );
   const placed = new Map(resources.map((resource) => [resource.path, resource]));
   for (const path of paths) {
     const own = placed.get(path);
-    if (!owners.has(path) && (own === undefined || isAuxiliary(own.type)))
+    if (
+      !owners.has(path) &&
+      !unsplit.includes(path) &&
+      (own === undefined || isAuxiliary(own.type))
+    )
       inv10(
-        `element ${path} is neither a construct with a non-auxiliary Resource or Default child ` +
-          "nor a non-auxiliary resource",
+        `element ${path} is neither a construct with a non-auxiliary Resource or Default child, ` +
+          "a Provider with a non-auxiliary resource below it, nor a non-auxiliary resource",
       );
   }
   return violations;

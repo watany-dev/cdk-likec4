@@ -1,6 +1,6 @@
 import { constructPath } from "./ir.js";
 import type { ConstructPath, Model, Node } from "./ir.js";
-import { iconOf, isAuxiliary, kindOf } from "./registry.js";
+import { iconOf, isAuxiliary, kindOf, UNSPLIT_CONSTRUCT_FQNS } from "./registry.js";
 import type { AwsIcon, ElementKind } from "./registry.js";
 
 export const PRIMARY_CHILD_IDS: readonly string[] = ["Resource", "Default"];
@@ -58,7 +58,18 @@ export function fold(model: Model): Folded {
     }
     return undefined;
   };
-  const isOwner = (path: string) => primaryOf(path) !== undefined;
+  const unsplit = new Set(
+    model.nodes
+      .filter((node) => node.fqn !== undefined && UNSPLIT_CONSTRUCT_FQNS.includes(node.fqn))
+      .map((node) => node.id.slice(prefix.length))
+      .filter((path) =>
+        resources.some(
+          (resource) =>
+            !isAuxiliary(resource.type) && resource.segments.join("/").startsWith(`${path}/`),
+        ),
+      ),
+  );
+  const isOwner = (path: string) => primaryOf(path) !== undefined || unsplit.has(path);
   const standalone = new Set(
     resources
       .filter(
@@ -78,7 +89,10 @@ export function fold(model: Model): Folded {
 
   const elements = [...members]
     .map(([path, absorbed]): Element => {
-      const kindSource = primaryOf(path) ?? (byPath.get(path) as Resource);
+      const kindSource =
+        primaryOf(path) ??
+        byPath.get(path) ??
+        (absorbed.find((resource) => !isAuxiliary(resource.type)) as Resource);
       return {
         path: constructPath(path),
         primaryType: kindSource.type,
