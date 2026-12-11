@@ -134,7 +134,14 @@ IAM の `Describe*`・`GetQueueUrl`・`GetQueueAttributes` はメタデータの
 プロパティの参照は、型ごとに「このプロパティは別のリソースを指す」と決めた表に載ったものだけを読みます。SSM パラメータの値のような、表にない `Ref` からは矢印を出しません。
 セキュリティグループは、相手が別の SG のルールだけを読み、CIDR やプレフィックスリストのルールからは矢印を出しません。SG を使う要素が 1 つなら SG はその要素に畳まれているので、矢印は使う要素どうしを結びます。複数の要素が使う SG は畳まれずに残り、矢印はその SG の箱に付きます。
 
-ビューはスタックごとの `index` です。CloudWatch の Alarm は監視するリソースの数だけ増えるので、`index` から外して `alarms` ビューにまとめます。Alarm がなければ `alarms` は出しません。`alarms` ビューには Alarm の通知先（SNS トピックなど）も描きます。Alarm はモデルには残るので、手書きのビューから参照できます。
+ビューはスタックごとの `index` に加えて、次の 2 つを該当する要素があるときだけ出します。どちらの要素と関係もモデルには残るので、手書きのビューから参照できます。
+
+| ビュー       | 中身                                                           | `index` から外す理由                                           |
+| ------------ | -------------------------------------------------------------- | -------------------------------------------------------------- |
+| `alarms`     | CloudWatch の Alarm と、その通知先（SNS トピックなど）への関係 | Alarm は監視するリソースの数だけ増える                         |
+| `encryption` | KMS キーと、キーへの関係（`uses`）とその使う側                 | 暗号鍵への依存は二次的な情報で、使う側の数だけ点線が増えるため |
+
+KMS キーの箱は、キーへの関係を `index` から外すと矢印のない孤立した箱になるので、箱ごと `index` から外します。Alarm からキーへの関係は `alarms` にだけ描きます。手書きのビューには `index`・`alarms`・`encryption` の名前を使えません。
 
 出力の例（API Gateway + Lambda + DynamoDB、抜粋）:
 
@@ -175,6 +182,7 @@ views {
   view index of ordersApi {
     include *
     exclude ordersApi.* where kind is alarm
+    exclude ordersApi.* where kind is key
   }
 
   view alarms of ordersApi {
@@ -182,11 +190,19 @@ views {
     include ordersApi.* where kind is alarm
     include ordersApi.* -> * where source.kind is alarm
   }
+
+  view encryption of ordersApi {
+    title 'Encryption'
+    include ordersApi.* where kind is key
+    include * -> ordersApi.* where target.kind is key
+    include ordersApi.* -> * where source.kind is key
+    exclude * -> * where source.kind is alarm
+  }
 }
 ```
 
 スタックが 2 つ以上なら、スタックごとの `module` に加えて、`Fn::ImportValue` と相手スタックの export を名前で照合した、スタックをまたぐ関係（`api.handler -[readwrite]-> data.orders`）も出します。
-ビューは全体の `view index` とスタックごとの `view <module> of <module>` になります。照合できない import（同じ名前の export が複数ある、export が assembly にないなど）は警告して飛ばします。
+ビューは全体の `view index` とスタックごとの `view <module> of <module>` になり、`alarms` と `encryption` は全スタックの分を 1 つにまとめます。照合できない import（同じ名前の export が複数ある、export が assembly にないなど）は警告して飛ばします。
 
 Stage を含む `cdk.out` は、Stage を除いた construct path でスタックと要素をまとめます。`Dev/Api/Handler` と `Prod/Api/Handler` は、どちらも `api` module の要素 `handler`（`cdkPath 'Api/Handler'`）になります。
 一部の Stage にしかない construct も載せます。Stage によって同じ construct の種別が変わる場合は終了コード 2 で止まります。

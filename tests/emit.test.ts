@@ -268,6 +268,45 @@ describe("emit", () => {
       ].join("\n"),
     );
   });
+  it("leaves KMS keys out of the index view and gives them and the relations into them a view of their own", () => {
+    const text = emit(
+      [
+        folded([
+          ["Fn", "function"],
+          ["Errors", "alarm"],
+          ["Key", "key"],
+        ]),
+      ],
+      [edge("Stack/Fn", "Stack/Key", "uses", ["P: kms:Decrypt"])],
+    );
+    expect(text).toContain("    fn -[uses]-> key {");
+    expect(text.slice(text.indexOf("views {"))).toBe(
+      [
+        "views {",
+        "  view index of stack {",
+        "    include *",
+        "    exclude stack.* where kind is alarm",
+        "    exclude stack.* where kind is key",
+        "  }",
+        "",
+        "  view alarms of stack {",
+        "    title 'Alarms'",
+        "    include stack.* where kind is alarm",
+        "    include stack.* -> * where source.kind is alarm",
+        "  }",
+        "",
+        "  view encryption of stack {",
+        "    title 'Encryption'",
+        "    include stack.* where kind is key",
+        "    include * -> stack.* where target.kind is key",
+        "    include stack.* -> * where source.kind is key",
+        "    exclude * -> * where source.kind is alarm",
+        "  }",
+        "}",
+        "",
+      ].join("\n"),
+    );
+  });
   it("quotes backslashes and single quotes, and takes the module id from the last stack path segment", () => {
     const text = emit([folded([["It's\\x", "resource"]], "Stage/My-Stack")], []);
     expect(text).toContain("  myStack = module 'My-Stack' {");
@@ -469,7 +508,7 @@ describe("emit", () => {
       );
       expect(run("Api", "Team/Api")).toThrow(/^Stacks Api and Team\/Api both normalize/);
     });
-    it.each(["Index", "Alarms"])(
+    it.each(["Index", "Alarms", "Encryption"])(
       "stops on a stack whose module id names a view of several stacks (%s)",
       (stack) => {
         const id = stack.toLowerCase();
@@ -524,6 +563,68 @@ describe("emit", () => {
           "    include api.* -> * where source.kind is alarm",
           "    include ops.* where kind is alarm",
           "    include ops.* -> * where source.kind is alarm",
+          "  }",
+          "}",
+          "",
+        ].join("\n"),
+      );
+    });
+    it("gathers the KMS keys of several stacks and the relations into them into one view", () => {
+      const model = emit(
+        [
+          folded([["Fn", "function"]], "Api"),
+          folded(
+            [
+              ["Table", "database"],
+              ["Key", "key"],
+            ],
+            "Data",
+          ),
+          folded([["Key", "key"]], "Ops"),
+        ],
+        [
+          edge("Api/Fn", "Data/Key", "uses", ["P: kms:Decrypt"]),
+          edge("Data/Table", "Data/Key", "uses", ["Data/Table.SSESpecification.KMSMasterKeyId"]),
+        ],
+      );
+      expect(model.slice(model.indexOf("views {"))).toBe(
+        [
+          "views {",
+          "  view index {",
+          "    include *",
+          "    exclude * -> * where target.kind is key",
+          "    exclude * -> * where source.kind is key",
+          "  }",
+          "",
+          "  view api of api {",
+          "    include *",
+          "    exclude * -> * where target.kind is key",
+          "    exclude * -> * where source.kind is key",
+          "  }",
+          "",
+          "  view data of data {",
+          "    include *",
+          "    exclude data.* where kind is key",
+          "    exclude * -> * where target.kind is key",
+          "    exclude * -> * where source.kind is key",
+          "  }",
+          "",
+          "  view ops of ops {",
+          "    include *",
+          "    exclude ops.* where kind is key",
+          "    exclude * -> * where target.kind is key",
+          "    exclude * -> * where source.kind is key",
+          "  }",
+          "",
+          "  view encryption {",
+          "    title 'Encryption'",
+          "    include data.* where kind is key",
+          "    include * -> data.* where target.kind is key",
+          "    include data.* -> * where source.kind is key",
+          "    include ops.* where kind is key",
+          "    include * -> ops.* where target.kind is key",
+          "    include ops.* -> * where source.kind is key",
+          "    exclude * where kind is module",
           "  }",
           "}",
           "",

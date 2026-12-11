@@ -106,8 +106,19 @@ export function toId(path: string): string {
   return /^[0-9]/.test(id) || RESERVED_IDS.has(id) ? `_${id}` : id;
 }
 
+/** Kinds that leave the default views for a view of their own; a relation goes to the first that claims it. */
+const SPLIT_VIEWS: readonly {
+  readonly kind: ElementKind;
+  readonly view: string;
+  readonly title: string;
+  readonly kindAt: readonly ("target" | "source")[];
+}[] = [
+  { kind: "alarm", view: "alarms", title: "Alarms", kindAt: ["source"] },
+  { kind: "key", view: "encryption", title: "Encryption", kindAt: ["target", "source"] },
+];
+
 /** View names that `emit` writes beside one view per module when there are several stacks. */
-const SEVERAL_STACK_VIEWS: readonly string[] = ["index", "alarms"];
+const SEVERAL_STACK_VIEWS: readonly string[] = ["index", ...SPLIT_VIEWS.map(({ view }) => view)];
 
 function quote(value: string): string {
   const escaped = Array.from(value, (char) => (char < " " || char === "\u007f" ? " " : char))
@@ -298,42 +309,63 @@ export function emit(
   if (between.length > 0) lines.push("");
   for (const relation of between) lines.push(...relationLines("  ", relation));
   lines.push("}", "", "views {");
-  const alarmsOf = (module: { id: string }) => `${module.id}.* where kind is alarm`;
-  const hasAlarms = (module: (typeof modules)[number]) =>
-    module.elements.some((element) => element.kind === "alarm");
-  const withAlarms = modules.filter(hasAlarms);
-  const crossModuleAlarmRelations =
-    several && withAlarms.length > 0 ? ["exclude * -> * where source.kind is alarm"] : [];
+  const splits = SPLIT_VIEWS.map((split) => {
+    const owners = modules.filter((module) =>
+      module.elements.some((element) => element.kind === split.kind),
+    );
+    return {
+      ...split,
+      ofModule: (module: { id: string }) => `${module.id}.* where kind is ${split.kind}`,
+      owners,
+      claimed:
+        owners.length === 0
+          ? []
+          : split.kindAt.map((end) => `exclude * -> * where ${end}.kind is ${split.kind}`),
+    };
+  });
+  // With several stacks, relations from another module would bring split elements back as module boxes.
+  const crossModule = several ? splits.flatMap((split) => split.claimed) : [];
   const moduleView = (name: string, module: (typeof modules)[number]) => ({
     head: `${name} of ${module.id}`,
     body: [
       "include *",
-      ...(hasAlarms(module) ? [`exclude ${alarmsOf(module)}`] : []),
-      ...crossModuleAlarmRelations,
+      ...splits.flatMap((split) =>
+        split.owners.includes(module) ? [`exclude ${split.ofModule(module)}`] : [],
+      ),
+      ...crossModule,
     ],
   });
   // One stack: its module. Several: the modules and the relations between them, then each module.
   const views = [
     ...(several
       ? [
-          { head: "index", body: ["include *", ...crossModuleAlarmRelations] },
+          { head: "index", body: ["include *", ...crossModule] },
           ...modules.map((module) => moduleView(module.id, module)),
         ]
       : modules.map((module) => moduleView("index", module))),
-    ...(withAlarms.length === 0
-      ? []
-      : [
-          {
-            head: several ? "alarms" : `alarms of ${(withAlarms[0] as { id: string }).id}`,
-            body: [
-              "title 'Alarms'",
-              ...withAlarms.flatMap((module) => [
-                `include ${alarmsOf(module)}`,
-                `include ${module.id}.* -> * where source.kind is alarm`,
-              ]),
-            ],
-          },
-        ]),
+    ...splits.flatMap(({ owners, ...split }, index) =>
+      owners.length === 0
+        ? []
+        : [
+            {
+              head: several ? split.view : `${split.view} of ${(owners[0] as { id: string }).id}`,
+              body: [
+                `title '${split.title}'`,
+                ...owners.flatMap((module) => [
+                  `include ${split.ofModule(module)}`,
+                  ...split.kindAt.map((end) =>
+                    end === "source"
+                      ? `include ${module.id}.* -> * where source.kind is ${split.kind}`
+                      : `include * -> ${module.id}.* where target.kind is ${split.kind}`,
+                  ),
+                ]),
+                ...splits.slice(0, index).flatMap((earlier) => earlier.claimed),
+                // LikeC4 adds the module boxes of a relation between modules that two includes match.
+                ...(several && split.kindAt.length > 1 ? ["exclude * where kind is module"] : []),
+              ],
+            },
+          ],
+    ),
   ];
   views.forEach(({ head, body }, index) => {
     if (index > 0) lines.push("");

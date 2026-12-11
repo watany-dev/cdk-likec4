@@ -164,11 +164,20 @@ views {
   view index of ordersApi {
     include *
     exclude ordersApi.* where kind is alarm
+    exclude ordersApi.* where kind is key
   }
 
   view alarms of ordersApi {
     title 'Alarms'
     include ordersApi.* where kind is alarm
     include ordersApi.* -> * where source.kind is alarm
+  }
+
+  view encryption of ordersApi {
+    title 'Encryption'
+    include ordersApi.* where kind is key
+    include * -> ordersApi.* where target.kind is key
+    include ordersApi.* -> * where source.kind is key
+    exclude * -> * where source.kind is alarm
   }
 }
