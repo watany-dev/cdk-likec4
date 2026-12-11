@@ -207,6 +207,16 @@ describe("hiding CDK internal handlers", () => {
     expect(generate(layered(["BdFn"]))).toEqual(baseline);
     expect(generate(layered(["BdFn", "Fn"])).model).toContain("cdkPath 'S/Deploy/AwsCliLayer'");
     expect(generate(layered([])).model).toContain("cdkPath 'S/Deploy/AwsCliLayer'");
+    const nearMiss = layered(["BdFn"]);
+    const template = nearMiss.files["S.template.json"] as {
+      Resources: Record<string, { Properties?: Record<string, Json> }>;
+    };
+    (template.Resources.Fn as { Properties?: Json }).Properties = {
+      ...template.Resources.Fn?.Properties,
+      ExtraLayers: [{ Ref: "Layer" }],
+      LayersBackup: [{ Ref: "Layer" }],
+    };
+    expect(generate(nearMiss).model).not.toContain("AwsCliLayer");
   });
 
   it("keeps a user's singleton function with the BucketDeployment purpose but its own uuid", () => {
