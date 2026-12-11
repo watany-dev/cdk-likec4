@@ -10,12 +10,14 @@ export interface FoldedStack {
   readonly stack: StackInput;
   readonly model: Model;
   readonly folded: Folded;
+  readonly hidden: ReadonlyMap<string, ReadonlySet<string>>;
 }
 
 export interface ResolvedTemplate {
   readonly template: Template;
   /** Reference → full construct path of the element that inference attaches relations to. */
   readonly absorbedBy: ReadonlyMap<string, ConstructPath>;
+  readonly hidden: ReadonlySet<string>;
 }
 
 type Refs = ReadonlyMap<string, ConstructPath>;
@@ -53,9 +55,10 @@ export function resolveStacks(
   stacks: readonly FoldedStack[],
   resolvable: (node: Node) => boolean = () => true,
 ): ResolvedTemplate[] {
-  const templates = stacks.flatMap(({ stack, model, folded }) =>
+  const templates = stacks.flatMap(({ stack, model, folded, hidden }) =>
     stack.templates.map((each) => ({
       ...each,
+      hidden: hidden.get(each.file) ?? new Set<string>(),
       stage: stack.layout.stagePath ?? "",
       local: new Map(
         model.nodes.flatMap((node) => {
@@ -134,8 +137,29 @@ export function resolveStacks(
     if (sameRefs(next, derived)) break;
     derived = next;
   }
-  return templates.map(({ file, template, local }) => ({
+  const hiddenExports = new Set<string>();
+  for (const { stage, template, hidden } of templates)
+    for (const [name, value] of template.exports) {
+      const ids = referencedIds(value);
+      if (ids.length === 0 || !ids.every((id) => hidden.has(id))) continue;
+      hiddenExports.add(JSON.stringify([stage, name]));
+      hiddenExports.add(JSON.stringify([null, name]));
+    }
+  const names = new Set(
+    templates.flatMap(({ template }) => template.exports.map(([name]) => name)),
+  );
+  return templates.map(({ file, stage, template, local, hidden }) => ({
     template,
     absorbedBy: refsOf(file, local),
+    hidden: new Set([
+      ...hidden,
+      ...[...names]
+        .filter((name) => {
+          const inStage = exporters.has(JSON.stringify([stage, name]));
+          const key = JSON.stringify([inStage ? stage : null, name]);
+          return exporters.get(key) === 1 && hiddenExports.has(key);
+        })
+        .map(importKey),
+    ]),
   }));
 }

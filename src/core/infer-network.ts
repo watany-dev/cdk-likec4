@@ -21,6 +21,7 @@ const RULES: Readonly<Record<string, readonly Ends[]>> = {
 export function inferNetwork(
   template: Template,
   groupsAbsorbedBy: ReadonlyMap<string, ConstructPath>,
+  hidden: ReadonlySet<string> = new Set(),
 ): InferResult {
   const types = new Map(template.resources.map((r) => [r.logicalId, r.type]));
   const groupValuesOnly = (end: End): End => ({
@@ -51,5 +52,6 @@ export function inferNetwork(
     },
     template,
     groupsAbsorbedBy,
+    hidden,
   );
 }

@@ -106,16 +106,18 @@ export function generate(input: GenerateInput): GenerateResult {
   const tree = parseTree(assembly.tree);
   const stacks = assembly.stacks.map(({ layout, templates }) => {
     const roots = scopeTemplates(layout, tree, templates).map(({ root }) => root.path);
-    const visible = templates.map((each, index) => ({
-      ...each,
-      template: hideInternal(roots[index] as ConstructPath, tree, each.template),
-    }));
+    const hiddenByFile = new Map<string, ReadonlySet<string>>();
+    const visible = templates.map((each, index) => {
+      const { template, hidden } = hideInternal(roots[index] as ConstructPath, tree, each.template);
+      hiddenByFile.set(each.file, hidden);
+      return { ...each, template };
+    });
     const model = extract(layout, tree, visible);
     const folded = attach(
       fold(model),
       visible.map(({ file, template }) => ({ template, paths: resourcePaths(model, file) })),
     );
-    return { stack: { layout, templates: visible }, model, folded };
+    return { stack: { layout, templates: visible }, model, folded, hidden: hiddenByFile };
   });
   const resolved = resolveStacks(stacks);
   const groups = resolveStacks(stacks, (node) => node.cfnType === "AWS::EC2::SecurityGroup");
@@ -123,9 +125,9 @@ export function generate(input: GenerateInput): GenerateResult {
   // property references, and those over security group rules.
   const results = [
     ...[inferEvents, inferIntegrations, inferIam, inferRefs].flatMap((infer) =>
-      resolved.map(({ template, absorbedBy }) => infer(template, absorbedBy)),
+      resolved.map(({ template, absorbedBy, hidden }) => infer(template, absorbedBy, hidden)),
     ),
-    ...groups.map(({ template, absorbedBy }) => inferNetwork(template, absorbedBy)),
+    ...groups.map(({ template, absorbedBy, hidden }) => inferNetwork(template, absorbedBy, hidden)),
   ];
   const merged = mergeStages(
     stacks.map(({ stack, folded }) => ({ stagePath: stack.layout.stagePath, folded })),
