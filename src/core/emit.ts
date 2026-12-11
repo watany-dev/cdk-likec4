@@ -106,19 +106,15 @@ export function toId(path: string): string {
   return /^[0-9]/.test(id) || RESERVED_IDS.has(id) ? `_${id}` : id;
 }
 
-/**
- * Kinds that leave the default views for a view of their own, with the ends at which the relations
- * that go with them touch the kind: alarms take the relations they start, KMS keys the relations
- * that end at them and the rare ones they start, which would otherwise be in no view.
- */
+/** Kinds that leave the default views for a view of their own; a relation goes to the first that claims it. */
 const SPLIT_VIEWS: readonly {
   readonly kind: ElementKind;
   readonly view: string;
   readonly title: string;
-  readonly ends: readonly ("target" | "source")[];
+  readonly kindAt: readonly ("target" | "source")[];
 }[] = [
-  { kind: "alarm", view: "alarms", title: "Alarms", ends: ["source"] },
-  { kind: "key", view: "encryption", title: "Encryption", ends: ["target", "source"] },
+  { kind: "alarm", view: "alarms", title: "Alarms", kindAt: ["source"] },
+  { kind: "key", view: "encryption", title: "Encryption", kindAt: ["target", "source"] },
 ];
 
 /** View names that `emit` writes beside one view per module when there are several stacks. */
@@ -313,21 +309,22 @@ export function emit(
   if (between.length > 0) lines.push("");
   for (const relation of between) lines.push(...relationLines("  ", relation));
   lines.push("}", "", "views {");
-  const splits = SPLIT_VIEWS.map((split) => ({
-    ...split,
-    ofModule: (module: { id: string }) => `${module.id}.* where kind is ${split.kind}`,
-    owners: modules.filter((module) =>
+  const splits = SPLIT_VIEWS.map((split) => {
+    const owners = modules.filter((module) =>
       module.elements.some((element) => element.kind === split.kind),
-    ),
-  }));
+    );
+    return {
+      ...split,
+      ofModule: (module: { id: string }) => `${module.id}.* where kind is ${split.kind}`,
+      owners,
+      claimed:
+        owners.length === 0
+          ? []
+          : split.kindAt.map((end) => `exclude * -> * where ${end}.kind is ${split.kind}`),
+    };
+  });
   // With several stacks, relations from another module would bring split elements back as module boxes.
-  const crossModule = several
-    ? splits
-        .filter((split) => split.owners.length > 0)
-        .flatMap((split) =>
-          split.ends.map((end) => `exclude * -> * where ${end}.kind is ${split.kind}`),
-        )
-    : [];
+  const crossModule = several ? splits.flatMap((split) => split.claimed) : [];
   const moduleView = (name: string, module: (typeof modules)[number]) => ({
     head: `${name} of ${module.id}`,
     body: [
@@ -346,7 +343,7 @@ export function emit(
           ...modules.map((module) => moduleView(module.id, module)),
         ]
       : modules.map((module) => moduleView("index", module))),
-    ...splits.flatMap(({ owners, ...split }) =>
+    ...splits.flatMap(({ owners, ...split }, index) =>
       owners.length === 0
         ? []
         : [
@@ -356,12 +353,15 @@ export function emit(
                 `title '${split.title}'`,
                 ...owners.flatMap((module) => [
                   `include ${split.ofModule(module)}`,
-                  ...split.ends.map((end) =>
+                  ...split.kindAt.map((end) =>
                     end === "source"
                       ? `include ${module.id}.* -> * where source.kind is ${split.kind}`
                       : `include * -> ${module.id}.* where target.kind is ${split.kind}`,
                   ),
                 ]),
+                ...splits.slice(0, index).flatMap((earlier) => earlier.claimed),
+                // LikeC4 adds the module boxes of a relation between modules that two includes match.
+                ...(several && split.kindAt.length > 1 ? ["exclude * where kind is module"] : []),
               ],
             },
           ],

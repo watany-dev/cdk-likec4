@@ -1091,18 +1091,18 @@ describe("generator invariants", () => {
     );
   }, 120000);
 
-  it("INV-28: KMS keys and the relations into or out of them stay out of each module's default view and the index, and fill one view of their own with every such relation, which exists only when there are keys", async () => {
+  it("INV-28: KMS keys and the relations into or out of them stay out of each module's default view and the index, and fill one view of their own with every such relation that no alarm starts, which exists only when there are keys", async () => {
     const numRuns = Math.ceil((fc.readConfigureGlobal().numRuns ?? 100) / 10);
     const listArb = fc.uniqueArray(
       fc.record({
         name: fc.constantFrom("A", "B", "C", "D", "E"),
         stack: fc.constantFrom("S", "T"),
-        // KeyWithQueue: a key construct whose queue folds into the key element and makes it a source.
         type: fc.constantFrom(
           "AWS::KMS::Key",
-          "KeyWithQueue",
+          "KeyFoldingQueue",
           "AWS::SQS::Queue",
           "AWS::Lambda::Function",
+          "AWS::CloudWatch::Alarm",
         ),
         ref: fc.option(fc.constantFrom("A", "B", "C", "D", "E"), { nil: undefined }),
       }),
@@ -1118,10 +1118,17 @@ describe("generator invariants", () => {
     ];
     const keyAsSource: [List] = [
       [
-        { name: "A", stack: "S", type: "KeyWithQueue", ref: "B" },
+        { name: "A", stack: "S", type: "KeyFoldingQueue", ref: "B" },
         { name: "B", stack: "S", type: "AWS::SQS::Queue", ref: "C" },
         { name: "C", stack: "T", type: "AWS::SQS::Queue", ref: undefined },
-        { name: "D", stack: "T", type: "KeyWithQueue", ref: "C" },
+        { name: "D", stack: "T", type: "KeyFoldingQueue", ref: "C" },
+      ],
+    ];
+    const keyToKeyInAnotherStackAndAnAlarmOnAKey: [List] = [
+      [
+        { name: "A", stack: "S", type: "KeyFoldingQueue", ref: "B" },
+        { name: "B", stack: "T", type: "AWS::KMS::Key", ref: undefined },
+        { name: "C", stack: "S", type: "AWS::CloudWatch::Alarm", ref: "A" },
       ],
     ];
     await fc.assert(
@@ -1129,9 +1136,10 @@ describe("generator invariants", () => {
         const stacks = [...new Set(list.map(({ stack }) => stack))].sort();
         const byName = (name: string) => list.find((other) => other.name === name);
         const isKey = (name: string) =>
-          ["AWS::KMS::Key", "KeyWithQueue"].includes(byName(name)?.type as string);
+          ["AWS::KMS::Key", "KeyFoldingQueue"].includes(byName(name)?.type as string);
+        const isAlarm = (name: string) => byName(name)?.type === "AWS::CloudWatch::Alarm";
         const refOf = ({ name, type, ref }: (typeof list)[number]) =>
-          ["AWS::SQS::Queue", "KeyWithQueue"].includes(type) &&
+          ["AWS::SQS::Queue", "KeyFoldingQueue", "AWS::CloudWatch::Alarm"].includes(type) &&
           ref !== undefined &&
           ref !== name &&
           byName(ref)
@@ -1159,8 +1167,12 @@ describe("generator invariants", () => {
                             ? { Ref: ref }
                             : { "Fn::ImportValue": `X:${ref}` };
                       const properties =
-                        value === undefined ? {} : { properties: { KmsMasterKeyId: value } };
-                      return resource.type === "KeyWithQueue"
+                        value === undefined
+                          ? {}
+                          : isAlarm(resource.name)
+                            ? { properties: { AlarmActions: [value] } }
+                            : { properties: { KmsMasterKeyId: value } };
+                      return resource.type === "KeyFoldingQueue"
                         ? [
                             [
                               resource.name,
@@ -1222,8 +1234,9 @@ describe("generator invariants", () => {
               .sort();
           const touching = (relation: { from: string; to: string }) =>
             isKey(relation.from) || isKey(relation.to);
-          const withKeys = relations.filter(touching);
-          const others = relations.filter((relation) => !touching(relation));
+          const shown = relations.filter(({ from }) => !isAlarm(from));
+          const withKeys = shown.filter(touching);
+          const others = shown.filter((relation) => !touching(relation));
           const crossing = others
             .map(({ from, to }) => [byName(from)?.stack, byName(to)?.stack] as const)
             .filter(([from, to]) => from !== to) as (readonly [string, string])[];
@@ -1236,7 +1249,9 @@ describe("generator invariants", () => {
               [
                 ...new Set([
                   ...list
-                    .filter((resource) => resource.stack === stack && !isKey(resource.name))
+                    .filter(
+                      ({ name, stack: own }) => own === stack && !isKey(name) && !isAlarm(name),
+                    )
                     .map(({ name }) => at(name)),
                   ...linked,
                 ]),
@@ -1255,7 +1270,7 @@ describe("generator invariants", () => {
             );
           const encryption = "encryption";
           expect(view(encryption) !== null).toBe(list.some(({ name }) => isKey(name)));
-          expect(nodes(encryption)).toEqual(
+          expect([...(view(encryption)?.nodes() ?? [])].map((node) => node.id).sort()).toEqual(
             [
               ...new Set([
                 ...list.filter(({ name }) => isKey(name)).map(({ name }) => at(name)),
@@ -1266,17 +1281,20 @@ describe("generator invariants", () => {
           expect(drawn(encryption)).toEqual(
             withKeys.map(({ from, to }) => `${at(from)}->${at(to)}`).sort(),
           );
-          for (const { from, to } of withKeys)
+          for (const { from, to } of relations.filter(touching))
             expect(text).toMatch(
               byName(from)?.stack === byName(to)?.stack
-                ? new RegExp(`^ {4}${toId(from)} -\\[uses\\]-> ${toId(to)} \\{$`, "m")
-                : new RegExp(`^ {2}${at(from)} -\\[uses\\]-> ${at(to)} \\{$`, "m"),
+                ? new RegExp(`^ {4}${toId(from)} -\\[\\w+\\]-> ${toId(to)} \\{$`, "m")
+                : new RegExp(`^ {2}${at(from)} -\\[\\w+\\]-> ${at(to)} \\{$`, "m"),
             );
         } finally {
           await likec4.dispose();
         }
       }),
-      { numRuns, examples: [keyInAnotherStack, keyAsSource] },
+      {
+        numRuns,
+        examples: [keyInAnotherStack, keyAsSource, keyToKeyInAnotherStackAndAnAlarmOnAKey],
+      },
     );
   }, 120000);
 

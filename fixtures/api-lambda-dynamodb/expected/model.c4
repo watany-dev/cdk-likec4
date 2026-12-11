@@ -178,5 +178,6 @@ views {
     include ordersApi.* where kind is key
     include * -> ordersApi.* where target.kind is key
     include ordersApi.* -> * where source.kind is key
+    exclude * -> * where source.kind is alarm
   }
 }
