@@ -144,6 +144,33 @@ describe("attach: accessories", () => {
     ]);
   });
 
+  it("folds a WAF association into the resource it protects, never into the web ACL", () => {
+    const association = (resourceArn: Json) =>
+      paths({
+        Acl: at("AWS::WAFv2::WebACL", "Acl/Resource"),
+        Lb: at("AWS::ElasticLoadBalancingV2::LoadBalancer", "Lb/Resource"),
+        Api: at("AWS::ApiGateway::RestApi", "Api/Resource"),
+        Stage: at("AWS::ApiGateway::Stage", "Api/DeploymentStage.prod/Resource", {
+          RestApiId: ref("Api"),
+        }),
+        Assoc: at("AWS::WAFv2::WebACLAssociation", "Assoc", {
+          ResourceArn: resourceArn,
+          WebACLArn: arn("Acl"),
+        }),
+      });
+    expect(association(ref("Lb"))).toEqual(["Acl", "Api", "Lb"]);
+    const stageArn = {
+      "Fn::Join": [
+        "",
+        ["arn:aws:apigateway:us-east-1::/restapis/", ref("Api"), "/stages/", ref("Stage")],
+      ],
+    };
+    expect(association(stageArn)).toEqual(["Acl", "Api", "Lb"]);
+    expect(
+      association("arn:aws:elasticloadbalancing:us-east-1:123456789012:loadbalancer/x"),
+    ).toEqual(["Acl", "Api", "Assoc", "Lb"]);
+  });
+
   it("folds a scalable target into the service it names, never into the cluster", () => {
     expect(
       paths({

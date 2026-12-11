@@ -1,13 +1,26 @@
 import type { Template } from "./assembly.js";
-import { at, inferFromEnds, self } from "./infer-ends.js";
+import { at, inferFromEnds, quiet, self } from "./infer-ends.js";
 import type { Ends } from "./infer-ends.js";
 import type { InferResult } from "./infer-iam.js";
-import type { ConstructPath } from "./ir.js";
+import type { ConstructPath, Json } from "./ir.js";
+
+const ADDRESS_PROTOCOLS: readonly (Json | undefined)[] = [
+  "email",
+  "email-json",
+  "sms",
+  "http",
+  "https",
+];
 
 /** Event emitter → receiver, per CloudFormation type. */
 const EVENT_SOURCES: Readonly<Record<string, Ends>> = {
   "AWS::Lambda::EventSourceMapping": (r) => [at(r, "EventSourceArn"), at(r, "FunctionName")],
-  "AWS::SNS::Subscription": (r) => [at(r, "TopicArn"), at(r, "Endpoint")],
+  "AWS::SNS::Subscription": (r) => [
+    at(r, "TopicArn"),
+    ADDRESS_PROTOCOLS.includes(r.properties.Protocol)
+      ? quiet(at(r, "Endpoint"))
+      : at(r, "Endpoint"),
+  ],
   "AWS::S3::Bucket": (r) => [
     self(r),
     at(
@@ -32,11 +45,13 @@ const EVENT_SOURCES: Readonly<Record<string, Ends>> = {
 export function inferEvents(
   template: Template,
   absorbedBy: ReadonlyMap<string, ConstructPath>,
+  hidden: ReadonlySet<string> = new Set(),
 ): InferResult {
   return inferFromEnds(
     EVENT_SOURCES,
     { kind: "trigger", via: "event-source", warningSubject: "Event source" },
     template,
     absorbedBy,
+    hidden,
   );
 }
