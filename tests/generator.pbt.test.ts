@@ -1091,6 +1091,195 @@ describe("generator invariants", () => {
     );
   }, 120000);
 
+  it("INV-28: KMS keys and the relations into or out of them stay out of each module's default view and the index, and fill one view of their own with every such relation, which exists only when there are keys", async () => {
+    const numRuns = Math.ceil((fc.readConfigureGlobal().numRuns ?? 100) / 10);
+    const listArb = fc.uniqueArray(
+      fc.record({
+        name: fc.constantFrom("A", "B", "C", "D", "E"),
+        stack: fc.constantFrom("S", "T"),
+        // KeyWithQueue: a key construct whose queue folds into the key element and makes it a source.
+        type: fc.constantFrom(
+          "AWS::KMS::Key",
+          "KeyWithQueue",
+          "AWS::SQS::Queue",
+          "AWS::Lambda::Function",
+        ),
+        ref: fc.option(fc.constantFrom("A", "B", "C", "D", "E"), { nil: undefined }),
+      }),
+      { selector: (resource) => resource.name, minLength: 1, maxLength: 5 },
+    );
+    type List = typeof listArb extends fc.Arbitrary<infer T> ? T : never;
+    const keyInAnotherStack: [List] = [
+      [
+        { name: "A", stack: "S", type: "AWS::SQS::Queue", ref: "B" },
+        { name: "B", stack: "T", type: "AWS::KMS::Key", ref: undefined },
+        { name: "C", stack: "T", type: "AWS::SQS::Queue", ref: "B" },
+      ],
+    ];
+    const keyAsSource: [List] = [
+      [
+        { name: "A", stack: "S", type: "KeyWithQueue", ref: "B" },
+        { name: "B", stack: "S", type: "AWS::SQS::Queue", ref: "C" },
+        { name: "C", stack: "T", type: "AWS::SQS::Queue", ref: undefined },
+        { name: "D", stack: "T", type: "KeyWithQueue", ref: "C" },
+      ],
+    ];
+    await fc.assert(
+      fc.asyncProperty(listArb, async (list) => {
+        const stacks = [...new Set(list.map(({ stack }) => stack))].sort();
+        const byName = (name: string) => list.find((other) => other.name === name);
+        const isKey = (name: string) =>
+          ["AWS::KMS::Key", "KeyWithQueue"].includes(byName(name)?.type as string);
+        const refOf = ({ name, type, ref }: (typeof list)[number]) =>
+          ["AWS::SQS::Queue", "KeyWithQueue"].includes(type) &&
+          ref !== undefined &&
+          ref !== name &&
+          byName(ref)
+            ? ref
+            : undefined;
+        const at = (name: string) => `${toId(byName(name)?.stack as string)}.${toId(name)}`;
+        const relations = list.flatMap((resource) => {
+          const ref = refOf(resource);
+          return ref === undefined ? [] : [{ from: resource.name, to: ref }];
+        });
+        const input = multiStackAssembly(
+          Object.fromEntries(
+            stacks.map((stack) => [
+              stack,
+              {
+                resources: Object.fromEntries(
+                  list
+                    .filter((resource) => resource.stack === stack)
+                    .flatMap((resource) => {
+                      const ref = refOf(resource);
+                      const value: Json | undefined =
+                        ref === undefined
+                          ? undefined
+                          : byName(ref)?.stack === stack
+                            ? { Ref: ref }
+                            : { "Fn::ImportValue": `X:${ref}` };
+                      const properties =
+                        value === undefined ? {} : { properties: { KmsMasterKeyId: value } };
+                      return resource.type === "KeyWithQueue"
+                        ? [
+                            [
+                              resource.name,
+                              { type: "AWS::KMS::Key", path: `${resource.name}/Resource` },
+                            ],
+                            [
+                              `${resource.name}Q`,
+                              {
+                                type: "AWS::SQS::Queue",
+                                path: `${resource.name}/Q/Resource`,
+                                ...properties,
+                              },
+                            ],
+                          ]
+                        : [
+                            [
+                              resource.name,
+                              {
+                                type: resource.type,
+                                path: `${resource.name}/Resource`,
+                                ...properties,
+                              },
+                            ],
+                          ];
+                    }),
+                ),
+                outputs: Object.fromEntries(
+                  list
+                    .filter((resource) => resource.stack === stack)
+                    .map(({ name }) => [
+                      name,
+                      { Value: { Ref: name }, Export: { Name: `X:${name}` } },
+                    ]),
+                ),
+              },
+            ]),
+          ),
+        );
+        const { model: text } = generate(input);
+        const likec4 = await LikeC4.fromSource(text);
+        try {
+          expect(likec4.getErrors()).toEqual([]);
+          const model = await likec4.computedModel();
+          const view = (id: string) => model.findView(id);
+          const nodes = (id: string, scope?: string) =>
+            [...(view(id)?.nodes() ?? [])]
+              .map((node) => node.id)
+              .filter((node) => node !== scope && (scope !== undefined || node.includes(".")))
+              .sort();
+          const edges = (id: string) =>
+            [...(view(id)?.edges() ?? [])]
+              .map((edge) => `${edge.source.id}->${edge.target.id}`)
+              .sort();
+          // Each drawn relation, so that one merged into an edge between modules is seen too.
+          const drawn = (id: string) =>
+            [...(view(id)?.edges() ?? [])]
+              .flatMap((edge) => [...edge.relationships()])
+              .map((relation) => `${relation.source.id}->${relation.target.id}`)
+              .sort();
+          const touching = (relation: { from: string; to: string }) =>
+            isKey(relation.from) || isKey(relation.to);
+          const withKeys = relations.filter(touching);
+          const others = relations.filter((relation) => !touching(relation));
+          const crossing = others
+            .map(({ from, to }) => [byName(from)?.stack, byName(to)?.stack] as const)
+            .filter(([from, to]) => from !== to) as (readonly [string, string])[];
+          for (const stack of stacks) {
+            const id = stacks.length === 1 ? "index" : toId(stack);
+            const linked = crossing.flatMap(([from, to]) =>
+              from === stack ? [toId(to)] : to === stack ? [toId(from)] : [],
+            );
+            expect(nodes(id, toId(stack))).toEqual(
+              [
+                ...new Set([
+                  ...list
+                    .filter((resource) => resource.stack === stack && !isKey(resource.name))
+                    .map(({ name }) => at(name)),
+                  ...linked,
+                ]),
+              ].sort(),
+            );
+            expect(drawn(id)).toEqual(
+              others
+                .filter(({ from, to }) => [byName(from)?.stack, byName(to)?.stack].includes(stack))
+                .map(({ from, to }) => `${at(from)}->${at(to)}`)
+                .sort(),
+            );
+          }
+          if (stacks.length > 1)
+            expect(edges("index")).toEqual(
+              [...new Set(crossing.map(([from, to]) => `${toId(from)}->${toId(to)}`))].sort(),
+            );
+          const encryption = "encryption";
+          expect(view(encryption) !== null).toBe(list.some(({ name }) => isKey(name)));
+          expect(nodes(encryption)).toEqual(
+            [
+              ...new Set([
+                ...list.filter(({ name }) => isKey(name)).map(({ name }) => at(name)),
+                ...withKeys.flatMap(({ from, to }) => [at(from), at(to)]),
+              ]),
+            ].sort(),
+          );
+          expect(drawn(encryption)).toEqual(
+            withKeys.map(({ from, to }) => `${at(from)}->${at(to)}`).sort(),
+          );
+          for (const { from, to } of withKeys)
+            expect(text).toMatch(
+              byName(from)?.stack === byName(to)?.stack
+                ? new RegExp(`^ {4}${toId(from)} -\\[uses\\]-> ${toId(to)} \\{$`, "m")
+                : new RegExp(`^ {2}${at(from)} -\\[uses\\]-> ${at(to)} \\{$`, "m"),
+            );
+        } finally {
+          await likec4.dispose();
+        }
+      }),
+      { numRuns, examples: [keyInAnotherStack, keyAsSource] },
+    );
+  }, 120000);
+
   const ATTACH_TYPES = [
     "AWS::Lambda::Function",
     "AWS::SNS::Topic",
