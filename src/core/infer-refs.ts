@@ -79,7 +79,7 @@ export function inferRefs(
   const results = REFS.map(([kind, table]) =>
     inferFromEnds(
       table,
-      { kind, via: "ref", warningSubject: "Reference" },
+      { kind, via: "ref", confidence: "high", warningSubject: "Reference" },
       template,
       absorbedBy,
       hidden,

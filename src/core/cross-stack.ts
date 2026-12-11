@@ -4,7 +4,7 @@ import { compare } from "./emit.js";
 import type { Folded } from "./fold.js";
 import { importKey, outputKey, referencedIds } from "./infer-iam.js";
 import { constructPath } from "./ir.js";
-import type { ConstructPath, Json, Model } from "./ir.js";
+import type { ConstructPath, Json, Model, Node } from "./ir.js";
 
 export interface FoldedStack {
   readonly stack: StackInput;
@@ -51,7 +51,10 @@ function sameRefs(a: ReadonlyMap<string, Refs>, b: ReadonlyMap<string, Refs>): b
  * Chains, such as one nested stack's output passed to a sibling's parameter, resolve by repeating
  * until nothing changes. Every other reference stays unresolved.
  */
-export function resolveStacks(stacks: readonly FoldedStack[]): ResolvedTemplate[] {
+export function resolveStacks(
+  stacks: readonly FoldedStack[],
+  resolvable: (node: Node) => boolean = () => true,
+): ResolvedTemplate[] {
   const templates = stacks.flatMap(({ stack, model, folded, hidden }) =>
     stack.templates.map((each) => ({
       ...each,
@@ -60,7 +63,7 @@ export function resolveStacks(stacks: readonly FoldedStack[]): ResolvedTemplate[
       local: new Map(
         model.nodes.flatMap((node) => {
           const element = folded.absorbedBy.get(node.id);
-          return node.templateFile === each.file && element !== undefined
+          return node.templateFile === each.file && element !== undefined && resolvable(node)
             ? [[node.logicalId as string, constructPath(`${folded.stackPath}/${element}`)] as const]
             : [];
         }),

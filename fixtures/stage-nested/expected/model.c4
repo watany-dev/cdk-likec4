@@ -124,6 +124,7 @@ model {
         via 'event-source'
         confidence 'high'
         evidence 'WorkerSqsEventSourceDevApiJobsF3A7038E178B9790: AWS::Lambda::EventSourceMapping'
+        evidence 'WorkerSqsEventSourceProdApiJobs493B804D072BC543: AWS::Lambda::EventSourceMapping'
       }
     }
     notifier -[write]-> workersFailures {

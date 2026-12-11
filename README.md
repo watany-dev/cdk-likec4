@@ -5,7 +5,7 @@ AWS CDK アプリの cloud assembly（`cdk.out`）から [LikeC4](https://likec4
 
 - **生成は `cdk.out` を読むだけ**です。synth の実行、AWS 認証、ネットワークアクセス、CDK アプリのソースコードは使いません。CDK の記述言語は問いません。
 - **出力は決定的**です。同じ `cdk.out` からはバイト単位で同じ `model.c4` ができるので、Git で差分をレビューできます。
-- **矢印には根拠があります**。リソース間の関係は IAM ポリシー、イベントソース、統合設定、プロパティの参照から推論し、根拠（evidence）と確度を metadata に残します。
+- **矢印には根拠があります**。リソース間の関係は IAM ポリシー、イベントソース、統合設定、プロパティの参照、セキュリティグループの規則から推論し、根拠（evidence）と確度を metadata に残します。
 - 人が書くのはビューや説明文、外部システムなどだけです。手書きのファイルは生成した要素を ID で参照します。
 
 > **開発中です（v0.1 MVP）。** 開発に参加する場合は [AGENTS.md](AGENTS.md) を参照してください。
@@ -96,17 +96,19 @@ CDK が自分のために足す Lambda（`logRetention`、`addEventNotification`
 要素の kind は主リソースの種別から決まります（Lambda → `function`、DynamoDB と RDS のクラスタ・インスタンス → `database`、S3 → `bucket`、SQS → `queue`、SNS・EventBridge のバス → `topic`、API Gateway → `api`、ECS Service → `service`、Step Functions → `workflow`、EventBridge ルール・RDS のイベントサブスクリプション → `rule`、ELB → `loadbalancer`、CloudFront → `cdn`、ECS のクラスタとタスク定義 → `ecs`、ECR → `registry`、KMS キー → `key`、CloudWatch の Alarm → `alarm`、その他 → `resource`）。
 要素のタイトルは construct path の最後の部分で、親のパスを説明文に出します。kind ごとに色と形が、関係の kind ごとにラベル（`reads`、`routes` など）・色・線種が付きます。
 
-関係は次の 4 つから推論します。
+関係は次の 5 つから推論します。
 
-| 根拠             | 例                                                                       | 関係の kind                                                                            |
-| ---------------- | ------------------------------------------------------------------------ | -------------------------------------------------------------------------------------- |
-| IAM ポリシー     | Lambda のロールにテーブルへの `dynamodb:PutItem`                         | `read` / `write` / `readwrite` / `publish` / `invoke` / `uses`                         |
-| イベントソース   | EventSourceMapping、S3 通知、SNS サブスクリプション、EventBridge ルール  | `trigger`（イベントを出す側 → 受け取る側）                                             |
-| 統合設定         | API Gateway の統合、CloudFront のオリジン、ALB・NLB のターゲットグループ | `route`（リクエストを振り分ける側 → 振り分け先）                                       |
-| プロパティの参照 | Alarm の通知先、KMS キー、Web ACL、ログの書き込み先 bucket               | `trigger`（Alarm → 通知先）/ `uses`（使う側 → キー）/ `write`（ログを書く側 → bucket） |
+| 根拠                 | 例                                                                       | 関係の kind                                                                            |
+| -------------------- | ------------------------------------------------------------------------ | -------------------------------------------------------------------------------------- |
+| IAM ポリシー         | Lambda のロールにテーブルへの `dynamodb:PutItem`                         | `read` / `write` / `readwrite` / `publish` / `invoke` / `uses`                         |
+| イベントソース       | EventSourceMapping、S3 通知、SNS サブスクリプション、EventBridge ルール  | `trigger`（イベントを出す側 → 受け取る側）                                             |
+| 統合設定             | API Gateway の統合、CloudFront のオリジン、ALB・NLB のターゲットグループ | `route`（リクエストを振り分ける側 → 振り分け先）                                       |
+| プロパティの参照     | Alarm の通知先、KMS キー、Web ACL、ログの書き込み先 bucket               | `trigger`（Alarm → 通知先）/ `uses`（使う側 → キー）/ `write`（ログを書く側 → bucket） |
+| セキュリティグループ | Aurora の SG の ingress の source が ECS サービスの SG                   | `connect`（通信を許された側 → 許した側、確度 medium）                                  |
 
 IAM の `Describe*`・`GetQueueUrl`・`GetQueueAttributes` はメタデータの取得なので read に数えません。書き込み用の grant は `write` に、KMS キーだけへの権限は `uses` になります。
-プロパティの参照は、型ごとに「このプロパティは別のリソースを指す」と決めた表に載ったものだけを読みます。SSM パラメータの値やセキュリティグループの参照のような、表にない `Ref` からは矢印を出しません。
+プロパティの参照は、型ごとに「このプロパティは別のリソースを指す」と決めた表に載ったものだけを読みます。SSM パラメータの値のような、表にない `Ref` からは矢印を出しません。
+セキュリティグループは、相手が別の SG のルールだけを読み、CIDR やプレフィックスリストのルールからは矢印を出しません。SG を使う要素が 1 つなら SG はその要素に畳まれているので、矢印は使う要素どうしを結びます。複数の要素が使う SG は畳まれずに残り、矢印はその SG の箱に付きます。
 
 ビューはスタックごとの `index` です。CloudWatch の Alarm は監視するリソースの数だけ増えるので、`index` から外して `alarms` ビューにまとめます。Alarm がなければ `alarms` は出しません。`alarms` ビューには Alarm の通知先（SNS トピックなど）も描きます。Alarm はモデルには残るので、手書きのビューから参照できます。
 
