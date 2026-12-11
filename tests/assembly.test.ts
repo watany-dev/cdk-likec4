@@ -345,6 +345,38 @@ describe("parseTemplate", () => {
     expect(parseTemplate({ Resources: {} }, "t.json").exports).toEqual([]);
     expect(parseTemplate({ Resources: {}, Outputs: [] }, "t.json").exports).toEqual([]);
   });
+  it("reads each crossRegionReferences writer export by its SSM path after the outputs", () => {
+    const writer = (properties: Json) => ({
+      Type: "Custom::CrossRegionExportWriter",
+      Properties: properties,
+    });
+    const parsed = parseTemplate(
+      {
+        Resources: {
+          W1: writer({
+            WriterProps: { region: "us-east-1", exports: { "/cdk/exports/E/a": { Ref: "Q" } } },
+          }),
+          W0: writer({
+            WriterProps: { region: "eu-west-1", exports: { "/cdk/exports/F/b": "lit" } },
+          }),
+          NoProps: writer({ ServiceToken: "x" }),
+          OddExports: writer({ WriterProps: { exports: ["/cdk/exports/E/c"] } }),
+          Reader: {
+            Type: "Custom::CrossRegionExportReader",
+            Properties: { ReaderProps: { imports: { "/cdk/exports/E/d": "x" } } },
+          },
+          Other: { Type: "AWS::SQS::Queue", Properties: { WriterProps: { exports: { n: 1 } } } },
+        },
+        Outputs: { Arn: { Value: { Ref: "Q" }, Export: { Name: "S:Arn" } } },
+      },
+      "S.template.json",
+    );
+    expect(parsed.exports).toEqual([
+      ["S:Arn", { Ref: "Q" }],
+      ["/cdk/exports/F/b", "lit"],
+      ["/cdk/exports/E/a", { Ref: "Q" }],
+    ]);
+  });
   it("rejects templates without resources or types", () => {
     expect(inputError(() => parseTemplate({}, "S.template.json")).message).toMatch(
       /^S\.template\.json Resources must be a JSON object/,

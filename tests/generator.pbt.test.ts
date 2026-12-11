@@ -571,17 +571,20 @@ describe("generator invariants", () => {
     T: "AWS::SNS::Topic",
   };
   const referrerArb = fc.record({
-    type: fc.constantFrom("alarm", "queue", "bucket", "chat", "ssm"),
+    type: fc.constantFrom("alarm", "queue", "bucket", "chat", "ssm", "canary"),
     target: fc.option(fc.constantFrom(...REF_TARGETS), { nil: undefined }),
   });
 
-  it("INV-20: listed property references point the owner of the relation → the other end with the table's kind, high confidence and evidence; unlisted ones make nothing", () => {
+  it("INV-20: listed property references point the owner of the relation → the other end with the table's kind, high confidence and evidence; canary environment variables with medium; unlisted ones make nothing", () => {
     fc.assert(
       fc.property(fc.array(referrerArb, { maxLength: 6 }), (referrers) => {
         const resources: Record<string, TestResource> = {};
         for (const id of REF_TARGETS)
           resources[id] = { type: refTargetTypes[id], path: `${id}/Resource` };
-        const expected = new Map<string, { kind: string; evidence: string[] }>();
+        const expected = new Map<
+          string,
+          { kind: string; via: string; confidence: string; evidence: string[] }
+        >();
         let outside = 0;
         referrers.forEach(({ type: shape, target }, g) => {
           const id = `Ref${g}`;
@@ -597,33 +600,47 @@ describe("generator invariants", () => {
             ],
             chat: ["AWS::Chatbot::SlackChannelConfiguration", { SnsTopicArns: [value] }, "trigger"],
             ssm: ["AWS::SSM::Parameter", { Type: "String", Value: value }, undefined],
+            canary: [
+              "AWS::Synthetics::Canary",
+              { RunConfig: { EnvironmentVariables: { TARGETHOST: value, MODE: "probe" } } },
+              "uses",
+            ],
           } satisfies Record<string, readonly [string, Record<string, Json>, string | undefined]>;
           const [type, properties, kind] = shapes[shape];
           resources[id] = { type, path: `${id}/Resource`, properties };
           if (kind === undefined) return;
+          // A literal environment variable names nothing, so it is not a reference to warn about.
           if (target === undefined) {
-            outside++;
+            if (shape !== "canary") outside++;
             return;
           }
           const [from, to] = shape === "chat" ? [target, id] : [id, target];
-          expected.set(`${from}->${to}`, { kind, evidence: [`${id}: ${type}`] });
+          const [via, confidence] = shape === "canary" ? ["env", "medium"] : ["ref", "high"];
+          expected.set(`${from}->${to}`, { kind, via, confidence, evidence: [`${id}: ${type}`] });
         });
         const { template, absorbedBy } = foldOnly(assembly(resources));
         const { edges, warnings } = inferRefs(template, absorbedBy);
         expect(
           new Map(
-            edges.map((e) => [`${e.from}->${e.to}`, { kind: e.kind, evidence: [...e.evidence] }]),
+            edges.map((e) => [
+              `${e.from}->${e.to}`,
+              { kind: e.kind, via: e.via, confidence: e.confidence, evidence: [...e.evidence] },
+            ]),
           ),
         ).toEqual(expected);
         expect(edges).toHaveLength(expected.size);
-        for (const edge of edges) expect(edge).toMatchObject({ via: "ref", confidence: "high" });
         expect(warnings).toHaveLength(outside);
         for (const warning of warnings) expect(warning).not.toMatch(/arn:|\d{12}/);
       }),
     );
   });
 
-  it("INV-16: one module per stack holding only its own elements; an import resolves only to the one element exactly one export names", () => {
+  /**
+   * INV-16 with `Outputs` exports and `Fn::ImportValue`; INV-23 with the same specs written as
+   * `crossRegionReferences` writer exports and reader attributes, named by SSM parameter path.
+   */
+  function checkImports(crossRegion: boolean) {
+    const nameOf = (name: string) => (crossRegion ? `/cdk/exports/Edge/${name}` : name);
     fc.assert(
       fc.property(
         fc.uniqueArray(fc.constantFrom(...STACK_NAMES), { minLength: 2, maxLength: 3 }),
@@ -644,21 +661,40 @@ describe("generator invariants", () => {
               Q: { type: "AWS::SQS::Queue", path: "Q/Resource" },
               T: { type: "AWS::DynamoDB::Table", path: "T/Resource" },
               Loose: { type: "AWS::IAM::Role", path: "Loose/Resource" },
+              ...(crossRegion
+                ? {
+                    ExportsReader8B249524: {
+                      type: "Custom::CrossRegionExportReader",
+                      path: "ExportsReader/Resource/Default",
+                    },
+                  }
+                : {}),
             });
             outputs.set(name, {});
           }
           exportSpecs.forEach((spec, k) => {
             const [value] = EXPORT_VALUES[spec.value] as readonly [Json];
-            (outputs.get(stackOf(spec.stack)) as Record<string, Json>)[`O${k}`] = {
-              Value: value,
-              Export: { Name: spec.name },
-            };
+            if (crossRegion)
+              (resources.get(stackOf(spec.stack)) as Record<string, TestResource>)[`W${k}`] = {
+                type: "Custom::CrossRegionExportWriter",
+                path: `ExportsWriter${k}/Resource/Default`,
+                properties: {
+                  WriterProps: { region: "us-east-1", exports: { [nameOf(spec.name)]: value } },
+                },
+              };
+            else
+              (outputs.get(stackOf(spec.stack)) as Record<string, Json>)[`O${k}`] = {
+                Value: value,
+                Export: { Name: spec.name },
+              };
           });
           const expected = new Set<string>();
           const expectedWarnings: string[] = [];
           importSpecs.forEach((spec, g) => {
             const consumer = stackOf(spec.stack);
-            const resource: Json = { "Fn::ImportValue": spec.name };
+            const resource: Json = crossRegion
+              ? { "Fn::GetAtt": ["ExportsReader8B249524", nameOf(spec.name)] }
+              : { "Fn::ImportValue": spec.name };
             (resources.get(consumer) as Record<string, TestResource>)[`P${g}`] = {
               type: "AWS::IAM::Policy",
               path: `Fn/Role/P${g}/Resource`,
@@ -745,6 +781,14 @@ describe("generator invariants", () => {
         },
       ),
     );
+  }
+
+  it("INV-16: one module per stack holding only its own elements; an import resolves only to the one element exactly one export names", () => {
+    checkImports(false);
+  });
+
+  it("INV-23: a cross-region reader attribute resolves, as an import, only to the one element exactly one writer export of its SSM path names", () => {
+    checkImports(true);
   });
 
   it("INV-9: every relationship in the fixture goldens carries via, confidence and evidence", async () => {

@@ -58,27 +58,36 @@ function list(value: Json | undefined): Json[] {
   return value === undefined ? [] : Array.isArray(value) ? value : [value];
 }
 
-/** Reference to `{"Fn::ImportValue": name}`. The `:` keeps it apart from every logical id. */
+/**
+ * Reference to an export by name: `{"Fn::ImportValue": name}`, or a `crossRegionReferences` reader
+ * attribute named by its SSM parameter path. The `:` keeps it apart from every logical id.
+ */
 export function importKey(name: string): string {
   return `Fn::ImportValue:${name}`;
 }
+
+/** The SSM parameter path prefix of every `crossRegionReferences` export, and so of every reader attribute. */
+const CROSS_REGION_EXPORT_PREFIX = "/cdk/exports/";
 
 /** Reference to `{"Fn::GetAtt": [logicalId, "Outputs.<output>"]}` of a nested stack. */
 export function outputKey(logicalId: string, output: string): string {
   return `${logicalId}.Outputs.${output}`;
 }
 
-/** The logical id of `Fn::GetAtt`, and the `outputKey` too for an `Outputs.<output>` attribute. */
+/**
+ * The logical id of `Fn::GetAtt`, and the `outputKey` too for an `Outputs.<output>` attribute. A
+ * cross-region reader attribute is its SSM parameter path, read as the `importKey` of that path.
+ */
 function getAttIds(logicalId: string, attribute: Json | undefined): string[] {
-  return typeof attribute === "string" && attribute.startsWith("Outputs.")
-    ? [logicalId, `${logicalId}.${attribute}`]
-    : [logicalId];
+  if (typeof attribute !== "string") return [logicalId];
+  if (attribute.startsWith(CROSS_REGION_EXPORT_PREFIX)) return [importKey(attribute)];
+  return attribute.startsWith("Outputs.") ? [logicalId, `${logicalId}.${attribute}`] : [logicalId];
 }
 
 /**
  * Logical ids named by `Ref`, `Fn::GetAtt` and `${...}` in `Fn::Sub`, the `importKey` of each
- * literal `Fn::ImportValue`, and the `outputKey` of each `Fn::GetAtt` of a stack output, anywhere
- * inside a value.
+ * literal `Fn::ImportValue` and each cross-region reader attribute, and the `outputKey` of each
+ * `Fn::GetAtt` of a stack output, anywhere inside a value.
  */
 export function referencedIds(value: Json | undefined): string[] {
   if (Array.isArray(value)) return value.flatMap(referencedIds);
