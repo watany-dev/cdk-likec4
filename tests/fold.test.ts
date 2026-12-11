@@ -60,6 +60,8 @@ describe("kind and auxiliary registry", () => {
     ["AWS::Lambda::Permission", true],
     ["AWS::CDK::Metadata", true],
     ["Custom::S3AutoDeleteObjects", true],
+    ["AWS::CloudFormation::CustomResource", true],
+    ["AWS::CloudFormation::WaitCondition", false],
     ["AWS::Logs::SubscriptionFilter", false],
     ["AWS::Lambda::Function", false],
     ["AWS::IAMX::Role", false],
@@ -276,6 +278,21 @@ describe("fold rule 3: auxiliary resources never become elements on their own", 
       }),
     ).toEqual({ stackPath: "S", elements: [], absorbedBy: {} });
   });
+  it.each(["AWS::CloudFormation::CustomResource", "Custom::Seed"])(
+    "drops a %s the same way, whether or not it names a resourceType",
+    (type) => {
+      expect(
+        folded({
+          Seed: { type, path: "Seed/Default" },
+          Handler: { type: "AWS::Lambda::Function", path: "Handler/Resource" },
+        }),
+      ).toEqual({
+        stackPath: "S",
+        elements: [{ path: "Handler", kind: "function", cfnTypes: ["AWS::Lambda::Function"] }],
+        absorbedBy: { Handler: "Handler" },
+      });
+    },
+  );
   it("keeps non-auxiliary resources below an auxiliary construct as their own leaves", () => {
     expect(
       folded({
