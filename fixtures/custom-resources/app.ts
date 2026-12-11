@@ -18,6 +18,12 @@ export function defineApp(app: App): void {
     sources: [Source.data("index.html", "<h1>hello</h1>")],
     destinationBucket: website,
   });
+  // Same settings share DeployWebsite's handler, which loads only DeployWebsite's AwsCliLayer.
+  new BucketDeployment(stack, "DeployDocs", {
+    sources: [Source.data("docs.html", "<h1>docs</h1>")],
+    destinationBucket: website,
+    destinationKeyPrefix: "docs/",
+  });
   // Another memory size gets another singleton handler.
   new BucketDeployment(stack, "DeployAssets", {
     sources: [Source.data("app.js", "console.log('hello');")],
@@ -49,7 +55,6 @@ export function defineApp(app: App): void {
   });
   new CustomResource(stack, "Seed", { serviceToken: provider.serviceToken });
 
-  // A provider without the framework: CloudFormation invokes the user's own Lambda directly.
   const legacy = new Function(stack, "LegacyProvider", {
     runtime: Runtime.NODEJS_22_X,
     handler: "index.handler",

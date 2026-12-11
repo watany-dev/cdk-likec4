@@ -36,6 +36,6 @@ AWS 障害・IAM・並行デプロイ・データ保存・任意サイズの依�
 
 ## 生成器の fold は別の検査
 
-生成器の fold（INV-7、INV-10）は状態を持たない純粋関数なので、このサブプロジェクトの手書きモデルではなく、
+生成器の fold（INV-7、INV-10、INV-26）は状態を持たない純粋関数なので、このサブプロジェクトの手書きモデルではなく、
 実際の `src/core/fold.ts` に小さい construct ツリーを全通り入れる `npm run verify:fold`（ルートの `scripts/verify-fold.ts`）で検査する。
 範囲と上限は [docs/invariants.md](../docs/invariants.md) の「範囲と再現」、手順は `.claude/skills/verify-fold/SKILL.md`。

@@ -185,7 +185,7 @@ L2/L3 constructを論理モデルの要素に、StageとStackをデプロイモ�
 
 - 主リソースの子IDは、多くのL2で `Resource`。`Default` は `CfnResource` を直接使うconstruct(CustomResourceなど。CustomResourceは補助リソースなので要素にならない)、RDSの `SubnetGroup`、`VpnGateway` などが使う。ECSの `FargateService`/`Ec2Service` は子ID `Service` のL1を持つため規則1に当たらず、`Web/Service/Service` のような単独の葉要素になる
 - 主リソースが補助リソースの場合(例: 単独の `Role`)、そのconstructは葉要素にしない
-- fqnが `aws-cdk-lib.custom_resources.Provider` のconstructは、主リソースを持つconstructと同じく分割しない(表は `src/core/registry.ts` の `UNSPLIT_CONSTRUCT_FQNS`)。framework-onEvent・framework-isComplete・framework-onTimeoutのLambda、waiterのステートマシン、それらのロールをまとめて1つの葉要素にし、kindとアイコンは配下でパス順に最初の補助型でないリソース(実際はframeworkのLambda)から決める。frameworkのロールの `lambda:InvokeFunction` から、Providerの要素 → 利用者のonEvent・isCompleteハンドラの `invoke` が残る。配下が補助型だけなら葉要素にしない。fqnで照合するので、利用者が自作したproviderのconstructは分割される(INV-26)
+- fqnが `aws-cdk-lib.custom_resources.Provider` のconstructは、主リソースを持つconstructと同じく分割しない(表は `src/core/registry.ts` の `UNSPLIT_CONSTRUCT_FQNS`)。framework-onEvent・framework-isComplete・framework-onTimeoutのLambda、waiterのステートマシン、それらのロールをまとめて1つの葉要素にし、kindとアイコンは配下でパス順に最初の補助型でないリソース(実際はframeworkのLambda)から決める。frameworkのロールの `lambda:InvokeFunction` から、Providerの要素 → 利用者のonEvent・isCompleteハンドラの `invoke` が残る。配下が補助型だけなら葉要素にしない。fqnで照合するので、`Provider` を使わずに利用者が自作したproviderのconstructは分割される。`Provider` を継承したクラスはfqnを受け継ぐので畳まれる(INV-26)
 - 規則1の葉要素の外にある補助リソース以外のリソースは、それ自体を葉要素にし、配下のリソースを吸収する。葉要素は入れ子にしない
 - 規則2(コンテナ要素)を入れるまでは、葉要素はスタックの `module` の直下に平らに並ぶ
 
@@ -200,7 +200,8 @@ L2/L3 constructを論理モデルの要素に、StageとStackをデプロイモ�
 - 照合するのはスタックの直下のconstructだけ。同じIDでも、ほかのconstructの下にあれば隠さない
 - 隠したロールを `Roles` で指すか、`ManagedPolicyArns` で付けられたIAMポリシー(`AWS::IAM::Policy`・`AWS::IAM::ManagedPolicy`)のうち、付いた先がすべて隠したロールのものも取り除く(`addEventNotification` がバケットの下に置く `HandlerPolicy`、`AwsCustomResource` の `CustomResourcePolicy` など)。利用者のロールにも付いたポリシーは残す
 - 利用者が作ったロールでも、`Role`・`RoleArn` で終わるプロパティでそれを使うリソースがすべて隠したリソースなら、そのロールもインラインポリシーごと取り除く(`AwsCustomResource` の `role`、`logRetentionRole`、`notificationsHandlerRole`)
-- `Layers` でLambdaレイヤー(`AWS::Lambda::LayerVersion`)を読み込むリソースがすべて隠したリソースなら、そのレイヤーも取り除く(`BucketDeployment` が自分の下に置く `AwsCliLayer`)。利用者のLambdaも読み込むレイヤーは残す
+- `Layers` でLambdaレイヤー(`AWS::Lambda::LayerVersion`)を読み込むリソースがすべて隠したリソースなら、そのレイヤーも取り除く(`BucketDeployment` が自分の下に置く `AwsCliLayer`)。利用者のLambdaも読み込むレイヤーは残す。設定が同じ `BucketDeployment` はハンドラを共有し、ハンドラは最初の1つの `AwsCliLayer` しか読み込まないので、fqnが `BucketDeployment`・`DeployTimeSubstitutedFile` のconstructの直下にある `AwsCliLayer` は、読み込むリソースがなくても取り除く
+- `Role`・`RoleArn` と同じく、利用者が作ったセキュリティグループでも、どのプロパティであれそれを指すリソースがすべて隠したリソースなら取り除く(`BucketDeployment` の `securityGroups`)。ingressルールなど隠していないリソースが指すものは残す
 - 利用者のリソースが隠したリソースを指す場合(隠したLambdaへの `grantInvoke`、EventBridgeルールのターゲット、隠したリソースだけを指すexportの `Fn::ImportValue` など)は、関係も警告も出さずにその値を捨てる。exportはimporterのStageでの解決の規則(Stageに同名があればそれ、なければassembly全体で1つ)で選んだものを見る。端点のほかの値は今までどおり解決し、スタック内の要素を指せば関係を作り、どれも解決しなければ警告する。NestedStackのParameters・Outputsを経由した隠したリソースへの参照はスタック外として警告する(CDKはハンドラのシングルトンを使うスタック自身に置くため、まれ)
 - `custom_resources.Provider` のLambdaは隠さず、Providerごと1つの要素に畳む(「PoCで確定した畳み込みの挙動」)
 - パスはテンプレートの `aws:cdk:path` を使い、なければtree.jsonのlogicalIdから引く(要素への対応づけと同じ)
@@ -212,19 +213,21 @@ construct の木で決めた要素のうち、単独では構成を説明しな�
 
 | 付属物(kind を決めた型)                       | 所有者になれる型                                                         | 使う要素                                                                                                                |
 | --------------------------------------------- | ------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------- |
-| `AWS::EC2::SecurityGroup`                     | 付属物以外すべて                                                         | `SecurityGroups`・`SecurityGroupIds`・`VpcSecurityGroupIds`・`VPCSecurityGroups`・`GroupSet`・`Groups` で SG を指す要素 |
+| `AWS::EC2::SecurityGroup`                     | すべて(付属物は自分が畳まれないときだけ)                                 | `SecurityGroups`・`SecurityGroupIds`・`VpcSecurityGroupIds`・`VPCSecurityGroups`・`GroupSet`・`Groups` で SG を指す要素 |
 | `AWS::ECS::TaskDefinition`                    | `AWS::ECS::Service`                                                      | `TaskDefinition`・`TaskDefinitionArn`(EventBridge の ECS ターゲットなど)でタスク定義を指す要素                          |
 | `AWS::SNS::Subscription`                      | `AWS::SNS::Topic`                                                        | Subscription の `TopicArn` が指す Topic                                                                                 |
 | `AWS::EC2::NetworkAcl`                        | `AWS::EC2::VPC`                                                          | NetworkAcl の `VpcId` が指す VPC                                                                                        |
 | `AWS::ApplicationAutoScaling::ScalableTarget` | `AWS::ECS::Service`、`AWS::DynamoDB::*`、`AWS::Lambda::*`、`AWS::RDS::*` | ScalableTarget の `ResourceId` が指す、所有者になれる型の要素(Cluster は数えない)                                       |
-| `AWS::WAFv2::WebACLAssociation`               | 付属物以外すべて                                                         | WebACLAssociation の `ResourceArn` が指す要素(ALB、API Gateway のステージなど)。`WebACLArn` の Web ACL は数えない       |
+| `AWS::WAFv2::WebACLAssociation`               | すべて(付属物は自分が畳まれないときだけ)                                 | WebACLAssociation の `ResourceArn` が指す要素(ALB、API Gateway のステージなど)。`WebACLArn` の Web ACL は数えない       |
 
 - 付属物を指す側のプロパティ(SG、TaskDefinition)では、指す要素を型を問わずすべて数える。付属物から指す側のプロパティ(Subscription、NetworkAcl、ScalableTarget、WebACLAssociation)では、所有者になれる型の要素だけを数える
 - プロパティ名は `Ref`・`Fn::GetAtt`・`Fn::Sub` のすぐ上の名前で見る(`NetworkConfiguration.AwsvpcConfiguration.SecurityGroups` は `SecurityGroups`)。`Fn::Join`・`Fn::If` などは、それを持つプロパティの名前を引き継ぐ。SG ingress・egress の `SourceSecurityGroupId` などは使う側に数えない
-- 使う要素がちょうど1つで、それが所有者になれる型のときだけ畳む。0個か2個以上(SG の共有、サービスとスケジュール実行の両方が使うタスク定義など)なら要素のまま残す。付属物を付属物に畳まない
+- ECS タスクを実行するターゲットの `EcsParameters`(EventBridge ルールの `Targets[]`、Scheduler のスケジュールの `Target`)では、`TaskDefinitionArn` 以外の参照(`NetworkConfiguration.AwsVpcConfiguration.SecurityGroups` など)はターゲットではなく実行するタスク定義の要素が使う、と数える。タスクの SG はタスクが通信に使うため。`TaskDefinitionArn` が指すタスク定義がちょうど1つでなければ(リテラルの ARN、`Fn::If` で2つを切り替えるなど)ターゲットを持つ要素が使う、と数える。`TaskDefinitionArn` 自身は今までどおりターゲットを持つ要素が使う
+- 使う要素がちょうど1つで、それが所有者になれる型のときだけ畳む。0個か2個以上(SG の共有、サービスとスケジュール実行の両方が使うタスク定義など)なら要素のまま残す。使う要素が付属物なら、その付属物自身が畳まれないときだけ畳む(畳まれる付属物を使う付属物は要素のまま残す)
 - 判定はスタックごとに行う。他スタックが `Fn::ImportValue` で使っていても数えない。NestedStack を含むスタックでは、参照はテンプレートの中だけで数える(`Parameters`・`Outputs` を通る参照は使う要素にならない)。Stage ごとのスタックは Stage ごとに畳んでから統合する
 - 畳んだ要素の吸収リソースは所有者の要素に移り、関係もそこに付け替わる。所有者の kind・icon は変えない
 - `ApplicationLoadBalancedFargateService` では、タスク定義とサービスの SG がサービスの要素に入り、タスクロールの IAM 関係はサービスから出る
+- `ScheduledFargateTask` では、タスク定義はルールも使うので要素のまま残り、`securityGroups` で渡した SG はタスク定義の要素に入る(SG を渡さないときに CDK が作る SG は、もともとタスク定義の construct の下にあるので同じ要素に入る)。ルールの要素には入らない
 
 **アイコンの既定対応**
 
@@ -316,7 +319,7 @@ construct の木で決めた要素のうち、単独では構成を説明しな�
 - 関係は通信を許された側の要素 → 許した側の要素を向き、kindは `connect`、viaは `security-group`、確度はmedium(SGは通信を許すだけで、実際に通信するかは示さない)
   - ingress(`AWS::EC2::SecurityGroupIngress`、SG自身の `SecurityGroupIngress[]`): `SourceSecurityGroupId` のSG → `GroupId` のSG(インラインならSG自身)
   - egress(`AWS::EC2::SecurityGroupEgress`、SG自身の `SecurityGroupEgress[]`): `GroupId` のSG(インラインならSG自身) → `DestinationSecurityGroupId` のSG
-- SGの端点は、そのSGを吸収した要素。SGを使う要素が1つならSGはその要素に畳まれている(付属物の畳み込み)ので、矢印は使う要素どうしを結ぶ。複数の要素が使うSGや、どの要素も使わないSGは畳まれずに自分の要素として残り、矢印はそのSGの要素に付く。使う要素の1つを選んだり、全員に矢印を広げたりはしない。ただし、construct ツリーの畳み込みですでに要素に入ったSG(Lambdaが自分で作ったSGなど)は、ほかの要素が使い回してもその要素を指す。付属物の畳み込みはSGを使う要素がEventBridgeルール(ECSタスクのターゲット)1つでも畳むので、そのときの矢印はルールに付く
+- SGの端点は、そのSGを吸収した要素。SGを使う要素が1つならSGはその要素に畳まれている(付属物の畳み込み)ので、矢印は使う要素どうしを結ぶ。複数の要素が使うSGや、どの要素も使わないSGは畳まれずに自分の要素として残り、矢印はそのSGの要素に付く。使う要素の1つを選んだり、全員に矢印を広げたりはしない。ただし、construct ツリーの畳み込みですでに要素に入ったSG(Lambdaが自分で作ったSGなど)は、ほかの要素が使い回してもその要素を指す。EventBridgeルールやSchedulerのECSタスクのターゲットが使うSGは、実行するタスク定義の要素に畳まれるので、矢印はルールではなくタスク定義の要素に付く
 - 同じテンプレートのSG以外のリソースを指す値(VPCの `DefaultSecurityGroup` など)は端点にせず、警告もしない。ネストしたスタックのパラメータと出力(`Fn::GetAtt` の `Outputs.<名前>`)、`Fn::ImportValue` は、ほかの推論と同じ規則で解決するが、値がSGを指すときだけ解決する。値がSG以外のリソース(他スタックのVPCの `DefaultSecurityGroup` など)を指すなら解決せず、スタック外の端点として警告する。自分自身を許すルール(両端が同じ要素)は関係にしない
 - 端点の読み方、根拠の形(`<logicalId>: <CloudFormationの型>`)、両端ごとのまとめ方、`Fn::ImportValue` の解決、スタック外の端点の警告(リテラルの `sg-...` など)はイベントソースと同じで、警告の主語は `Security group rule`
 
