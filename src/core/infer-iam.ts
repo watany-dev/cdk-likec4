@@ -126,7 +126,13 @@ function policySources(
   template: Template,
   resolve: (value: Json | undefined) => string[],
 ): PolicySource[] {
-  const roles = template.resources.filter((resource) => resource.type === "AWS::IAM::Role");
+  const rolesByManagedPolicy = new Map<string, string[]>();
+  for (const role of template.resources.filter(({ type }) => type === "AWS::IAM::Role"))
+    for (const policy of resolve(role.properties.ManagedPolicyArns)) {
+      const list = rolesByManagedPolicy.get(policy) ?? [];
+      list.push(role.logicalId);
+      rolesByManagedPolicy.set(policy, list);
+    }
   return template.resources.flatMap((resource): PolicySource[] => {
     switch (resource.type) {
       case "AWS::IAM::Policy":
@@ -144,11 +150,7 @@ function policySources(
             roles: [
               ...new Set([
                 ...resolve(resource.properties.Roles),
-                ...roles
-                  .filter((role) =>
-                    resolve(role.properties.ManagedPolicyArns).includes(resource.logicalId),
-                  )
-                  .map((role) => role.logicalId),
+                ...(rolesByManagedPolicy.get(resource.logicalId) ?? []),
               ]),
             ],
             document: resource.properties.PolicyDocument,
@@ -191,14 +193,20 @@ export function inferIam(
   const cdkPipelines: (readonly [ConstructPath, string])[] = [];
   const grants = new Map<string, Grant>();
 
+  const usersByRole = new Map<string, string[]>();
+  for (const { logicalId, properties } of template.resources) {
+    const roles = Object.entries(properties)
+      .filter(([key]) => PRINCIPAL_PROPERTY.test(key))
+      .flatMap(([, value]) => resolve(value));
+    for (const role of new Set(roles)) {
+      const users = usersByRole.get(role) ?? [];
+      users.push(logicalId);
+      usersByRole.set(role, users);
+    }
+  }
   const principalsOf = (role: string): ConstructPath[] => {
-    const users = template.resources
-      .filter((resource) =>
-        Object.entries(resource.properties).some(
-          ([key, value]) => PRINCIPAL_PROPERTY.test(key) && resolve(value).includes(role),
-        ),
-      )
-      .map((resource) => absorbedBy.get(resource.logicalId))
+    const users = (usersByRole.get(role) ?? [])
+      .map((user) => absorbedBy.get(user))
       .filter((element) => element !== undefined);
     const own = absorbedBy.get(role);
     return users.length > 0 ? users : own === undefined ? [] : [own];
