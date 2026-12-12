@@ -126,7 +126,13 @@ function policySources(
   template: Template,
   resolve: (value: Json | undefined) => string[],
 ): PolicySource[] {
-  const roles = template.resources.filter((resource) => resource.type === "AWS::IAM::Role");
+  const rolesByManagedPolicy = new Map<string, string[]>();
+  for (const role of template.resources.filter(({ type }) => type === "AWS::IAM::Role"))
+    for (const policy of resolve(role.properties.ManagedPolicyArns)) {
+      const list = rolesByManagedPolicy.get(policy) ?? [];
+      list.push(role.logicalId);
+      rolesByManagedPolicy.set(policy, list);
+    }
   return template.resources.flatMap((resource): PolicySource[] => {
     switch (resource.type) {
       case "AWS::IAM::Policy":
@@ -144,11 +150,7 @@ function policySources(
             roles: [
               ...new Set([
                 ...resolve(resource.properties.Roles),
-                ...roles
-                  .filter((role) =>
-                    resolve(role.properties.ManagedPolicyArns).includes(resource.logicalId),
-                  )
-                  .map((role) => role.logicalId),
+                ...(rolesByManagedPolicy.get(resource.logicalId) ?? []),
               ]),
             ],
             document: resource.properties.PolicyDocument,
@@ -173,34 +175,50 @@ export interface InferResult {
   readonly warnings: readonly string[];
 }
 
+export interface IamResult extends InferResult {
+  readonly cdkPipelines: readonly (readonly [pipeline: ConstructPath, warning: string])[];
+}
+
 export function inferIam(
   template: Template,
   absorbedBy: ReadonlyMap<string, ConstructPath>,
   hidden: ReadonlySet<string> = new Set(),
-): InferResult {
+  pipelineByDefaultPolicy: ReadonlyMap<string, ConstructPath | undefined> = new Map(),
+): IamResult {
   const ids = new Set(template.resources.map((resource) => resource.logicalId));
   const resolve = (value: Json | undefined) =>
     [...new Set(referencedIds(value))].filter((id) => ids.has(id));
   const warnings: string[] = [];
+  const cdkPipelines: (readonly [pipeline: ConstructPath, warning: string])[] = [];
   const grants = new Map<string, Grant>();
 
+  const usersByRole = new Map<string, string[]>();
+  for (const { logicalId, properties } of template.resources) {
+    const roles = Object.entries(properties)
+      .filter(([key]) => PRINCIPAL_PROPERTY.test(key))
+      .flatMap(([, value]) => resolve(value));
+    for (const role of new Set(roles)) {
+      const users = usersByRole.get(role) ?? [];
+      users.push(logicalId);
+      usersByRole.set(role, users);
+    }
+  }
   const principalsOf = (role: string): ConstructPath[] => {
-    const users = template.resources
-      .filter((resource) =>
-        Object.entries(resource.properties).some(
-          ([key, value]) => PRINCIPAL_PROPERTY.test(key) && resolve(value).includes(role),
-        ),
-      )
-      .map((resource) => absorbedBy.get(resource.logicalId))
+    const users = (usersByRole.get(role) ?? [])
+      .map((user) => absorbedBy.get(user))
       .filter((element) => element !== undefined);
     const own = absorbedBy.get(role);
     return users.length > 0 ? users : own === undefined ? [] : [own];
   };
 
   for (const policy of policySources(template, resolve)) {
+    const pipeline =
+      policy.roles.length === 1 ? pipelineByDefaultPolicy.get(policy.logicalId) : undefined;
+    const warn = (warning: string) =>
+      pipeline === undefined ? warnings.push(warning) : cdkPipelines.push([pipeline, warning]);
     const principals = [...new Set(policy.roles.flatMap(principalsOf))];
     if (principals.length === 0) {
-      warnings.push(
+      warn(
         `IAM policy ${policy.logicalId}: no element in this stack uses its roles; no relation inferred.`,
       );
       continue;
@@ -210,16 +228,14 @@ export function inferIam(
     for (const statement of statements.filter(isJsonObject)) {
       if (statement.Effect !== "Allow") continue;
       if (statement.NotAction !== undefined || statement.NotResource !== undefined) {
-        warnings.push(
-          `IAM policy ${policy.logicalId}: NotAction/NotResource statements are not inferred.`,
-        );
+        warn(`IAM policy ${policy.logicalId}: NotAction/NotResource statements are not inferred.`);
         continue;
       }
       const actions = list(statement.Action).filter((action) => typeof action === "string");
       if (actions.length === 0) continue;
       for (const resource of list(statement.Resource)) {
         if (resource === "*") {
-          warnings.push(
+          warn(
             `IAM policy ${policy.logicalId}: Resource "*" for ${actions.join(", ")}; no relation inferred.`,
           );
           continue;
@@ -231,7 +247,7 @@ export function inferIam(
         if (targets.length === 0) {
           const ids = referencedIds(resource);
           if (ids.length > 0 && ids.every((id) => hidden.has(id))) continue;
-          warnings.push(
+          warn(
             `IAM policy ${policy.logicalId}: resource ${JSON.stringify(resource)} is not in this stack; no relation inferred.`,
           );
           continue;
@@ -264,5 +280,5 @@ export function inferIam(
     };
   });
   edges.sort((a, b) => (a.from < b.from || (a.from === b.from && a.to < b.to) ? -1 : 1));
-  return { edges, warnings };
+  return { edges, warnings, cdkPipelines };
 }
