@@ -141,6 +141,9 @@ IAM の `Describe*`・`GetQueueUrl`・`GetQueueAttributes` はメタデータの
 | `alarms`     | CloudWatch の Alarm と、その通知先（SNS トピックなど）への関係 | Alarm は監視するリソースの数だけ増える                         |
 | `encryption` | KMS キーと、キーへの関係（`uses`）とその使う側                 | 暗号鍵への依存は二次的な情報で、使う側の数だけ点線が増えるため |
 
+スタックごとのビューでは、要素を construct ごとに LikeC4 の `group` の枠にまとめます。BLEA の ECS アプリなら `EcsApp`・`Datastore`・`Monitoring`・`Networking` の 4 つの枠に、サーバーレス API なら同じ名前の Lambda が `Api` の中の `LambdaNodejs` と `LambdaPython` の枠に分かれます。
+枠はビューにだけ書くので、要素の ID は変わらず、手書きのビューや関係はそのまま使えます。要素が 1 つしかない construct には枠を作らず、スタック直下の要素はスタックの枠に直接置きます。枠が 1 つもできないスタックは、今までどおり module の箱で描きます。
+
 KMS キーの箱は、キーへの関係を `index` から外すと矢印のない孤立した箱になるので、箱ごと `index` から外します。Alarm からキーへの関係は `alarms` にだけ描きます。手書きのビューには `index`・`alarms`・`encryption` の名前を使えません。
 
 出力の例（API Gateway + Lambda + DynamoDB、抜粋）:

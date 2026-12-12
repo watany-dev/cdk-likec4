@@ -117,6 +117,71 @@ const SPLIT_VIEWS: readonly {
   { kind: "key", view: "encryption", title: "Encryption", kindAt: ["target", "source"] },
 ];
 
+/** Kinds that leave the default views for a view of their own. */
+const SPLIT_KINDS: ReadonlySet<ElementKind> = new Set(SPLIT_VIEWS.map(({ kind }) => kind));
+
+/** A frame in a module's default view: the elements under one construct and frames for constructs below it. */
+interface Group {
+  readonly title: string;
+  readonly ids: readonly string[];
+  readonly groups: readonly Group[];
+}
+
+/** A group whose own elements are none and whose only frame holds them all gives way to that frame. */
+function merged(group: Group): Group {
+  const only = group.groups[0];
+  return group.ids.length === 0 && group.groups.length === 1 && only !== undefined
+    ? { ...only, title: `${group.title}/${only.title}` }
+    : group;
+}
+
+/**
+ * Frames by construct path below the stack: a construct with two or more of the elements gets a frame,
+ * an element alone under its construct joins the frame around it.
+ */
+function grouped(
+  title: string,
+  members: readonly { readonly id: string; readonly parents: readonly string[] }[],
+  depth: number,
+): Group {
+  const ids: string[] = [];
+  const children = new Map<string, (typeof members)[number][]>();
+  for (const member of members) {
+    const key = member.parents[depth];
+    if (key === undefined) ids.push(member.id);
+    else children.set(key, [...(children.get(key) ?? []), member]);
+  }
+  const groups: Group[] = [];
+  for (const [key, under] of [...children].sort(([a], [b]) => compare(a, b))) {
+    if (under.length < 2) ids.push(...under.map(({ id }) => id));
+    else groups.push(merged(grouped(key, under, depth + 1)));
+  }
+  return { title, ids: ids.sort(compare), groups };
+}
+
+/** The stack's frame; a frame around every element of the stack would repeat it, so it gives way. */
+function stackFrame(title: string, members: Parameters<typeof grouped>[1]): Group {
+  const root = grouped(title, members, 0);
+  const only = root.ids.length === 0 && root.groups.length === 1 ? root.groups[0] : undefined;
+  return only === undefined
+    ? root
+    : {
+        ...only,
+        title,
+        groups: only.groups.map((inner) => ({ ...inner, title: `${only.title}/${inner.title}` })),
+      };
+}
+
+function groupLines(moduleId: string, group: Group): string[] {
+  const includes = group.ids.map((id) => `    ${moduleId}.${id}`).join(",\n");
+  return [
+    `group ${quote(group.title)} {`,
+    ...(includes === "" ? [] : ["  include", ...includes.split("\n")]),
+    ...group.groups.flatMap((inner) => groupLines(moduleId, inner).map((line) => `  ${line}`)),
+    "}",
+  ];
+}
+
 /** View names that `emit` writes beside one view per module when there are several stacks. */
 const SEVERAL_STACK_VIEWS: readonly string[] = ["index", ...SPLIT_VIEWS.map(({ view }) => view)];
 
@@ -325,16 +390,26 @@ export function emit(
   });
   // With several stacks, relations from another module would bring split elements back as module boxes.
   const crossModule = several ? splits.flatMap((split) => split.claimed) : [];
-  const moduleView = (name: string, module: (typeof modules)[number]) => ({
-    head: `${name} of ${module.id}`,
-    body: [
-      "include *",
-      ...splits.flatMap((split) =>
-        split.owners.includes(module) ? [`exclude ${split.ofModule(module)}`] : [],
-      ),
-      ...crossModule,
-    ],
-  });
+  const moduleView = (name: string, module: (typeof modules)[number]) => {
+    const shown = module.elements
+      .filter((element) => !SPLIT_KINDS.has(element.kind))
+      .map((element) => ({ id: element.id, parents: element.path.split("/").slice(0, -1) }));
+    // The stack becomes a frame too, since LikeC4 draws no frame inside the box of an element.
+    const stack = stackFrame(module.title, shown);
+    const frames = stack.groups.length === 0 ? [] : groupLines(module.id, stack);
+    return {
+      head: `${name} of ${module.id}`,
+      body: [
+        ...frames,
+        "include *",
+        ...(frames.length === 0 ? [] : [`exclude ${module.id}`]),
+        ...splits.flatMap((split) =>
+          split.owners.includes(module) ? [`exclude ${split.ofModule(module)}`] : [],
+        ),
+        ...crossModule,
+      ],
+    };
+  };
   // One stack: its module. Several: the modules and the relations between them, then each module.
   const views = [
     ...(several

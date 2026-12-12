@@ -1299,6 +1299,220 @@ describe("generator invariants", () => {
     );
   }, 120000);
 
+  it("INV-29: each module's default view frames its shown elements by construct path, and leaves every element id, node and edge as it was", async () => {
+    const numRuns = Math.ceil((fc.readConfigureGlobal().numRuns ?? 100) / 10);
+    const names = ["A", "B", "C", "D", "E", "F"] as const;
+    const listArb = fc.uniqueArray(
+      fc.record({
+        name: fc.constantFrom(...names),
+        stack: fc.constantFrom("S", "T"),
+        parents: fc.array(fc.constantFrom("G", "H"), { maxLength: 3 }),
+        type: fc.constantFrom(
+          "AWS::S3::Bucket",
+          "AWS::S3::Bucket",
+          "AWS::CloudWatch::Alarm",
+          "AWS::KMS::Key",
+        ),
+        ref: fc.option(fc.constantFrom(...names), { nil: undefined }),
+      }),
+      { selector: (resource) => resource.name, minLength: 1, maxLength: 6 },
+    );
+    type List = typeof listArb extends fc.Arbitrary<infer T> ? T : never;
+    type Resource = List[number];
+    const bucket = (
+      name: Resource["name"],
+      parents: Resource["parents"],
+      ref?: Resource["name"],
+    ): Resource => ({
+      name,
+      stack: "S",
+      parents,
+      type: "AWS::S3::Bucket",
+      ref,
+    });
+    const likeBleaEcsApp: [List] = [
+      [
+        bucket("A", ["G"], "C"),
+        bucket("B", ["G"]),
+        bucket("C", ["H", "G"]),
+        bucket("D", ["H", "G"]),
+        { ...bucket("E", ["H"]), type: "AWS::CloudWatch::Alarm", ref: "A" },
+        { ...bucket("F", []), type: "AWS::KMS::Key", ref: undefined },
+      ],
+    ];
+    const oneConstructHoldsAll: [List] = [
+      [
+        bucket("A", ["G", "H", "G"]),
+        bucket("B", ["G", "H", "G"]),
+        bucket("C", ["G", "G"]),
+        bucket("D", ["G", "G"], "A"),
+        { ...bucket("E", ["G"]), stack: "T", ref: "A" },
+      ],
+    ];
+    await fc.assert(
+      fc.asyncProperty(listArb, async (list) => {
+        const stacks = [...new Set(list.map(({ stack }) => stack))].sort();
+        const byName = (name: string) => list.find((other) => other.name === name);
+        const property = (resource: List[number]): Record<string, Json> | undefined => {
+          const target = resource.ref === undefined ? undefined : byName(resource.ref);
+          if (target === undefined || target.name === resource.name) return undefined;
+          const value: Json =
+            target.stack === resource.stack
+              ? { Ref: target.name }
+              : { "Fn::ImportValue": `X:${target.name}` };
+          if (resource.type === "AWS::CloudWatch::Alarm")
+            return target.type === "AWS::CloudWatch::Alarm" ? undefined : { AlarmActions: [value] };
+          if (resource.type !== "AWS::S3::Bucket") return undefined;
+          if (target.type === "AWS::S3::Bucket")
+            return { LoggingConfiguration: { DestinationBucketName: value } };
+          return target.type === "AWS::KMS::Key"
+            ? {
+                BucketEncryption: {
+                  ServerSideEncryptionConfiguration: [
+                    { ServerSideEncryptionByDefault: { KMSMasterKeyID: value } },
+                  ],
+                },
+              }
+            : undefined;
+        };
+        const input = multiStackAssembly(
+          Object.fromEntries(
+            stacks.map((stack) => [
+              stack,
+              {
+                resources: Object.fromEntries(
+                  list
+                    .filter((resource) => resource.stack === stack)
+                    .map((resource) => {
+                      const properties = property(resource);
+                      return [
+                        resource.name,
+                        {
+                          type: resource.type,
+                          path: [...resource.parents, resource.name, "Resource"].join("/"),
+                          ...(properties === undefined ? {} : { properties }),
+                        },
+                      ];
+                    }),
+                ),
+                outputs: Object.fromEntries(
+                  list
+                    .filter((resource) => resource.stack === stack)
+                    .map(({ name }) => [
+                      name,
+                      { Value: { Ref: name }, Export: { Name: `X:${name}` } },
+                    ]),
+                ),
+              },
+            ]),
+          ),
+        );
+        const { model: text } = generate(input);
+        // The same file with every frame and the `exclude <module>` that goes with them taken out.
+        const unframed: string[] = [];
+        let inFrame = false;
+        for (const line of text.split("\n")) {
+          if (/^ {4}group '/.test(line)) inFrame = true;
+          else if (inFrame) inFrame = line !== "    }";
+          else if (!/^ {4}exclude \w+$/.test(line)) unframed.push(line);
+        }
+        expect(text.slice(0, text.indexOf("\nviews {"))).toBe(
+          unframed.join("\n").slice(0, text.indexOf("\nviews {")),
+        );
+        const framed = await LikeC4.fromSource(text);
+        const plain = await LikeC4.fromSource(unframed.join("\n"));
+        try {
+          expect(framed.getErrors()).toEqual([]);
+          expect(plain.getErrors()).toEqual([]);
+          const framedModel = await framed.computedModel();
+          const plainModel = await plain.computedModel();
+          const defaultViews = new Map(
+            stacks.map((stack) => [stacks.length === 1 ? "index" : toId(stack), stack]),
+          );
+          const viewIds = [...plainModel.views()].map((view) => view.id).sort();
+          expect([...framedModel.views()].map((view) => view.id).sort()).toEqual(viewIds);
+          for (const id of viewIds) {
+            const stack = defaultViews.get(id);
+            const own = stack === undefined ? undefined : toId(stack);
+            const framedView = framedModel.findView(id)?.$view;
+            const plainView = plainModel.findView(id)?.$view;
+            const nodesOf = (view: typeof framedView) =>
+              (view?.nodes ?? [])
+                .filter((node) => node.kind !== "@group" && node.id !== own)
+                .map((node) => node.id)
+                .sort();
+            const edgesOf = (view: typeof framedView) =>
+              (view?.edges ?? [])
+                .map((edge) => `${edge.source}->${edge.target}:${edge.relations.length}`)
+                .sort();
+            expect(nodesOf(framedView)).toEqual(nodesOf(plainView));
+            expect(edgesOf(framedView)).toEqual(edgesOf(plainView));
+            const nodes = new Map(
+              (framedView?.nodes ?? []).map((node) => [node.id as string, node] as const),
+            );
+            if (stack === undefined || own === undefined) {
+              expect([...nodes.values()].filter((node) => node.kind === "@group")).toEqual([]);
+              continue;
+            }
+            const shown = list.filter(
+              (resource) => resource.stack === stack && resource.type === "AWS::S3::Bucket",
+            );
+            const under = (resource: List[number], depth: number) =>
+              shown.filter(
+                (other) =>
+                  other.parents.length >= depth &&
+                  other.parents.slice(0, depth).join("/") ===
+                    resource.parents.slice(0, depth).join("/"),
+              ).length;
+            // A construct with two or more shown elements is framed unless its frame would hold the
+            // same elements as the stack or as the frame of the construct below it; its name then
+            // goes in front of the next frame's title.
+            const framesOf = (resource: List[number]) => {
+              const titles: string[] = [];
+              let pending: string[] = [];
+              resource.parents.forEach((segment, index) => {
+                const depth = index + 1;
+                const count = under(resource, depth);
+                pending.push(segment);
+                if (
+                  count >= 2 &&
+                  count !== shown.length &&
+                  !(depth < resource.parents.length && under(resource, depth + 1) === count)
+                ) {
+                  titles.push(pending.join("/"));
+                  pending = [];
+                }
+              });
+              return titles;
+            };
+            const anyFrame = shown.some((resource) => framesOf(resource).length > 0);
+            expect(nodes.has(own)).toBe(!anyFrame);
+            for (const resource of shown) {
+              const titles: string[] = [];
+              for (
+                let parent = nodes.get(
+                  `${own}.${toId([...resource.parents, resource.name].join("/"))}`,
+                )?.parent;
+                parent !== null && parent !== undefined;
+                parent = nodes.get(parent)?.parent
+              ) {
+                const node = nodes.get(parent);
+                titles.unshift(node?.kind === "@group" ? `#${node.title}` : (node?.id as string));
+              }
+              expect(titles).toEqual(
+                anyFrame ? [`#${stack}`, ...framesOf(resource).map((title) => `#${title}`)] : [own],
+              );
+            }
+          }
+        } finally {
+          await framed.dispose();
+          await plain.dispose();
+        }
+      }),
+      { numRuns, examples: [likeBleaEcsApp, oneConstructHoldsAll] },
+    );
+  }, 120000);
+
   const ATTACH_TYPES = [
     "AWS::Lambda::Function",
     "AWS::SNS::Topic",

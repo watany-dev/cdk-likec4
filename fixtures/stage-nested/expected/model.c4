@@ -175,7 +175,19 @@ views {
   }
 
   view api of api {
+    group 'Api' {
+      include
+        api.auditRecorder,
+        api.jobs,
+        api.notifier
+      group 'Workers' {
+        include
+          api.workersFailures,
+          api.workersWorker
+      }
+    }
     include *
+    exclude api
     exclude api.* where kind is alarm
     exclude * -> * where source.kind is alarm
   }
