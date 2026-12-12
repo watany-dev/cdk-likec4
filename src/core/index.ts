@@ -144,11 +144,11 @@ export function generate(input: GenerateInput): GenerateResult {
       return { ...each, template };
     });
     const model = extract(layout, tree, visible);
-    const folded = attach(
+    const { folded, uses } = attach(
       fold(model),
       visible.map(({ file, template }) => ({ template, paths: resourcePaths(model, file) })),
     );
-    return { stack: { layout, templates: visible }, model, folded, hidden: hiddenByFile };
+    return { stack: { layout, templates: visible }, model, folded, uses, hidden: hiddenByFile };
   });
   const resolve = resolveStacks(stacks);
   const resolved = resolve();
@@ -187,6 +187,7 @@ export function generate(input: GenerateInput): GenerateResult {
     ),
     ...iam,
     ...resolved.map(({ template, absorbedBy, hidden }) => inferRefs(template, absorbedBy, hidden)),
+    ...stacks.map(({ uses }) => ({ edges: uses, warnings: [] })),
     ...byStack.map(inferMetrics),
     ...groups.map(({ template, absorbedBy, hidden }) => inferNetwork(template, absorbedBy, hidden)),
     ...resolved.map(({ template, absorbedBy }) => ({

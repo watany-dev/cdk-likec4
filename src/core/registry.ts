@@ -58,6 +58,7 @@ export const KIND_RULES: readonly Rule<ElementKind>[] = [
   ["AWS::EC2::NatGateway", "network"],
   ["AWS::EC2::InternetGateway", "network"],
   ["AWS::EC2::VPCEndpoint", "network"],
+  ["AWS::EC2::SecurityGroup", "security"],
   ["AWS::WAFv2::*", "security"],
   ["AWS::GuardDuty::*", "security"],
   ["AWS::SecurityHub::*", "security"],
@@ -141,11 +142,11 @@ export const RELATION_STYLES: {
   depends: { title: "depends on", color: "muted", line: "dotted" },
 };
 
-/** An icon bundled with LikeC4 (`@likec4/icons/aws`). */
-export type AwsIcon = `aws:${string}`;
+/** An icon bundled with LikeC4 (`@likec4/icons/aws` or `@likec4/icons/bootstrap`). */
+export type Icon = `aws:${string}` | `bootstrap:${string}`;
 
 /** First matching rule wins; a type that matches none gets no icon. */
-export const ICON_RULES: readonly Rule<AwsIcon>[] = [
+export const ICON_RULES: readonly Rule<Icon>[] = [
   ["AWS::Lambda::*", "aws:lambda"],
   ["AWS::DynamoDB::*", "aws:dynamo-db"],
   ["AWS::RDS::*", "aws:rds"],
@@ -172,6 +173,7 @@ export const ICON_RULES: readonly Rule<AwsIcon>[] = [
   ["AWS::EC2::NatGateway", "aws:virtual-private-cloud"],
   ["AWS::EC2::InternetGateway", "aws:virtual-private-cloud"],
   ["AWS::EC2::VPCEndpoint", "aws:private-link"],
+  ["AWS::EC2::SecurityGroup", "bootstrap:shield-lock"],
   ["AWS::EFS::*", "aws:efs"],
   ["AWS::FSx::*", "aws:fsx"],
   ["AWS::ElastiCache::*", "aws:elasti-cache"],
@@ -222,19 +224,12 @@ export const AUXILIARY_TYPES: readonly string[] = [
 /** The fqn tree.json gives every provider aws-cdk-lib defines for itself; a user's is `CustomResourceProvider`. */
 export const CDK_PROVIDER_FQN = "aws-cdk-lib.CustomResourceProviderBase";
 
-/**
- * An element whose kind comes from an `accessory` type folds into its one owner. Every element
- * whose property named in `incoming` references the accessory uses it, and so does every element
- * of an `owners` type that the accessory's property named in `outgoing` references. The
- * accessory folds only when exactly one element uses it, that element is of an `owners` type, and
- * that element does not fold itself.
- * The name is the nearest property above the `Ref`/`Fn::GetAtt`.
- */
 export interface AttachRule {
   readonly accessory: string;
   readonly owners: readonly string[];
   readonly outgoing?: readonly string[];
   readonly incoming?: readonly string[];
+  readonly drawUsers?: true;
 }
 
 export const ATTACH_RULES: readonly AttachRule[] = [
@@ -249,6 +244,7 @@ export const ATTACH_RULES: readonly AttachRule[] = [
       "GroupSet",
       "Groups",
     ],
+    drawUsers: true,
   },
   {
     accessory: "AWS::ECS::TaskDefinition",
@@ -264,6 +260,22 @@ export const ATTACH_RULES: readonly AttachRule[] = [
   },
   { accessory: "AWS::WAFv2::WebACLAssociation", owners: ["*"], outgoing: ["ResourceArn"] },
   { accessory: "AWS::KMS::Alias", owners: ["AWS::KMS::Key"], outgoing: ["TargetKeyId"] },
+  {
+    accessory: "AWS::AutoScaling::LaunchConfiguration",
+    owners: ["AWS::AutoScaling::AutoScalingGroup"],
+    incoming: ["LaunchConfigurationName"],
+  },
+  {
+    accessory: "AWS::EC2::LaunchTemplate",
+    owners: ["AWS::AutoScaling::AutoScalingGroup", "AWS::EC2::Instance"],
+    incoming: ["LaunchTemplateId", "LaunchTemplateName", "Version"],
+    drawUsers: true,
+  },
+  {
+    accessory: "AWS::AutoScaling::ScalingPolicy",
+    owners: ["AWS::AutoScaling::AutoScalingGroup"],
+    outgoing: ["AutoScalingGroupName"],
+  },
 ];
 
 /**
@@ -308,7 +320,7 @@ export function kindOf(type: string): ElementKind {
   return KIND_RULES.find(([pattern]) => matches(pattern, type))?.[1] ?? "resource";
 }
 
-export function iconOf(type: string): AwsIcon | undefined {
+export function iconOf(type: string): Icon | undefined {
   return ICON_RULES.find(([pattern]) => matches(pattern, type))?.[1];
 }
 

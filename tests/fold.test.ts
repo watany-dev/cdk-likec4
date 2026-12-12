@@ -1,6 +1,6 @@
 import { readdirSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
 import { ICON_RULES, iconOf, isAuxiliary, kindOf } from "../src/core/registry.js";
@@ -52,7 +52,8 @@ describe("kind and auxiliary registry", () => {
     ["AWS::EC2::NatGateway", "network"],
     ["AWS::EC2::InternetGateway", "network"],
     ["AWS::EC2::VPCEndpoint", "network"],
-    ["AWS::EC2::SecurityGroup", "resource"],
+    ["AWS::EC2::SecurityGroup", "security"],
+    ["AWS::EC2::SecurityGroupIngress", "resource"],
     ["AWS::EC2::VPCX", "resource"],
     ["AWS::WAFv2::WebACL", "security"],
     ["AWS::GuardDuty::Detector", "security"],
@@ -172,11 +173,12 @@ describe("icon registry", () => {
     ["AWS::CodePipeline::Example", "aws:code-pipeline"],
     ["AWS::SageMaker::Example", "aws:sage-maker"],
     ["AWS::Lambda::Url", "aws:lambda"],
+    ["AWS::EC2::SecurityGroup", "bootstrap:shield-lock"],
   ])("%s has icon %s", (type, icon) => {
     expect(iconOf(type)).toBe(icon);
   });
   it.each([
-    "AWS::EC2::SecurityGroup",
+    "AWS::EC2::SecurityGroupIngress",
     "AWS::EC2::VPCX",
     "AWS::Bedrock::Agent",
     "Custom::Thing",
@@ -185,8 +187,12 @@ describe("icon registry", () => {
     expect(iconOf(type)).toBeUndefined();
   });
   it("names only icons that the installed @likec4/icons package bundles", () => {
-    const dir = dirname(createRequire(import.meta.url).resolve("@likec4/icons/aws/lambda"));
-    const bundled = new Set(readdirSync(dir).map((file) => `aws:${file.replace(/\.js$/, "")}`));
+    const aws = dirname(createRequire(import.meta.url).resolve("@likec4/icons/aws/lambda"));
+    const bundled = new Set(
+      ["aws", "bootstrap"].flatMap((set) =>
+        readdirSync(join(aws, "..", set)).map((file) => `${set}:${file.replace(/\.js$/, "")}`),
+      ),
+    );
     expect(ICON_RULES.map(([, icon]) => icon).filter((icon) => !bundled.has(icon))).toEqual([]);
   });
 });
@@ -200,7 +206,7 @@ describe("fold icons", () => {
         Queue: { type: "AWS::SQS::Queue", path: "Fn/Dlq/Resource" },
         Sg: { type: "AWS::EC2::SecurityGroup", path: "Sg" },
       }),
-    ).toEqual({ Fn: "aws:lambda", Sg: undefined });
+    ).toEqual({ Fn: "aws:lambda", Sg: "bootstrap:shield-lock" });
   });
 });
 
@@ -284,7 +290,7 @@ describe("fold rule 1: a construct with a Resource/Default child is a leaf eleme
     ).toEqual([
       {
         path: "Web/Service/SecurityGroup",
-        kind: "resource",
+        kind: "security",
         cfnTypes: ["AWS::EC2::SecurityGroup"],
       },
       { path: "Web/Service/Service", kind: "service", cfnTypes: ["AWS::ECS::Service"] },

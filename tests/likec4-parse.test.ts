@@ -8,7 +8,7 @@ import type { Folded } from "../src/core/fold.js";
 import { constructPath } from "../src/core/ir.js";
 import type { EdgeKind } from "../src/core/ir.js";
 import { ICON_RULES, KIND_STYLES, RELATION_STYLES } from "../src/core/registry.js";
-import type { ElementKind } from "../src/core/registry.js";
+import type { ElementKind, Icon } from "../src/core/registry.js";
 
 function likec4Keywords(): string[] {
   const entry = createRequire(import.meta.url).resolve("likec4");
@@ -183,7 +183,7 @@ describe("emitted model.c4 is accepted by the LikeC4 parser", () => {
 
   it("for every icon in the registry, and rejects an icon LikeC4 does not bundle", async () => {
     const icons = [...new Set(ICON_RULES.map(([, icon]) => icon))];
-    const folded = (list: readonly `aws:${string}`[]): Folded => ({
+    const folded = (list: readonly Icon[]): Folded => ({
       stackPath: constructPath("Stack"),
       elements: list.map((icon, index) => ({
         path: constructPath(`E${index}`),

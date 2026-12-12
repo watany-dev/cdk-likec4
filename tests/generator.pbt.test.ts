@@ -1638,6 +1638,11 @@ describe("generator invariants", () => {
     "AWS::KMS::Alias",
     "AWS::KMS::Key",
     "AWS::IAM::Role",
+    "AWS::AutoScaling::AutoScalingGroup",
+    "AWS::AutoScaling::LaunchConfiguration",
+    "AWS::AutoScaling::ScalingPolicy",
+    "AWS::EC2::LaunchTemplate",
+    "AWS::EC2::Instance",
   ];
   const ATTACH_KEYS = [
     "TopicArn",
@@ -1648,7 +1653,28 @@ describe("generator invariants", () => {
     "ResourceArn",
     "TargetKeyId",
     "EcsParameters",
+    "LaunchConfigurationName",
+    "AutoScalingGroupName",
+    "LaunchTemplateId",
     "Other",
+  ];
+  const asgChain = (shared: boolean) => [
+    { type: "AWS::EC2::SecurityGroup", inside: undefined, refs: [{ key: "Other", to: 0 }] },
+    {
+      type: "AWS::AutoScaling::LaunchConfiguration",
+      inside: undefined,
+      refs: [{ key: "SecurityGroups", to: 0 }],
+    },
+    {
+      type: "AWS::AutoScaling::AutoScalingGroup",
+      inside: undefined,
+      refs: [{ key: "LaunchConfigurationName", to: 1 }],
+    },
+    {
+      type: shared ? "AWS::EC2::Instance" : "AWS::AutoScaling::ScalingPolicy",
+      inside: undefined,
+      refs: [shared ? { key: "SecurityGroups", to: 0 } : { key: "AutoScalingGroupName", to: 2 }],
+    },
   ];
   const attachStackArb = fc.array(
     fc.record({
@@ -1666,7 +1692,7 @@ describe("generator invariants", () => {
     { minLength: 3, maxLength: 10 },
   );
 
-  it("INV-19 and INV-27: each accessory folds into its one owner, never splitting or dropping an element; an ECS target's settings count as used by the task definition it runs", () => {
+  it("INV-19, INV-27 and INV-35: each accessory folds into its one owner or where that owner folds, never splitting or dropping an element; an ECS target's settings count as used by the task definition it runs; a security group or launch template that stays is used by each user's element", () => {
     fc.assert(
       fc.property(attachStackArb, (specs) => {
         const resources: Record<string, TestResource> = {};
@@ -1694,7 +1720,7 @@ describe("generator invariants", () => {
             ),
           };
         });
-        const { template, before, after } = attachOnly(assembly(resources));
+        const { template, before, after, uses } = attachOnly(assembly(resources));
         const typeOf = (id: string) => resources[id]?.type as string;
         const refs = template.resources.flatMap((resource) =>
           Object.entries(resource.properties).flatMap(([key, value]) => {
@@ -1715,11 +1741,13 @@ describe("generator invariants", () => {
           rule.owners.some((pattern) => matches(pattern, element.primaryType));
         // Users: anything naming the accessory through an `incoming` property, and owner-typed
         // elements the accessory names through an `outgoing` property.
-        const candidate = (accessory: (typeof before.elements)[number]) => {
-          const rule = attachRuleOf(accessory.primaryType);
-          if (rule === undefined) return undefined;
+        type Original = (typeof before.elements)[number];
+        const elementAt = new Map<string, Original>(before.elements.map((e) => [e.path, e]));
+        // Users: anything naming the accessory through an `incoming` property, and owner-typed
+        // elements the accessory names through an `outgoing` property.
+        const usersOf = (accessory: Original, rule: AttachRule) => {
           const mine = new Set(idsOf(accessory.path));
-          const users = before.elements.filter((other) => {
+          return before.elements.filter((other) => {
             if (other === accessory) return false;
             const theirs = new Set(idsOf(other.path));
             return refs.some(
@@ -1733,16 +1761,43 @@ describe("generator invariants", () => {
                   theirs.has(ref.to)),
             );
           });
-          const [only] = users;
-          return users.length === 1 && only !== undefined && isOwner(rule, only) ? only : undefined;
         };
-        // An owner that would fold away itself keeps the accessory as its own element.
-        const ownerAfterAttach = (accessory: (typeof before.elements)[number]) => {
-          const owner = candidate(accessory);
-          return owner !== undefined && candidate(owner) === undefined
-            ? owner.path
-            : accessory.path;
-        };
+        const ruled = before.elements.flatMap((accessory) => {
+          const rule = attachRuleOf(accessory.primaryType);
+          return rule === undefined ? [] : [{ accessory, rule, users: usersOf(accessory, rule) }];
+        });
+        // Users count at the element they end up in; repeat until nothing more folds. An
+        // accessory whose owners lead into a cycle stays.
+        let finalOwners = new Map<string, string>();
+        for (;;) {
+          const current = finalOwners;
+          const direct = new Map<string, string>();
+          for (const { accessory, rule, users } of ruled) {
+            const ends = new Set(users.map((user) => current.get(user.path) ?? user.path));
+            ends.delete(accessory.path);
+            const [only, ...more] = ends;
+            if (
+              only !== undefined &&
+              more.length === 0 &&
+              isOwner(rule, elementAt.get(only) as Original)
+            )
+              direct.set(accessory.path, only);
+          }
+          const next = new Map<string, string>();
+          for (const start of direct.keys()) {
+            const path: string[] = [start];
+            let at = direct.get(start) as string;
+            while (direct.has(at) && !path.includes(at)) {
+              path.push(at);
+              at = direct.get(at) as string;
+            }
+            if (!direct.has(at)) next.set(start, at);
+          }
+          finalOwners = next;
+          if (JSON.stringify([...next]) === JSON.stringify([...current])) break;
+        }
+        const ownerAfterAttach = (element: Original) =>
+          finalOwners.get(element.path) ?? element.path;
 
         for (const element of before.elements) {
           const targets = new Set(idsOf(element.path).map((id) => after.absorbedBy.get(id)));
@@ -1762,7 +1817,38 @@ describe("generator invariants", () => {
         expect(new Set(after.absorbedBy.values())).toEqual(
           new Set(after.elements.map((element) => element.path)),
         );
+        const expected = ruled.flatMap(({ accessory, rule: found }) => {
+          if (found.drawUsers !== true || ownerAfterAttach(accessory) !== accessory.path) return [];
+          const mine = new Set(idsOf(accessory.path));
+          const users = before.elements.filter(
+            (other) =>
+              other !== accessory &&
+              refs.some(
+                (ref) =>
+                  found.incoming?.includes(ref.key) === true &&
+                  idsOf(other.path).includes(ref.from) &&
+                  mine.has(ref.to),
+              ),
+          );
+          return [
+            ...new Set(users.map((user) => `${ownerAfterAttach(user)} -> ${accessory.path}`)),
+          ].filter((edge) => !edge.startsWith(`${accessory.path} -> `));
+        });
+        expect(uses.map(({ from, to }) => `${from} -> ${to}`).sort()).toEqual(expected.sort());
+        for (const edge of uses) {
+          expect([edge.kind, edge.via, edge.confidence]).toEqual(["uses", "ref", "high"]);
+          expect(edge.evidence.length).toBeGreaterThan(0);
+          // Evidence names the resource whose own properties reference the accessory.
+          const mine = new Set(idsOf(edge.to));
+          for (const line of edge.evidence) {
+            const [id, type] = line.split(": ");
+            expect(type).toBe(typeOf(id as string));
+            const named = template.resources.find((resource) => resource.logicalId === id);
+            expect(referencedIds(named?.properties ?? {}).some((to) => mine.has(to))).toBe(true);
+          }
+        }
       }),
+      { examples: [[asgChain(false)], [asgChain(true)]] },
     );
   });
   const sgRuleArb = fc.record({

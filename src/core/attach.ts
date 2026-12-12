@@ -2,7 +2,8 @@ import type { Template } from "./assembly.js";
 import type { Element, Folded } from "./fold.js";
 import { referencedIds } from "./infer-iam.js";
 import { isJsonObject } from "./ir.js";
-import type { ConstructPath, Json } from "./ir.js";
+import { constructPath } from "./ir.js";
+import type { ConstructPath, Edge, Json } from "./ir.js";
 import { attachRuleOf, matches } from "./registry.js";
 import type { AttachRule } from "./registry.js";
 
@@ -47,47 +48,86 @@ export interface TemplatePaths {
   readonly paths: ReadonlyMap<string, ConstructPath>;
 }
 
+type EvidenceByUser = Map<ConstructPath, Set<string>>;
+
+export interface Attached {
+  readonly folded: Folded;
+  readonly uses: readonly Edge[];
+}
+
 /**
  * Folds each accessory element into its one owner by `ATTACH_RULES`. Every decision reads the
  * folded elements as they came in, so the result does not depend on resource order. References
  * count within one template; a reference that crosses into a nested stack makes no user.
  */
-export function attach(folded: Folded, templates: readonly TemplatePaths[]): Folded {
+export function attach(folded: Folded, templates: readonly TemplatePaths[]): Attached {
   const elementOf = folded.absorbedBy;
-  const references: Reference[] = [];
-  for (const { template, paths } of templates) {
-    const found: Reference[] = [];
-    for (const resource of template.resources)
+  const references: (Reference & { readonly evidence: string })[] = [];
+  for (const { template, paths } of templates)
+    for (const resource of template.resources) {
+      const found: Reference[] = [];
       keyedIds(resource.properties, "", found, resource.logicalId);
-    for (const { from, key, to } of found) {
-      const [fromPath, toPath] = [paths.get(from), paths.get(to)];
-      if (fromPath !== undefined && toPath !== undefined)
-        references.push({ from: fromPath, key, to: toPath });
+      for (const { from, key, to } of found) {
+        const [fromPath, toPath] = [paths.get(from), paths.get(to)];
+        if (fromPath !== undefined && toPath !== undefined)
+          references.push({
+            from: fromPath,
+            key,
+            to: toPath,
+            evidence: `${resource.logicalId}: ${resource.type}`,
+          });
+      }
     }
-  }
 
   const byPath = new Map(folded.elements.map((element) => [element.path, element]));
   const elementAt = (path: string) =>
     byPath.get(elementOf.get(path as ConstructPath) as ConstructPath);
-  const chosen = new Map<ConstructPath, ConstructPath>();
+  const accessories: {
+    readonly path: ConstructPath;
+    readonly rule: AttachRule;
+    readonly users: readonly ConstructPath[];
+    readonly evidence: EvidenceByUser;
+  }[] = [];
   for (const accessory of folded.elements) {
     const rule = attachRuleOf(accessory.primaryType);
     if (rule === undefined) continue;
     const users = new Set<Element | undefined>();
-    for (const { from, key, to } of references) {
-      if (rule.incoming?.includes(key) && elementAt(to) === accessory) users.add(elementAt(from));
+    const evidence: EvidenceByUser = new Map();
+    for (const { from, key, to, evidence: source } of references) {
+      const user = elementAt(from);
+      if (rule.incoming?.includes(key) && elementAt(to) === accessory) {
+        users.add(user);
+        if (user !== undefined)
+          evidence.set(user.path, (evidence.get(user.path) ?? new Set()).add(source));
+      }
       const target = elementAt(to);
-      if (rule.outgoing?.includes(key) && elementAt(from) === accessory && target !== undefined)
+      if (rule.outgoing?.includes(key) && user === accessory && target !== undefined)
         if (ownsFor(rule, target)) users.add(target);
     }
     users.delete(undefined);
     users.delete(accessory);
-    const [owner, ...others] = users;
-    if (others.length === 0 && owner !== undefined && ownsFor(rule, owner))
-      chosen.set(accessory.path, owner.path);
+    accessories.push({
+      path: accessory.path,
+      rule,
+      users: [...users].map((user) => (user as Element).path),
+      evidence,
+    });
   }
-  // An accessory whose one user folds away itself stays an element.
-  const ownerOf = new Map([...chosen].filter(([, owner]) => !chosen.has(owner)));
+
+  // Users count at the element they fold into, so decisions repeat until none changes. An
+  // accessory whose owner folds away itself waits for the next round; on a cycle it stays.
+  let ownerOf = new Map<ConstructPath, ConstructPath>();
+  for (let changed = true; changed;) {
+    const settled = ownerOf;
+    const chosen = new Map<ConstructPath, ConstructPath>();
+    for (const { path, rule, users } of accessories) {
+      const [owner, ...others] = new Set(users.map((user) => settled.get(user) ?? user));
+      if (others.length === 0 && owner !== undefined && owner !== path)
+        if (ownsFor(rule, byPath.get(owner) as Element)) chosen.set(path, owner);
+    }
+    ownerOf = new Map([...chosen].filter(([, owner]) => !chosen.has(owner)));
+    changed = JSON.stringify([...ownerOf]) !== JSON.stringify([...settled]);
+  }
 
   const absorbedBy = new Map<ConstructPath, ConstructPath>();
   for (const [id, path] of elementOf) absorbedBy.set(id, ownerOf.get(path) ?? path);
@@ -100,5 +140,24 @@ export function attach(folded: Folded, templates: readonly TemplatePaths[]): Fol
       const types = [owner, ...absorbed].flatMap((element) => element.cfnTypes);
       return { ...owner, cfnTypes: [...new Set(types)].sort() };
     });
-  return { stackPath: folded.stackPath, elements, absorbedBy };
+  const full = (path: ConstructPath) => constructPath(`${folded.stackPath}/${path}`);
+  const uses = accessories
+    .filter(({ path, rule }) => rule.drawUsers === true && !ownerOf.has(path))
+    .flatMap(({ path: accessory, evidence: byUser }) => {
+      const evidence = new Map<ConstructPath, Set<string>>();
+      for (const [user, sources] of byUser) {
+        const from = ownerOf.get(user) ?? user;
+        if (from !== accessory)
+          evidence.set(from, new Set([...(evidence.get(from) ?? []), ...sources]));
+      }
+      return [...evidence].map(([from, sources]): Edge => ({
+        from: full(from),
+        to: full(accessory),
+        kind: "uses",
+        via: "ref",
+        confidence: "high",
+        evidence: [...sources].sort(),
+      }));
+    });
+  return { folded: { stackPath: folded.stackPath, elements, absorbedBy }, uses };
 }

@@ -6,7 +6,8 @@ import { extract, resourcePaths } from "../src/core/extract.js";
 import { fold } from "../src/core/fold.js";
 import type { Folded } from "../src/core/fold.js";
 import type { GenerateInput } from "../src/core/index.js";
-import type { ConstructPath, Json, Model } from "../src/core/ir.js";
+import { constructPath } from "../src/core/ir.js";
+import type { ConstructPath, Edge, Json, Model } from "../src/core/ir.js";
 
 export interface TestResource {
   readonly type: string;
@@ -309,19 +310,23 @@ export function foldOnly(input: GenerateInput): {
   return { template, folded, absorbedBy: byLogicalId(model, folded, templates[0]?.file) };
 }
 
-/** The single stack's fold before and after `attach`, both keyed by logical id. */
 export function attachOnly(input: GenerateInput): {
   readonly template: Template;
   readonly before: Omit<Folded, "absorbedBy"> & { readonly absorbedBy: Map<string, ConstructPath> };
   readonly after: Omit<Folded, "absorbedBy"> & { readonly absorbedBy: Map<string, ConstructPath> };
+  readonly uses: readonly Edge[];
 } {
   const { layout, tree, templates, template } = onlyStack(input);
   const model = extract(layout, tree, templates);
   const before = fold(model);
   const file = templates[0]?.file as string;
-  const after = attach(before, [{ template, paths: resourcePaths(model, file) }]);
+  const { folded: after, uses } = attach(before, [{ template, paths: resourcePaths(model, file) }]);
+  const relative = (path: string) => constructPath(path.slice(before.stackPath.length + 1));
   return {
     template,
+    uses: uses
+      .map((edge) => ({ ...edge, from: relative(edge.from), to: relative(edge.to) }))
+      .sort((a, b) => (JSON.stringify([a.from, a.to]) < JSON.stringify([b.from, b.to]) ? -1 : 1)),
     before: { ...before, absorbedBy: byLogicalId(model, before, file) },
     after: { ...after, absorbedBy: byLogicalId(model, after, file) },
   };
