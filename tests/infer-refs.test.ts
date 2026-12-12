@@ -252,6 +252,7 @@ describe("property reference inference", () => {
         warnings: [
           `Reference Ap (AWS::FSx::S3AccessPointAttachment): ${engine}.VolumeId is not in this stack; no relation inferred.`,
         ],
+        unlisted: [],
       });
   });
 
@@ -286,16 +287,18 @@ describe("property reference inference", () => {
         },
       ],
       warnings: [],
+      unlisted: [],
     });
     // Literals and pseudo parameters name nothing to point at or to warn about.
     expect(
       infer({ Site: site, Probe: canary({ MODE: "probe", REGION: { Ref: "AWS::Region" } }) }),
-    ).toEqual({ edges: [], warnings: [] });
+    ).toEqual({ edges: [], warnings: [], unlisted: [] });
     expect(infer({ Probe: canary({ HOST: { "Fn::ImportValue": "Missing" } }) })).toEqual({
       edges: [],
       warnings: [
         "Environment variable Probe (AWS::Synthetics::Canary): RunConfig.EnvironmentVariables is not in this stack; no relation inferred.",
       ],
+      unlisted: [],
     });
   });
 

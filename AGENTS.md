@@ -74,7 +74,7 @@ fixtures/<name>/expected/     生成済み期待図 model.c4 (1 fixture = 1 Like
 fixtures/fixtures.ts          fixture 一覧と in-process synth
 fixtures/cdk-app.ts           cdk.json 用の入口 (FIXTURE で選択、既定 artifact-store)
 tests/                        unit + ゴールデン + fast-check PBT
-scripts/                      INV trace、fold の有界全探索、ゴールデン再生成、fixture ごとの LikeC4 validate/DOT、SVG/PNG export、npm pack の smoke test
+scripts/                      IAM アクション表の再生成、INV trace、fold の有界全探索、ゴールデン再生成、fixture ごとの LikeC4 validate/DOT、SVG/PNG export、npm pack の smoke test
 formal/                       別 npm/lock/tsconfig の tla-ts 仕様
 web/                          Vite+ の最小説明ページ
 docs/spec.md                  CLI の仕様とロードマップ
@@ -97,6 +97,7 @@ CLAUDE.md                     Claude Code 用。AGENTS.md の import と pstack 
 | `npm run cli -- gen [--assembly <dir>] [--out <dir>]`   | `cdk-likec4 gen`。既定は `cdk.out` → `architecture/generated/model.c4`                                                                          |
 | `npm run cli -- check [--assembly <dir>] [--out <dir>]` | `cdk-likec4 check`。再生成して `model.c4` と比べ、一致したら `--out` の親を LikeC4 で検証する。差分かエラーがあれば終了コード 1（書き込まない） |
 | `npm run golden:update`                                 | 全 fixture を in-process synth し、CLI で `expected/model.c4` を再生成                                                                          |
+| `npm run iam-actions:update`                            | AWS の Service Authorization Reference から `src/core/iam-actions.ts`（リソースタイプのない IAM アクションと ARN 形式）を再生成。要ネットワーク |
 | `npm run typecheck`                                     | strict tsc、生成器/fixture/test/web/config                                                                                                      |
 | `npm run lint`                                          | `vp lint`、Oxlint + type-aware/typecheck                                                                                                        |
 | `npm run format` / `npm run format:check`               | Oxfmt の書き込み / チェック                                                                                                                     |

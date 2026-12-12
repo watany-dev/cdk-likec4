@@ -113,3 +113,52 @@ export function pipelineByDefaultPolicy(
     template.resources.map((resource) => [resource.logicalId, pipelineOf.get(pathOf(resource))]),
   );
 }
+
+/** Scopes that a user's code, not a library, fills with constructs. */
+const APP_SCOPE_FQNS: readonly string[] = [
+  "constructs.Construct",
+  "aws-cdk-lib.App",
+  "aws-cdk-lib.Stage",
+  "aws-cdk-lib.Stack",
+  "aws-cdk-lib.NestedStack",
+];
+const POLICY_FQNS: readonly string[] = [
+  "aws-cdk-lib.aws_iam.Policy",
+  "aws-cdk-lib.aws_iam.ManagedPolicy",
+];
+
+export interface LibraryIam {
+  /** Roles whose construct a library construct (a jsii class such as `lambda.Function`) creates as its child. */
+  readonly roles: ReadonlySet<string>;
+  /** Policies whose construct is the child of such a role (its `DefaultPolicy`) or of a library construct. */
+  readonly policies: ReadonlySet<string>;
+}
+
+/**
+ * The IAM roles and policies of a template that a library construct creates, by construct path and
+ * fqn: user code puts its own constructs into an app, a stage, a stack, or a plain `Construct`.
+ */
+export function libraryIam(stack: TreeNode): LibraryIam {
+  const parentOf = new Map<ConstructPath, TreeNode>();
+  for (const node of nodes(stack))
+    for (const child of node.children) parentOf.set(child.path, node);
+  const isLibrary = (node: TreeNode | undefined) =>
+    node?.fqn !== undefined && !APP_SCOPE_FQNS.includes(node.fqn);
+  const libraryRole = (node: TreeNode | undefined) =>
+    node?.fqn === ROLE_FQN && isLibrary(parentOf.get(node.path));
+  const roles = new Set<string>();
+  const policies = new Set<string>();
+  for (const resource of nodes(stack)) {
+    const construct = parentOf.get(resource.path);
+    if (resource.logicalId === undefined || construct === undefined) continue;
+    if (libraryRole(construct)) roles.add(resource.logicalId);
+    const owner = parentOf.get(construct.path);
+    if (
+      construct.fqn !== undefined &&
+      POLICY_FQNS.includes(construct.fqn) &&
+      (owner?.fqn === ROLE_FQN ? libraryRole(owner) : isLibrary(owner))
+    )
+      policies.add(resource.logicalId);
+  }
+  return { roles, policies };
+}

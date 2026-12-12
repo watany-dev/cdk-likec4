@@ -2,6 +2,7 @@ import type { Template } from "./assembly.js";
 import { isJsonObject } from "./ir.js";
 import type { ConstructPath, Edge, EdgeKind, Json } from "./ir.js";
 import { matches } from "./registry.js";
+import { hasNoResourceTypes, isWildcardArn } from "./unspecific.js";
 
 type ActionClass = "read" | "write" | "publish" | "invoke";
 
@@ -120,6 +121,8 @@ interface PolicySource {
   readonly logicalId: string;
   readonly roles: readonly string[];
   readonly document: Json | undefined;
+  /** Whether it is an inline policy of its one role. */
+  readonly inline?: true;
 }
 
 function policySources(
@@ -163,6 +166,7 @@ function policySources(
             logicalId: `${resource.logicalId}/${typeof inline.PolicyName === "string" ? inline.PolicyName : "inline"}`,
             roles: [resource.logicalId],
             document: inline.PolicyDocument,
+            inline: true as const,
           }));
       default:
         return [];
@@ -173,10 +177,20 @@ function policySources(
 export interface InferResult {
   readonly edges: readonly Edge[];
   readonly warnings: readonly string[];
+  /** Warnings about things no stack can hold; for --verbose, summed up in one line otherwise. */
+  readonly unlisted?: readonly string[];
 }
 
 export interface IamResult extends InferResult {
   readonly cdkPipelines: readonly (readonly [pipeline: ConstructPath, warning: string])[];
+  /** Warnings on library roles' statements that name no specific resource; listed with --verbose. */
+  readonly unlisted: readonly string[];
+}
+
+/** The roles and policies a library construct creates, from `libraryIam`. */
+export interface LibraryIamIds {
+  readonly roles: ReadonlySet<string>;
+  readonly policies: ReadonlySet<string>;
 }
 
 export function inferIam(
@@ -184,12 +198,14 @@ export function inferIam(
   absorbedBy: ReadonlyMap<string, ConstructPath>,
   hidden: ReadonlySet<string> = new Set(),
   pipelineByDefaultPolicy: ReadonlyMap<string, ConstructPath | undefined> = new Map(),
+  library: LibraryIamIds = { roles: new Set(), policies: new Set() },
 ): IamResult {
   const ids = new Set(template.resources.map((resource) => resource.logicalId));
   const resolve = (value: Json | undefined) =>
     [...new Set(referencedIds(value))].filter((id) => ids.has(id));
   const warnings: string[] = [];
   const cdkPipelines: (readonly [pipeline: ConstructPath, warning: string])[] = [];
+  const unlisted: string[] = [];
   const grants = new Map<string, Grant>();
 
   const usersByRole = new Map<string, string[]>();
@@ -214,8 +230,15 @@ export function inferIam(
   for (const policy of policySources(template, resolve)) {
     const pipeline =
       policy.roles.length === 1 ? pipelineByDefaultPolicy.get(policy.logicalId) : undefined;
-    const warn = (warning: string) =>
-      pipeline === undefined ? warnings.push(warning) : cdkPipelines.push([pipeline, warning]);
+    const fromLibrary =
+      policy.roles.length > 0 &&
+      policy.roles.every((role) => library.roles.has(role)) &&
+      (policy.inline === true || library.policies.has(policy.logicalId));
+    const warn = (warning: string, unspecific = false) => {
+      if (pipeline !== undefined) cdkPipelines.push([pipeline, warning]);
+      else if (unspecific && fromLibrary) unlisted.push(warning);
+      else warnings.push(warning);
+    };
     const principals = [...new Set(policy.roles.flatMap(principalsOf))];
     if (principals.length === 0) {
       warn(
@@ -237,6 +260,7 @@ export function inferIam(
         if (resource === "*") {
           warn(
             `IAM policy ${policy.logicalId}: Resource "*" for ${actions.join(", ")}; no relation inferred.`,
+            actions.every(hasNoResourceTypes),
           );
           continue;
         }
@@ -249,6 +273,7 @@ export function inferIam(
           if (ids.length > 0 && ids.every((id) => hidden.has(id))) continue;
           warn(
             `IAM policy ${policy.logicalId}: resource ${JSON.stringify(resource)} is not in this stack; no relation inferred.`,
+            isWildcardArn(resource),
           );
           continue;
         }
@@ -280,5 +305,5 @@ export function inferIam(
     };
   });
   edges.sort((a, b) => (a.from < b.from || (a.from === b.from && a.to < b.to) ? -1 : 1));
-  return { edges, warnings, cdkPipelines };
+  return { edges, warnings, cdkPipelines, unlisted };
 }

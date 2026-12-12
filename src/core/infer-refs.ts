@@ -131,5 +131,6 @@ export function inferRefs(
   return {
     edges: results.flatMap((result) => result.edges),
     warnings: results.flatMap((result) => result.warnings),
+    unlisted: results.flatMap((result) => result.unlisted ?? []),
   };
 }

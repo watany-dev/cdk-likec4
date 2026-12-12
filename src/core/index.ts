@@ -9,11 +9,13 @@ import type { Element, Folded } from "./fold.js";
 import { inferDeploys } from "./infer-deploy.js";
 import { inferEvents } from "./infer-events.js";
 import { inferIam } from "./infer-iam.js";
+import type { InferResult } from "./infer-iam.js";
 import { inferIntegrations } from "./infer-integrations.js";
 import { inferNetwork } from "./infer-network.js";
 import { creditLogGroupsToSoleWriter, inferMetrics } from "./infer-metrics.js";
 import { inferRefs } from "./infer-refs.js";
-import { hideInternal, pipelineByDefaultPolicy } from "./internal.js";
+import { hideInternal, libraryIam, pipelineByDefaultPolicy } from "./internal.js";
+import type { LibraryIam } from "./internal.js";
 import { constructPath } from "./ir.js";
 import type { ConstructPath, Edge } from "./ir.js";
 import { InputError } from "./errors.js";
@@ -37,6 +39,11 @@ export interface GenerateResult {
   readonly model: string;
   /** Sorted, distinct; for stderr, never part of the output. */
   readonly warnings: readonly string[];
+  /**
+   * Sorted, distinct, and none of `warnings`: the warnings that `warnings` sums up in a line each,
+   * for `--verbose`.
+   */
+  readonly unlisted: readonly string[];
 }
 
 /**
@@ -122,11 +129,33 @@ function cdkPipelinesSummary(
   );
 }
 
+function unlistedSummary(iam: readonly string[], keys: readonly string[]): string[] {
+  const count = (warnings: readonly string[]) => new Set(warnings.map(maskAccountIds)).size;
+  return [
+    ...(iam.length === 0
+      ? []
+      : [
+          `IAM warnings on roles that library constructs create are not listed (${count(iam)}); ` +
+            'their statements name no specific resource (Resource "*" for actions that take no ' +
+            "resource, or ARNs with a wildcard in the resource name). They come from the constructs, " +
+            "and from any such statement your code adds to those roles (addToRolePolicy, " +
+            "rolePolicyStatements, grants). Run with --verbose to list them.",
+        ]),
+    ...(keys.length === 0
+      ? []
+      : [
+          `References to AWS managed KMS keys (alias/aws/*) are not listed (${count(keys)}); ` +
+            "those keys are in no stack. Run with --verbose to list them.",
+        ]),
+  ];
+}
+
 export function generate(input: GenerateInput): GenerateResult {
   const assembly = readAssembly(input.files);
   const warnings = assembly.manifests.flatMap(manifestWarnings);
   const tree = parseTree(assembly.tree);
   const pipelinePolicies = new Map<string, ReadonlyMap<string, ConstructPath | undefined>>();
+  const libraries = new Map<string, LibraryIam>();
   const drawn = assembly.stacks.map((stack) => ({
     layout: stack.layout,
     ...withProducts(tree, stack),
@@ -141,6 +170,7 @@ export function generate(input: GenerateInput): GenerateResult {
         each.file,
         pipelineByDefaultPolicy(roots[index] as TreeNode, each.template),
       );
+      libraries.set(each.file, libraryIam(roots[index] as TreeNode));
       return { ...each, template };
     });
     const model = extract(layout, tree, visible);
@@ -179,9 +209,9 @@ export function generate(input: GenerateInput): GenerateResult {
   // For one direction, event sources win over integrations, integrations over IAM, IAM over
   // property references, and those over security group rules.
   const iam = resolved.map(({ file, template, absorbedBy, hidden }) =>
-    inferIam(template, absorbedBy, hidden, pipelinePolicies.get(file)),
+    inferIam(template, absorbedBy, hidden, pipelinePolicies.get(file), libraries.get(file)),
   );
-  const results = [
+  const results: InferResult[] = [
     ...[inferEvents, inferIntegrations].flatMap((infer) =>
       resolved.map(({ template, absorbedBy, hidden }) => infer(template, absorbedBy, hidden)),
     ),
@@ -207,17 +237,25 @@ export function generate(input: GenerateInput): GenerateResult {
       // which LikeC4 rejects; a Stage's stack and its top-level namesake are one module.
       .filter((edge) => edge.from !== edge.to && !edge.from.startsWith(`${edge.to}/`)),
   );
+  const unlistedIam = iam.flatMap((result) => result.unlisted);
+  const unlistedKeys = results
+    .filter((result) => !iam.some((each) => each === result))
+    .flatMap((result) => result.unlisted ?? []);
+  const distinct = (list: readonly string[]) => [...new Set(list.map(maskAccountIds))].sort();
+  const shown = distinct([
+    ...warnings,
+    ...drawn.flatMap((stack) => stack.warnings),
+    ...results.flatMap((result) => result.warnings),
+    ...cdkPipelinesSummary(iam.flatMap((result) => result.cdkPipelines)),
+    ...unlistedSummary(unlistedIam, unlistedKeys),
+  ]);
   return {
     model: emit(merged.stacks, onePerDirection(edges)),
-    warnings: [
-      ...new Set(
-        [
-          ...warnings,
-          ...drawn.flatMap((stack) => stack.warnings),
-          ...results.flatMap((result) => result.warnings),
-          ...cdkPipelinesSummary(iam.flatMap((result) => result.cdkPipelines)),
-        ].map(maskAccountIds),
-      ),
-    ].sort(),
+    warnings: shown,
+    unlisted: distinct([
+      ...iam.flatMap((result) => result.cdkPipelines.map(([, warning]) => warning)),
+      ...unlistedIam,
+      ...unlistedKeys,
+    ]).filter((warning) => !shown.includes(warning)),
   };
 }
