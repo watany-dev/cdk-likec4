@@ -344,7 +344,7 @@ describe("Service Catalog products", () => {
     ]);
   });
 
-  it("asks for the asset manifest and product templates only when a stack declares a product", () => {
+  it("asks for the asset manifest and product templates only when a version names an asset", () => {
     const input = multiStackAssembly({
       S: {
         resources: {},
@@ -359,9 +359,19 @@ describe("Service Catalog products", () => {
     delete files["S.assets.json"];
     expect(missingFiles(files)).toEqual(["S.assets.json"]);
     const template = files["S.template.json"] as { Resources: Record<string, Json> };
-    files["S.template.json"] = {
-      Resources: { ...template.Resources, Product: { Type: "AWS::SNS::Topic" } },
-    };
+    const withProduct = (product: Json) => ({
+      Resources: { ...template.Resources, Product: product },
+    });
+    files["S.template.json"] = withProduct({
+      Type: "AWS::ServiceCatalog::CloudFormationProduct",
+      Properties: {
+        ProvisioningArtifactParameters: [
+          { Info: { LoadTemplateFromURL: "https://example.com/t.json" } },
+        ],
+      },
+    });
+    expect(missingFiles(files)).toEqual([]);
+    files["S.template.json"] = withProduct({ Type: "AWS::SNS::Topic" });
     expect(missingFiles(files)).toEqual([]);
   });
 
