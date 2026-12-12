@@ -1,6 +1,10 @@
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vite-plus/test";
 import type { Json } from "../src/core/ir.js";
 import { generate } from "../src/core/index.js";
+import { PART_RULES } from "../src/core/registry.js";
 import { assembly, attachOnly } from "./helpers.js";
 import type { TestResource } from "./helpers.js";
 import { relations } from "./relations.js";
@@ -587,5 +591,150 @@ describe("attach: shared security groups", () => {
     );
     expect(after.elements.map((element) => element.path)).toEqual(["AppSg", "OtherSg"]);
     expect(uses).toEqual([]);
+  });
+});
+
+describe("attach: parts that name their parent by id", () => {
+  const fn = (path: string) => at("AWS::Lambda::Function", path);
+  const api = (path: string) => at("AWS::ApiGatewayV2::Api", path);
+  const apiId = (id: string) => ({ ApiId: ref(id) });
+
+  it("folds L1 routes, integrations, a stage and a deployment beside the API into it", () => {
+    const result = run({
+      Api: api("Api"),
+      Fn: fn("Handler/Resource"),
+      Integration: at("AWS::ApiGatewayV2::Integration", "Integration", {
+        ...apiId("Api"),
+        IntegrationUri: arn("Fn"),
+      }),
+      Route: at("AWS::ApiGatewayV2::Route", "Route", {
+        ...apiId("Api"),
+        Target: { "Fn::Join": ["", ["integrations/", ref("Integration")]] },
+      }),
+      Deployment: at("AWS::ApiGatewayV2::Deployment", "Deployment", apiId("Api")),
+      Stage: at("AWS::ApiGatewayV2::Stage", "Stage", {
+        ...apiId("Api"),
+        DeploymentId: ref("Deployment"),
+      }),
+    });
+    expect(result.elements.map(({ path, cfnTypes }) => ({ path, cfnTypes }))).toEqual([
+      {
+        path: "Api",
+        cfnTypes: [
+          "AWS::ApiGatewayV2::Api",
+          "AWS::ApiGatewayV2::Deployment",
+          "AWS::ApiGatewayV2::Integration",
+          "AWS::ApiGatewayV2::Route",
+          "AWS::ApiGatewayV2::Stage",
+        ],
+      },
+      { path: "Handler", cfnTypes: ["AWS::Lambda::Function"] },
+    ]);
+  });
+
+  it("keeps the API's route to the function an integration names", () => {
+    const drawn = relations(
+      generate(
+        assembly({
+          Api: api("Api"),
+          Fn: fn("Handler/Resource"),
+          Integration: at("AWS::ApiGatewayV2::Integration", "Integration", {
+            ...apiId("Api"),
+            IntegrationUri: arn("Fn"),
+          }),
+        }),
+      ).model,
+    );
+    expect(drawn.map(({ from, kind, to }) => `${from} -[${kind}]-> ${to}`)).toEqual([
+      "api -[route]-> handler",
+    ]);
+  });
+
+  it("folds REST API and AppSync parts into the parent their id property names", () => {
+    expect(
+      paths({
+        Rest: at("AWS::ApiGateway::RestApi", "Rest/Resource"),
+        Auth: at("AWS::ApiGateway::Authorizer", "Auth", { RestApiId: ref("Rest") }),
+        Gql: at("AWS::AppSync::GraphQLApi", "Gql/Resource"),
+        Resolver: at("AWS::AppSync::Resolver", "Resolver/Resource", {
+          ApiId: { "Fn::GetAtt": ["Gql", "ApiId"] },
+        }),
+        Events: at("AWS::AppSync::Api", "Events/Resource"),
+        Channel: at("AWS::AppSync::ChannelNamespace", "Channel/Resource", {
+          ApiId: { "Fn::GetAtt": ["Events", "ApiId"] },
+        }),
+      }),
+    ).toEqual(["Events", "Gql", "Rest"]);
+  });
+
+  it("keeps a part whose id names no parent of its parent type, or a parent in another service", () => {
+    expect(
+      paths({
+        Rest: at("AWS::ApiGateway::RestApi", "Rest/Resource"),
+        Http: api("Http"),
+        WrongParent: at("AWS::ApiGatewayV2::Route", "WrongParent", { ApiId: ref("Rest") }),
+        OtherKey: at("AWS::ApiGatewayV2::Route", "OtherKey", { RestApiId: ref("Http") }),
+        Imported: at("AWS::ApiGatewayV2::Route", "Imported", { ApiId: "abc123" }),
+      }),
+    ).toEqual(["Http", "Imported", "OtherKey", "Rest", "WrongParent"]);
+  });
+
+  it("keeps a part whose construct also holds a resource that is no part", () => {
+    expect(
+      paths({
+        Api: api("Api"),
+        Route: at("AWS::ApiGatewayV2::Route", "Chat/Resource", apiId("Api")),
+        Fn: fn("Chat/Handler/Resource"),
+        Role: at("AWS::IAM::Role", "Chat/Handler/ServiceRole/Resource"),
+      }),
+    ).toEqual(["Api", "Chat"]);
+    expect(
+      paths({
+        Api: api("Api"),
+        Route: at("AWS::ApiGatewayV2::Route", "Chat/Resource", apiId("Api")),
+        Role: at("AWS::IAM::Role", "Chat/Role/Resource"),
+      }),
+    ).toEqual(["Api"]);
+  });
+
+  it("keeps types that join two parents or whose parent id is optional", () => {
+    expect(
+      paths({
+        Api: api("Api"),
+        Domain: at("AWS::ApiGatewayV2::DomainName", "Domain/Resource"),
+        Mapping: at("AWS::ApiGatewayV2::ApiMapping", "Mapping/Resource", {
+          ...apiId("Api"),
+          DomainName: ref("Domain"),
+        }),
+        Rest: at("AWS::ApiGateway::RestApi", "Rest/Resource"),
+        BasePath: at("AWS::ApiGateway::BasePathMapping", "BasePath/Resource", {
+          RestApiId: ref("Rest"),
+          DomainName: "example.com",
+        }),
+        Plan: at("AWS::ApiGateway::UsagePlan", "Plan/Resource", {
+          ApiStages: [{ ApiId: ref("Rest"), Stage: "prod" }],
+        }),
+      }),
+    ).toEqual(["Api", "BasePath", "Domain", "Mapping", "Plan", "Rest"]);
+  });
+});
+
+describe("PART_RULES", () => {
+  // aws-cdk-lib's L1 classes check each required property in their constructor.
+  const required = (module: string, type: string, property: string) => {
+    const root = dirname(fileURLToPath(import.meta.resolve("aws-cdk-lib/package.json")));
+    const source = readFileSync(join(root, `aws-${module}/lib/${module}.generated.js`), "utf8");
+    const start = source.indexOf(`CFN_RESOURCE_TYPE_NAME="${type}"`);
+    const end = source.indexOf("CFN_RESOURCE_TYPE_NAME=", start + 1);
+    const lower = property.charAt(0).toLowerCase() + property.slice(1);
+    return start >= 0 && source.slice(start, end).includes(`requireProperty(props,"${lower}"`);
+  };
+
+  it("names only part types whose parent id property CloudFormation requires", () => {
+    for (const { parentId, parents, parts } of PART_RULES)
+      for (const type of [...parts, ...parents]) {
+        const module = (type.split("::")[1] as string).toLowerCase();
+        expect([type, required(module, type, parentId)]).toEqual([type, parts.includes(type)]);
+      }
   });
 });

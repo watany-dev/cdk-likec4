@@ -259,6 +259,23 @@ construct の木で決めた要素のうち、単独では構成を説明しな�
   - LaunchTemplate は ASG が自分で作るもの(feature flag `@aws-cdk/aws-autoscaling:generateLaunchTemplateInsteadOfLaunchConfig`)も利用者が作って渡すものも、LaunchConfiguration と同じく起動設定で、単独では構成を説明しないので、使う ASG・インスタンスが1つなら畳む。2つ以上の ASG が共有するものは要素のまま残し、`uses` で結ぶ(矢印がないと、どの ASG の起動設定か図から読めないため)。kind は `resource` のまま
 - `ScheduledFargateTask` では、タスク定義はルールも使うので要素のまま残り、`securityGroups` で渡した SG はタスク定義の要素に入る(SG を渡さないときに CDK が作る SG は、もともとタスク定義の construct の下にあるので同じ要素に入る)。ルールの要素には入らない
 
+**親 ID の参照で畳む部品**
+
+API の Route・Integration・Stage のように、親リソースの ID を必須のプロパティで持つ部品は、construct の入れ子の外で作られても親の要素に畳む。CDK のコードを L1 で並べても L2 の中に作っても、同じ図にするため(issue #77)。規則は `src/core/registry.ts` の `PART_RULES` で、付属物の畳み込みの `outgoing` の規則として同じ仕組みで判定する(INV-37)。
+
+| 親 ID のプロパティ | 親の型                                          | 部品の型                                                                                                                                               |
+| ------------------ | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `RestApiId`        | `AWS::ApiGateway::RestApi`                      | `Authorizer`・`Deployment`・`DocumentationPart`・`DocumentationVersion`・`GatewayResponse`・`Method`・`Model`・`RequestValidator`・`Resource`・`Stage` |
+| `ApiId`            | `AWS::ApiGatewayV2::Api`                        | `ApiGatewayManagedOverrides`・`Authorizer`・`Deployment`・`Integration`・`IntegrationResponse`・`Model`・`Route`・`RouteResponse`・`Stage`             |
+| `ApiId`            | `AWS::AppSync::GraphQLApi`、`AWS::AppSync::Api` | `ApiCache`・`ApiKey`・`ChannelNamespace`・`DataSource`・`FunctionConfiguration`・`GraphQLSchema`・`Resolver`・`Type`                                   |
+
+- 表の部品の型は、CloudFormation が親 ID のプロパティを必須にしている型だけ。aws-cdk-lib の L1 が constructor で必須を検査しているかを unit test(`attach.test.ts` の `PART_RULES`)で照合する。部品の名前の文字列や construct ID では判定しない
+- 親 ID が任意の型(`BasePathMapping`)、リストの中に親 ID を持つ型(`UsagePlan` の `ApiStages`)、2つの親を結ぶ型(`ApiMapping`・`BasePathMappingV2`・`DomainNameApiAssociation`)は畳まない
+- 部品の要素が部品の型と補助型のほかのリソース(利用者が同じ construct に置いた Lambda など)を持つときは畳まない。部品と一緒に箱が消えないようにするため
+- 親 ID が他スタックの import やリテラルの ID なら畳まない。親の要素がちょうど1つで、表の親の型のときだけ畳む
+- 畳まれた部品の要素 ID は消え、部品から出ていた関係は親の要素から出る(Integration が指す Lambda への `route` は、もともと API から出ていて変わらない)
+- ALB の TargetGroup は親 ID を持たない(Listener と CodeDeploy の側から指される)ので対象にしない
+
 **アイコンの既定対応**
 
 - kindを決めたリソース(主リソース、なければ要素自身のリソース、Providerなら配下でパス順に最初の補助型でないリソース)のCloudFormation種別から、LikeC4同梱のAWSアイコン(`aws:` で始まるもの)を1つ選び、要素に `icon aws:<名前>` を出力する。`AWS::EC2::SecurityGroup` は LikeC4 に AWS のアイコンが同梱されていないため、同梱の Bootstrap の盾(`bootstrap:shield-lock`)を使う。`aws:` 以外のアイコンはこれだけ。表は `src/core/registry.ts` の `ICON_RULES` で、先に合った規則を使う

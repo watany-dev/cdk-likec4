@@ -22,6 +22,7 @@ import {
   iconOf,
   isAuxiliary,
   matches,
+  PART_RULES,
 } from "../src/core/registry.js";
 import type { AttachRule } from "../src/core/registry.js";
 import type { Json } from "../src/core/ir.js";
@@ -2010,6 +2011,53 @@ describe("generator invariants", () => {
   const sgStackArb = fc.record({
     serviceGroups: fc.array(fc.option(fc.nat({ max: 2 }), { nil: undefined }), { maxLength: 4 }),
     rules: fc.array(sgRuleArb, { maxLength: 6 }),
+  });
+
+  it("INV-37: parts beside their parent, naming it by its required id property, draw byte for byte the same as parts inside the parent's construct", () => {
+    const specArb = fc.constantFrom(...PART_RULES).chain((rule) =>
+      fc.record({
+        rule: fc.constant(rule),
+        parent: fc.constantFrom(...rule.parents),
+        parts: fc.array(
+          fc.record({
+            type: fc.constantFrom(...rule.parts),
+            beside: fc.boolean(),
+            toFunction: fc.boolean(),
+            role: fc.boolean(),
+            byAttribute: fc.boolean(),
+          }),
+          { minLength: 1, maxLength: 6 },
+        ),
+      }),
+    );
+    fc.assert(
+      fc.property(specArb, ({ rule, parent, parts }) => {
+        const draw = (besides: boolean) => {
+          const resources: Record<string, TestResource> = {
+            Parent: { type: parent, path: "Api/Resource" },
+            Fn: { type: "AWS::Lambda::Function", path: "Handler/Resource" },
+          };
+          parts.forEach((part, i) => {
+            const at = besides && part.beside ? `Part${i}` : `Api/Part${i}`;
+            const fnArn = { "Fn::GetAtt": ["Fn", "Arn"] };
+            resources[`P${i}`] = {
+              type: part.type,
+              path: `${at}/Resource`,
+              properties: {
+                [rule.parentId]: part.byAttribute
+                  ? { "Fn::GetAtt": ["Parent", rule.parentId] }
+                  : { Ref: "Parent" },
+                ...(part.toFunction ? { IntegrationUri: fnArn, Integration: { Uri: fnArn } } : {}),
+              },
+            };
+            if (part.role)
+              resources[`R${i}`] = { type: "AWS::IAM::Role", path: `${at}/Role/Resource` };
+          });
+          return generate(assembly(resources));
+        };
+        expect(draw(true)).toEqual(draw(false));
+      }),
+    );
   });
 
   it("INV-24: SG-to-SG rules connect the source group's element → the opened group's element with medium confidence; CIDR, prefix list and non-SG peers make nothing", () => {

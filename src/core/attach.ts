@@ -4,7 +4,7 @@ import { referencedIds } from "./infer-iam.js";
 import { isJsonObject } from "./ir.js";
 import { constructPath } from "./ir.js";
 import type { ConstructPath, Edge, Json } from "./ir.js";
-import { attachRuleOf, matches } from "./registry.js";
+import { attachRuleOf, isAuxiliary, matches } from "./registry.js";
 import type { AttachRule } from "./registry.js";
 
 interface Reference {
@@ -91,6 +91,12 @@ export function attach(folded: Folded, templates: readonly TemplatePaths[]): Att
   for (const accessory of folded.elements) {
     const rule = attachRuleOf(accessory.primaryType);
     if (rule === undefined) continue;
+    const { members } = rule;
+    if (
+      members !== undefined &&
+      !accessory.cfnTypes.every((type) => isAuxiliary(type) || members.includes(type))
+    )
+      continue;
     const users = new Set<Element | undefined>();
     const evidence: EvidenceByUser = new Map();
     for (const { from, key, to, evidence: source } of references) {
