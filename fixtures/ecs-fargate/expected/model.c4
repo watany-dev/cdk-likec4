@@ -25,9 +25,9 @@ specification {
     }
   }
   element module
-  element resource {
+  element network {
     style {
-      color gray
+      color indigo
       shape rectangle
     }
   }
@@ -89,7 +89,7 @@ model {
       }
     }
 
-    vpc = resource 'Vpc' {
+    vpc = network 'Vpc' {
       #generated
       icon aws:virtual-private-cloud
       metadata {

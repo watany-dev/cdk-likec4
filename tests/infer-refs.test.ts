@@ -161,7 +161,56 @@ describe("property reference inference", () => {
       "trigger",
       "other",
     ],
+    [
+      "AWS::Config::RemediationConfiguration",
+      { ConfigRuleName: { Ref: "Other" } },
+      "trigger",
+      "other",
+    ],
+    ["AWS::Config::DeliveryChannel", { S3BucketName: { Ref: "Other" } }, "write", "self"],
+    [
+      "AWS::Athena::WorkGroup",
+      {
+        WorkGroupConfiguration: {
+          ResultConfiguration: {
+            OutputLocation: { "Fn::Join": ["", ["s3://", { Ref: "Other" }, "/results/"]] },
+          },
+        },
+      },
+      "write",
+      "self",
+    ],
+    [
+      "AWS::Athena::WorkGroup",
+      {
+        WorkGroupConfiguration: {
+          ResultConfiguration: { EncryptionConfiguration: { KmsKey: arn("Other") } },
+        },
+      },
+      "uses",
+      "self",
+    ],
     ["AWS::ECR::Repository", { EncryptionConfiguration: { KmsKey: arn("Other") } }, "uses", "self"],
+    ["AWS::FSx::FileSystem", { KmsKeyId: arn("Other") }, "uses", "self"],
+    ["AWS::FSx::StorageVirtualMachine", { FileSystemId: { Ref: "Other" } }, "uses", "self"],
+    [
+      "AWS::FSx::Volume",
+      { OntapConfiguration: { StorageVirtualMachineId: { Ref: "Other" } } },
+      "uses",
+      "self",
+    ],
+    [
+      "AWS::FSx::S3AccessPointAttachment",
+      { OntapConfiguration: { VolumeId: { Ref: "Other" } } },
+      "uses",
+      "self",
+    ],
+    [
+      "AWS::FSx::S3AccessPointAttachment",
+      { OpenZFSConfiguration: { VolumeId: { Ref: "Other" } } },
+      "uses",
+      "self",
+    ],
     ["AWS::EFS::FileSystem", { KmsKeyId: arn("Other") }, "uses", "self"],
     ["AWS::Kinesis::Stream", { StreamEncryption: { KeyId: arn("Other") } }, "uses", "self"],
     ["AWS::Lambda::Function", { KmsKeyArn: arn("Other") }, "uses", "self"],
@@ -187,6 +236,23 @@ describe("property reference inference", () => {
     const [from, to] = owner === "self" ? ["Owner", "Other"] : ["Other", "Owner"];
     expect(edges).toEqual([ref(kind, from, to, `Owner: ${type}`)]);
     expect(warnings).toEqual([]);
+  });
+
+  it("names the full property path of an FSx access point volume outside the stack", () => {
+    const attachment = (properties: Record<string, Json>): TestResource => ({
+      type: "AWS::FSx::S3AccessPointAttachment",
+      path: "Ap/Resource",
+      properties,
+    });
+    for (const engine of ["OntapConfiguration", "OpenZFSConfiguration"])
+      expect(
+        infer({ Ap: attachment({ [engine]: { VolumeId: "fsvol-0123456789abcdef0" } }) }),
+      ).toEqual({
+        edges: [],
+        warnings: [
+          `Reference Ap (AWS::FSx::S3AccessPointAttachment): ${engine}.VolumeId is not in this stack; no relation inferred.`,
+        ],
+      });
   });
 
   it("points a resource at the web ACL that a WAF association attaches to it", () => {

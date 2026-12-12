@@ -32,7 +32,7 @@ const logBuckets = (r: CfnResource): End => ({
   ),
 });
 
-const REFS: readonly (readonly [EdgeKind, Readonly<Record<string, Ends>>])[] = [
+const REFS: readonly (readonly [EdgeKind, Readonly<Record<string, Ends | readonly Ends[]>>])[] = [
   [
     "trigger",
     {
@@ -41,17 +41,28 @@ const REFS: readonly (readonly [EdgeKind, Readonly<Record<string, Ends>>])[] = [
       "AWS::RDS::EventSubscription": (r) => [self(r), at(r, "SnsTopicArn")],
       "AWS::Chatbot::SlackChannelConfiguration": chatChannel,
       "AWS::Chatbot::MicrosoftTeamsChannelConfiguration": chatChannel,
+      "AWS::Config::RemediationConfiguration": (r) => [at(r, "ConfigRuleName"), self(r)],
     },
   ],
   ["monitor", { "AWS::CloudWatch::Alarm": alarmDimensions }],
   [
     "uses",
     {
+      "AWS::Athena::WorkGroup": selfTo(
+        "WorkGroupConfiguration.ResultConfiguration.EncryptionConfiguration.KmsKey",
+      ),
       "AWS::CloudFront::Distribution": selfTo("DistributionConfig.WebACLId"),
       "AWS::CloudTrail::Trail": selfTo("KMSKeyId"),
       "AWS::DynamoDB::Table": selfTo("SSESpecification.KMSMasterKeyId"),
       "AWS::ECR::Repository": selfTo("EncryptionConfiguration.KmsKey"),
       "AWS::EFS::FileSystem": selfTo("KmsKeyId"),
+      "AWS::FSx::FileSystem": selfTo("KmsKeyId"),
+      "AWS::FSx::S3AccessPointAttachment": [
+        selfTo("OntapConfiguration.VolumeId"),
+        selfTo("OpenZFSConfiguration.VolumeId"),
+      ],
+      "AWS::FSx::StorageVirtualMachine": selfTo("FileSystemId"),
+      "AWS::FSx::Volume": selfTo("OntapConfiguration.StorageVirtualMachineId"),
       "AWS::Kinesis::Stream": selfTo("StreamEncryption.KeyId"),
       "AWS::Lambda::Function": selfTo("KmsKeyArn"),
       "AWS::RDS::DBCluster": (r) => [self(r), at(r, "KmsKeyId", "PerformanceInsightsKmsKeyId")],
@@ -69,8 +80,10 @@ const REFS: readonly (readonly [EdgeKind, Readonly<Record<string, Ends>>])[] = [
   [
     "write",
     {
+      "AWS::Athena::WorkGroup": selfTo("WorkGroupConfiguration.ResultConfiguration.OutputLocation"),
       "AWS::CloudFront::Distribution": selfTo("DistributionConfig.Logging.Bucket"),
       "AWS::CloudTrail::Trail": selfTo("S3BucketName"),
+      "AWS::Config::DeliveryChannel": selfTo("S3BucketName"),
       "AWS::EC2::FlowLog": selfTo("LogDestination"),
       "AWS::ElasticLoadBalancingV2::LoadBalancer": (r) => [self(r), logBuckets(r)],
       "AWS::S3::Bucket": selfTo("LoggingConfiguration.DestinationBucketName"),

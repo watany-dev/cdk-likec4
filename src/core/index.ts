@@ -120,8 +120,9 @@ export function generate(input: GenerateInput): GenerateResult {
     );
     return { stack: { layout, templates: visible }, model, folded, hidden: hiddenByFile };
   });
-  const resolved = resolveStacks(stacks);
-  const groups = resolveStacks(stacks, (node) => node.cfnType === "AWS::EC2::SecurityGroup");
+  const resolve = resolveStacks(stacks);
+  const resolved = resolve();
+  const groups = resolve((node) => node.cfnType === "AWS::EC2::SecurityGroup");
   const logged = resolveStacks(
     stacks.map((each) => ({
       ...each,
@@ -139,7 +140,7 @@ export function generate(input: GenerateInput): GenerateResult {
         ]),
       },
     })),
-  );
+  )();
   let first = 0;
   const byStack = stacks.map(({ stack }) => logged.slice(first, (first += stack.templates.length)));
   // For one direction, event sources win over integrations, integrations over IAM, IAM over
