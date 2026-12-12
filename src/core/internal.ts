@@ -99,7 +99,7 @@ const ROLE_FQN = "aws-cdk-lib.aws_iam.Role";
 export function pipelineByDefaultPolicy(
   stack: TreeNode,
   template: Template,
-): ReadonlyMap<string, ConstructPath> {
+): ReadonlyMap<string, ConstructPath | undefined> {
   const pipelineOf = new Map<ConstructPath | undefined, ConstructPath>();
   const rules = Object.values(CDK_PIPELINES_ROLES);
   for (const pipeline of nodes(stack).filter((node) => node.fqn === CDK_PIPELINES_FQN))
@@ -110,9 +110,6 @@ export function pipelineByDefaultPolicy(
     }
   const pathOf = resourcePathOf(stack);
   return new Map(
-    template.resources.flatMap((resource) => {
-      const pipeline = pipelineOf.get(pathOf(resource));
-      return pipeline === undefined ? [] : [[resource.logicalId, pipeline] as const];
-    }),
+    template.resources.map((resource) => [resource.logicalId, pipelineOf.get(pathOf(resource))]),
   );
 }

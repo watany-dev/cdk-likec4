@@ -183,7 +183,7 @@ export function inferIam(
   template: Template,
   absorbedBy: ReadonlyMap<string, ConstructPath>,
   hidden: ReadonlySet<string> = new Set(),
-  pipelineByDefaultPolicy: ReadonlyMap<string, ConstructPath> = new Map(),
+  pipelineByDefaultPolicy: ReadonlyMap<string, ConstructPath | undefined> = new Map(),
 ): IamResult {
   const ids = new Set(template.resources.map((resource) => resource.logicalId));
   const resolve = (value: Json | undefined) =>

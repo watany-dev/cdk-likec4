@@ -118,7 +118,7 @@ export function generate(input: GenerateInput): GenerateResult {
   const assembly = readAssembly(input.files);
   const warnings = assembly.manifests.flatMap(manifestWarnings);
   const tree = parseTree(assembly.tree);
-  const pipelinePolicies = new Map<string, ReadonlyMap<string, ConstructPath>>();
+  const pipelinePolicies = new Map<string, ReadonlyMap<string, ConstructPath | undefined>>();
   const stacks = assembly.stacks.map(({ layout, templates }) => {
     const roots = scopeTemplates(layout, tree, templates).map(({ root }) => root);
     const hiddenByFile = new Map<string, ReadonlySet<string>>();
