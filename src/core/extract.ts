@@ -1,4 +1,4 @@
-import type { StackLayout, StackTemplate, TreeNode } from "./assembly.js";
+import type { StackInput, StackLayout, StackTemplate, Template, TreeNode } from "./assembly.js";
 import { InputError } from "./errors.js";
 import { constructPath } from "./ir.js";
 import type { ConstructPath, Model, Node } from "./ir.js";
@@ -16,6 +16,7 @@ const PATH_METADATA_FIX =
 
 const NESTED_STACK_FQN = "aws-cdk-lib.NestedStack";
 const STACK_FQN = "aws-cdk-lib.Stack";
+const PRODUCT_STACK_FQN = "aws-cdk-lib.aws_servicecatalog.ProductStack";
 
 const ASSET_METADATA_FIX =
   "Synthesize with asset metadata enabled: the CDK CLI enables it unless `--no-asset-metadata` or " +
@@ -25,12 +26,15 @@ const ASSET_METADATA_FIX =
 const RESYNTH_TOGETHER =
   "Re-run `cdk synth` so that the templates and tree.json come from the same synthesis.";
 
-/** True for a construct that starts another stack's resources: a nested stack or a child Stack. */
+/**
+ * True for a construct that starts another template's resources: a nested stack, a child Stack or
+ * a Service Catalog ProductStack.
+ */
 function startsStack(node: TreeNode): boolean {
-  return node.fqn === NESTED_STACK_FQN || node.fqn === STACK_FQN;
+  return [NESTED_STACK_FQN, STACK_FQN, PRODUCT_STACK_FQN].includes(node.fqn as string);
 }
 
-/** `root` and the nodes below it, without entering a nested stack or another Stack below `root`. */
+/** `root` and the nodes below it, without entering a construct that starts another template. */
 function scope(root: TreeNode): TreeNode[] {
   return [root, ...root.children.filter((child) => !startsStack(child)).flatMap(scope)];
 }
@@ -75,14 +79,16 @@ export function scopeTemplates(
       "Re-run `cdk synth` so that manifest.json and tree.json come from the same synthesis.",
     );
   const scoped = new Map<string, ScopedTemplate>();
-  for (const { file, template, parent } of templates) {
+  for (const { file, template, parent, product } of templates) {
     const root =
-      parent === undefined
-        ? stack
-        : nestedStackOf(
-            stack,
-            scoped.get(parent.file)?.paths.get(parent.logicalId) as ConstructPath,
-          );
+      product !== undefined
+        ? findNode(stack, product)
+        : parent === undefined
+          ? stack
+          : nestedStackOf(
+              stack,
+              scoped.get(parent.file)?.paths.get(parent.logicalId) as ConstructPath,
+            );
     if (root === undefined)
       throw new InputError(
         `${parent?.file} resource ${parent?.logicalId} names the nested template ${file}, ` +
@@ -130,6 +136,80 @@ export function scopeTemplates(
       ASSET_METADATA_FIX,
     );
   return [...scoped.values()];
+}
+
+/**
+ * True when `template` declares exactly the L1 constructs below the ProductStack `node`: each at
+ * its construct path under the logical id that tree.json gives it, if any.
+ */
+function isCurrentTemplate(node: TreeNode, template: Template): boolean {
+  const below = new Map(
+    scope(node)
+      .slice(1)
+      .map((each) => [each.path, each.logicalId]),
+  );
+  const declared = new Map(template.resources.map(({ path, logicalId }) => [path, logicalId]));
+  return (
+    template.resources.every(
+      ({ path, logicalId }) =>
+        path !== undefined && below.has(path) && (below.get(path) ?? logicalId) === logicalId,
+    ) &&
+    [...below].every(
+      ([path, logicalId]) => logicalId === undefined || declared.get(path) === logicalId,
+    )
+  );
+}
+
+/**
+ * The stack's templates, then the template of each ProductStack below the stack whose current
+ * template a product version loads, and a warning for each version that loads no such template.
+ * A ProductStack's template is drawn like a nested stack's, without its exports: it is deployed
+ * later, by Service Catalog, so nothing in the assembly imports them.
+ */
+export function withProducts(
+  tree: TreeNode,
+  { layout, templates, products }: StackInput,
+): { readonly templates: readonly StackTemplate[]; readonly warnings: readonly string[] } {
+  const declared = new Map(
+    scopeTemplates(layout, tree, templates).map(({ file, paths }) => [file, paths]),
+  );
+  const below = (node: TreeNode): TreeNode[] =>
+    node.children
+      .filter((child) => child.fqn !== STACK_FQN)
+      .flatMap((child) => [child, ...below(child)]);
+  const productStacks = below(findNode(tree, layout.stackPath) as TreeNode).filter(
+    (node) => node.fqn === PRODUCT_STACK_FQN,
+  );
+  const loaded = [
+    ...new Map(
+      products.flatMap(({ loads }) => (loads === undefined ? [] : [[loads.file, loads.template]])),
+    ),
+  ].sort(([a], [b]) => (a < b ? -1 : 1));
+  const owners = new Map<string, TreeNode>();
+  for (const [file, template] of loaded) {
+    const owner = productStacks.find((node) => isCurrentTemplate(node, template));
+    if (owner !== undefined) owners.set(file, owner);
+  }
+  const drawn = new Map<ConstructPath, StackTemplate>();
+  for (const [file, template] of loaded) {
+    const owner = owners.get(file);
+    if (owner !== undefined && !drawn.has(owner.path))
+      drawn.set(owner.path, { file, template: { ...template, exports: [] }, product: owner.path });
+  }
+  const warnings = products.flatMap(({ declaredIn, logicalId, version, loads }) => {
+    if (loads !== undefined && owners.has(loads.file)) return [];
+    const path = declared.get(declaredIn)?.get(logicalId) as ConstructPath;
+    const reason =
+      loads === undefined
+        ? "it loads no template file of the assembly"
+        : "the template file it loads is not the current template of a ProductStack in tree.json";
+    return [
+      `Service Catalog product ${path.replace(/\/Resource$/, "")} version ` +
+        `${typeof version === "string" ? version : `at index ${version}`}: ${reason}; ` +
+        "its resources are not in the diagram.",
+    ];
+  });
+  return { templates: [...templates, ...drawn.values()], warnings };
 }
 
 /**
