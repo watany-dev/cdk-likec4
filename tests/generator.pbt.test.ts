@@ -11,7 +11,7 @@ import { InputError } from "../src/core/errors.js";
 import { inferEvents } from "../src/core/infer-events.js";
 import { inferIntegrations } from "../src/core/infer-integrations.js";
 import { inferNetwork } from "../src/core/infer-network.js";
-import { inferIam, referencedIds } from "../src/core/infer-iam.js";
+import { inferIam, kindFor, POLLERS, referencedIds } from "../src/core/infer-iam.js";
 import { inferRefs } from "../src/core/infer-refs.js";
 import { generate } from "../src/core/index.js";
 import type { GenerateInput } from "../src/core/index.js";
@@ -464,6 +464,98 @@ describe("generator invariants", () => {
             if (from === to || triggered.has(direction(from, to))) continue;
             expect(kinds.get(direction(from, to))).toBe("route");
           }
+        },
+      ),
+    );
+  });
+
+  const POLLED = POLLERS["AWS::Lambda::EventSourceMapping"]?.actions ?? [];
+  const pollSourceTypes = {
+    sqs: "AWS::SQS::Queue",
+    dynamodb: "AWS::DynamoDB::Table",
+    kinesis: "AWS::Kinesis::Stream",
+  } as const;
+  const receiverArb = fc.record({
+    mapped: fc.boolean(),
+    actions: fc.subarray(
+      [...POLLED, "sqs:SendMessage", "dynamodb:PutItem", "dynamodb:GetItem", "kinesis:PutRecord"],
+      { minLength: 1 },
+    ),
+  });
+
+  it("INV-13: a receiver's grants that only its event source mapping's poller uses become evidence of the trigger, never a relation back to the source", () => {
+    fc.assert(
+      fc.property(
+        fc.constantFrom(...(Object.keys(pollSourceTypes) as (keyof typeof pollSourceTypes)[])),
+        fc.array(receiverArb, { minLength: 1, maxLength: 3 }),
+        (service, receivers) => {
+          const resources: Record<string, TestResource> = {
+            Src: { type: pollSourceTypes[service], path: "Src/Resource" },
+          };
+          receivers.forEach(({ mapped, actions }, i) => {
+            resources[`F${i}`] = {
+              type: "AWS::Lambda::Function",
+              path: `F${i}/Resource`,
+              properties: { Role: { "Fn::GetAtt": [`F${i}Role`, "Arn"] } },
+            };
+            resources[`F${i}Role`] = { type: "AWS::IAM::Role", path: `F${i}/Role/Resource` };
+            resources[`F${i}Policy`] = {
+              type: "AWS::IAM::Policy",
+              path: `F${i}/Role/Policy/Resource`,
+              properties: {
+                Roles: [{ Ref: `F${i}Role` }],
+                PolicyDocument: {
+                  Statement: [
+                    {
+                      Effect: "Allow",
+                      Action: actions,
+                      Resource: { "Fn::GetAtt": ["Src", "Arn"] },
+                    },
+                  ],
+                },
+              },
+            };
+            if (mapped)
+              resources[`F${i}Esm`] = {
+                type: "AWS::Lambda::EventSourceMapping",
+                path: `F${i}/Esm/Resource`,
+                properties: {
+                  EventSourceArn: { "Fn::GetAtt": ["Src", "Arn"] },
+                  FunctionName: { Ref: `F${i}` },
+                },
+              };
+          });
+          const { model } = generate(assembly(resources));
+          const blocks = new Map(
+            [...model.matchAll(/^ {4}(\S+) -\[(\w+)\]-> (\S+) \{\n((?: {6}.*\n)*)/gm)].map((m) => [
+              `${m[1]}->${m[3]}`,
+              {
+                kind: m[2],
+                evidence: [...(m[4] as string).matchAll(/evidence '(.*)'/g)].map((e) => e[1]),
+              },
+            ]),
+          );
+          receivers.forEach(({ mapped, actions }, i) => {
+            const polled = mapped ? actions.filter((action) => POLLED.includes(action)) : [];
+            const rest = actions.filter((action) => !polled.includes(action));
+            const back = blocks.get(`f${i}->src`);
+            if (rest.length === 0) expect(back).toBeUndefined();
+            else
+              expect(back).toEqual({
+                kind: kindFor(rest),
+                evidence: [`F${i}Policy: ${[...rest].sort().join(", ")}`],
+              });
+            const trigger = blocks.get(`src->f${i}`);
+            if (!mapped) expect(trigger).toBeUndefined();
+            else
+              expect(trigger).toEqual({
+                kind: "trigger",
+                evidence: [
+                  `F${i}Esm: AWS::Lambda::EventSourceMapping`,
+                  ...(polled.length > 0 ? [`F${i}Policy: ${[...polled].sort().join(", ")}`] : []),
+                ],
+              });
+          });
         },
       ),
     );

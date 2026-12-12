@@ -267,8 +267,8 @@ describe("event-source and IAM relations together", () => {
     expect(model).not.toContain("-[invoke]->");
   });
 
-  it("keeps both when IAM and the event source point opposite ways", () => {
-    const { model } = generate(
+  const polling = (actions: Json, more: Record<string, TestResource> = {}) =>
+    generate(
       assembly({
         Fn: {
           type: "AWS::Lambda::Function",
@@ -282,7 +282,7 @@ describe("event-source and IAM relations together", () => {
           properties: {
             Roles: [{ Ref: "FnRole" }],
             PolicyDocument: {
-              Statement: [{ Effect: "Allow", Action: "sqs:ReceiveMessage", Resource: arn("Jobs") }],
+              Statement: [{ Effect: "Allow", Action: actions, Resource: arn("Jobs") }],
             },
           },
         },
@@ -292,9 +292,66 @@ describe("event-source and IAM relations together", () => {
           path: "Fn/Esm/Resource",
           properties: { EventSourceArn: arn("Jobs"), FunctionName: { Ref: "Fn" } },
         },
+        ...more,
       }),
+    ).model;
+
+  it("draws only the trigger when the receiver's role allows just what its event source mapping polls with", () => {
+    const model = polling(["sqs:ReceiveMessage", "sqs:DeleteMessage", "SQS:GetQueueAttributes"]);
+    expect(model).not.toContain("fn -[");
+    expect(model).toContain(
+      [
+        "jobs -[trigger]-> fn {",
+        "      metadata {",
+        "        via 'event-source'",
+        "        confidence 'high'",
+        "        evidence 'Esm: AWS::Lambda::EventSourceMapping'",
+        "        evidence 'FnPolicy: SQS:GetQueueAttributes, sqs:DeleteMessage, sqs:ReceiveMessage'",
+      ].join("\n"),
     );
+  });
+
+  it("keeps an IAM relation with only the actions that the event source mapping does not take", () => {
+    const model = polling(["sqs:ReceiveMessage", "sqs:SendMessage"]);
+    expect(model).toContain(
+      [
+        "fn -[write]-> jobs {",
+        "      metadata {",
+        "        via 'iam'",
+        "        confidence 'high'",
+        "        evidence 'FnPolicy: sqs:SendMessage'",
+      ].join("\n"),
+    );
+    expect(model).toContain("evidence 'FnPolicy: sqs:ReceiveMessage'");
+  });
+
+  it("keeps the IAM relations of principals that no event source mapping feeds", () => {
+    const model = polling("sqs:ReceiveMessage", {
+      Other: {
+        type: "AWS::Lambda::Function",
+        path: "Other/Resource",
+        properties: { Role: arn("OtherRole") },
+      },
+      OtherRole: { type: "AWS::IAM::Role", path: "Other/ServiceRole/Resource" },
+      OtherPolicy: {
+        type: "AWS::IAM::Policy",
+        path: "Other/ServiceRole/DefaultPolicy/Resource",
+        properties: {
+          Roles: [{ Ref: "OtherRole" }],
+          PolicyDocument: {
+            Statement: [{ Effect: "Allow", Action: "sqs:ReceiveMessage", Resource: arn("Jobs") }],
+          },
+        },
+      },
+    });
+    expect(model).toContain("other -[read]-> jobs {");
+    expect(model).not.toContain("fn -[read]-> jobs {");
+  });
+
+  it("keeps an IAM relation to a source when no event source mapping reads it", () => {
+    const model = polling("sqs:ReceiveMessage", {
+      Esm: { type: "AWS::SQS::Queue", path: "Other/Resource" },
+    });
     expect(model).toContain("fn -[read]-> jobs {");
-    expect(model).toContain("jobs -[trigger]-> fn {");
   });
 });
