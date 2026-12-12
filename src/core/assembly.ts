@@ -1,5 +1,6 @@
 import { InputError } from "./errors.js";
 import { constructPath, isJsonObject } from "./ir.js";
+import { refAliases } from "./kms-alias.js";
 import type { ConstructPath, Json, JsonObject } from "./ir.js";
 
 export const SUPPORTED_MANIFEST_MAJORS: readonly number[] = [55];
@@ -15,6 +16,8 @@ export interface StackLayout {
   /** Construct path of the innermost Stage around the stack, absent outside Stages. */
   readonly stagePath?: ConstructPath;
   readonly templateFile: string;
+  /** `properties.stackName` of the artifact, which CDK writes when it differs from the artifact id. */
+  readonly stackName?: string;
 }
 
 export interface StackTemplate {
@@ -137,19 +140,20 @@ function walk(get: (file: string) => Json | undefined): Assembly | undefined {
     manifests.push(manifest);
     for (const [id, artifact] of artifacts(manifest, file)) {
       const what = `${file} artifact ${id}`;
-      if (artifact.type === "aws:cloudformation:stack")
+      if (artifact.type === "aws:cloudformation:stack") {
+        const properties = expectObject(artifact.properties, `${what} properties`);
+        const stackName = optionalString(properties.stackName);
         layouts.push({
           artifactId: id,
           stackPath: constructPath(optionalString(artifact.displayName) ?? id),
           ...(stagePath === undefined ? {} : { stagePath }),
           templateFile: resolveSibling(
             file,
-            relativeFile(
-              expectObject(artifact.properties, `${what} properties`).templateFile,
-              `${what} properties.templateFile`,
-            ),
+            relativeFile(properties.templateFile, `${what} properties.templateFile`),
           ),
+          ...(stackName === undefined ? {} : { stackName }),
         });
+      }
       if (artifact.type === "cdk:cloud-assembly") {
         const properties = expectObject(artifact.properties, `${what} properties`);
         const directory = relativeFile(
@@ -278,30 +282,32 @@ export function parseTemplate(json: Json | undefined, file: string): Template {
     (entry): entry is [string, JsonObject] => isJsonObject(entry[1]),
   );
   const nestedStacks: [string, string][] = [];
-  const parsed = Object.entries(resources)
-    .map(([logicalId, value]): CfnResource => {
-      const what = `${file} resource ${logicalId}`;
-      const resource = expectObject(value, what);
-      const type = expectString(resource.Type, `${what} Type`);
-      const metadata = isJsonObject(resource.Metadata) ? resource.Metadata : {};
-      const path = optionalString(metadata["aws:cdk:path"]);
-      if (
-        type === "AWS::CloudFormation::Stack" &&
-        metadata["aws:asset:property"] === "TemplateURL" &&
-        metadata["aws:asset:path"] !== undefined
-      )
-        nestedStacks.push([
+  const parsed = refAliases(
+    Object.entries(resources)
+      .map(([logicalId, value]): CfnResource => {
+        const what = `${file} resource ${logicalId}`;
+        const resource = expectObject(value, what);
+        const type = expectString(resource.Type, `${what} Type`);
+        const metadata = isJsonObject(resource.Metadata) ? resource.Metadata : {};
+        const path = optionalString(metadata["aws:cdk:path"]);
+        if (
+          type === "AWS::CloudFormation::Stack" &&
+          metadata["aws:asset:property"] === "TemplateURL" &&
+          metadata["aws:asset:path"] !== undefined
+        )
+          nestedStacks.push([
+            logicalId,
+            relativeFile(metadata["aws:asset:path"], `${what} Metadata aws:asset:path`),
+          ]);
+        return {
           logicalId,
-          relativeFile(metadata["aws:asset:path"], `${what} Metadata aws:asset:path`),
-        ]);
-      return {
-        logicalId,
-        type,
-        ...(path === undefined ? {} : { path: constructPath(path) }),
-        properties: isJsonObject(resource.Properties) ? resource.Properties : {},
-      };
-    })
-    .sort((a, b) => (a.logicalId < b.logicalId ? -1 : 1));
+          type,
+          ...(path === undefined ? {} : { path: constructPath(path) }),
+          properties: isJsonObject(resource.Properties) ? resource.Properties : {},
+        };
+      })
+      .sort((a, b) => (a.logicalId < b.logicalId ? -1 : 1)),
+  );
   return {
     resources: parsed,
     exports: [
