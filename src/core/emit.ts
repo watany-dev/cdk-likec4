@@ -113,6 +113,8 @@ const SPLIT_VIEWS: readonly {
   readonly title: string;
   readonly kindAt: readonly ("target" | "source")[];
   readonly hidesModules: boolean;
+  /** Also draw the relations into each element of another kind that has a relation into the kind. */
+  readonly feeders: boolean;
 }[] = [
   {
     kind: "alarm",
@@ -120,6 +122,7 @@ const SPLIT_VIEWS: readonly {
     title: "Alarms",
     kindAt: ["source", "target"],
     hidesModules: false,
+    feeders: true,
   },
   {
     kind: "key",
@@ -127,6 +130,7 @@ const SPLIT_VIEWS: readonly {
     title: "Encryption",
     kindAt: ["target", "source"],
     hidesModules: true,
+    feeders: false,
   },
 ];
 
@@ -215,15 +219,16 @@ export function compare(a: string, b: string): number {
 interface End {
   readonly module: string;
   readonly id?: string;
+  readonly kind?: ElementKind;
   readonly path: ConstructPath;
 }
 
-/** `<module>.<id>` for a relation between modules. */
-function dotted(end: End): string {
+/** `<module>.<id>` for a relation between modules, or for a view naming the end. */
+function dotted(end: End, referrer = "a relation from another stack"): string {
   if (end.id === undefined) return end.module;
   if (/^_[0-9]/.test(end.id))
     throw new InputError(
-      `Construct ${end.path} has the LikeC4 id ${end.id}, which a relation from another stack cannot reference.`,
+      `Construct ${end.path} has the LikeC4 id ${end.id}, which ${referrer} cannot reference.`,
       "Rename the construct so that its stack-relative path starts with a letter; LikeC4 does not " +
         "resolve an id that starts with _ and a digit after a dot.",
     );
@@ -294,7 +299,7 @@ export function emit(
         );
       ids.set(id, path);
       const cdkPath = constructPath(`${stackPath}/${path}`);
-      ends.set(cdkPath, { module: moduleId, id, path: cdkPath });
+      ends.set(cdkPath, { module: moduleId, id, kind: element.kind, path: cdkPath });
       return {
         id,
         kind: element.kind,
@@ -318,6 +323,8 @@ export function emit(
       const inner = from.module === to.module;
       return {
         ...edge,
+        source: from,
+        target: to,
         evidence: edge.evidence.map(maskAccountIds),
         module: inner ? from.module : undefined,
         fromRef: inner ? (from.id ?? from.module) : dotted(from),
@@ -405,8 +412,34 @@ export function emit(
     const owners = modules.filter((module) =>
       module.elements.some((element) => element.kind === split.kind),
     );
+    // LikeC4 cannot follow two hops, so each relation into a feeder is named by its feeder and source module.
+    const feeders = new Set(
+      relations
+        .filter(
+          ({ source, target }) =>
+            target.kind === split.kind &&
+            source.kind !== undefined &&
+            !SPLIT_KINDS.has(source.kind),
+        )
+        .map(({ source }) => source),
+    );
+    const feeding = split.feeders
+      ? [
+          ...new Set(
+            relations
+              .filter(({ target }) => feeders.has(target))
+              .map(({ source, target }) => ({
+                to: dotted(target, `the ${split.view} view`),
+                from: source.module,
+              }))
+              .sort((a, b) => compare(a.to, b.to) || compare(a.from, b.from))
+              .map(({ from, to }) => `include ${from}.* -> ${to}`),
+          ),
+        ]
+      : [];
     return {
       ...split,
+      feeding,
       ofModule: (module: { id: string }) => `${module.id}.* where kind is ${split.kind}`,
       owners,
       claimed:
@@ -461,6 +494,7 @@ export function emit(
                       : `include * -> ${module.id}.* where target.kind is ${split.kind}`,
                   ),
                 ]),
+                ...split.feeding,
                 ...splits.slice(0, index).flatMap((earlier) => earlier.claimed),
                 // LikeC4 adds the module boxes of a relation between modules that two includes match.
                 ...(several && split.hidesModules ? ["exclude * where kind is module"] : []),

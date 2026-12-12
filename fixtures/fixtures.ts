@@ -1,6 +1,7 @@
 /** Golden-test sample apps. Each one is defined in-process and synthesized without AWS access. */
 import { App } from "aws-cdk-lib";
 import { defineApp as apiLambdaDynamodb } from "./api-lambda-dynamodb/app.js";
+import { defineApp as auditDetection } from "./audit-detection/app.js";
 import { defineApp as artifactStore } from "./artifact-store/app.js";
 import { defineApp as customResources } from "./custom-resources/app.js";
 import { defineApp as ec2Autoscaling } from "./ec2-autoscaling/app.js";
@@ -13,6 +14,7 @@ import { defineApp as stageNested } from "./stage-nested/app.js";
 export const FIXTURES = {
   "api-lambda-dynamodb": apiLambdaDynamodb,
   "artifact-store": artifactStore,
+  "audit-detection": auditDetection,
   "custom-resources": customResources,
   "ec2-autoscaling": ec2Autoscaling,
   "ecs-fargate": ecsFargate,

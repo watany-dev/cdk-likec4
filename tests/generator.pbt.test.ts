@@ -1201,6 +1201,156 @@ describe("generator invariants", () => {
     );
   }, 120000);
 
+  it("INV-36: the alarms view draws the relations with an alarm at either end and the relations into each element that is neither an alarm nor a key and has a relation into an alarm; nothing else, and no module boxes it would not draw without them", async () => {
+    const numRuns = Math.ceil((fc.readConfigureGlobal().numRuns ?? 100) / 10);
+    const names = ["A", "B", "C", "D", "E", "F"] as const;
+    const elementArb = fc.uniqueArray(
+      fc.record({
+        name: fc.constantFrom(...names),
+        stack: fc.constantFrom("S", "T"),
+        kind: fc.constantFrom("alarm", "management", "function", "key", "topic"),
+      }),
+      { selector: (element) => element.name, minLength: 1, maxLength: 6 },
+    );
+    const relationArb = fc.uniqueArray(
+      fc.record({
+        from: fc.constantFrom(...names),
+        to: fc.constantFrom(...names),
+        kind: fc.constantFrom("write", "publish", "trigger", "uses"),
+      }),
+      { selector: ({ from, to }) => `${from}->${to}`, maxLength: 10 },
+    );
+    type Elements = typeof elementArb extends fc.Arbitrary<infer T> ? T : never;
+    type Relations = typeof relationArb extends fc.Arbitrary<infer T> ? T : never;
+    const trailToFilterToAlarmAcrossStacks: [Elements, Relations] = [
+      [
+        { name: "A", stack: "S", kind: "management" },
+        { name: "B", stack: "T", kind: "management" },
+        { name: "C", stack: "T", kind: "alarm" },
+        { name: "D", stack: "T", kind: "topic" },
+        { name: "E", stack: "S", kind: "function" },
+      ],
+      [
+        { from: "A", to: "B", kind: "write" },
+        { from: "B", to: "C", kind: "publish" },
+        { from: "C", to: "D", kind: "trigger" },
+        { from: "E", to: "A", kind: "write" },
+        { from: "E", to: "D", kind: "publish" },
+      ],
+    ];
+    const keyAndAlarmFeedingAnAlarm: [Elements, Relations] = [
+      [
+        { name: "A", stack: "S", kind: "key" },
+        { name: "B", stack: "S", kind: "alarm" },
+        { name: "C", stack: "S", kind: "alarm" },
+        { name: "D", stack: "S", kind: "function" },
+        { name: "E", stack: "S", kind: "management" },
+      ],
+      [
+        { from: "A", to: "C", kind: "uses" },
+        { from: "B", to: "C", kind: "trigger" },
+        { from: "D", to: "A", kind: "uses" },
+        { from: "E", to: "B", kind: "write" },
+      ],
+    ];
+    // Two includes match a relation between modules, so LikeC4 draws both module boxes with or without feeders.
+    const alarmToAlarmAcrossStacks: [Elements, Relations] = [
+      [
+        { name: "A", stack: "T", kind: "alarm" },
+        { name: "B", stack: "S", kind: "alarm" },
+      ],
+      [{ from: "A", to: "B", kind: "write" }],
+    ];
+    await fc.assert(
+      fc.asyncProperty(elementArb, relationArb, async (elements, candidates) => {
+        const byName = new Map(elements.map((element) => [element.name, element]));
+        const stacks = [...new Set(elements.map(({ stack }) => stack))].sort();
+        const listed = candidates.filter(
+          ({ from, to }) => from !== to && byName.has(from) && byName.has(to),
+        );
+        const text = emit(
+          stacks.map((stack) => ({
+            stackPath: constructPath(stack),
+            elements: elements
+              .filter((element) => element.stack === stack)
+              .map(({ name, kind }) => ({
+                path: constructPath(name),
+                primaryType: "T",
+                kind,
+                icon: undefined,
+                cfnTypes: [],
+              })),
+          })),
+          listed.map(({ from, to, kind }) => ({
+            from: constructPath(`${byName.get(from)?.stack}/${from}`),
+            to: constructPath(`${byName.get(to)?.stack}/${to}`),
+            kind,
+            via: "ref",
+            confidence: "high",
+            evidence: [`${from}: T`],
+          })),
+        );
+        const kindOf = (name: (typeof names)[number]) => byName.get(name)?.kind;
+        const at = (name: (typeof names)[number]) =>
+          `${toId(byName.get(name)?.stack as string)}.${toId(name)}`;
+        const touching = listed.filter(
+          ({ from, to }) => kindOf(from) === "alarm" || kindOf(to) === "alarm",
+        );
+        const feeders = new Set(
+          touching
+            .filter(
+              ({ from, to }) =>
+                kindOf(to) === "alarm" && !["alarm", "key"].includes(kindOf(from) as string),
+            )
+            .map(({ from }) => from),
+        );
+        const fed = listed.filter(({ to }) => feeders.has(to));
+        const expected = [
+          ...new Set([...touching, ...fed].map(({ from, to }) => `${at(from)}->${at(to)}`)),
+        ].sort();
+        // The same model without the lines that name a feeder: the view as it was before them.
+        const unfed = text.replace(/^ {4}include \w+\.\* -> \w+\.\w+\n/gm, "");
+        expect(unfed === text).toBe(fed.length === 0);
+        const likec4 = await LikeC4.fromSource(text);
+        const before = await LikeC4.fromSource(unfed);
+        try {
+          expect(likec4.getErrors()).toEqual([]);
+          const view = (await likec4.computedModel()).findView("alarms");
+          expect(view !== null).toBe(elements.some(({ kind }) => kind === "alarm"));
+          if (view === null) return;
+          expect(
+            [...view.edges()]
+              .flatMap((edge) => [...edge.relationships()])
+              .map((relation) => `${relation.source.id}->${relation.target.id}`)
+              .sort(),
+          ).toEqual(expected);
+          const ends = [
+            ...elements.filter(({ kind }) => kind === "alarm").map(({ name }) => at(name)),
+            ...expected.flatMap((relation) => relation.split("->")),
+          ];
+          const ids = (nodes: Iterable<{ id: string }>) => [...nodes].map(({ id }) => id).sort();
+          const [shown, boxes] = [true, false].map((dotted) =>
+            ids(view.nodes()).filter((id) => id.includes(".") === dotted),
+          );
+          expect(shown).toEqual([...new Set(ends)].sort());
+          const earlier = (await before.computedModel()).findView("alarms");
+          expect(boxes).toEqual(ids(earlier?.nodes() ?? []).filter((id) => !id.includes(".")));
+        } finally {
+          await likec4.dispose();
+          await before.dispose();
+        }
+      }),
+      {
+        numRuns,
+        examples: [
+          trailToFilterToAlarmAcrossStacks,
+          keyAndAlarmFeedingAnAlarm,
+          alarmToAlarmAcrossStacks,
+        ],
+      },
+    );
+  }, 120000);
+
   it("INV-28: KMS keys and the relations into or out of them stay out of each module's default view and the index, and fill one view of their own with every such relation that has no alarm at either end, which exists only when there are keys", async () => {
     const numRuns = Math.ceil((fc.readConfigureGlobal().numRuns ?? 100) / 10);
     const listArb = fc.uniqueArray(
