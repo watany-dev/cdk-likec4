@@ -1,15 +1,20 @@
 import { describe, expect, it } from "vite-plus/test";
 import { generate, InputError } from "../src/core/index.js";
+import type { GenerateInput } from "../src/core/index.js";
 import type { Json } from "../src/core/ir.js";
 import { CDK_PROVIDER_FQN, isInternalConstruct } from "../src/core/registry.js";
 import { assembly, multiStackAssembly, stagedAssembly } from "./helpers.js";
-import type { TestResource } from "./helpers.js";
+import type { TestNestedStack, TestResource } from "./helpers.js";
 
 const HEX = "aae0aa3c5b4d4f87b02d85b201efdd8a";
 const DEPLOY = "Custom::CDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C";
 const FUNCTION = "aws-cdk-lib.aws_lambda.Function";
 const AUTO_DELETE = "Custom::S3AutoDeleteObjectsCustomResourceProvider";
 const CONSTRUCT = "constructs.Construct";
+const NESTED_STACK = "aws-cdk-lib.NestedStack";
+const KUBECTL_PROVIDER = "aws-cdk-lib.aws_eks.KubectlProvider";
+const EKS_CLUSTER_PROVIDER = "@aws-cdk--aws-eks.ClusterResourceProvider";
+const EKS_KUBECTL_PROVIDER = "@aws-cdk--aws-eks.KubectlProvider";
 const getAtt = (id: string): Json => ({ "Fn::GetAtt": [id, "Arn"] });
 const FQNS = {
   [`LogRetention${HEX}`]: CONSTRUCT,
@@ -29,6 +34,8 @@ describe("internal construct ids", () => {
     [DEPLOY, FUNCTION],
     [`${DEPLOY}512MiB`, FUNCTION],
     [`${DEPLOY}1024MiB2048MiBc8f00e3b5f4c4b9a1c8d02cf2e7a3c1d5b6e7f8a9b`, FUNCTION],
+    [EKS_CLUSTER_PROVIDER, NESTED_STACK],
+    [EKS_KUBECTL_PROVIDER, KUBECTL_PROVIDER],
   ])("hides %s (%s)", (id, fqn) => expect(isInternalConstruct(id, fqn)).toBe(true));
 
   it.each([
@@ -56,6 +63,11 @@ describe("internal construct ids", () => {
     [`X${DEPLOY}`, FUNCTION],
     [`${DEPLOY}-512MiB`, FUNCTION],
     ["Custom::CDKBucketDeployment0123456789abcdef0123456789abcdef", FUNCTION],
+    [EKS_CLUSTER_PROVIDER, KUBECTL_PROVIDER],
+    [EKS_KUBECTL_PROVIDER, NESTED_STACK],
+    [`${EKS_KUBECTL_PROVIDER}2`, KUBECTL_PROVIDER],
+    [`X${EKS_CLUSTER_PROVIDER}`, NESTED_STACK],
+    ["@aws-cdk--aws-eksXClusterResourceProvider", NESTED_STACK],
   ])("keeps %s (%s)", (id, fqn) => expect(isInternalConstruct(id, fqn)).toBe(false));
 });
 
@@ -371,6 +383,32 @@ describe("hiding CDK internal handlers", () => {
       },
     });
     expect(generate(input).model).toContain("attach = resource 'Attach'");
+  });
+
+  it("hides a nested stack that is itself an internal construct, and the nested stacks inside it", () => {
+    const providerStack = (fqn: string): TestNestedStack => ({
+      fqn,
+      parameters: { BucketArn: getAtt("Bucket") },
+      resources: handler("Kc", "Handler"),
+      nested: { Deeper: { resources: handler("Deep", "Handler") } },
+    });
+    const withProviders = (at: string): GenerateInput =>
+      multiStackAssembly({
+        S: {
+          resources: user,
+          fqns: FQNS,
+          nested: {
+            [`${at}${EKS_KUBECTL_PROVIDER}`]: providerStack(KUBECTL_PROVIDER),
+            [`${at}${EKS_CLUSTER_PROVIDER}`]: providerStack(NESTED_STACK),
+          },
+        },
+      });
+    expect(generate(withProviders(""))).toEqual(baseline);
+    const elsewhere = generate(withProviders("Wrapper/")).model;
+    expect(elsewhere).toContain(`cdkPath 'S/Wrapper/${EKS_KUBECTL_PROVIDER}/Handler/Handler'`);
+    expect(elsewhere).toContain(
+      `cdkPath 'S/Wrapper/${EKS_CLUSTER_PROVIDER}/Deeper/Handler/Handler'`,
+    );
   });
 
   it("drops a user's reference to a hidden handler without a warning", () => {

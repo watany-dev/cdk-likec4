@@ -100,11 +100,13 @@ describe("Stage and nested stack invariants", () => {
     );
   });
 
-  it("INV-22: a nested stack's resources fold into its parent's module as if its construct were plain, and references through Parameters and Outputs resolve like direct ones", () => {
+  it("INV-22: a nested stack's resources, a NestedStack subclass's too, fold into its parent's module as if its construct were plain, and references through Parameters and Outputs resolve like direct ones, a custom resource in use included", () => {
     const placesArb = fc.record({
       fn: fc.constantFrom(...PLACES),
       queue: fc.constantFrom(...PLACES),
       table: fc.constantFrom(...PLACES),
+      custom: fc.constantFrom(...PLACES),
+      subclass: fc.boolean(),
     });
     fc.assert(
       fc.property(placesArb, (places) => {
@@ -139,7 +141,15 @@ describe("Stage and nested stack invariants", () => {
           return value;
         };
         at(places.queue).resources.Q = { type: "AWS::SQS::Queue", path: "Q/Resource" };
-        at(places.table).resources.T = { type: "AWS::DynamoDB::Table", path: "T/Resource" };
+        at(places.custom).resources.C = { type: "Custom::Thing", path: "C/Default" };
+        const table = (name: Json): TestResource => ({
+          type: "AWS::DynamoDB::Table",
+          path: "T/Resource",
+          properties: { TableName: name },
+        });
+        at(places.table).resources.T = table(
+          route({ Ref: "C" }, places.custom, places.table, "ThingName"),
+        );
         const fn = (table: Json, queue: Json): Record<string, TestResource> => ({
           Fn: {
             type: "AWS::Lambda::Function",
@@ -170,13 +180,24 @@ describe("Stage and nested stack invariants", () => {
             route(arn("Q"), places.queue, places.fn, "QueueArn"),
           ),
         );
-        const direct = fn(arn("T"), arn("Q"));
+        const direct: Record<string, TestResource> = {
+          ...fn(arn("T"), arn("Q")),
+          T: table({ Ref: "C" }),
+        };
 
         const nestedBelow = (outer: Place): Record<string, TestNestedStack> =>
           Object.fromEntries(
             PLACES.filter(
               (place) => place !== outer && place !== "" && parentOf(place) === outer,
-            ).map((place) => [relative(place), { ...at(place), nested: nestedBelow(place) }]),
+            ).map((place) => [
+              relative(place),
+              {
+                ...at(place),
+                nested: nestedBelow(place),
+                // A subclass in a jsii library has its own fqn in tree.json.
+                ...(places.subclass ? { fqn: "lib.SubclassOfNestedStack" } : {}),
+              },
+            ]),
           );
         const root = at("");
         const nested: TestStack = {
@@ -199,6 +220,7 @@ describe("Stage and nested stack invariants", () => {
         expect(result).toEqual(generate(multiStackAssembly({ S: flat })));
         expect(result.model).toContain("-[trigger]->");
         expect(result.model).toContain("-[read]->");
+        expect(result.model).toContain("cfnTypes 'Custom::Thing'");
       }),
     );
   });
