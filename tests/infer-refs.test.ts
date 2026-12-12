@@ -233,6 +233,159 @@ describe("property reference inference", () => {
     });
   });
 
+  it("points an alarm at what its metric dimensions name, including those of a metric math alarm", () => {
+    const fn: TestResource = { type: "AWS::Lambda::Function", path: "Fn/Resource" };
+    const { edges, warnings } = infer({
+      Fn: fn,
+      Table: { type: "AWS::DynamoDB::Table", path: "Table/Resource" },
+      Errors: {
+        type: "AWS::CloudWatch::Alarm",
+        path: "Errors/Resource",
+        properties: {
+          Namespace: "AWS/Lambda",
+          MetricName: "Errors",
+          Dimensions: [{ Name: "FunctionName", Value: { Ref: "Fn" } }],
+        },
+      },
+      Reads: {
+        type: "AWS::CloudWatch::Alarm",
+        path: "Reads/Resource",
+        properties: {
+          Metrics: [
+            { Id: "e", Expression: "m1 * 2" },
+            {
+              Id: "m1",
+              MetricStat: {
+                Metric: {
+                  Namespace: "AWS/DynamoDB",
+                  MetricName: "ConsumedReadCapacityUnits",
+                  Dimensions: [{ Name: "TableName", Value: { Ref: "Table" } }],
+                },
+              },
+            },
+          ],
+        },
+      },
+      Api: {
+        type: "AWS::CloudWatch::Alarm",
+        path: "Api/Resource",
+        properties: {
+          Namespace: "AWS/ApiGateway",
+          MetricName: "Count",
+          Dimensions: [
+            { Name: "ApiName", Value: "RestApi" },
+            { Name: "Region", Value: { Ref: "AWS::Region" } },
+          ],
+        },
+      },
+    });
+    expect(edges).toEqual([
+      ref("monitor", "Errors", "Fn", "Errors: AWS::CloudWatch::Alarm"),
+      ref("monitor", "Reads", "Table", "Reads: AWS::CloudWatch::Alarm"),
+    ]);
+    expect(warnings).toEqual([]);
+  });
+
+  it("points a trail at its bucket and key, and at the metric filters on the log group it alone writes", () => {
+    const filter = (logGroup: Json, name: string): TestResource => ({
+      type: "AWS::Logs::MetricFilter",
+      path: `${name}/Resource`,
+      properties: {
+        LogGroupName: logGroup,
+        MetricTransformations: [{ MetricNamespace: "Trail", MetricName: name, MetricValue: "1" }],
+      },
+    });
+    const trail = (logs: string): TestResource => ({
+      type: "AWS::CloudTrail::Trail",
+      path: `${logs}Trail/Resource`,
+      properties: {
+        S3BucketName: { Ref: "Logs" },
+        KMSKeyId: arn("Key"),
+        CloudWatchLogsLogGroupArn: arn(logs),
+      },
+    });
+    const logGroup: TestResource = { type: "AWS::Logs::LogGroup", path: "Group/Resource" };
+    const { edges, warnings } = infer({
+      Key: key,
+      Logs: bucket("Logs/Resource"),
+      Group: logGroup,
+      Shared: { ...logGroup, path: "Shared/Resource" },
+      GroupTrail: trail("Group"),
+      SharedTrail: trail("Shared"),
+      OtherTrail: { ...trail("Shared"), path: "OtherTrail/Resource" },
+      RootFilter: filter({ Ref: "Group" }, "RootFilter"),
+      SharedFilter: filter({ Ref: "Shared" }, "SharedFilter"),
+      NamedFilter: filter("/aws/lambda/fn", "NamedFilter"),
+    });
+    expect(edges).toEqual(
+      expect.arrayContaining([
+        ref("uses", "GroupTrail", "Key", "GroupTrail: AWS::CloudTrail::Trail"),
+        ref("write", "GroupTrail", "Logs", "GroupTrail: AWS::CloudTrail::Trail"),
+        ref("write", "GroupTrail", "RootFilter", "RootFilter: AWS::Logs::MetricFilter"),
+      ]),
+    );
+    expect(edges.filter(({ to }) => to.endsWith("Filter"))).toHaveLength(1);
+    expect(warnings).toEqual([]);
+  });
+
+  it("points a metric filter at the alarm on the literal metric it puts, with medium confidence via metric", () => {
+    const alarm = (namespace: Json, name: string, path = name): TestResource => ({
+      type: "AWS::CloudWatch::Alarm",
+      path: `${path}/Resource`,
+      properties: { Namespace: namespace, MetricName: name },
+    });
+    const { edges, warnings } = infer({
+      Filter: {
+        type: "AWS::Logs::MetricFilter",
+        path: "Filter/Resource",
+        properties: {
+          LogGroupName: "/trail",
+          MetricTransformations: [
+            { MetricNamespace: "Trail", MetricName: "Root", MetricValue: "1" },
+            { MetricNamespace: "Trail", MetricName: "Keys", MetricValue: "1" },
+          ],
+        },
+      },
+      Root: alarm("Trail", "Root"),
+      Keys: {
+        type: "AWS::CloudWatch::Alarm",
+        path: "Keys/Resource",
+        properties: {
+          Metrics: [
+            { Id: "m", MetricStat: { Metric: { Namespace: "Trail", MetricName: "Keys" } } },
+          ],
+        },
+      },
+      Other: alarm("Other", "Root", "Other"),
+      Joined: alarm({ "Fn::Join": ["", ["Tr", "ail"]] }, "Root", "Joined"),
+    });
+    expect(edges).toEqual([
+      {
+        ...ref(
+          "publish",
+          "Filter",
+          "Keys",
+          "Filter: AWS::Logs::MetricFilter",
+          "Keys: AWS::CloudWatch::Alarm",
+        ),
+        via: "metric",
+        confidence: "medium",
+      },
+      {
+        ...ref(
+          "publish",
+          "Filter",
+          "Root",
+          "Filter: AWS::Logs::MetricFilter",
+          "Root: AWS::CloudWatch::Alarm",
+        ),
+        via: "metric",
+        confidence: "medium",
+      },
+    ]);
+    expect(warnings).toEqual([]);
+  });
+
   it("ignores properties that the table does not list, such as an SSM parameter's value", () => {
     const { edges, warnings } = infer({
       Data: bucket("Data/Resource"),

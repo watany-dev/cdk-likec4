@@ -24,7 +24,7 @@ import {
   matches,
 } from "../src/core/registry.js";
 import type { AttachRule } from "../src/core/registry.js";
-import type { Json } from "../src/core/ir.js";
+import type { Edge, Json } from "../src/core/ir.js";
 import { foldPlaced, foldViolations } from "./fold-contract.js";
 import type { PlacedResource, Violation } from "./fold-contract.js";
 import { assembly, attachOnly, foldOnly, multiStackAssembly } from "./helpers.js";
@@ -571,7 +571,16 @@ describe("generator invariants", () => {
     T: "AWS::SNS::Topic",
   };
   const referrerArb = fc.record({
-    type: fc.constantFrom("alarm", "queue", "bucket", "chat", "ssm", "canary"),
+    type: fc.constantFrom(
+      "alarm",
+      "queue",
+      "bucket",
+      "chat",
+      "ssm",
+      "canary",
+      "dimension",
+      "trail",
+    ),
     target: fc.option(fc.constantFrom(...REF_TARGETS), { nil: undefined }),
   });
 
@@ -600,6 +609,12 @@ describe("generator invariants", () => {
             ],
             chat: ["AWS::Chatbot::SlackChannelConfiguration", { SnsTopicArns: [value] }, "trigger"],
             ssm: ["AWS::SSM::Parameter", { Type: "String", Value: value }, undefined],
+            dimension: [
+              "AWS::CloudWatch::Alarm",
+              { Namespace: "AWS/X", MetricName: "Y", Dimensions: [{ Name: "Id", Value: value }] },
+              "monitor",
+            ],
+            trail: ["AWS::CloudTrail::Trail", { S3BucketName: value }, "write"],
             canary: [
               "AWS::Synthetics::Canary",
               { RunConfig: { EnvironmentVariables: { TARGETHOST: value, MODE: "probe" } } },
@@ -609,9 +624,9 @@ describe("generator invariants", () => {
           const [type, properties, kind] = shapes[shape];
           resources[id] = { type, path: `${id}/Resource`, properties };
           if (kind === undefined) return;
-          // A literal environment variable names nothing, so it is not a reference to warn about.
+          // A literal environment variable or dimension names nothing, so it is not a reference to warn about.
           if (target === undefined) {
-            if (shape !== "canary") outside++;
+            if (shape !== "canary" && shape !== "dimension") outside++;
             return;
           }
           const [from, to] = shape === "chat" ? [target, id] : [id, target];
@@ -632,6 +647,97 @@ describe("generator invariants", () => {
         expect(warnings).toHaveLength(outside);
         for (const warning of warnings) expect(warning).not.toMatch(/arn:|\d{12}/);
       }),
+    );
+  });
+
+  const metricArb = fc.record({
+    namespace: fc.constantFrom("Trail", "Other", undefined),
+    name: fc.constantFrom("Root", "Keys"),
+  });
+  const filterArb = fc.record({
+    metrics: fc.array(metricArb, { minLength: 1, maxLength: 2 }),
+    group: fc.constantFrom("G0", "G1", "G2", "/named"),
+  });
+  const alarmArb = fc.record({ metric: metricArb, math: fc.boolean() });
+
+  it("INV-30: a metric filter starts at the one trail that writes its log group and publishes to every alarm on a literal metric it puts; nothing else, and no warnings", () => {
+    fc.assert(
+      fc.property(
+        fc.array(filterArb, { maxLength: 4 }),
+        fc.array(alarmArb, { maxLength: 4 }),
+        fc.array(fc.constantFrom("G0", "G1", "G2"), { maxLength: 3 }),
+        (filters, alarms, trailGroups) => {
+          const literal = ({ namespace, name }: { namespace: string | undefined; name: string }) =>
+            namespace === undefined ? undefined : `${namespace}/${name}`;
+          const namespaceOf = (namespace: string | undefined): Json =>
+            namespace ?? { "Fn::Join": ["", ["Tr", "ail"]] };
+          const resources: Record<string, TestResource> = {};
+          for (const group of ["G0", "G1", "G2"])
+            resources[group] = { type: "AWS::Logs::LogGroup", path: `${group}/Resource` };
+          const writers = new Map<string, string[]>();
+          trailGroups.forEach((group, t) => {
+            resources[`Trail${t}`] = {
+              type: "AWS::CloudTrail::Trail",
+              path: `Trail${t}/Resource`,
+              properties: { CloudWatchLogsLogGroupArn: { "Fn::GetAtt": [group, "Arn"] } },
+            };
+            writers.set(group, [...(writers.get(group) ?? []), `Trail${t}`]);
+          });
+          const expected = new Map<string, Edge>();
+          filters.forEach(({ metrics, group }, f) => {
+            const id = `Filter${f}`;
+            resources[id] = {
+              type: "AWS::Logs::MetricFilter",
+              path: `${id}/Resource`,
+              properties: {
+                LogGroupName: group.startsWith("/") ? group : { Ref: group },
+                MetricTransformations: metrics.map(({ namespace, name }) => ({
+                  MetricNamespace: namespaceOf(namespace),
+                  MetricName: name,
+                  MetricValue: "1",
+                })),
+              },
+            };
+            const [writer, ...others] = writers.get(group) ?? [];
+            if (writer !== undefined && others.length === 0)
+              expected.set(`${writer}->${id}`, {
+                from: constructPath(writer),
+                to: constructPath(id),
+                kind: "write",
+                via: "ref",
+                confidence: "high",
+                evidence: [`${id}: AWS::Logs::MetricFilter`],
+              });
+          });
+          alarms.forEach(({ metric, math }, a) => {
+            const id = `Alarm${a}`;
+            const stat = { Namespace: namespaceOf(metric.namespace), MetricName: metric.name };
+            resources[id] = {
+              type: "AWS::CloudWatch::Alarm",
+              path: `${id}/Resource`,
+              properties: math ? { Metrics: [{ Id: "m", MetricStat: { Metric: stat } }] } : stat,
+            };
+            filters.forEach(({ metrics }, f) => {
+              const filter = `Filter${f}`;
+              const name = literal(metric);
+              if (name !== undefined && metrics.some((each) => literal(each) === name))
+                expected.set(`${filter}->${id}`, {
+                  from: constructPath(filter),
+                  to: constructPath(id),
+                  kind: "publish",
+                  via: "metric",
+                  confidence: "medium",
+                  evidence: [`${id}: AWS::CloudWatch::Alarm`, `${filter}: AWS::Logs::MetricFilter`],
+                });
+            });
+          });
+          const { template, absorbedBy } = foldOnly(assembly(resources));
+          const { edges, warnings } = inferRefs(template, absorbedBy);
+          expect(new Map(edges.map((e) => [`${e.from}->${e.to}`, e]))).toEqual(expected);
+          expect(edges).toHaveLength(expected.size);
+          expect(warnings).toEqual([]);
+        },
+      ),
     );
   });
 
@@ -798,13 +904,15 @@ describe("generator invariants", () => {
         const model = await workspace.computedModel();
         for (const relation of model.relationships()) {
           const metadata = relation.getMetadata();
-          expect(metadata.confidence).toBe(metadata.via === "security-group" ? "medium" : "high");
+          expect(metadata.confidence).toBe(
+            ["security-group", "metric"].includes(metadata.via as string) ? "medium" : "high",
+          );
           expect([metadata.evidence].flat().length).toBeGreaterThan(0);
           if (metadata.via === "iam") {
             expect(relation.source.kind).toMatch(/^(function|ecs|service)$/);
           } else {
             expect([metadata.via, relation.kind].join(" ")).toMatch(
-              /^(event-source trigger|integration route|ref (trigger|uses|write)|security-group connect)$/,
+              /^(event-source trigger|integration route|ref (trigger|uses|write|monitor)|metric publish|security-group connect)$/,
             );
           }
         }

@@ -99,6 +99,7 @@ export const RELATION_STYLES: {
   trigger: { title: "triggers", color: "secondary", line: "dashed" },
   publish: { title: "publishes", color: "secondary", line: "dashed" },
   uses: { title: "uses", color: "gray", line: "dotted" },
+  monitor: { title: "monitors", color: "red", line: "dashed" },
   depends: { title: "depends on", color: "muted", line: "dotted" },
 };
 

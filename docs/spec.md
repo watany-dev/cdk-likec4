@@ -109,8 +109,17 @@ interface Edge {
     | "route"
     | "connect"
     | "uses"
+    | "monitor"
     | "depends";
-  via: "iam" | "event-source" | "integration" | "security-group" | "env" | "ref" | "hint";
+  via:
+    | "iam"
+    | "event-source"
+    | "integration"
+    | "security-group"
+    | "env"
+    | "ref"
+    | "metric"
+    | "hint";
   confidence: "high" | "medium" | "low";
   evidence: string[]; // 根拠にしたlogicalIdやポリシー文
 }
@@ -179,7 +188,7 @@ L2/L3 constructを論理モデルの要素に、StageとStackをデプロイモ�
 
 - kindごとの色と形は `src/core/registry.ts` の `KIND_STYLES`、関係のkindごとのラベル・色・線種は同じファイルの `RELATION_STYLES` で決め、`model.c4` の `specification` に書く。要素と関係のブロックにはスタイルを書かない
 - 色はおおむねAWSのカテゴリに合わせる(コンピュートはamber、データベースはblue、ストレージはgreen、連携はsecondary、ネットワークの入口はindigo、キーはslate、Alarmはred、その他はgray)。形はdatabaseがstorage、bucketがbucket、queueがqueue、ほかはrectangle
-- 関係のラベルは `technology` で付ける(`reads`、`writes`、`reads/writes`、`invokes`、`routes`、`connects`、`triggers`、`publishes`、`uses`、`depends on`)。データの読み書きと呼び出し・振り分けは実線、イベント(`trigger`・`publish`)とセキュリティグループの許可(`connect`)は破線、`uses`・`depends` は点線
+- 関係のラベルは `technology` で付ける(`reads`、`writes`、`reads/writes`、`invokes`、`routes`、`connects`、`triggers`、`publishes`、`uses`、`monitors`、`depends on`)。データの読み書きと呼び出し・振り分けは実線、イベント(`trigger`・`publish`)、セキュリティグループの許可(`connect`)、Alarmの監視(`monitor`、Alarmと同じred)は破線、`uses`・`depends` は点線
 
 **PoCで確定した畳み込みの挙動**
 
@@ -250,6 +259,7 @@ construct の木で決めた要素のうち、単独では構成を説明しな�
 | プロパティの参照(表)     | Alarmの `AlarmActions`、テーブルの `KMSMasterKeyId`                      | alarm -\[trigger\]-> topic      | high   |
 | セキュリティグループ     | Auroraのセキュリティグループのingressのsourceが、ECSサービスのSG         | service -\[connect\]-> database | medium |
 | 環境変数の参照           | Canaryの環境変数がCloudFrontのドメイン名を参照                           | canary -\[uses\]-> cdn          | medium |
+| メトリクスの名前         | MetricFilterの出すメトリクスをAlarmが見る                                | resource -\[publish\]-> alarm   | medium |
 | 表にない `Ref`・`GetAtt` | SSMパラメータの `Value` など                                             | depends                         | low    |
 | ヒント                   | `Diagram.relate(a, b, 'calls')`                                          | 指定どおり                      | high   |
 
@@ -307,11 +317,13 @@ construct の木で決めた要素のうち、単独では構成を説明しな�
 - 型ごとに「このプロパティは別のリソースを指す」と決めた表(`src/core/infer-refs.ts` の `REFS`)に載ったプロパティだけを読む。表にないプロパティの参照(SSMパラメータの `Value` など)からは関係を作らない。セキュリティグループの参照は次の規則で読む
 - via は `ref`、確度はhigh。kindと向きは表の行ごとに次のとおり。端点の読み方、根拠の形(`<logicalId>: <CloudFormationの型>`)、両端ごとのまとめ方、スタック外の端点の警告はイベントソースと同じで、警告の主語は `Reference`
   - `trigger`(状態の変化を知らせる側 → 受け取る側): `AWS::CloudWatch::Alarm`・`CompositeAlarm` 自身 → `AlarmActions`・`OKActions`・`InsufficientDataActions`。`AWS::RDS::EventSubscription` 自身 → `SnsTopicArn`。`AWS::Chatbot::SlackChannelConfiguration`・`MicrosoftTeamsChannelConfiguration` の `SnsTopicArns` → 自身
-  - `uses`(使う側 → KMSキーやWeb ACL): リソース自身 → DynamoDBの `SSESpecification.KMSMasterKeyId`、S3の `BucketEncryption` の `KMSMasterKeyID`、SQS・SNSの `KmsMasterKeyId`、RDSの `KmsKeyId`・`PerformanceInsightsKmsKeyId`(DBInstanceは `PerformanceInsightsKMSKeyId`)、Lambdaの `KmsKeyArn`、Secrets Manager・EFSの `KmsKeyId`、Kinesisの `StreamEncryption.KeyId`、ECRの `EncryptionConfiguration.KmsKey`、Step Functionsの `EncryptionConfiguration.KmsKeyId`、CloudFrontの `DistributionConfig.WebACLId`。`AWS::WAFv2::WebACLAssociation` の `ResourceArn` → `WebACLArn`
-  - `write`(ログを書く側 → 書き込み先): リソース自身 → CloudFrontの `DistributionConfig.Logging.Bucket`、`AWS::EC2::FlowLog` の `LogDestination`、S3の `LoggingConfiguration.DestinationBucketName`、ELBv2のロードバランサの `LoadBalancerAttributes` のうちキーが `.s3.bucket` で終わるものの `Value`
+  - `monitor`(監視する側 → 監視先): `AWS::CloudWatch::Alarm` 自身 → `Dimensions[].Value`・`Metrics[].MetricStat.Metric.Dimensions[].Value`(メトリクス数式のAlarmは、式が読む各メトリクスのリソース)。Dimensionsの値はリソースを指さないリテラル(API Gatewayの `ApiName` など)が多いため、リテラルと疑似パラメータだけの値は関係も警告も作らない。Dimensionsを持たないAlarmは監視先の矢印を持たない
+  - `uses`(使う側 → KMSキーやWeb ACL): リソース自身 → CloudTrailの `KMSKeyId`、DynamoDBの `SSESpecification.KMSMasterKeyId`、S3の `BucketEncryption` の `KMSMasterKeyID`、SQS・SNSの `KmsMasterKeyId`、RDSの `KmsKeyId`・`PerformanceInsightsKmsKeyId`(DBInstanceは `PerformanceInsightsKMSKeyId`)、Lambdaの `KmsKeyArn`、Secrets Manager・EFSの `KmsKeyId`、Kinesisの `StreamEncryption.KeyId`、ECRの `EncryptionConfiguration.KmsKey`、Step Functionsの `EncryptionConfiguration.KmsKeyId`、CloudFrontの `DistributionConfig.WebACLId`。`AWS::WAFv2::WebACLAssociation` の `ResourceArn` → `WebACLArn`
+  - `write`(ログを書く側 → 書き込み先): リソース自身 → CloudTrailの `S3BucketName`、CloudFrontの `DistributionConfig.Logging.Bucket`、`AWS::EC2::FlowLog` の `LogDestination`、S3の `LoggingConfiguration.DestinationBucketName`、ELBv2のロードバランサの `LoadBalancerAttributes` のうちキーが `.s3.bucket` で終わるものの `Value`
 - 環境変数の参照は `AWS::Synthetics::Canary` の `RunConfig.EnvironmentVariables` だけを読む(`ENV` の表)。Canaryのスクリプトは見に行く先を環境変数で受け取るため、スタックのリソースを指す変数ごとに Canary → 指す先を via `env`・確度medium・kind `uses` で作る。リテラルと疑似パラメータだけの変数は関係も警告も作らない。警告の主語は `Environment variable`。Lambdaの環境変数は呼び出さない値(テーブル名をログに出すだけなど)も入るため読まない
 - `Fn::ImportValue` の端点はほかの推論と同じ規則でスタックをまたぐ。AWS管理キーのエイリアス(`alias/aws/` で始まるリテラル)はスタックに置けないため、関係も警告も出さない。それ以外のリテラルはスタック外として警告し、警告には `DistributionConfig.WebACLId` のように点区切りのプロパティのパスを出す
-- 補助リソース(`AWS::Logs::LogGroup` など)は表に載せない。単独のロググループは要素にならず、起点がないため
+- 補助リソース(`AWS::Logs::LogGroup` など)は表に載せない。単独のロググループは要素にならず、起点がないため。ただし `AWS::Logs::MetricFilter` の `LogGroupName` → MetricFilter 自身(`write`)だけは、要素に入らないロググループを、それを `CloudWatchLogsLogGroupArn` で指すCloudTrailのTrailがちょうど1つならそのTrailの要素とみなす(`LOG_WRITERS`)。CloudTrail → ロググループ → メトリクスフィルタの流れを、ロググループの箱を足さずに1本の矢印で描くため。書く側が0か2つ以上のロググループや、リテラルの名前のロググループからは関係も警告も作らない
+- メトリクスフィルタとAlarmは参照ではなくメトリクスの名前空間と名前でつながる。MetricFilter の `MetricTransformations[]` の `MetricNamespace`・`MetricName` が、同じテンプレートのAlarmの `Namespace`・`MetricName`(メトリクス数式なら `Metrics[].MetricStat.Metric` の同じ2つ)とどちらもリテラルで一致するとき、MetricFilter → Alarm を via `metric`・確度medium・kind `publish` で作る(MetricFilterがメトリクスを出し、Alarmがそれを見る向き)。根拠は両方の `<logicalId>: <CloudFormationの型>`。参照ではないため確度はmediumにし、名前を組み込み関数で作るものやスタックをまたぐものは照合しない。`AWS/` で始まる名前空間はAWSが予約しているので、メトリクスフィルタのメトリクスとAWSのメトリクスが一致することはない
 
 **セキュリティグループの規則からの推論(P1の実装)**
 
@@ -408,8 +420,8 @@ views {
 - 同じスタックの要素どうしの関係は `module` のブロックの中に短いIDで書き、metadataに `via`・`confidence`・`evidence` を持たせる。根拠が複数あれば `evidence` を1件1行で繰り返す(LikeC4は配列として読む)
 - スタックをまたぐ関係は、すべての `module` の後ろ、`model` の直下に `<moduleのID>.<要素のID>` の点区切りで書く。metadataは同じスタックの関係と同じ
 - スタックが1つなら、ビューは `view index of <module> { include * }` を1つだけ出す。最上位の `include *` はmoduleしか描かないため。2つ以上なら、moduleとmodule間の関係を描く `view index { include * }` と、moduleごとの `view <moduleのID> of <moduleのID> { include * }` を出す
-- kind `alarm` の要素があれば、moduleのビュー(スタックが1つなら `index`)からは `exclude <module>.* where kind is alarm` で外し、Alarmだけを集めた `alarms` ビューを出す。スタックが2つ以上でどこかのmoduleにAlarmがあれば、各moduleのビューと `index` に `exclude * -> * where source.kind is alarm` も足し、他のmoduleのAlarmから入る関係と、それだけでできたmodule間の矢印も既定ビューに出さない。スタックが1つなら `view alarms of <module>`、2つ以上なら全moduleのAlarmを `include` する `view alarms`。`alarms` ビューはmoduleごとに `include <module>.* -> * where source.kind is alarm` も持ち、Alarmから出る関係の先(通知先のトピックなど、他のmoduleの要素を含む)も描く。Alarmは監視対象の数だけ増えて既定ビューを埋めるため、モデルには残したままビューを分ける。Alarmがなければ `alarms` ビューは出さない。スタックが2つ以上でmoduleのIDが `index` か `alarms` になる場合は、ビュー名と重なるため生成時に終了コード2で止める
-- kind `key`(KMSキー)の要素があれば、同じ形で `encryption` ビューに分ける。moduleのビューからは `exclude <module>.* where kind is key` で外し、スタックが2つ以上でどこかのmoduleにキーがあれば、各moduleのビューと `index` に `exclude * -> * where target.kind is key` と `exclude * -> * where source.kind is key` も足して、他のmoduleのキーとの関係と、それだけでできたmodule間の矢印も既定ビューに出さない。スタックが1つなら `view encryption of <module>`、2つ以上なら `view encryption`。moduleごとに `include <module>.* where kind is key`、`include * -> <module>.* where target.kind is key`、`include <module>.* -> * where source.kind is key` を持ち、キーへ向かう関係(他のmoduleから入るものを含む)とその使う側を描く。Alarmから出る関係は、キーへ向かうものも `alarms` だけに描くため、Alarmがあれば `exclude * -> * where source.kind is alarm` を足す。スタックが2つ以上なら `exclude * where kind is module` も足す。LikeC4は、2つの `include` に当てはまるmodule間の関係(別スタックのキーどうしなど)があると、両端のmoduleの箱も描くため。キーが起点の関係は、キーの construct に畳まれたリソース(キーと同じ construct のキューなど)の参照からだけ生じ、まれだが、キーの箱を既定ビューから外すとどのビューにも出なくなるので `encryption` に描く。暗号鍵への依存は主経路を読むときに二次的な情報で、使う側の数だけ点線が増えて既定ビューを埋めるため、関係・根拠・確度はモデルに残したままビューを分ける。キーの箱は、キーへ向かう関係を外すと矢印のない孤立した箱になるので既定ビューに残さない。キーだけのスタックは、Alarmだけのスタックと同じく、moduleのビューが空になる。キーがなければ `encryption` ビューは出さない。スタックが2つ以上でmoduleのIDが `encryption` になる場合も、キーの有無によらず生成時に終了コード2で止める。手書きのビューに `index`・`alarms`・`encryption` の名前は使えない(LikeC4がビュー名の重複として `check` で止める)
+- kind `alarm` の要素があれば、moduleのビュー(スタックが1つなら `index`)からは `exclude <module>.* where kind is alarm` で外し、Alarmだけを集めた `alarms` ビューを出す。スタックが2つ以上でどこかのmoduleにAlarmがあれば、各moduleのビューと `index` に `exclude * -> * where source.kind is alarm` も足し、他のmoduleのAlarmから入る関係と、それだけでできたmodule間の矢印も既定ビューに出さない。スタックが1つなら `view alarms of <module>`、2つ以上なら全moduleのAlarmを `include` する `view alarms`。`alarms` ビューはmoduleごとに `include <module>.* -> * where source.kind is alarm` と `include * -> <module>.* where target.kind is alarm` も持ち、Alarmから出る関係の先(通知先のトピックや監視先、他のmoduleの要素を含む)と、Alarmに向かう関係の元(メトリクスを出すメトリクスフィルタ)も描く。スタックが2つ以上なら、各moduleのビューと `index` に `exclude * -> * where target.kind is alarm` も足し。`alarms` は今までどおり module の箱を各スタックの Alarm を囲む枠として残す(`exclude * where kind is module` は足さない)。Alarmは監視対象の数だけ増えて既定ビューを埋めるため、モデルには残したままビューを分ける。Alarmがなければ `alarms` ビューは出さない。スタックが2つ以上でmoduleのIDが `index` か `alarms` になる場合は、ビュー名と重なるため生成時に終了コード2で止める
+- kind `key`(KMSキー)の要素があれば、同じ形で `encryption` ビューに分ける。moduleのビューからは `exclude <module>.* where kind is key` で外し、スタックが2つ以上でどこかのmoduleにキーがあれば、各moduleのビューと `index` に `exclude * -> * where target.kind is key` と `exclude * -> * where source.kind is key` も足して、他のmoduleのキーとの関係と、それだけでできたmodule間の矢印も既定ビューに出さない。スタックが1つなら `view encryption of <module>`、2つ以上なら `view encryption`。moduleごとに `include <module>.* where kind is key`、`include * -> <module>.* where target.kind is key`、`include <module>.* -> * where source.kind is key` を持ち、キーへ向かう関係(他のmoduleから入るものを含む)とその使う側を描く。Alarmから出る関係とAlarmに向かう関係は、キーとのものも `alarms` だけに描くため、Alarmがあれば `exclude * -> * where source.kind is alarm` と `exclude * -> * where target.kind is alarm` を足す。スタックが2つ以上なら `exclude * where kind is module` も足す。LikeC4は、2つの `include` に当てはまるmodule間の関係(別スタックのキーどうしなど)があると、両端のmoduleの箱も描くため。キーが起点の関係は、キーの construct に畳まれたリソース(キーと同じ construct のキューなど)の参照からだけ生じ、まれだが、キーの箱を既定ビューから外すとどのビューにも出なくなるので `encryption` に描く。暗号鍵への依存は主経路を読むときに二次的な情報で、使う側の数だけ点線が増えて既定ビューを埋めるため、関係・根拠・確度はモデルに残したままビューを分ける。キーの箱は、キーへ向かう関係を外すと矢印のない孤立した箱になるので既定ビューに残さない。キーだけのスタックは、Alarmだけのスタックと同じく、moduleのビューが空になる。キーがなければ `encryption` ビューは出さない。スタックが2つ以上でmoduleのIDが `encryption` になる場合も、キーの有無によらず生成時に終了コード2で止める。手書きのビューに `index`・`alarms`・`encryption` の名前は使えない(LikeC4がビュー名の重複として `check` で止める)
 - moduleのビュー(スタックが1つなら `index`、2つ以上ならmoduleごとのビュー)では、そのビューに出す要素(kind `alarm`・`key` を除く)を、スタック相対のconstruct pathの親でLikeC4の `group` にまとめる。BLEAなら `EcsApp`・`Datastore`・`Monitoring`・`Networking`、`Api` の中の `LambdaNodejs`・`LambdaPython` の枠になる。枠はビューにだけ書き、要素のID・`model` の中身・関係は変えない(要素を入れ子にすると点区切りのIDが変わり、手書きの関係が解決できなくなるため。LikeC4 1.61では `customer -> api.handler` が `Could not resolve reference` になる)
   - constructの配下に出す要素が2つ以上あれば、そのconstructに枠を作る。1つだけなら枠を作らず、その要素は外側の枠に入る。箱1つの枠は、要素の `description` に出ている親のパスを繰り返すだけで場所を取るため
   - 枠の中身が外側の枠と同じになる場合(constructの配下に枠が1つだけで、ほかの要素がない)は外側を作らず、内側の枠のタイトルを `Api/LambdaNodejs` のように外側の名前からつなぐ。スタックの要素すべてを含む枠も同じ扱いで、スタックの枠に吸収する
