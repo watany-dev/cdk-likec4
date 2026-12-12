@@ -32,6 +32,8 @@ interface Resource {
   readonly id: ConstructPath;
   readonly type: string;
   readonly segments: readonly string[];
+  /** Auxiliary by type, except a custom resource in use (`Node.inUse`). */
+  readonly auxiliary: boolean;
 }
 
 export function fold(model: Model): Folded {
@@ -43,12 +45,13 @@ export function fold(model: Model): Folded {
       id: node.id,
       type: node.cfnType as string,
       segments: node.id.slice(prefix.length).split("/"),
+      auxiliary: node.inUse !== true && isAuxiliary(node.cfnType as string),
     }));
   const byPath = new Map(resources.map((resource) => [resource.segments.join("/"), resource]));
 
   const primaryOf = (path: string): Resource | undefined =>
     PRIMARY_CHILD_IDS.map((id) => byPath.get(`${path}/${id}`)).find(
-      (resource) => resource !== undefined && !isAuxiliary(resource.type),
+      (resource) => resource !== undefined && !resource.auxiliary,
     );
 
   const outermost = (resource: Resource, test: (path: string) => boolean): string | undefined => {
@@ -64,17 +67,14 @@ export function fold(model: Model): Folded {
       .map((node) => node.id.slice(prefix.length))
       .filter((path) =>
         resources.some(
-          (resource) =>
-            !isAuxiliary(resource.type) && resource.segments.join("/").startsWith(`${path}/`),
+          (resource) => !resource.auxiliary && resource.segments.join("/").startsWith(`${path}/`),
         ),
       ),
   );
   const isOwner = (path: string) => primaryOf(path) !== undefined || unsplit.has(path);
   const standalone = new Set(
     resources
-      .filter(
-        (resource) => !isAuxiliary(resource.type) && outermost(resource, isOwner) === undefined,
-      )
+      .filter((resource) => !resource.auxiliary && outermost(resource, isOwner) === undefined)
       .map((resource) => resource.segments.join("/")),
   );
 
@@ -92,7 +92,7 @@ export function fold(model: Model): Folded {
       const kindSource =
         primaryOf(path) ??
         byPath.get(path) ??
-        (absorbed.find((resource) => !isAuxiliary(resource.type)) as Resource);
+        (absorbed.find((resource) => !resource.auxiliary) as Resource);
       return {
         path: constructPath(path),
         primaryType: kindSource.type,

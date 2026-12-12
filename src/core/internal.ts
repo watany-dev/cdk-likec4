@@ -32,13 +32,18 @@ export interface Hidden {
   readonly hidden: ReadonlySet<string>;
 }
 
-/** `stack` is the template's own construct, the stack or the NestedStack, from `scopeTemplates`. */
-export function hideInternal(stack: TreeNode, template: Template): Hidden {
+/**
+ * `stack` is the template's own construct, the stack or the NestedStack, from `scopeTemplates`.
+ * `whole` hides every resource of the template but its nested stacks' AWS::CloudFormation::Stack,
+ * which hold the way to their templates: the template's nested stack is an internal construct.
+ */
+export function hideInternal(stack: TreeNode, template: Template, whole = false): Hidden {
   const internal = stack.children
     .filter((child) => isInternalConstruct(child.id, child.fqn))
     .map((child) => `${child.path}/`);
   const stackNodes = nodes(stack);
   const pathOf = resourcePathOf(stack);
+  const nested = new Set(template.nestedStacks.map(([logicalId]) => logicalId));
   const deploymentLayers = stackNodes
     .filter((node) => node.fqn !== undefined && BUCKET_DEPLOYMENT_FQNS.includes(node.fqn))
     .flatMap((node) => node.children.filter((child) => child.fqn === AWS_CLI_LAYER_FQN))
@@ -47,6 +52,7 @@ export function hideInternal(stack: TreeNode, template: Template): Hidden {
     template.resources
       .filter((resource) => {
         const path = pathOf(resource);
+        if (whole) return !nested.has(resource.logicalId);
         return path !== undefined && internal.some((prefix) => path.startsWith(prefix));
       })
       .map((resource) => resource.logicalId),
