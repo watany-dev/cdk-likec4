@@ -11,7 +11,7 @@ import { loadAssembly } from "../src/cli/load.js";
 import { generate } from "../src/core/index.js";
 import type { Json } from "../src/core/ir.js";
 import { stagedAssembly } from "./helpers.js";
-import type { TestStack } from "./helpers.js";
+import type { TestResource, TestStack } from "./helpers.js";
 
 const dirs: string[] = [];
 afterAll(() => {
@@ -283,5 +283,250 @@ describe("deploy relations", () => {
       }),
     );
     expect(arrows(model)).toEqual([]);
+  });
+});
+
+describe("pipeline action relations", () => {
+  const pipelineStack = (actions: Json[], more: Record<string, TestResource> = {}): TestStack => ({
+    resources: {
+      P: {
+        type: "AWS::CodePipeline::Pipeline",
+        path: "P/Resource",
+        properties: { Stages: [{ Name: "S", Actions: actions }] },
+      },
+      Svc: { type: "AWS::ECS::Service", path: "Svc/Resource" },
+      Site: { type: "AWS::S3::Bucket", path: "Site/Resource" },
+      Fleet: { type: "AWS::AutoScaling::AutoScalingGroup", path: "Fleet/Resource" },
+      Build: { type: "AWS::CodeBuild::Project", path: "Build/Resource" },
+      G: {
+        type: "AWS::CodeDeploy::DeploymentGroup",
+        path: "G/Resource",
+        properties: {
+          ECSServices: [{ ClusterName: "c", ServiceName: { "Fn::GetAtt": ["Svc", "Name"] } }],
+          AutoScalingGroups: [{ Ref: "Fleet" }],
+        },
+      },
+      Q: { type: "AWS::SQS::Queue", path: "Q/Resource" },
+      ...more,
+    },
+  });
+  const act = (category: string, provider: string, configuration: Json): Json => ({
+    Name: provider,
+    ActionTypeId: { Category: category, Owner: "AWS", Provider: provider, Version: "1" },
+    Configuration: configuration,
+  });
+  const modelOf = (actions: Json[], more: Record<string, TestResource> = {}) =>
+    generate(stagedAssembly({ "": { Tools: pipelineStack(actions, more) } }));
+  const fromPipeline = (model: string) =>
+    (model.match(/^ {4}p -\[\w+\]-> \S+ \{$/gm) ?? []).map((line) => line.trim());
+
+  it.each<[string, Json, string, string[]]>([
+    [
+      "an ECS action's service",
+      act("Deploy", "ECS", { ClusterName: "c", ServiceName: { "Fn::GetAtt": ["Svc", "Name"] } }),
+      "p -[deploy]-> svc {",
+      ["P: AWS::CodePipeline::Pipeline ECS ServiceName"],
+    ],
+    [
+      "an S3 action's bucket",
+      act("Deploy", "S3", { BucketName: { Ref: "Site" }, Extract: "true" }),
+      "p -[deploy]-> site {",
+      ["P: AWS::CodePipeline::Pipeline S3 BucketName"],
+    ],
+    [
+      "the services of a CodeDeployToECS action's deployment group",
+      act("Deploy", "CodeDeployToECS", { DeploymentGroupName: { Ref: "G" } }),
+      "p -[deploy]-> svc {",
+      [
+        "P: AWS::CodePipeline::Pipeline CodeDeployToECS DeploymentGroupName",
+        "G: AWS::CodeDeploy::DeploymentGroup ECSServices.ServiceName",
+      ],
+    ],
+    [
+      "the Auto Scaling groups of a CodeDeploy action's deployment group",
+      act("Deploy", "CodeDeploy", { DeploymentGroupName: { Ref: "G" } }),
+      "p -[deploy]-> fleet {",
+      [
+        "P: AWS::CodePipeline::Pipeline CodeDeploy DeploymentGroupName",
+        "G: AWS::CodeDeploy::DeploymentGroup AutoScalingGroups",
+      ],
+    ],
+    [
+      "a CodeBuild build action's project",
+      act("Build", "CodeBuild", { ProjectName: { Ref: "Build" } }),
+      "p -[uses]-> build {",
+      ["P: AWS::CodePipeline::Pipeline CodeBuild ProjectName"],
+    ],
+    [
+      "a CodeBuild test action's project",
+      act("Test", "CodeBuild", { ProjectName: { Ref: "Build" } }),
+      "p -[uses]-> build {",
+      ["P: AWS::CodePipeline::Pipeline CodeBuild ProjectName"],
+    ],
+  ])("draws the pipeline → %s", (_, action, arrow, evidence) => {
+    const { model, warnings } = modelOf([action]);
+    expect(fromPipeline(model)).toEqual([arrow]);
+    expect(model).toContain(
+      [
+        `    ${arrow}`,
+        "      metadata {",
+        "        via 'pipeline'",
+        "        confidence 'high'",
+        ...evidence.map((line) => `        evidence '${line}'`),
+        "      }",
+      ].join("\n"),
+    );
+    expect(warnings).toEqual(modelOf([]).warnings);
+  });
+  it.each<[string, Json]>([
+    ["a service named by a string", act("Deploy", "ECS", { ServiceName: "svc" })],
+    ["a service of no element", act("Deploy", "ECS", { ServiceName: { Ref: "Gone" } })],
+    ["an S3 source action", act("Source", "S3", { BucketName: { Ref: "Site" } })],
+    ["an S3 action without a bucket", act("Deploy", "S3", { ObjectKey: "x" })],
+    [
+      "a provider with no table entry",
+      act("Deploy", "ElasticBeanstalk", { ServiceName: { Ref: "Svc" } }),
+    ],
+    [
+      "a deployment group named by a string",
+      act("Deploy", "CodeDeployToECS", { DeploymentGroupName: "group" }),
+    ],
+    [
+      "a deployment group name that is another type's",
+      act("Deploy", "CodeDeploy", { DeploymentGroupName: { Ref: "Fleet" } }),
+    ],
+    ["a CodeBuild invoke action", act("Invoke", "CodeBuild", { ProjectName: { Ref: "Build" } })],
+  ])("draws nothing for %s", (_, action) => {
+    expect(fromPipeline(modelOf([action]).model)).toEqual([]);
+  });
+  it("joins the evidence of every action that deploys one target", () => {
+    const { model } = modelOf([
+      act("Deploy", "ECS", { ServiceName: { "Fn::GetAtt": ["Svc", "Name"] } }),
+      act("Deploy", "CodeDeployToECS", { DeploymentGroupName: { Ref: "G" } }),
+    ]);
+    expect(fromPipeline(model)).toEqual(["p -[deploy]-> svc {"]);
+    expect(model).toContain(
+      [
+        "        evidence 'P: AWS::CodePipeline::Pipeline ECS ServiceName'",
+        "        evidence 'P: AWS::CodePipeline::Pipeline CodeDeployToECS DeploymentGroupName'",
+        "        evidence 'G: AWS::CodeDeploy::DeploymentGroup ECSServices.ServiceName'",
+      ].join("\n"),
+    );
+  });
+  const writer = (role: string, ...resources: Json[]): Record<string, TestResource> => ({
+    [role]: { type: "AWS::IAM::Role", path: `Build/Role/Resource` },
+    [`${role}Policy`]: {
+      type: "AWS::IAM::Policy",
+      path: "Build/Role/DefaultPolicy/Resource",
+      properties: {
+        Roles: [{ Ref: role }],
+        PolicyDocument: {
+          Statement: resources.map((Resource) => ({
+            Effect: "Allow",
+            Action: ["s3:GetObject", "s3:PutObject"],
+            Resource,
+          })),
+        },
+      },
+    },
+  });
+  it("lets a deploy action win over an IAM grant of the same direction, and a build action lose to one", () => {
+    const grants = (action: string): Record<string, TestResource> => ({
+      R: { type: "AWS::IAM::Role", path: "P/Role/Resource" },
+      RPolicy: {
+        type: "AWS::IAM::Policy",
+        path: "P/Role/DefaultPolicy/Resource",
+        properties: {
+          Roles: [{ Ref: "R" }],
+          PolicyDocument: {
+            Statement: [
+              {
+                Effect: "Allow",
+                Action: "s3:PutObject",
+                Resource: { "Fn::GetAtt": ["Site", "Arn"] },
+              },
+              { Effect: "Allow", Action: action, Resource: { "Fn::GetAtt": ["Build", "Arn"] } },
+            ],
+          },
+        },
+      },
+    });
+    const { model } = modelOf(
+      [
+        act("Deploy", "S3", { BucketName: { Ref: "Site" } }),
+        act("Build", "CodeBuild", { ProjectName: { Ref: "Build" } }),
+      ],
+      grants("codebuild:StartBuild"),
+    );
+    expect(fromPipeline(model)).toEqual(["p -[uses]-> build {", "p -[deploy]-> site {"]);
+    expect(model).toContain("        evidence 'RPolicy: codebuild:StartBuild'");
+    expect(model).not.toContain("evidence 'P: AWS::CodePipeline::Pipeline CodeBuild ProjectName'");
+  });
+
+  describe("the artifact store", () => {
+    const store = (stores: Record<string, TestResource>): Record<string, TestResource> => ({
+      Bucket: { type: "AWS::S3::Bucket", path: "P/ArtifactsBucket/Resource" },
+      Key: { type: "AWS::KMS::Key", path: "P/ArtifactsKey/Resource" },
+      Own: { type: "AWS::S3::Bucket", path: "Own/Resource" },
+      ...stores,
+    });
+    const withStore = (properties: Json, more: Record<string, TestResource>) => {
+      const stack = pipelineStack([], more);
+      return generate(
+        stagedAssembly({
+          "": {
+            Tools: {
+              resources: {
+                ...stack.resources,
+                P: { ...stack.resources.P, properties } as TestResource,
+                Build: {
+                  type: "AWS::CodeBuild::Project",
+                  path: "Build/Resource",
+                  properties: { ServiceRole: { "Fn::GetAtt": ["BuildRole", "Arn"] } },
+                },
+              },
+            },
+          },
+        }),
+      );
+    };
+    const arn = (id: string): Json => ({ "Fn::GetAtt": [id, "Arn"] });
+    it.each<[string, Json]>([
+      [
+        "ArtifactStore",
+        { ArtifactStore: { Location: { Ref: "Bucket" }, EncryptionKey: { Id: arn("Key") } } },
+      ],
+      [
+        "ArtifactStores",
+        {
+          ArtifactStores: [
+            {
+              Region: "us-east-1",
+              ArtifactStore: { Location: { Ref: "Bucket" }, EncryptionKey: { Id: arn("Key") } },
+            },
+          ],
+        },
+      ],
+    ])(
+      "drops grants on the pipeline's own %s, with no warning, and keeps the others",
+      (_, properties) => {
+        const granted = withStore(
+          properties,
+          store(writer("BuildRole", arn("Bucket"), arn("Key"), arn("Own"))),
+        );
+        const plain = withStore(properties, store(writer("BuildRole", arn("Own"))));
+        expect(granted).toEqual(plain);
+        expect(granted.model).toContain("    build -[readwrite]-> own {");
+        expect(granted.model).not.toContain("-> p {");
+      },
+    );
+    it("keeps grants on an artifact store that is an element of its own", () => {
+      const { model } = withStore(
+        { ArtifactStore: { Location: { Ref: "Own" } } },
+        store(writer("BuildRole", arn("Own"), arn("Bucket"))),
+      );
+      expect(model).toContain("    build -[readwrite]-> own {");
+      expect(model).toContain("    build -[readwrite]-> p {");
+    });
   });
 });
