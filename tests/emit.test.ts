@@ -270,6 +270,46 @@ describe("emit", () => {
       ].join("\n"),
     );
   });
+  it("draws in the alarms view the relations into what feeds an alarm, one line per feeder and source module", () => {
+    const text = emit(
+      [
+        folded([
+          ["Aa", "function"],
+          ["Trail", "management"],
+          ["RootFilter", "management"],
+          ["KeysFilter", "management"],
+          ["Bucket", "bucket"],
+          ["Errors", "alarm"],
+          ["Root", "alarm"],
+          ["Topic", "topic"],
+        ]),
+      ],
+      [
+        edge("Stack/Aa", "Stack/RootFilter", "write", ["P: logs:PutLogEvents"]),
+        edge("Stack/Trail", "Stack/RootFilter", "write", ["F: AWS::Logs::MetricFilter"]),
+        edge("Stack/Trail", "Stack/KeysFilter", "write", ["G: AWS::Logs::MetricFilter"]),
+        edge("Stack/Trail", "Stack/Bucket", "write", ["T: AWS::CloudTrail::Trail"]),
+        edge("Stack/RootFilter", "Stack/Root", "publish", ["A: AWS::CloudWatch::Alarm"]),
+        edge("Stack/KeysFilter", "Stack/Root", "publish", ["A: AWS::CloudWatch::Alarm"]),
+        edge("Stack/Errors", "Stack/Root", "depends", ["C: AWS::CloudWatch::CompositeAlarm"]),
+        edge("Stack/Root", "Stack/Topic", "trigger", ["A: AWS::CloudWatch::Alarm"]),
+      ],
+    );
+    expect(text.slice(text.indexOf("  view alarms"))).toBe(
+      [
+        "  view alarms of stack {",
+        "    title 'Alarms'",
+        "    include stack.* where kind is alarm",
+        "    include stack.* -> * where source.kind is alarm",
+        "    include * -> stack.* where target.kind is alarm",
+        "    include stack.* -> stack.keysFilter",
+        "    include stack.* -> stack.rootFilter",
+        "  }",
+        "}",
+        "",
+      ].join("\n"),
+    );
+  });
   it("leaves KMS keys out of the index view and gives them and the relations into them a view of their own", () => {
     const text = emit(
       [
@@ -747,6 +787,69 @@ describe("emit", () => {
           "}",
           "",
         ].join("\n"),
+      );
+    });
+    it("draws the relations into an alarm's feeder from each module they start in, without the module boxes", () => {
+      const model = emit(
+        [
+          folded([["Trail", "management"]], "Audit"),
+          folded(
+            [
+              ["Filter", "management"],
+              ["Aa", "function"],
+              ["Alarm", "alarm"],
+            ],
+            "Detection",
+          ),
+        ],
+        [
+          edge("Audit/Trail", "Detection/Filter", "write", ["F: AWS::Logs::MetricFilter"]),
+          edge("Detection/Aa", "Detection/Filter", "write", ["P: logs:PutLogEvents"]),
+          edge("Detection/Filter", "Detection/Alarm", "publish", ["A: AWS::CloudWatch::Alarm"]),
+        ],
+      );
+      expect(model.slice(model.indexOf("  view alarms"))).toBe(
+        [
+          "  view alarms {",
+          "    title 'Alarms'",
+          "    include detection.* where kind is alarm",
+          "    include detection.* -> * where source.kind is alarm",
+          "    include * -> detection.* where target.kind is alarm",
+          "    include audit.* -> detection.filter",
+          "    include detection.* -> detection.filter",
+          "  }",
+          "}",
+          "",
+        ].join("\n"),
+      );
+    });
+    it("leaves out of the alarms view what flows into a stack that has a relation into an alarm", () => {
+      const model = emit(
+        [folded([["Alarm", "alarm"]], "Ops"), folded([["Fn", "function"]], "Api")],
+        [
+          edge("Api", "Ops/Alarm", "depends", ["S: AWS::CloudFormation::Stack"]),
+          edge("Api/Fn", "Api", "depends", ["F: AWS::Lambda::Function"]),
+        ],
+      );
+      expect(model).not.toContain("include api.* ->");
+    });
+    it("rejects an alarm's feeder whose id the alarms view cannot reference", () => {
+      const run = () =>
+        emit(
+          [
+            folded([
+              ["Trail", "management"],
+              ["1st", "management"],
+              ["Alarm", "alarm"],
+            ]),
+          ],
+          [
+            edge("Stack/Trail", "Stack/1st", "write", ["F: AWS::Logs::MetricFilter"]),
+            edge("Stack/1st", "Stack/Alarm", "publish", ["A: AWS::CloudWatch::Alarm"]),
+          ],
+        );
+      expect(run).toThrow(
+        /^Construct Stack\/1st has the LikeC4 id _1st, which the alarms view cannot reference\.\nFix: Rename the construct/,
       );
     });
     it("gathers the KMS keys of several stacks and the relations into them into one view", () => {
