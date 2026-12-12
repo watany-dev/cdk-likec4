@@ -7,8 +7,9 @@
 | ci.yml       | main push / PR / 手動 | 両 npm lock の install、typecheck、lint、format、INV trace、unit+ゴールデン+PBT+coverage、fold の有界全探索+negative control、既定 fixture の synth、全 fixture の LikeC4 validate、formal 型+モデル検査+negative control、Vite+ build、公開用 CLI の build、npm pack の tarball を repo 外に入れた gen/check |
 | mutation.yml | 手動 / 日曜04:17 UTC  | src 全体の Stryker（`--force` で incremental の結果を使わない）、HTML/JSON report artifact                                                                                                                                                                                                                    |
 | diagram.yml  | main push / PR / 手動 | 全 fixture の validate、LikeC4 DOT → 同梱 Graphviz WASM SVG、LikeC4 UI → AWS アイコン付き PNG、artifact                                                                                                                                                                                                       |
+| release.yml  | 手動（タグから）      | タグと package.json の version の一致、`npm run check`、`npm run pack:smoke`、`npm publish`（trusted publishing、provenance 付き）                                                                                                                                                                            |
 
-いずれも timeout / concurrency を設定し、権限は job の contents:read のみ。
+いずれも timeout / concurrency を設定し、権限は job の contents:read のみ（release.yml だけ OIDC 用の id-token:write を足す）。
 Actions は commit SHA 固定、checkout の資格情報永続化は無効。
 AWS 認証・デプロイ・CloudFormation API 呼び出し・外部クラウドへの図 publish は不要。
 Dependabot は npm ルート、npm formal、github-actions を週次更新する。
@@ -32,3 +33,17 @@ npm run diagram:png
 formal は別プロジェクトで検査し、通常の Vitest や Stryker の対象に混ぜない。
 fold の有界全探索（`npm run verify:fold`、1コアで約30秒）も Vitest の外の tsx スクリプトで、coverage と Stryker の対象に入れない。
 図 SVG は Graphviz の表現であり LikeC4 UI の screenshot ではなく、アイコンを描かない。アイコン付きの確認は `diagram:png` の PNG（LikeC4 UI を Playwright の Chromium で撮影）で行う。Chromium は Playwright の配布元から取得し、AWS やクラウドへの publish は行わない。
+
+## リリース
+
+npm への公開は release.yml が npm の trusted publishing（OIDC）で行う。npm のトークンは発行せず、GitHub の secret にも置かない。
+npmjs.com の cdk-likec4 の Settings → Trusted publishing に、リポジトリ `watany-dev/cdk-likec4` と workflow のファイル名 `release.yml` を登録しておく（大文字小文字まで一致させる）。
+`package.json` の `repository.url` はこのリポジトリを指したままにする。ずれると公開に失敗する。
+
+1. `package.json` と `package-lock.json` の version を上げる PR を出し、main に入れる（`npm version <x.y.z> --no-git-tag-version`）
+2. main で src 全体の mutation を確かめる（mutation.yml を手動で起動するか、手元で `npm run mutation -- --force`）
+3. main の先頭に `v<x.y.z>` のタグを打って push する
+4. `gh workflow run release.yml --ref v<x.y.z>` で公開する。タグ以外から起動した実行と、タグと version が合わない実行は公開の前に止まる
+5. `gh release create v<x.y.z> --generate-notes` で GitHub Release を作る
+
+v0.1.0 だけは、まだ npm にパッケージがなく trusted publishing を登録できなかったので、メンテナが手元から `npm publish --access public` で公開した（provenance なし）。

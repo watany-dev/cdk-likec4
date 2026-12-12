@@ -1,0 +1,50 @@
+name: release
+on:
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: release
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write # npm の trusted publishing（OIDC）。npm のトークンは置かない
+    env:
+      AWS_EC2_METADATA_DISABLED: "true"
+      FC_RUNS: "100"
+      FC_SEED: "42"
+    steps:
+      - name: Require a version tag
+        if: github.ref_type != 'tag'
+        run: |
+          echo "::error::タグから起動してください（例: gh workflow run release.yml --ref v0.1.1）"
+          exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+          registry-url: https://registry.npmjs.org
+      - name: Prepare temporary storage
+        run: |
+          echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
+          echo "npm_config_cache=$RUNNER_TEMP/npm-cache" >> "$GITHUB_ENV"
+      - name: Tag must match package.json
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if [ "$TAG" != "v$version" ]; then
+            echo "::error::タグ $TAG と package.json の version $version が一致しません"
+            exit 1
+          fi
+      - run: npm ci
+      - run: npm run formal:install
+      - run: npm run check
+      - run: npm run pack:smoke
+      - run: npm publish --access public
