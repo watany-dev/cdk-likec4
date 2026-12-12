@@ -245,7 +245,12 @@ describe("Service Catalog products", () => {
     }
     entry.source = { path };
     expect(generate({ files }).model).toContain("cdkPath 'S/Baseline/Bucket'");
-    for (const entries of [{ [hash]: "file" }, { [hash]: { source: "file" } }, "files"]) {
+    for (const entries of [
+      { [hash]: null },
+      { [hash]: "file" },
+      { [hash]: { source: "file" } },
+      "files",
+    ]) {
       files["S.assets.json"] = { version: "55.0.0", files: entries };
       expect(generate({ files }).warnings).toEqual([warning]);
     }
@@ -254,9 +259,21 @@ describe("Service Catalog products", () => {
   it("warns for a version whose LoadTemplateFromURL is neither a string nor an Fn::Sub string", () => {
     const input = multiStackAssembly({
       S: {
-        resources: {},
+        resources: {
+          // Only products have versions.
+          Other: {
+            type: "Custom::Product",
+            path: "Other/Resource",
+            properties: {
+              ProvisioningArtifactParameters: [{ Info: { LoadTemplateFromURL: "x" } }],
+            },
+          },
+        },
         productStacks: { Baseline: baseline },
-        products: product([{ productStack: "Baseline" }]),
+        // The construct of the product is `Resources`; only the last `/Resource` is dropped.
+        products: {
+          Product: { path: "Resources/Resource", versions: [{ productStack: "Baseline" }] },
+        },
       },
     });
     const files = input.files as Record<string, Json>;
@@ -280,12 +297,51 @@ describe("Service Catalog products", () => {
     const result = generate({ files });
     expect(result.warnings).toEqual(
       [0, 1, 2, 3].map(
-        (index) => `Service Catalog product S/Product version at index ${index}: ${NO_FILE}`,
+        (index) => `Service Catalog product S/Resources version at index ${index}: ${NO_FILE}`,
       ),
     );
     expect(result.model).toContain("cdkPath 'S/Baseline/Bucket'");
     template.Resources.Product.Properties.ProvisioningArtifactParameters = { "Fn::If": [] };
     expect(generate({ files }).warnings).toEqual([]);
+  });
+
+  it("stops on an asset manifest artifact that names no file", () => {
+    const input = multiStackAssembly({
+      S: {
+        resources: {},
+        productStacks: { Baseline: baseline },
+        products: product([{ productStack: "Baseline" }]),
+      },
+    });
+    const manifest = input.files["manifest.json"] as { artifacts: Record<string, Json> };
+    manifest.artifacts["S.assets"] = { type: "cdk:asset-manifest" };
+    expect(() => generate(input)).toThrow(
+      /^manifest\.json artifact S\.assets properties must be a JSON object\.\n/,
+    );
+    manifest.artifacts["S.assets"] = { type: "cdk:asset-manifest", properties: {} };
+    expect(() => generate(input)).toThrow(
+      /^manifest\.json artifact S\.assets properties\.file must be a non-empty string\.\n/,
+    );
+  });
+
+  it("reads only the asset manifests among the artifacts that the stack depends on", () => {
+    const input = multiStackAssembly({
+      S: {
+        resources: {},
+        productStacks: { Baseline: baseline },
+        products: product([{ name: "v1", productStack: "Baseline" }]),
+      },
+      T: { resources: { Q: { type: "AWS::SQS::Queue", path: "Q/Resource" } } },
+    });
+    const manifest = input.files["manifest.json"] as {
+      artifacts: Record<string, { dependencies?: string[] }>;
+    };
+    (manifest.artifacts.S as { dependencies: string[] }).dependencies = ["T", "S.assets"];
+    expect(generate(input).warnings).toEqual([]);
+    (manifest.artifacts.S as { dependencies: string[] }).dependencies = ["T"];
+    expect(generate(input).warnings).toEqual([
+      `Service Catalog product S/Product version v1: ${NO_FILE}`,
+    ]);
   });
 
   it("asks for the asset manifest and product templates only when a stack declares a product", () => {

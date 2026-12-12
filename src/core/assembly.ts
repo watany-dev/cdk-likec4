@@ -36,7 +36,7 @@ export interface ProductVersion {
   /** Its `Name`, or its index in `ProvisioningArtifactParameters` when it has none. */
   readonly version: string | number;
   /** The 64-hex asset hash in `Info.LoadTemplateFromURL`, the part before `.json`. */
-  readonly assetHash?: string;
+  readonly assetHash: string | undefined;
 }
 
 export interface StackProduct extends ProductVersion {
@@ -429,12 +429,12 @@ export function parseTemplate(json: Json | undefined, file: string): Template {
           const version = isJsonObject(each) ? each : {};
           const info = isJsonObject(version.Info) ? version.Info : {};
           const url = info.LoadTemplateFromURL;
-          const text = optionalString(isJsonObject(url) ? url["Fn::Sub"] : url) ?? "";
-          const assetHash = /([0-9a-f]{64})\.json/.exec(text)?.[1];
           return {
             logicalId,
             version: optionalString(version.Name) ?? index,
-            ...(assetHash === undefined ? {} : { assetHash }),
+            assetHash: optionalString(isJsonObject(url) ? url["Fn::Sub"] : url)?.match(
+              /([0-9a-f]{64})\.json/,
+            )?.[1],
           };
         });
       }),

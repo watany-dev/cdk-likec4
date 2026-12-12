@@ -139,8 +139,9 @@ export function scopeTemplates(
 }
 
 /**
- * True when `template` declares exactly the L1 constructs below the ProductStack `node`: each at
- * its construct path under the logical id that tree.json gives it, if any.
+ * True when every resource of `template` is at the construct path of a construct below the
+ * ProductStack `node`, and every L1 construct below it with a logical id in tree.json is declared
+ * at its path under that logical id.
  */
 function isCurrentTemplate(node: TreeNode, template: Template): boolean {
   const below = new Map(
@@ -150,10 +151,7 @@ function isCurrentTemplate(node: TreeNode, template: Template): boolean {
   );
   const declared = new Map(template.resources.map(({ path, logicalId }) => [path, logicalId]));
   return (
-    template.resources.every(
-      ({ path, logicalId }) =>
-        path !== undefined && below.has(path) && (below.get(path) ?? logicalId) === logicalId,
-    ) &&
+    template.resources.every(({ path }) => below.has(path as ConstructPath)) &&
     [...below].every(
       ([path, logicalId]) => logicalId === undefined || declared.get(path) === logicalId,
     )
