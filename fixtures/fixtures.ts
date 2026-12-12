@@ -3,6 +3,7 @@ import { App } from "aws-cdk-lib";
 import { defineApp as apiLambdaDynamodb } from "./api-lambda-dynamodb/app.js";
 import { defineApp as artifactStore } from "./artifact-store/app.js";
 import { defineApp as customResources } from "./custom-resources/app.js";
+import { defineApp as ec2Autoscaling } from "./ec2-autoscaling/app.js";
 import { defineApp as ecsFargate } from "./ecs-fargate/app.js";
 import { defineApp as eventDriven } from "./event-driven/app.js";
 import { defineApp as multiStack } from "./multi-stack/app.js";
@@ -13,6 +14,7 @@ export const FIXTURES = {
   "api-lambda-dynamodb": apiLambdaDynamodb,
   "artifact-store": artifactStore,
   "custom-resources": customResources,
+  "ec2-autoscaling": ec2Autoscaling,
   "ecs-fargate": ecsFargate,
   "event-driven": eventDriven,
   "multi-stack": multiStack,
