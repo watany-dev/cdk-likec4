@@ -34,6 +34,7 @@ describe("refAliases", () => {
     );
     expect(rewritten("xalias/app")).toBe("xalias/app");
     expect(rewritten("alias/other")).toBe("alias/other");
+    expect(rewritten("alias/app\nx")).toBe("alias/app\nx");
   });
 
   it("joins literals and pseudo parameters with the Fn::Join separator", () => {
@@ -54,6 +55,22 @@ describe("refAliases", () => {
     expect(rewritten({ "Fn::Join": ["-", ["alias", "app"]] })).toEqual({
       "Fn::Join": ["-", ["alias", "app"]],
     });
+  });
+
+  it("lets a pseudo parameter stand for something, never for nothing or another resource", () => {
+    for (const value of [
+      pseudoJoin("arn:aws:kms:", { Ref: "Param" }, ":1:alias/app"),
+      pseudoJoin("alias/app", { Ref: "AWS::Region" }),
+      { "Fn::Sub": "alias/app${AWS::Region}" },
+      { "Fn::Other": ["", ["x", "alias/app"]] },
+    ])
+      expect(rewritten(value)).not.toEqual({ Ref: "A" });
+    expect(
+      refAliases([
+        { logicalId: "N", type: "AWS::SSM::Parameter", properties: { AliasName: "alias/app" } },
+        user("alias/app"),
+      ])[1]?.properties.KmsMasterKeyId,
+    ).toBe("alias/app");
   });
 
   it("reads Fn::Sub whose variables are all pseudo parameters", () => {
