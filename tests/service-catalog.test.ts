@@ -229,6 +229,7 @@ describe("Service Catalog products", () => {
     };
     const entry = Object.values(assets.files)[0] as (typeof assets.files)[string];
     const path = entry.source.path as string;
+    const hash = Object.keys(assets.files)[0] as string;
     const warning = `Service Catalog product S/Product version v1: ${NO_FILE}`;
     for (const source of [
       { path: "/tmp/outside.json", packaging: "file" },
@@ -244,8 +245,47 @@ describe("Service Catalog products", () => {
     }
     entry.source = { path };
     expect(generate({ files }).model).toContain("cdkPath 'S/Baseline/Bucket'");
-    files["S.assets.json"] = { version: "55.0.0" };
-    expect(generate({ files }).warnings).toEqual([warning]);
+    for (const entries of [{ [hash]: "file" }, { [hash]: { source: "file" } }, "files"]) {
+      files["S.assets.json"] = { version: "55.0.0", files: entries };
+      expect(generate({ files }).warnings).toEqual([warning]);
+    }
+  });
+
+  it("warns for a version whose LoadTemplateFromURL is neither a string nor an Fn::Sub string", () => {
+    const input = multiStackAssembly({
+      S: {
+        resources: {},
+        productStacks: { Baseline: baseline },
+        products: product([{ productStack: "Baseline" }]),
+      },
+    });
+    const files = input.files as Record<string, Json>;
+    const template = files["S.template.json"] as {
+      Resources: { Product: { Properties: Record<string, Json> } };
+    };
+    const [current] = template.Resources.Product.Properties
+      .ProvisioningArtifactParameters as Json[];
+    const url = (
+      (current as { Info: Record<string, Json> }).Info.LoadTemplateFromURL as {
+        "Fn::Sub": string;
+      }
+    )["Fn::Sub"];
+    template.Resources.Product.Properties.ProvisioningArtifactParameters = [
+      { Info: { LoadTemplateFromURL: { "Fn::Join": ["", [url]] } } },
+      { Info: {} },
+      {},
+      "v4",
+      current as Json,
+    ];
+    const result = generate({ files });
+    expect(result.warnings).toEqual(
+      [0, 1, 2, 3].map(
+        (index) => `Service Catalog product S/Product version at index ${index}: ${NO_FILE}`,
+      ),
+    );
+    expect(result.model).toContain("cdkPath 'S/Baseline/Bucket'");
+    template.Resources.Product.Properties.ProvisioningArtifactParameters = { "Fn::If": [] };
+    expect(generate({ files }).warnings).toEqual([]);
   });
 
   it("asks for the asset manifest and product templates only when a stack declares a product", () => {
@@ -348,7 +388,8 @@ function synthProducts(): string {
     outdir = join(work, `out-${phase}`);
     const app = new App({
       outdir,
-      analyticsReporting: false,
+      // ProductStacks get CDKMetadata, whose construct tree.json gives no logical id.
+      analyticsReporting: true,
       context: { "aws:cdk:enable-path-metadata": true, "aws:cdk:enable-asset-metadata": true },
     });
     const stack = new Stack(app, "Sc");
