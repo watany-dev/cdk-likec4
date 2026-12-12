@@ -41,6 +41,7 @@ export type EdgeKind =
   | "route"
   | "connect"
   | "uses"
+  | "monitor"
   | "depends";
 
 export interface Edge {
@@ -49,7 +50,15 @@ export interface Edge {
   /** Callee side. */
   readonly to: ConstructPath;
   readonly kind: EdgeKind;
-  readonly via: "iam" | "event-source" | "integration" | "security-group" | "env" | "ref" | "hint";
+  readonly via:
+    | "iam"
+    | "event-source"
+    | "integration"
+    | "security-group"
+    | "env"
+    | "ref"
+    | "metric"
+    | "hint";
   readonly confidence: "high" | "medium" | "low";
   readonly evidence: readonly string[];
 }

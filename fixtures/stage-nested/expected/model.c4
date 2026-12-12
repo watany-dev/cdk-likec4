@@ -25,6 +25,11 @@ specification {
       shape queue
     }
   }
+  relationship monitor {
+    technology 'monitors'
+    color red
+    line dashed
+  }
   relationship read {
     technology 'reads'
     color green
@@ -119,6 +124,13 @@ model {
         evidence 'RecorderServiceRoleDefaultPolicyD95235EE: sqs:GetQueueAttributes, sqs:GetQueueUrl, sqs:SendMessage'
       }
     }
+    backlog -[monitor]-> jobs {
+      metadata {
+        via 'ref'
+        confidence 'high'
+        evidence 'Backlog7AD37F26: AWS::CloudWatch::Alarm'
+      }
+    }
     jobs -[trigger]-> workersWorker {
       metadata {
         via 'event-source'
@@ -172,22 +184,38 @@ views {
   view index {
     include *
     exclude * -> * where source.kind is alarm
+    exclude * -> * where target.kind is alarm
   }
 
   view api of api {
+    group 'Api' {
+      include
+        api.auditRecorder,
+        api.jobs,
+        api.notifier
+      group 'Workers' {
+        include
+          api.workersFailures,
+          api.workersWorker
+      }
+    }
     include *
+    exclude api
     exclude api.* where kind is alarm
     exclude * -> * where source.kind is alarm
+    exclude * -> * where target.kind is alarm
   }
 
   view data of data {
     include *
     exclude * -> * where source.kind is alarm
+    exclude * -> * where target.kind is alarm
   }
 
   view alarms {
     title 'Alarms'
     include api.* where kind is alarm
     include api.* -> * where source.kind is alarm
+    include * -> api.* where target.kind is alarm
   }
 }

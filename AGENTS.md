@@ -67,7 +67,7 @@ CI は `docs/ci.md` を参照。ローカル成功と GitHub Actions 実行を�
 bin/cdk-likec4.ts             CLI の薄い入口
 lib/                          build:cli の出力 (npm に載せる CLI、コミットしない)
 tsconfig.build.json           build:cli 用。bin と src だけを lib/ に出力
-src/core/                     I/O なしの生成器 (assembly 解析、CDK 内部リソースの除去、IR、extract、fold、付属物の畳み込み、スタック間参照（crossRegionReferences を含む）の解決、IAM・イベントソース・統合設定・プロパティ参照・SG 規則・Canary の環境変数の推論、emit)
+src/core/                     I/O なしの生成器 (assembly 解析、CDK 内部リソースの除去、IR、extract、fold、付属物の畳み込み、スタック間参照（crossRegionReferences を含む）の解決、IAM・イベントソース・統合設定・プロパティ参照・SG 規則・Canary の環境変数・メトリクスフィルタの推論、emit)
 src/cli/                      Loader (cdk.out 読み込み)、model.c4 の読み書き、LikeC4 ワークスペースの検証、gen と check コマンド
 fixtures/<name>/app.ts        環境に依存しないサンプル CDK app (インラインコード、lookup なし)
 fixtures/<name>/expected/     生成済み期待図 model.c4 (1 fixture = 1 LikeC4 workspace)
@@ -124,7 +124,7 @@ formal だけを独立で回すときは `cd formal && npm ci && npm test`。
 補助型でないリソースがちょうど1つの葉要素に入ること、ID 衝突がエラーになること、関係がすべて根拠と確度を持ち
 IAM の関係は principal → 対象、イベントソースの関係はイベントを出す側 → 受け取る側、統合設定の関係は振り分ける側 → 振り分け先を向くこと、プロパティ参照の関係は表に載ったプロパティからだけ作られること、
 スタックが2つ以上なら要素が自分のスタックの module にだけ入り、import（crossRegionReferences の読む側の属性も、SSM パラメータのパスを名前とする import として）がちょうど1つの export の要素にだけ解決されること、
-Stage ごとのスタックが Stage なしの和集合と同じ図になり、NestedStack が普通の construct と同じ図になる（Parameters・Outputs 経由の参照も直接参照と同じ関係になる）ことを検査します。artifact-store の PBT は、生成した project/stage ごとに synth し、
+スタックごとのビューの `group` の枠が construct path どおりで、枠を除いた出力と要素の ID・箱・矢印が同じになること、Stage ごとのスタックが Stage なしの和集合と同じ図になり、NestedStack が普通の construct と同じ図になる（Parameters・Outputs 経由の参照も直接参照と同じ関係になる）こと、Service Catalog の製品が読む ProductStack の今のテンプレートが普通の construct と同じ図になり、ほかのバージョン（古いスナップショット、URL）がちょうど1件ずつ警告になることを検査します。artifact-store の PBT は、生成した project/stage ごとに synth し、
 タグ、S3 の保護設定、SSM 名、CloudFormation Ref と生成図の関係を検査します。
 fold の性質（INV-7 と、主リソースを持つ construct を分割しない INV-10、`custom_resources.Provider` を分割しない INV-26）は、5ノードまでの construct ツリーとリソース配置の
 全通り（777,105 通り、Provider の有無で2回）でも `npm run verify:fold` が実際の `extract`/`fold` を通して検査し、fold を壊した変種で反例が出ることも確かめます。

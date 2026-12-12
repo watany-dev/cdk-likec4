@@ -27,7 +27,8 @@ import type { AttachRule } from "../src/core/registry.js";
 import type { Json } from "../src/core/ir.js";
 import { foldPlaced, foldViolations } from "./fold-contract.js";
 import type { PlacedResource, Violation } from "./fold-contract.js";
-import { assembly, attachOnly, foldOnly, multiStackAssembly } from "./helpers.js";
+import { assembly, attachOnly, foldOnly, multiStackAssembly, stagedAssembly } from "./helpers.js";
+import { relations } from "./relations.js";
 import type { TestResource, TestStack } from "./helpers.js";
 
 const BUCKET_DEPLOYMENT_HANDLER = "Custom::CDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C";
@@ -570,8 +571,18 @@ describe("generator invariants", () => {
     Logs: "AWS::S3::Bucket",
     T: "AWS::SNS::Topic",
   };
+  const namesOnlyStackResources = new Set(["canary", "dimension"]);
   const referrerArb = fc.record({
-    type: fc.constantFrom("alarm", "queue", "bucket", "chat", "ssm", "canary"),
+    type: fc.constantFrom(
+      "alarm",
+      "queue",
+      "bucket",
+      "chat",
+      "ssm",
+      "canary",
+      "dimension",
+      "trail",
+    ),
     target: fc.option(fc.constantFrom(...REF_TARGETS), { nil: undefined }),
   });
 
@@ -600,6 +611,12 @@ describe("generator invariants", () => {
             ],
             chat: ["AWS::Chatbot::SlackChannelConfiguration", { SnsTopicArns: [value] }, "trigger"],
             ssm: ["AWS::SSM::Parameter", { Type: "String", Value: value }, undefined],
+            dimension: [
+              "AWS::CloudWatch::Alarm",
+              { Namespace: "AWS/X", MetricName: "Y", Dimensions: [{ Name: "Id", Value: value }] },
+              "monitor",
+            ],
+            trail: ["AWS::CloudTrail::Trail", { S3BucketName: value }, "write"],
             canary: [
               "AWS::Synthetics::Canary",
               { RunConfig: { EnvironmentVariables: { TARGETHOST: value, MODE: "probe" } } },
@@ -609,9 +626,8 @@ describe("generator invariants", () => {
           const [type, properties, kind] = shapes[shape];
           resources[id] = { type, path: `${id}/Resource`, properties };
           if (kind === undefined) return;
-          // A literal environment variable names nothing, so it is not a reference to warn about.
           if (target === undefined) {
-            if (shape !== "canary") outside++;
+            if (!namesOnlyStackResources.has(shape)) outside++;
             return;
           }
           const [from, to] = shape === "chat" ? [target, id] : [id, target];
@@ -632,6 +648,98 @@ describe("generator invariants", () => {
         expect(warnings).toHaveLength(outside);
         for (const warning of warnings) expect(warning).not.toMatch(/arn:|\d{12}/);
       }),
+    );
+  });
+
+  const metricArb = fc.record({
+    namespace: fc.constantFrom("Trail", "Other", undefined),
+    name: fc.constantFrom("Root", "Keys"),
+  });
+  const filterArb = fc.record({
+    metrics: fc.array(metricArb, { minLength: 1, maxLength: 2 }),
+    group: fc.constantFrom("G0", "G1", "G2", "/named"),
+  });
+  const alarmArb = fc.record({ metric: metricArb, math: fc.boolean() });
+
+  it("INV-30: a metric filter starts at the one trail that writes its log group and publishes to every alarm on a literal metric it puts; nothing else, and no warnings", () => {
+    fc.assert(
+      fc.property(
+        fc.array(filterArb, { maxLength: 4 }),
+        fc.array(alarmArb, { maxLength: 4 }),
+        fc.array(fc.constantFrom("G0", "G1", "G2"), { maxLength: 3 }),
+        (filters, alarms, trailGroups) => {
+          const literal = ({ namespace, name }: { namespace: string | undefined; name: string }) =>
+            namespace === undefined ? undefined : `${namespace}/${name}`;
+          const namespaceOf = (namespace: string | undefined): Json =>
+            namespace ?? { "Fn::Join": ["", ["Tr", "ail"]] };
+          const resources: Record<string, TestResource> = {};
+          for (const group of ["G0", "G1", "G2"])
+            resources[group] = { type: "AWS::Logs::LogGroup", path: `${group}/Resource` };
+          const writers = new Map<string, string[]>();
+          trailGroups.forEach((group, t) => {
+            resources[`Trail${t}`] = {
+              type: "AWS::CloudTrail::Trail",
+              path: `Trail${t}/Resource`,
+              properties: { CloudWatchLogsLogGroupArn: { "Fn::GetAtt": [group, "Arn"] } },
+            };
+            writers.set(group, [...(writers.get(group) ?? []), `Trail${t}`]);
+          });
+          const expected = new Map<
+            string,
+            Omit<ReturnType<typeof relations>[number], "from" | "to">
+          >();
+          filters.forEach(({ metrics, group }, f) => {
+            const id = `Filter${f}`;
+            resources[id] = {
+              type: "AWS::Logs::MetricFilter",
+              path: `${id}/Resource`,
+              properties: {
+                LogGroupName: group.startsWith("/") ? group : { Ref: group },
+                MetricTransformations: metrics.map(({ namespace, name }) => ({
+                  MetricNamespace: namespaceOf(namespace),
+                  MetricName: name,
+                  MetricValue: "1",
+                })),
+              },
+            };
+            const [writer, ...others] = writers.get(group) ?? [];
+            if (writer !== undefined && others.length === 0)
+              expected.set(`${toId(writer)}->${toId(id)}`, {
+                kind: "write",
+                via: "ref",
+                confidence: "high",
+                evidence: [`${id}: AWS::Logs::MetricFilter`],
+              });
+          });
+          alarms.forEach(({ metric, math }, a) => {
+            const id = `Alarm${a}`;
+            const stat = { Namespace: namespaceOf(metric.namespace), MetricName: metric.name };
+            resources[id] = {
+              type: "AWS::CloudWatch::Alarm",
+              path: `${id}/Resource`,
+              properties: math ? { Metrics: [{ Id: "m", MetricStat: { Metric: stat } }] } : stat,
+            };
+            filters.forEach(({ metrics }, f) => {
+              const filter = `Filter${f}`;
+              const name = literal(metric);
+              if (name !== undefined && metrics.some((each) => literal(each) === name))
+                expected.set(`${toId(filter)}->${toId(id)}`, {
+                  kind: "publish",
+                  via: "metric",
+                  confidence: "medium",
+                  evidence: [`${id}: AWS::CloudWatch::Alarm`, `${filter}: AWS::Logs::MetricFilter`],
+                });
+            });
+          });
+          const { model, warnings } = generate(assembly(resources));
+          const found = relations(model);
+          expect(new Map(found.map(({ from, to, ...rest }) => [`${from}->${to}`, rest]))).toEqual(
+            expected,
+          );
+          expect(found).toHaveLength(expected.size);
+          expect(warnings).toEqual([]);
+        },
+      ),
     );
   });
 
@@ -798,13 +906,15 @@ describe("generator invariants", () => {
         const model = await workspace.computedModel();
         for (const relation of model.relationships()) {
           const metadata = relation.getMetadata();
-          expect(metadata.confidence).toBe(metadata.via === "security-group" ? "medium" : "high");
+          expect(metadata.confidence).toBe(
+            ["security-group", "metric"].includes(metadata.via as string) ? "medium" : "high",
+          );
           expect([metadata.evidence].flat().length).toBeGreaterThan(0);
           if (metadata.via === "iam") {
             expect(relation.source.kind).toMatch(/^(function|ecs|service)$/);
           } else {
             expect([metadata.via, relation.kind].join(" ")).toMatch(
-              /^(event-source trigger|integration route|ref (trigger|uses|write)|security-group connect)$/,
+              /^(event-source trigger|integration route|ref (trigger|uses|write|monitor)|metric publish|security-group connect)$/,
             );
           }
         }
@@ -1091,7 +1201,7 @@ describe("generator invariants", () => {
     );
   }, 120000);
 
-  it("INV-28: KMS keys and the relations into or out of them stay out of each module's default view and the index, and fill one view of their own with every such relation that no alarm starts, which exists only when there are keys", async () => {
+  it("INV-28: KMS keys and the relations into or out of them stay out of each module's default view and the index, and fill one view of their own with every such relation that has no alarm at either end, which exists only when there are keys", async () => {
     const numRuns = Math.ceil((fc.readConfigureGlobal().numRuns ?? 100) / 10);
     const listArb = fc.uniqueArray(
       fc.record({
@@ -1299,6 +1409,220 @@ describe("generator invariants", () => {
     );
   }, 120000);
 
+  it("INV-29: each module's default view frames its shown elements by construct path, and leaves every element id, node and edge as it was", async () => {
+    const numRuns = Math.ceil((fc.readConfigureGlobal().numRuns ?? 100) / 10);
+    const names = ["A", "B", "C", "D", "E", "F"] as const;
+    const listArb = fc.uniqueArray(
+      fc.record({
+        name: fc.constantFrom(...names),
+        stack: fc.constantFrom("S", "T"),
+        parents: fc.array(fc.constantFrom("G", "H"), { maxLength: 3 }),
+        type: fc.constantFrom(
+          "AWS::S3::Bucket",
+          "AWS::S3::Bucket",
+          "AWS::CloudWatch::Alarm",
+          "AWS::KMS::Key",
+        ),
+        ref: fc.option(fc.constantFrom(...names), { nil: undefined }),
+      }),
+      { selector: (resource) => resource.name, minLength: 1, maxLength: 6 },
+    );
+    type List = typeof listArb extends fc.Arbitrary<infer T> ? T : never;
+    type Resource = List[number];
+    const bucket = (
+      name: Resource["name"],
+      parents: Resource["parents"],
+      ref?: Resource["name"],
+    ): Resource => ({
+      name,
+      stack: "S",
+      parents,
+      type: "AWS::S3::Bucket",
+      ref,
+    });
+    const likeBleaEcsApp: [List] = [
+      [
+        bucket("A", ["G"], "C"),
+        bucket("B", ["G"]),
+        bucket("C", ["H", "G"]),
+        bucket("D", ["H", "G"]),
+        { ...bucket("E", ["H"]), type: "AWS::CloudWatch::Alarm", ref: "A" },
+        { ...bucket("F", []), type: "AWS::KMS::Key", ref: undefined },
+      ],
+    ];
+    const oneConstructHoldsAll: [List] = [
+      [
+        bucket("A", ["G", "H", "G"]),
+        bucket("B", ["G", "H", "G"]),
+        bucket("C", ["G", "G"]),
+        bucket("D", ["G", "G"], "A"),
+        { ...bucket("E", ["G"]), stack: "T", ref: "A" },
+      ],
+    ];
+    await fc.assert(
+      fc.asyncProperty(listArb, async (list) => {
+        const stacks = [...new Set(list.map(({ stack }) => stack))].sort();
+        const byName = (name: string) => list.find((other) => other.name === name);
+        const property = (resource: List[number]): Record<string, Json> | undefined => {
+          const target = resource.ref === undefined ? undefined : byName(resource.ref);
+          if (target === undefined || target.name === resource.name) return undefined;
+          const value: Json =
+            target.stack === resource.stack
+              ? { Ref: target.name }
+              : { "Fn::ImportValue": `X:${target.name}` };
+          if (resource.type === "AWS::CloudWatch::Alarm")
+            return target.type === "AWS::CloudWatch::Alarm" ? undefined : { AlarmActions: [value] };
+          if (resource.type !== "AWS::S3::Bucket") return undefined;
+          if (target.type === "AWS::S3::Bucket")
+            return { LoggingConfiguration: { DestinationBucketName: value } };
+          return target.type === "AWS::KMS::Key"
+            ? {
+                BucketEncryption: {
+                  ServerSideEncryptionConfiguration: [
+                    { ServerSideEncryptionByDefault: { KMSMasterKeyID: value } },
+                  ],
+                },
+              }
+            : undefined;
+        };
+        const input = multiStackAssembly(
+          Object.fromEntries(
+            stacks.map((stack) => [
+              stack,
+              {
+                resources: Object.fromEntries(
+                  list
+                    .filter((resource) => resource.stack === stack)
+                    .map((resource) => {
+                      const properties = property(resource);
+                      return [
+                        resource.name,
+                        {
+                          type: resource.type,
+                          path: [...resource.parents, resource.name, "Resource"].join("/"),
+                          ...(properties === undefined ? {} : { properties }),
+                        },
+                      ];
+                    }),
+                ),
+                outputs: Object.fromEntries(
+                  list
+                    .filter((resource) => resource.stack === stack)
+                    .map(({ name }) => [
+                      name,
+                      { Value: { Ref: name }, Export: { Name: `X:${name}` } },
+                    ]),
+                ),
+              },
+            ]),
+          ),
+        );
+        const { model: text } = generate(input);
+        // The same file with every frame and the `exclude <module>` that goes with them taken out.
+        const unframed: string[] = [];
+        let inFrame = false;
+        for (const line of text.split("\n")) {
+          if (/^ {4}group '/.test(line)) inFrame = true;
+          else if (inFrame) inFrame = line !== "    }";
+          else if (!/^ {4}exclude \w+$/.test(line)) unframed.push(line);
+        }
+        expect(text.slice(0, text.indexOf("\nviews {"))).toBe(
+          unframed.join("\n").slice(0, text.indexOf("\nviews {")),
+        );
+        const framed = await LikeC4.fromSource(text);
+        const plain = await LikeC4.fromSource(unframed.join("\n"));
+        try {
+          expect(framed.getErrors()).toEqual([]);
+          expect(plain.getErrors()).toEqual([]);
+          const framedModel = await framed.computedModel();
+          const plainModel = await plain.computedModel();
+          const defaultViews = new Map(
+            stacks.map((stack) => [stacks.length === 1 ? "index" : toId(stack), stack]),
+          );
+          const viewIds = [...plainModel.views()].map((view) => view.id).sort();
+          expect([...framedModel.views()].map((view) => view.id).sort()).toEqual(viewIds);
+          for (const id of viewIds) {
+            const stack = defaultViews.get(id);
+            const own = stack === undefined ? undefined : toId(stack);
+            const framedView = framedModel.findView(id)?.$view;
+            const plainView = plainModel.findView(id)?.$view;
+            const nodesOf = (view: typeof framedView) =>
+              (view?.nodes ?? [])
+                .filter((node) => node.kind !== "@group" && node.id !== own)
+                .map((node) => node.id)
+                .sort();
+            const edgesOf = (view: typeof framedView) =>
+              (view?.edges ?? [])
+                .map((edge) => `${edge.source}->${edge.target}:${edge.relations.length}`)
+                .sort();
+            expect(nodesOf(framedView)).toEqual(nodesOf(plainView));
+            expect(edgesOf(framedView)).toEqual(edgesOf(plainView));
+            const nodes = new Map(
+              (framedView?.nodes ?? []).map((node) => [node.id as string, node] as const),
+            );
+            if (stack === undefined || own === undefined) {
+              expect([...nodes.values()].filter((node) => node.kind === "@group")).toEqual([]);
+              continue;
+            }
+            const shown = list.filter(
+              (resource) => resource.stack === stack && resource.type === "AWS::S3::Bucket",
+            );
+            const under = (resource: List[number], depth: number) =>
+              shown.filter(
+                (other) =>
+                  other.parents.length >= depth &&
+                  other.parents.slice(0, depth).join("/") ===
+                    resource.parents.slice(0, depth).join("/"),
+              ).length;
+            // A construct with two or more shown elements is framed unless its frame would hold the
+            // same elements as the stack or as the frame of the construct below it; its name then
+            // goes in front of the next frame's title.
+            const framesOf = (resource: List[number]) => {
+              const titles: string[] = [];
+              let pending: string[] = [];
+              resource.parents.forEach((segment, index) => {
+                const depth = index + 1;
+                const count = under(resource, depth);
+                pending.push(segment);
+                if (
+                  count >= 2 &&
+                  count !== shown.length &&
+                  !(depth < resource.parents.length && under(resource, depth + 1) === count)
+                ) {
+                  titles.push(pending.join("/"));
+                  pending = [];
+                }
+              });
+              return titles;
+            };
+            const anyFrame = shown.some((resource) => framesOf(resource).length > 0);
+            expect(nodes.has(own)).toBe(!anyFrame);
+            for (const resource of shown) {
+              const titles: string[] = [];
+              for (
+                let parent = nodes.get(
+                  `${own}.${toId([...resource.parents, resource.name].join("/"))}`,
+                )?.parent;
+                parent !== null && parent !== undefined;
+                parent = nodes.get(parent)?.parent
+              ) {
+                const node = nodes.get(parent);
+                titles.unshift(node?.kind === "@group" ? `#${node.title}` : (node?.id as string));
+              }
+              expect(titles).toEqual(
+                anyFrame ? [`#${stack}`, ...framesOf(resource).map((title) => `#${title}`)] : [own],
+              );
+            }
+          }
+        } finally {
+          await framed.dispose();
+          await plain.dispose();
+        }
+      }),
+      { numRuns, examples: [likeBleaEcsApp, oneConstructHoldsAll] },
+    );
+  }, 120000);
+
   const ATTACH_TYPES = [
     "AWS::Lambda::Function",
     "AWS::SNS::Topic",
@@ -1311,6 +1635,8 @@ describe("generator invariants", () => {
     "AWS::ECS::TaskDefinition",
     "AWS::ApplicationAutoScaling::ScalableTarget",
     "AWS::WAFv2::WebACLAssociation",
+    "AWS::KMS::Alias",
+    "AWS::KMS::Key",
     "AWS::IAM::Role",
   ];
   const ATTACH_KEYS = [
@@ -1320,6 +1646,7 @@ describe("generator invariants", () => {
     "TaskDefinition",
     "SecurityGroups",
     "ResourceArn",
+    "TargetKeyId",
     "EcsParameters",
     "Other",
   ];
@@ -1563,6 +1890,163 @@ describe("generator invariants", () => {
           ),
         );
         expect(edges).toHaveLength(want.size);
+      }),
+    );
+  });
+
+  const titleStackArb = fc.record({
+    base: fc.constantFrom("App", "cross-region-stack", "Data"),
+    account: fc.boolean(),
+    name: fc.constantFrom(undefined, "-support-us-east-1", "-123456789012", "-other"),
+    staged: fc.boolean(),
+  });
+
+  it("INV-31: a module whose construct id holds an account ID takes its stack name as its title when that name holds none and the stack is outside a Stage; ids and the rest of the output stay as without the name", () => {
+    fc.assert(
+      fc.property(
+        fc.uniqueArray(titleStackArb, {
+          minLength: 1,
+          maxLength: 3,
+          selector: ({ base, account }) => `${base}${account}`,
+        }),
+        (specs) => {
+          const stages: Record<string, Record<string, TestStack>> = { "": {}, Dev: {} };
+          const unnamed: Record<string, Record<string, TestStack>> = { "": {}, Dev: {} };
+          const titles = new Map<string, string>();
+          for (const { base, account, name: suffix, staged } of specs) {
+            // Stack names are unique in an account and region.
+            const name = suffix === undefined ? undefined : `Dev-${base}${suffix}`;
+            const id = account ? `${base}-123456789012:us-east-1` : base;
+            const resources = { Q: { type: "AWS::SQS::Queue", path: "Q/Resource" } };
+            const stage = staged ? "Dev" : "";
+            (stages[stage] as Record<string, TestStack>)[id] = {
+              resources,
+              ...(name === undefined ? {} : { stackName: name }),
+            };
+            (unnamed[stage] as Record<string, TestStack>)[id] = { resources };
+            const masked = id.replace("123456789012", "************");
+            const named = account && !staged && name !== undefined && !/\d{12}/.test(name);
+            titles.set(masked, named ? (name as string) : masked);
+          }
+          const prune = (all: Record<string, Record<string, TestStack>>) =>
+            Object.fromEntries(
+              Object.entries(all).filter(([, stacks]) => Object.keys(stacks).length > 0),
+            );
+          const model = generate(stagedAssembly(prune(stages))).model;
+          const plain = generate(stagedAssembly(prune(unnamed))).model;
+          const modules = [...model.matchAll(/^ {2}(\S+) = module '([^']*)' \{$/gm)];
+          const plainModules = [...plain.matchAll(/^ {2}(\S+) = module '([^']*)' \{$/gm)];
+          expect(modules.map(([, id]) => id)).toEqual(plainModules.map(([, id]) => id));
+          expect(new Set(modules.map(([, , title]) => title))).toEqual(new Set(titles.values()));
+          expect(model).not.toMatch(/\d{12}/);
+          let restored = model;
+          for (const [masked, title] of titles)
+            if (title !== masked) restored = restored.replaceAll(`'${title}'`, `'${masked}'`);
+          expect(restored).toBe(plain);
+        },
+      ),
+    );
+  });
+
+  const aliasUseArb = fc.record({
+    form: fc.constantFrom("bare", "arn", "join", "sub"),
+    alias: fc.nat({ max: 2 }),
+    by: fc.constantFrom("queue", "bucket", "policy"),
+  });
+
+  it("INV-32: a value naming a KMS alias of the template, alone or in an alias ARN of literals and pseudo parameters, gives the same model and warnings as a reference to the alias's key", () => {
+    const aliasValue = (form: string, name: string): Json =>
+      form === "bare"
+        ? name
+        : form === "arn"
+          ? `arn:aws:kms:us-east-1:123456789012:${name}`
+          : form === "join"
+            ? {
+                "Fn::Join": [
+                  "",
+                  [
+                    "arn:",
+                    { Ref: "AWS::Partition" },
+                    ":kms:",
+                    { Ref: "AWS::Region" },
+                    `:123456789012:${name}`,
+                  ],
+                ],
+              }
+            : {
+                "Fn::Sub": `arn:\${AWS::Partition}:kms:\${AWS::Region}:\${AWS::AccountId}:${name}`,
+              };
+    fc.assert(
+      fc.property(fc.array(aliasUseArb, { minLength: 1, maxLength: 5 }), (uses) => {
+        const stackOf = (direct: boolean) => {
+          const resources: Record<string, TestResource> = {
+            Fn: {
+              type: "AWS::Lambda::Function",
+              path: "Fn/Resource",
+              properties: { Role: getAtt("FnRole") },
+            },
+            FnRole: { type: "AWS::IAM::Role", path: "Fn/Role/Resource" },
+          };
+          for (const k of [0, 1]) {
+            resources[`Key${k}`] = { type: "AWS::KMS::Key", path: `Key${k}/Resource` };
+            resources[`Alias${k}`] = {
+              type: "AWS::KMS::Alias",
+              path: `Alias${k}/Resource`,
+              properties: { AliasName: `alias/key-${k}`, TargetKeyId: getAtt(`Key${k}`) },
+            };
+          }
+          uses.forEach(({ form, alias, by }, g) => {
+            // Alias 2 is not in the template, so its value stays a literal in both.
+            const value =
+              direct && alias < 2 ? getAtt(`Key${alias}`) : aliasValue(form, `alias/key-${alias}`);
+            resources[`U${g}`] =
+              by === "queue"
+                ? {
+                    type: "AWS::SQS::Queue",
+                    path: `U${g}/Resource`,
+                    properties: { KmsMasterKeyId: value },
+                  }
+                : by === "bucket"
+                  ? {
+                      type: "AWS::S3::Bucket",
+                      path: `U${g}/Resource`,
+                      properties: {
+                        BucketEncryption: {
+                          ServerSideEncryptionConfiguration: [
+                            {
+                              ServerSideEncryptionByDefault: {
+                                KMSMasterKeyID: value,
+                                SSEAlgorithm: "aws:kms",
+                              },
+                            },
+                          ],
+                        },
+                      },
+                    }
+                  : {
+                      type: "AWS::IAM::Policy",
+                      path: `Fn/Role/U${g}/Resource`,
+                      properties: {
+                        Roles: [{ Ref: "FnRole" }],
+                        PolicyDocument: {
+                          Statement: [{ Effect: "Allow", Action: "kms:Decrypt", Resource: value }],
+                        },
+                      },
+                    };
+          });
+          return assembly(resources);
+        };
+        const viaAlias = generate(stackOf(false));
+        const viaKey = generate(stackOf(true));
+        expect(viaAlias.model).toBe(viaKey.model);
+        expect(viaAlias.warnings).toEqual(viaKey.warnings);
+        expect(viaAlias.model).not.toMatch(/= resource 'Alias[01]'/);
+        const unknown = uses.filter(({ alias }) => alias === 2).length;
+        expect(
+          viaAlias.warnings.filter((w) => w.includes("not in this stack")).length,
+        ).toBeLessThanOrEqual(unknown);
+        if (unknown < uses.length)
+          expect(viaAlias.model).toMatch(/-\[(uses|read|write|manage)\]-> key\d/);
       }),
     );
   });

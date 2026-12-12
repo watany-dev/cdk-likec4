@@ -1,5 +1,6 @@
 import { InputError } from "./errors.js";
 import { constructPath, isJsonObject } from "./ir.js";
+import { refAliases } from "./kms-alias.js";
 import type { ConstructPath, Json, JsonObject } from "./ir.js";
 
 export const SUPPORTED_MANIFEST_MAJORS: readonly number[] = [55];
@@ -15,6 +16,8 @@ export interface StackLayout {
   /** Construct path of the innermost Stage around the stack, absent outside Stages. */
   readonly stagePath?: ConstructPath;
   readonly templateFile: string;
+  /** `properties.stackName` of the artifact, which CDK writes when it differs from the artifact id. */
+  readonly stackName?: string;
 }
 
 export interface StackTemplate {
@@ -26,12 +29,32 @@ export interface StackTemplate {
     readonly logicalId: string;
     readonly parameters: JsonObject;
   };
+  /** For a Service Catalog product's template: the ProductStack construct whose current template it is. */
+  readonly product?: ConstructPath;
+}
+
+/** One version (provisioning artifact) of an AWS::ServiceCatalog::CloudFormationProduct. */
+export interface ProductVersion {
+  readonly logicalId: string;
+  /** Its `Name`, or its index in `ProvisioningArtifactParameters` when it has none. */
+  readonly version: string | number;
+  /** The 64-hex asset hash in `Info.LoadTemplateFromURL`, the part before `.json`. */
+  readonly assetHash: string | undefined;
+}
+
+export interface StackProduct extends ProductVersion {
+  /** The template that declares the product. */
+  readonly declaredIn: string;
+  /** The template that the version loads, when an asset manifest of the stack names its file. */
+  readonly loads?: { readonly file: string; readonly template: Template };
 }
 
 export interface StackInput {
   readonly layout: StackLayout;
   /** The stack's template first, then each nested stack's template after its parent. */
   readonly templates: readonly StackTemplate[];
+  /** Every version of every Service Catalog product that the templates declare. */
+  readonly products: readonly StackProduct[];
 }
 
 export interface Assembly {
@@ -74,6 +97,8 @@ export interface Template {
    * to this template's directory.
    */
   readonly nestedStacks: readonly (readonly [logicalId: string, file: string])[];
+  /** Versions of the AWS::ServiceCatalog::CloudFormationProduct resources, in logical id order. */
+  readonly products: readonly ProductVersion[];
 }
 
 export function parseJson(text: string, file: string): Json {
@@ -99,12 +124,18 @@ function optionalString(value: Json | undefined): string | undefined {
   return typeof value === "string" ? value : undefined;
 }
 
+/** Why `file` names no file in the assembly directory, or undefined when it names one. */
+function notInAssembly(file: string): string | undefined {
+  if (/^([\\/]|[A-Za-z]:)/.test(file) || /(^|[\\/])\.\.([\\/]|$)/.test(file))
+    return "points outside the assembly directory";
+  if (/(^|[\\/])\.?([\\/]|$)/.test(file)) return 'has an empty or "." path segment';
+  return undefined;
+}
+
 function relativeFile(value: Json | undefined, what: string): string {
   const file = expectString(value, what);
-  if (/^([\\/]|[A-Za-z]:)/.test(file) || /(^|[\\/])\.\.([\\/]|$)/.test(file))
-    throw new InputError(`${what} (${file}) points outside the assembly directory.`, RESYNTH);
-  if (/(^|[\\/])\.?([\\/]|$)/.test(file))
-    throw new InputError(`${what} (${file}) has an empty or "." path segment.`, RESYNTH);
+  const problem = notInAssembly(file);
+  if (problem !== undefined) throw new InputError(`${what} (${file}) ${problem}.`, RESYNTH);
   return file;
 }
 
@@ -123,33 +154,108 @@ function resolveSibling(from: string, file: string): string {
   return from.slice(0, from.lastIndexOf("/") + 1) + file;
 }
 
+interface Located {
+  readonly layout: StackLayout;
+  /** The manifest that lists the stack, and the asset-manifest artifacts that the stack depends on. */
+  readonly manifest: string;
+  readonly assetManifests: readonly (readonly [id: string, artifact: JsonObject])[];
+}
+
 /**
- * Follows the root manifest into nested assemblies (Stages), each stack's template, and each
- * nested stack's template (`aws:asset:path` of its AWS::CloudFormation::Stack). `get` returns
- * undefined for a file it does not have; the walk then skips what that file would lead to.
+ * Files by asset hash that the stack's asset manifests name with `packaging: "file"` (the
+ * default) and a path inside the assembly directory.
+ */
+function fileAssets(
+  get: (file: string) => Json | undefined,
+  { manifest, assetManifests }: Located,
+): Map<string, string> {
+  const files = new Map<string, string>();
+  for (const [id, artifact] of assetManifests) {
+    const what = `${manifest} artifact ${id}`;
+    const file = resolveSibling(
+      manifest,
+      relativeFile(
+        expectObject(artifact.properties, `${what} properties`).file,
+        `${what} properties.file`,
+      ),
+    );
+    const json = get(file);
+    if (json === undefined) continue;
+    const entries = expectObject(json, file).files;
+    for (const [hash, entry] of Object.entries(isJsonObject(entries) ? entries : {})) {
+      const source = isJsonObject(entry) && isJsonObject(entry.source) ? entry.source : {};
+      const path = optionalString(source.path);
+      if ((source.packaging ?? "file") === "file" && path !== undefined && !notInAssembly(path))
+        files.set(hash, resolveSibling(file, path));
+    }
+  }
+  return files;
+}
+
+/**
+ * Every product version that `templates` declare, with the template it loads when an asset
+ * manifest of the stack names its file. Reads the asset manifests only for a stack with a version
+ * that names an asset.
+ */
+function readProducts(
+  get: (file: string) => Json | undefined,
+  located: Located,
+  templates: readonly StackTemplate[],
+): StackProduct[] {
+  const versions = templates.flatMap(({ file, template }) =>
+    template.products.map((version) => ({ ...version, declaredIn: file })),
+  );
+  if (versions.every(({ assetHash }) => assetHash === undefined)) return versions;
+  const assets = fileAssets(get, located);
+  return versions.map((version) => {
+    const file = assets.get(version.assetHash as string);
+    if (file === undefined) return version;
+    const json = get(file);
+    return json === undefined
+      ? version
+      : { ...version, loads: { file, template: parseTemplate(json, file) } };
+  });
+}
+
+/**
+ * Follows the root manifest into nested assemblies (Stages), each stack's template, each
+ * nested stack's template (`aws:asset:path` of its AWS::CloudFormation::Stack), and the template
+ * each Service Catalog product version loads from an asset. `get` returns undefined for a file it
+ * does not have; the walk then skips what that file would lead to.
  */
 function walk(get: (file: string) => Json | undefined): Assembly | undefined {
   const manifests: Json[] = [];
-  const layouts: StackLayout[] = [];
+  const layouts: Located[] = [];
   const readManifest = (file: string, stagePath?: ConstructPath): void => {
     const manifest = get(file);
     if (manifest === undefined) return;
     manifests.push(manifest);
-    for (const [id, artifact] of artifacts(manifest, file)) {
+    const listed = artifacts(manifest, file);
+    for (const [id, artifact] of listed) {
       const what = `${file} artifact ${id}`;
-      if (artifact.type === "aws:cloudformation:stack")
+      if (artifact.type === "aws:cloudformation:stack") {
+        const properties = expectObject(artifact.properties, `${what} properties`);
+        const stackName = optionalString(properties.stackName);
         layouts.push({
-          artifactId: id,
-          stackPath: constructPath(optionalString(artifact.displayName) ?? id),
-          ...(stagePath === undefined ? {} : { stagePath }),
-          templateFile: resolveSibling(
-            file,
-            relativeFile(
-              expectObject(artifact.properties, `${what} properties`).templateFile,
-              `${what} properties.templateFile`,
+          layout: {
+            artifactId: id,
+            stackPath: constructPath(optionalString(artifact.displayName) ?? id),
+            ...(stagePath === undefined ? {} : { stagePath }),
+            templateFile: resolveSibling(
+              file,
+              relativeFile(properties.templateFile, `${what} properties.templateFile`),
             ),
+            ...(stackName === undefined ? {} : { stackName }),
+          },
+          manifest: file,
+          assetManifests: listed.filter(
+            ([other, each]) =>
+              each.type === "cdk:asset-manifest" &&
+              Array.isArray(artifact.dependencies) &&
+              artifact.dependencies.includes(other),
           ),
         });
+      }
       if (artifact.type === "cdk:cloud-assembly") {
         const properties = expectObject(artifact.properties, `${what} properties`);
         const directory = relativeFile(
@@ -181,8 +287,9 @@ function walk(get: (file: string) => Json | undefined): Assembly | undefined {
   const treeJson = get(treeFile);
   const seen = new Set<string>();
   const stacks = layouts
-    .sort((a, b) => (a.stackPath < b.stackPath ? -1 : 1))
-    .map((layout): StackInput => {
+    .sort((a, b) => (a.layout.stackPath < b.layout.stackPath ? -1 : 1))
+    .map((located): StackInput => {
+      const { layout } = located;
       const templates: StackTemplate[] = [];
       const readTemplate = (file: string, parent?: StackTemplate["parent"]): void => {
         if (seen.has(file))
@@ -201,7 +308,7 @@ function walk(get: (file: string) => Json | undefined): Assembly | undefined {
         }
       };
       readTemplate(layout.templateFile);
-      return { layout, templates };
+      return { layout, templates, products: readProducts(get, located, templates) };
     });
   return treeJson === undefined ? undefined : { manifests, tree: treeJson, stacks };
 }
@@ -278,30 +385,32 @@ export function parseTemplate(json: Json | undefined, file: string): Template {
     (entry): entry is [string, JsonObject] => isJsonObject(entry[1]),
   );
   const nestedStacks: [string, string][] = [];
-  const parsed = Object.entries(resources)
-    .map(([logicalId, value]): CfnResource => {
-      const what = `${file} resource ${logicalId}`;
-      const resource = expectObject(value, what);
-      const type = expectString(resource.Type, `${what} Type`);
-      const metadata = isJsonObject(resource.Metadata) ? resource.Metadata : {};
-      const path = optionalString(metadata["aws:cdk:path"]);
-      if (
-        type === "AWS::CloudFormation::Stack" &&
-        metadata["aws:asset:property"] === "TemplateURL" &&
-        metadata["aws:asset:path"] !== undefined
-      )
-        nestedStacks.push([
+  const parsed = refAliases(
+    Object.entries(resources)
+      .map(([logicalId, value]): CfnResource => {
+        const what = `${file} resource ${logicalId}`;
+        const resource = expectObject(value, what);
+        const type = expectString(resource.Type, `${what} Type`);
+        const metadata = isJsonObject(resource.Metadata) ? resource.Metadata : {};
+        const path = optionalString(metadata["aws:cdk:path"]);
+        if (
+          type === "AWS::CloudFormation::Stack" &&
+          metadata["aws:asset:property"] === "TemplateURL" &&
+          metadata["aws:asset:path"] !== undefined
+        )
+          nestedStacks.push([
+            logicalId,
+            relativeFile(metadata["aws:asset:path"], `${what} Metadata aws:asset:path`),
+          ]);
+        return {
           logicalId,
-          relativeFile(metadata["aws:asset:path"], `${what} Metadata aws:asset:path`),
-        ]);
-      return {
-        logicalId,
-        type,
-        ...(path === undefined ? {} : { path: constructPath(path) }),
-        properties: isJsonObject(resource.Properties) ? resource.Properties : {},
-      };
-    })
-    .sort((a, b) => (a.logicalId < b.logicalId ? -1 : 1));
+          type,
+          ...(path === undefined ? {} : { path: constructPath(path) }),
+          properties: isJsonObject(resource.Properties) ? resource.Properties : {},
+        };
+      })
+      .sort((a, b) => (a.logicalId < b.logicalId ? -1 : 1)),
+  );
   return {
     resources: parsed,
     exports: [
@@ -318,5 +427,22 @@ export function parseTemplate(json: Json | undefined, file: string): Template {
     ],
     outputs: outputs.map(([key, output]) => [key, output.Value ?? null]),
     nestedStacks: nestedStacks.sort(([a], [b]) => (a < b ? -1 : 1)),
+    products: parsed
+      .filter(({ type }) => type === "AWS::ServiceCatalog::CloudFormationProduct")
+      .flatMap(({ logicalId, properties }) => {
+        const versions = properties.ProvisioningArtifactParameters;
+        return (Array.isArray(versions) ? versions : []).map((each, index): ProductVersion => {
+          const version = isJsonObject(each) ? each : {};
+          const info = isJsonObject(version.Info) ? version.Info : {};
+          const url = info.LoadTemplateFromURL;
+          return {
+            logicalId,
+            version: optionalString(version.Name) ?? index,
+            assetHash: optionalString(isJsonObject(url) ? url["Fn::Sub"] : url)?.match(
+              /([0-9a-f]{64})\.json/,
+            )?.[1],
+          };
+        });
+      }),
   };
 }
