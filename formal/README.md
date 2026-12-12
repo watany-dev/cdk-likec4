@@ -11,7 +11,7 @@ npm run check
 npm test
 ```
 
-`src/deployment.ts` を tla-ts 0.0.10 が TLA+/cfg に変換し、有限状態を全探索する。
+`src/deployment.ts` を tla-ts 0.0.14（コマンド名は `tla`）が TLA+/cfg に変換し、有限状態を全探索する。
 公開された状態変更関数は action、boolean 関数は invariant。
 `Deployment.tla` / `Deployment.cfg` は生成物（gitignore）。手編集しない。
 
