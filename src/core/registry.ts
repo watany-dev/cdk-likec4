@@ -284,6 +284,15 @@ export const BUCKET_DEPLOYMENT_FQNS: readonly string[] = [
   "aws-cdk-lib.aws_s3_deployment.DeployTimeSubstitutedFile",
 ];
 
+export const CDK_PIPELINES_FQN = "aws-cdk-lib.pipelines.CodePipeline";
+export const CDK_PIPELINES_ROLES = {
+  serviceRole: /^Pipeline\/Role$/,
+  codeBuildActionRole: /^CodeBuildActionRole$/,
+  selfMutationRole: /^UpdatePipeline\/SelfMutation\/Role$/,
+  assetPublishingRoles: /^Assets\/(?:File|Docker)Role$/,
+  sourceActionRole: /^Pipeline\/Source\/[^/]+\/CodePipelineActionRole$/,
+} as const;
+
 export const UNSPLIT_CONSTRUCT_FQNS: readonly string[] = ["aws-cdk-lib.custom_resources.Provider"];
 
 export function matches(pattern: string, type: string): boolean {
