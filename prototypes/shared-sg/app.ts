@@ -30,7 +30,7 @@ import {
 
 const instanceType = InstanceType.of(InstanceClass.T3, InstanceSize.MICRO);
 
-function define(app: App, size: "small" | "large"): void {
+export function define(app: App, size: "small" | "large"): void {
   const stack = new Stack(app, size === "small" ? "SharedSgSmall" : "SharedSgLarge");
   const vpc = new Vpc(stack, "Vpc", { maxAzs: 2, natGateways: 1 }) as unknown as IVpc;
   const cluster = new Cluster(stack, "Cluster", { vpc }) as unknown as ICluster;
@@ -106,17 +106,23 @@ function define(app: App, size: "small" | "large"): void {
   });
 }
 
-const [size, outdir] = process.argv.slice(2);
-if ((size !== "small" && size !== "large") || outdir === undefined)
-  throw new Error("Usage: app.ts <small|large> <outdir>");
-const app = new App({
-  outdir,
-  analyticsReporting: false,
-  context: {
-    "@aws-cdk/core:checkSecretUsage": true,
-    "aws:cdk:enable-path-metadata": true,
-    "aws:cdk:enable-asset-metadata": true,
-  },
-});
-define(app, size);
-app.synth();
+export function synth(size: "small" | "large", outdir: string): void {
+  const app = new App({
+    outdir,
+    analyticsReporting: false,
+    context: {
+      "@aws-cdk/core:checkSecretUsage": true,
+      "aws:cdk:enable-path-metadata": true,
+      "aws:cdk:enable-asset-metadata": true,
+    },
+  });
+  define(app, size);
+  app.synth();
+}
+
+if (process.argv[1]?.endsWith("app.ts") === true) {
+  const [size, outdir] = process.argv.slice(2);
+  if ((size !== "small" && size !== "large") || outdir === undefined)
+    throw new Error("Usage: app.ts <small|large> <outdir>");
+  synth(size, outdir);
+}
