@@ -122,13 +122,14 @@ CDK が自分のために足す Lambda（`logRetention`、`addEventNotification`
 
 関係は次の 5 つから推論します。
 
-| 根拠                 | 例                                                                       | 関係の kind                                                                            |
-| -------------------- | ------------------------------------------------------------------------ | -------------------------------------------------------------------------------------- |
-| IAM ポリシー         | Lambda のロールにテーブルへの `dynamodb:PutItem`                         | `read` / `write` / `readwrite` / `publish` / `invoke` / `uses`                         |
-| イベントソース       | EventSourceMapping、S3 通知、SNS サブスクリプション、EventBridge ルール  | `trigger`（イベントを出す側 → 受け取る側）                                             |
-| 統合設定             | API Gateway の統合、CloudFront のオリジン、ALB・NLB のターゲットグループ | `route`（リクエストを振り分ける側 → 振り分け先）                                       |
-| プロパティの参照     | Alarm の通知先、KMS キー、Web ACL、ログの書き込み先 bucket               | `trigger`（Alarm → 通知先）/ `uses`（使う側 → キー）/ `write`（ログを書く側 → bucket） |
-| セキュリティグループ | Aurora の SG の ingress の source が ECS サービスの SG                   | `connect`（通信を許された側 → 許した側、確度 medium）                                  |
+| 根拠                 | 例                                                                       | 関係の kind                                                                                                                                                             |
+| -------------------- | ------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| IAM ポリシー         | Lambda のロールにテーブルへの `dynamodb:PutItem`                         | `read` / `write` / `readwrite` / `publish` / `invoke` / `uses`                                                                                                          |
+| イベントソース       | EventSourceMapping、S3 通知、SNS サブスクリプション、EventBridge ルール  | `trigger`（イベントを出す側 → 受け取る側）                                                                                                                              |
+| 統合設定             | API Gateway の統合、CloudFront のオリジン、ALB・NLB のターゲットグループ | `route`（リクエストを振り分ける側 → 振り分け先）                                                                                                                        |
+| プロパティの参照     | Alarm の通知先と監視先、KMS キー、Web ACL、ログの書き込み先 bucket       | `trigger`（Alarm → 通知先）/ `monitor`（Alarm → `Dimensions` が指す監視先）/ `uses`（使う側 → キー）/ `write`（ログを書く側 → bucket、CloudTrail → メトリクスフィルタ） |
+| メトリクスの名前     | メトリクスフィルタが出すメトリクスを Alarm が見る                        | `publish`（メトリクスフィルタ → Alarm、確度 medium）                                                                                                                    |
+| セキュリティグループ | Aurora の SG の ingress の source が ECS サービスの SG                   | `connect`（通信を許された側 → 許した側、確度 medium）                                                                                                                   |
 
 IAM の `Describe*`・`GetQueueUrl`・`GetQueueAttributes` はメタデータの取得なので read に数えません。書き込み用の grant は `write` に、KMS キーだけへの権限は `uses` になります。
 プロパティの参照は、型ごとに「このプロパティは別のリソースを指す」と決めた表に載ったものだけを読みます。SSM パラメータの値のような、表にない `Ref` からは矢印を出しません。
@@ -136,10 +137,10 @@ IAM の `Describe*`・`GetQueueUrl`・`GetQueueAttributes` はメタデータの
 
 ビューはスタックごとの `index` に加えて、次の 2 つを該当する要素があるときだけ出します。どちらの要素と関係もモデルには残るので、手書きのビューから参照できます。
 
-| ビュー       | 中身                                                           | `index` から外す理由                                           |
-| ------------ | -------------------------------------------------------------- | -------------------------------------------------------------- |
-| `alarms`     | CloudWatch の Alarm と、その通知先（SNS トピックなど）への関係 | Alarm は監視するリソースの数だけ増える                         |
-| `encryption` | KMS キーと、キーへの関係（`uses`）とその使う側                 | 暗号鍵への依存は二次的な情報で、使う側の数だけ点線が増えるため |
+| ビュー       | 中身                                                                                                       | `index` から外す理由                                           |
+| ------------ | ---------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| `alarms`     | CloudWatch の Alarm と、その通知先（SNS トピックなど）・監視先・メトリクスを出すメトリクスフィルタとの関係 | Alarm は監視するリソースの数だけ増える                         |
+| `encryption` | KMS キーと、キーへの関係（`uses`）とその使う側                                                             | 暗号鍵への依存は二次的な情報で、使う側の数だけ点線が増えるため |
 
 スタックごとのビューでは、要素を construct ごとに LikeC4 の `group` の枠にまとめます。BLEA の ECS アプリなら `EcsApp`・`Datastore`・`Monitoring`・`Networking` の 4 つの枠に、サーバーレス API なら同じ名前の Lambda が `Api` の中の `LambdaNodejs` と `LambdaPython` の枠に分かれます。
 枠はビューにだけ書くので、要素の ID は変わらず、手書きのビューや関係はそのまま使えます。要素が 1 つしかない construct には枠を作らず、スタック直下の要素はスタックの枠に直接置きます。枠が 1 つもできないスタックは、今までどおり module の箱で描きます。
@@ -192,6 +193,7 @@ views {
     title 'Alarms'
     include ordersApi.* where kind is alarm
     include ordersApi.* -> * where source.kind is alarm
+    include * -> ordersApi.* where target.kind is alarm
   }
 
   view encryption of ordersApi {
@@ -200,6 +202,7 @@ views {
     include * -> ordersApi.* where target.kind is key
     include ordersApi.* -> * where source.kind is key
     exclude * -> * where source.kind is alarm
+    exclude * -> * where target.kind is alarm
   }
 }
 ```

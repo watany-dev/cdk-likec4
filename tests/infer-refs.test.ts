@@ -299,6 +299,78 @@ describe("property reference inference", () => {
     });
   });
 
+  it("points an alarm at what its metric dimensions name, including those of a metric math alarm", () => {
+    const fn: TestResource = { type: "AWS::Lambda::Function", path: "Fn/Resource" };
+    const { edges, warnings } = infer({
+      Fn: fn,
+      Table: { type: "AWS::DynamoDB::Table", path: "Table/Resource" },
+      Orphan: { type: "AWS::Logs::LogGroup", path: "Orphan/Resource" },
+      Errors: {
+        type: "AWS::CloudWatch::Alarm",
+        path: "Errors/Resource",
+        properties: {
+          Namespace: "AWS/Lambda",
+          MetricName: "Errors",
+          Dimensions: [{ Name: "FunctionName", Value: { Ref: "Fn" } }],
+        },
+      },
+      Reads: {
+        type: "AWS::CloudWatch::Alarm",
+        path: "Reads/Resource",
+        properties: {
+          Metrics: [
+            { Id: "e", Expression: "m1 * 2" },
+            {
+              Id: "m1",
+              MetricStat: {
+                Metric: {
+                  Namespace: "AWS/DynamoDB",
+                  MetricName: "ConsumedReadCapacityUnits",
+                  Dimensions: [{ Name: "TableName", Value: { Ref: "Table" } }],
+                },
+              },
+            },
+          ],
+        },
+      },
+      Api: {
+        type: "AWS::CloudWatch::Alarm",
+        path: "Api/Resource",
+        properties: {
+          Namespace: "AWS/ApiGateway",
+          MetricName: "Count",
+          Dimensions: [
+            { Name: "ApiName", Value: "RestApi" },
+            { Name: "Region", Value: { Ref: "AWS::Region" } },
+            { Name: "LogGroupName", Value: { Ref: "Orphan" } },
+          ],
+        },
+      },
+    });
+    expect(edges).toEqual([
+      ref("monitor", "Errors", "Fn", "Errors: AWS::CloudWatch::Alarm"),
+      ref("monitor", "Reads", "Table", "Reads: AWS::CloudWatch::Alarm"),
+    ]);
+    expect(warnings).toEqual([]);
+  });
+
+  it("points a trail at its bucket and key", () => {
+    const { edges, warnings } = infer({
+      Key: key,
+      Logs: bucket("Logs/Resource"),
+      Trail: {
+        type: "AWS::CloudTrail::Trail",
+        path: "Trail/Resource",
+        properties: { S3BucketName: { Ref: "Logs" }, KMSKeyId: arn("Key") },
+      },
+    });
+    expect(edges).toEqual([
+      ref("uses", "Trail", "Key", "Trail: AWS::CloudTrail::Trail"),
+      ref("write", "Trail", "Logs", "Trail: AWS::CloudTrail::Trail"),
+    ]);
+    expect(warnings).toEqual([]);
+  });
+
   it("ignores properties that the table does not list, such as an SSM parameter's value", () => {
     const { edges, warnings } = infer({
       Data: bucket("Data/Resource"),

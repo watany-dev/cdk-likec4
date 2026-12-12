@@ -112,9 +112,22 @@ const SPLIT_VIEWS: readonly {
   readonly view: string;
   readonly title: string;
   readonly kindAt: readonly ("target" | "source")[];
+  readonly hidesModules: boolean;
 }[] = [
-  { kind: "alarm", view: "alarms", title: "Alarms", kindAt: ["source"] },
-  { kind: "key", view: "encryption", title: "Encryption", kindAt: ["target", "source"] },
+  {
+    kind: "alarm",
+    view: "alarms",
+    title: "Alarms",
+    kindAt: ["source", "target"],
+    hidesModules: false,
+  },
+  {
+    kind: "key",
+    view: "encryption",
+    title: "Encryption",
+    kindAt: ["target", "source"],
+    hidesModules: true,
+  },
 ];
 
 /** Kinds that leave the default views for a view of their own. */
@@ -437,7 +450,7 @@ export function emit(
                 ]),
                 ...splits.slice(0, index).flatMap((earlier) => earlier.claimed),
                 // LikeC4 adds the module boxes of a relation between modules that two includes match.
-                ...(several && split.kindAt.length > 1 ? ["exclude * where kind is module"] : []),
+                ...(several && split.hidesModules ? ["exclude * where kind is module"] : []),
               ],
             },
           ],

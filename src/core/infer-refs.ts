@@ -1,5 +1,5 @@
 import type { CfnResource, Template } from "./assembly.js";
-import { at, inferFromEnds, namesStackResource, self } from "./infer-ends.js";
+import { at, inferFromEnds, namesStackResource, quiet, self } from "./infer-ends.js";
 import type { End, Ends } from "./infer-ends.js";
 import type { InferResult } from "./infer-iam.js";
 import { isJsonObject } from "./ir.js";
@@ -8,6 +8,10 @@ import type { ConstructPath, EdgeKind, Json } from "./ir.js";
 const alarmActions: Ends = (r) => [
   self(r),
   at(r, "AlarmActions", "OKActions", "InsufficientDataActions"),
+];
+const alarmDimensions: Ends = (r) => [
+  self(r),
+  quiet(at(r, "Dimensions.Value", "Metrics.MetricStat.Metric.Dimensions.Value")),
 ];
 const chatChannel: Ends = (r) => [at(r, "SnsTopicArns"), self(r)];
 const isAwsManagedKey = (value: Json) =>
@@ -40,6 +44,7 @@ const REFS: readonly (readonly [EdgeKind, Readonly<Record<string, Ends | readonl
       "AWS::Config::RemediationConfiguration": (r) => [at(r, "ConfigRuleName"), self(r)],
     },
   ],
+  ["monitor", { "AWS::CloudWatch::Alarm": alarmDimensions }],
   [
     "uses",
     {
@@ -47,6 +52,7 @@ const REFS: readonly (readonly [EdgeKind, Readonly<Record<string, Ends | readonl
         "WorkGroupConfiguration.ResultConfiguration.EncryptionConfiguration.KmsKey",
       ),
       "AWS::CloudFront::Distribution": selfTo("DistributionConfig.WebACLId"),
+      "AWS::CloudTrail::Trail": selfTo("KMSKeyId"),
       "AWS::DynamoDB::Table": selfTo("SSESpecification.KMSMasterKeyId"),
       "AWS::ECR::Repository": selfTo("EncryptionConfiguration.KmsKey"),
       "AWS::EFS::FileSystem": selfTo("KmsKeyId"),
@@ -76,6 +82,7 @@ const REFS: readonly (readonly [EdgeKind, Readonly<Record<string, Ends | readonl
     {
       "AWS::Athena::WorkGroup": selfTo("WorkGroupConfiguration.ResultConfiguration.OutputLocation"),
       "AWS::CloudFront::Distribution": selfTo("DistributionConfig.Logging.Bucket"),
+      "AWS::CloudTrail::Trail": selfTo("S3BucketName"),
       "AWS::Config::DeliveryChannel": selfTo("S3BucketName"),
       "AWS::EC2::FlowLog": selfTo("LogDestination"),
       "AWS::ElasticLoadBalancingV2::LoadBalancer": (r) => [self(r), logBuckets(r)],
