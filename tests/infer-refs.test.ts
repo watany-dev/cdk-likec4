@@ -161,7 +161,56 @@ describe("property reference inference", () => {
       "trigger",
       "other",
     ],
+    [
+      "AWS::Config::RemediationConfiguration",
+      { ConfigRuleName: { Ref: "Other" } },
+      "trigger",
+      "other",
+    ],
+    ["AWS::Config::DeliveryChannel", { S3BucketName: { Ref: "Other" } }, "write", "self"],
+    [
+      "AWS::Athena::WorkGroup",
+      {
+        WorkGroupConfiguration: {
+          ResultConfiguration: {
+            OutputLocation: { "Fn::Join": ["", ["s3://", { Ref: "Other" }, "/results/"]] },
+          },
+        },
+      },
+      "write",
+      "self",
+    ],
+    [
+      "AWS::Athena::WorkGroup",
+      {
+        WorkGroupConfiguration: {
+          ResultConfiguration: { EncryptionConfiguration: { KmsKey: arn("Other") } },
+        },
+      },
+      "uses",
+      "self",
+    ],
     ["AWS::ECR::Repository", { EncryptionConfiguration: { KmsKey: arn("Other") } }, "uses", "self"],
+    ["AWS::FSx::FileSystem", { KmsKeyId: arn("Other") }, "uses", "self"],
+    ["AWS::FSx::StorageVirtualMachine", { FileSystemId: { Ref: "Other" } }, "uses", "self"],
+    [
+      "AWS::FSx::Volume",
+      { OntapConfiguration: { StorageVirtualMachineId: { Ref: "Other" } } },
+      "uses",
+      "self",
+    ],
+    [
+      "AWS::FSx::S3AccessPointAttachment",
+      { OntapConfiguration: { VolumeId: { Ref: "Other" } } },
+      "uses",
+      "self",
+    ],
+    [
+      "AWS::FSx::S3AccessPointAttachment",
+      { OpenZFSConfiguration: { VolumeId: { Ref: "Other" } } },
+      "uses",
+      "self",
+    ],
     ["AWS::EFS::FileSystem", { KmsKeyId: arn("Other") }, "uses", "self"],
     ["AWS::Kinesis::Stream", { StreamEncryption: { KeyId: arn("Other") } }, "uses", "self"],
     ["AWS::Lambda::Function", { KmsKeyArn: arn("Other") }, "uses", "self"],
@@ -187,6 +236,23 @@ describe("property reference inference", () => {
     const [from, to] = owner === "self" ? ["Owner", "Other"] : ["Other", "Owner"];
     expect(edges).toEqual([ref(kind, from, to, `Owner: ${type}`)]);
     expect(warnings).toEqual([]);
+  });
+
+  it("names the full property path of an FSx access point volume outside the stack", () => {
+    const attachment = (properties: Record<string, Json>): TestResource => ({
+      type: "AWS::FSx::S3AccessPointAttachment",
+      path: "Ap/Resource",
+      properties,
+    });
+    for (const engine of ["OntapConfiguration", "OpenZFSConfiguration"])
+      expect(
+        infer({ Ap: attachment({ [engine]: { VolumeId: "fsvol-0123456789abcdef0" } }) }),
+      ).toEqual({
+        edges: [],
+        warnings: [
+          `Reference Ap (AWS::FSx::S3AccessPointAttachment): ${engine}.VolumeId is not in this stack; no relation inferred.`,
+        ],
+      });
   });
 
   it("points a resource at the web ACL that a WAF association attaches to it", () => {
@@ -231,6 +297,78 @@ describe("property reference inference", () => {
         "Environment variable Probe (AWS::Synthetics::Canary): RunConfig.EnvironmentVariables is not in this stack; no relation inferred.",
       ],
     });
+  });
+
+  it("points an alarm at what its metric dimensions name, including those of a metric math alarm", () => {
+    const fn: TestResource = { type: "AWS::Lambda::Function", path: "Fn/Resource" };
+    const { edges, warnings } = infer({
+      Fn: fn,
+      Table: { type: "AWS::DynamoDB::Table", path: "Table/Resource" },
+      Orphan: { type: "AWS::Logs::LogGroup", path: "Orphan/Resource" },
+      Errors: {
+        type: "AWS::CloudWatch::Alarm",
+        path: "Errors/Resource",
+        properties: {
+          Namespace: "AWS/Lambda",
+          MetricName: "Errors",
+          Dimensions: [{ Name: "FunctionName", Value: { Ref: "Fn" } }],
+        },
+      },
+      Reads: {
+        type: "AWS::CloudWatch::Alarm",
+        path: "Reads/Resource",
+        properties: {
+          Metrics: [
+            { Id: "e", Expression: "m1 * 2" },
+            {
+              Id: "m1",
+              MetricStat: {
+                Metric: {
+                  Namespace: "AWS/DynamoDB",
+                  MetricName: "ConsumedReadCapacityUnits",
+                  Dimensions: [{ Name: "TableName", Value: { Ref: "Table" } }],
+                },
+              },
+            },
+          ],
+        },
+      },
+      Api: {
+        type: "AWS::CloudWatch::Alarm",
+        path: "Api/Resource",
+        properties: {
+          Namespace: "AWS/ApiGateway",
+          MetricName: "Count",
+          Dimensions: [
+            { Name: "ApiName", Value: "RestApi" },
+            { Name: "Region", Value: { Ref: "AWS::Region" } },
+            { Name: "LogGroupName", Value: { Ref: "Orphan" } },
+          ],
+        },
+      },
+    });
+    expect(edges).toEqual([
+      ref("monitor", "Errors", "Fn", "Errors: AWS::CloudWatch::Alarm"),
+      ref("monitor", "Reads", "Table", "Reads: AWS::CloudWatch::Alarm"),
+    ]);
+    expect(warnings).toEqual([]);
+  });
+
+  it("points a trail at its bucket and key", () => {
+    const { edges, warnings } = infer({
+      Key: key,
+      Logs: bucket("Logs/Resource"),
+      Trail: {
+        type: "AWS::CloudTrail::Trail",
+        path: "Trail/Resource",
+        properties: { S3BucketName: { Ref: "Logs" }, KMSKeyId: arn("Key") },
+      },
+    });
+    expect(edges).toEqual([
+      ref("uses", "Trail", "Key", "Trail: AWS::CloudTrail::Trail"),
+      ref("write", "Trail", "Logs", "Trail: AWS::CloudTrail::Trail"),
+    ]);
+    expect(warnings).toEqual([]);
   });
 
   it("ignores properties that the table does not list, such as an SSM parameter's value", () => {

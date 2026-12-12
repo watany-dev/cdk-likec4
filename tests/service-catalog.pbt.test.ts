@@ -40,7 +40,7 @@ const PRODUCT_STACKS = ["Baseline", "Ops"] as const;
 const prefix = (place: Place) => (place === "" ? "" : `${place}/`);
 
 describe("Service Catalog product invariants", () => {
-  it("INV-30: a ProductStack's current template folds into the module of the stack that holds the product as if its construct were plain, and each other version warns once and adds nothing", () => {
+  it("INV-33: a ProductStack's current template folds into the module of the stack that holds the product as if its construct were plain, and each other version warns once and adds nothing", () => {
     const placesArb = fc.record(
       Object.fromEntries(Object.keys(UNITS).map((unit) => [unit, fc.constantFrom(...PLACES)])),
     ) as fc.Arbitrary<Record<string, Place>>;

@@ -26,6 +26,8 @@ export interface TestStack {
   readonly productStacks?: Record<string, TestStack>;
   /** AWS::ServiceCatalog::CloudFormationProduct resources by logical id. */
   readonly products?: Record<string, TestProduct>;
+  /** `properties.stackName` of the stack's artifact. */
+  readonly stackName?: string;
 }
 
 export interface TestProduct {
@@ -207,7 +209,10 @@ export function stagedAssembly(stages: Record<string, Record<string, TestStack>>
           const artifact = {
             type: "aws:cloudformation:stack",
             displayName: root.path,
-            properties: { templateFile: `${stack}.template.json` },
+            properties: {
+              templateFile: `${stack}.template.json`,
+              ...(each.stackName === undefined ? {} : { stackName: each.stackName }),
+            },
           };
           if (Object.keys(assets).length === 0) return [[stack, artifact]];
           files[`${dir}${stack}.assets.json`] = {

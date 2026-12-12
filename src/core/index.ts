@@ -1,5 +1,5 @@
 import { manifestWarnings, parseTree, readAssembly } from "./assembly.js";
-import type { AssemblyFiles, TreeNode } from "./assembly.js";
+import type { AssemblyFiles, StackLayout, TreeNode } from "./assembly.js";
 import { attach } from "./attach.js";
 import { resolveStacks } from "./cross-stack.js";
 import { compare, emit } from "./emit.js";
@@ -10,6 +10,7 @@ import { inferEvents } from "./infer-events.js";
 import { inferIam } from "./infer-iam.js";
 import { inferIntegrations } from "./infer-integrations.js";
 import { inferNetwork } from "./infer-network.js";
+import { creditLogGroupsToSoleWriter, inferMetrics } from "./infer-metrics.js";
 import { inferRefs } from "./infer-refs.js";
 import { hideInternal } from "./internal.js";
 import { constructPath } from "./ir.js";
@@ -61,14 +62,18 @@ function onePerDirection(edges: readonly Edge[]): Edge[] {
  * the union over the Stages. Returns the merged stacks by stack path, and each element's logical
  * construct path by its full one.
  */
-function mergeStages(stacks: readonly { stagePath: string | undefined; folded: Folded }[]) {
+function mergeStages(stacks: readonly { layout: StackLayout; folded: Folded }[]) {
   const merged = new Map<ConstructPath, Map<ConstructPath, Element>>();
+  // A Stage's stack name holds the Stage name, which the logical model leaves out (INV-21).
+  const stackNames = new Map<ConstructPath, string>();
   const firstFullPath = new Map<ConstructPath, string>();
   const logical = new Map<ConstructPath, ConstructPath>();
-  for (const { stagePath, folded } of stacks) {
+  for (const { layout, folded } of stacks) {
+    const { stagePath, stackName } = layout;
     const stackPath = constructPath(
       stagePath === undefined ? folded.stackPath : folded.stackPath.slice(stagePath.length + 1),
     );
+    if (stagePath === undefined && stackName !== undefined) stackNames.set(stackPath, stackName);
     const elements = merged.get(stackPath) ?? new Map();
     merged.set(stackPath, elements);
     for (const element of folded.elements) {
@@ -94,6 +99,7 @@ function mergeStages(stacks: readonly { stagePath: string | undefined; folded: F
       .sort(([a], [b]) => (a < b ? -1 : 1))
       .map(([stackPath, elements]) => ({
         stackPath,
+        stackName: stackNames.get(stackPath),
         elements: [...elements.values()].sort((a, b) => (a.path < b.path ? -1 : 1)),
       })),
     logical,
@@ -126,17 +132,36 @@ export function generate(input: GenerateInput): GenerateResult {
   const resolve = resolveStacks(stacks);
   const resolved = resolve();
   const groups = resolve((node) => node.cfnType === "AWS::EC2::SecurityGroup");
+  const logged = resolveStacks(
+    stacks.map((each) => ({
+      ...each,
+      folded: {
+        ...each.folded,
+        absorbedBy: new Map([
+          ...each.folded.absorbedBy,
+          ...each.stack.templates.flatMap(({ file, template }) =>
+            creditLogGroupsToSoleWriter(
+              template,
+              resourcePaths(each.model, file),
+              each.folded.absorbedBy,
+            ),
+          ),
+        ]),
+      },
+    })),
+  )();
+  let first = 0;
+  const byStack = stacks.map(({ stack }) => logged.slice(first, (first += stack.templates.length)));
   // For one direction, event sources win over integrations, integrations over IAM, IAM over
   // property references, and those over security group rules.
   const results = [
     ...[inferEvents, inferIntegrations, inferIam, inferRefs].flatMap((infer) =>
       resolved.map(({ template, absorbedBy, hidden }) => infer(template, absorbedBy, hidden)),
     ),
+    ...byStack.map(inferMetrics),
     ...groups.map(({ template, absorbedBy, hidden }) => inferNetwork(template, absorbedBy, hidden)),
   ];
-  const merged = mergeStages(
-    stacks.map(({ stack, folded }) => ({ stagePath: stack.layout.stagePath, folded })),
-  );
+  const merged = mergeStages(stacks.map(({ stack, folded }) => ({ layout: stack.layout, folded })));
   const edges = results.flatMap((result) =>
     result.edges
       .map((edge) => ({
