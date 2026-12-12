@@ -95,6 +95,41 @@ describe("custom resources in use", () => {
     expect(generate(multiStackAssembly({ S: input }))).toEqual(flat);
   });
 
+  it("draws one that a nested stack hands back through Outputs alone, and not one passed to a nested stack that leaves it unused", () => {
+    const handedBack = generate(
+      multiStackAssembly({
+        S: {
+          resources: { N: nodegroup({ "Fn::GetAtt": [nestedStackId("Inner"), "Outputs.Name"] }) },
+          nested: { Inner: { resources: { C: cluster }, outputs: { Name: { Value: ref("C") } } } },
+        },
+      }),
+    );
+    expect(handedBack.model).toContain("    innerClusterResourceResource = resource 'Resource' {");
+    const unused = generate(
+      multiStackAssembly({
+        S: {
+          resources: { C: cluster },
+          nested: { Inner: { parameters: { Name: ref("C") }, resources: {} } },
+        },
+      }),
+    );
+    expect(unused.model).not.toContain(element);
+  });
+
+  it("leaves an auxiliary resource that is not a custom resource auxiliary, even when named with Ref", () => {
+    const { model } = generate(
+      multiStackAssembly({
+        S: {
+          resources: {
+            R: { type: "AWS::IAM::Role", path: "R/Resource" },
+            Q: { type: "AWS::SQS::Queue", path: "Q/Resource", properties: { X: ref("R") } },
+          },
+        },
+      }),
+    );
+    expect(model).not.toContain("cfnTypes 'AWS::IAM::Role'");
+  });
+
   it("stops following names that loop through a nested stack's Parameters and Outputs", () => {
     const loop: TestStack = {
       resources: {

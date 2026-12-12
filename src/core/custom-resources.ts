@@ -1,4 +1,4 @@
-import type { StackTemplate } from "./assembly.js";
+import type { CfnResource, StackTemplate } from "./assembly.js";
 import { isJsonObject } from "./ir.js";
 import type { Json } from "./ir.js";
 import { isAuxiliary } from "./registry.js";
@@ -38,45 +38,41 @@ export function customResourcesInUse(
   templates: readonly StackTemplate[],
 ): ReadonlyMap<string, ReadonlySet<string>> {
   const byFile = new Map(templates.map((each) => [each.file, each]));
-  /** The template and logical id of the resource that `name`, written in `file`, names. */
+  /** The template and the resource that `name`, written in `file`, names. */
   const resolve = (
     file: string,
     name: Name | undefined,
     seen: ReadonlySet<string>,
-  ): readonly [file: string, logicalId: string] | undefined => {
+  ): readonly [file: string, resource: CfnResource] | undefined => {
     const key = JSON.stringify([file, name]);
     if (name === undefined || seen.has(key)) return undefined;
     const next = new Set([...seen, key]);
-    const each = byFile.get(file) as StackTemplate;
+    const { template, parent } = byFile.get(file) as StackTemplate;
     if ("ref" in name) {
-      if (each.template.resources.some(({ logicalId }) => logicalId === name.ref))
-        return [file, name.ref];
-      const { parent } = each;
-      const passed = parent?.parameters[name.ref];
-      return parent === undefined ? undefined : resolve(parent.file, nameOf(passed), next);
+      const resource = template.resources.find(({ logicalId }) => logicalId === name.ref);
+      if (resource !== undefined) return [file, resource];
+      return parent === undefined
+        ? undefined
+        : resolve(parent.file, nameOf(parent.parameters[name.ref]), next);
     }
     const child = templates.find(
-      ({ parent }) => parent?.file === file && parent.logicalId === name.stack,
+      (each) => each.parent?.file === file && each.parent.logicalId === name.stack,
     );
     const output = child?.template.outputs.find(([key]) => key === name.output);
-    return child === undefined || output === undefined
+    return output === undefined
       ? undefined
-      : resolve(child.file, nameOf(output[1]), next);
+      : resolve((child as StackTemplate).file, nameOf(output[1]), next);
   };
   const inUse = new Map<string, Set<string>>();
   for (const { file, template } of templates) {
+    // A nested stack's Parameters count where the nested template uses them.
     const nested = new Set(template.nestedStacks.map(([logicalId]) => logicalId));
     for (const { logicalId, type, properties } of template.resources) {
       if (isAuxiliary(type) || nested.has(logicalId)) continue;
       for (const name of names(properties)) {
-        const target = resolve(file, name, new Set());
-        if (target === undefined) continue;
-        const [targetFile, targetId] = target;
-        const resource = byFile
-          .get(targetFile)
-          ?.template.resources.find((each) => each.logicalId === targetId);
-        if (resource !== undefined && isCustomResource(resource.type))
-          inUse.set(targetFile, (inUse.get(targetFile) ?? new Set()).add(targetId));
+        const [targetFile, target] = resolve(file, name, new Set()) ?? [];
+        if (targetFile !== undefined && target !== undefined && isCustomResource(target.type))
+          inUse.set(targetFile, (inUse.get(targetFile) ?? new Set()).add(target.logicalId));
       }
     }
   }
