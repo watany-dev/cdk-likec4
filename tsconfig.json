@@ -21,6 +21,7 @@
     "src/**/*.ts",
     "fixtures/**/*.ts",
     "scripts/**/*.ts",
+    "prototypes/**/*.ts",
     "tests/**/*.ts",
     "web/**/*.ts",
     "vite.config.ts"

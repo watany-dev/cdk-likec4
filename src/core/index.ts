@@ -17,6 +17,8 @@ import { constructPath } from "./ir.js";
 import type { ConstructPath, Edge } from "./ir.js";
 import { InputError } from "./errors.js";
 import { maskAccountIds } from "./mask.js";
+import { showSharedGroups } from "./shared-sg.js";
+import type { SharedGroupMode } from "./shared-sg.js";
 
 export { missingFiles, parseJson } from "./assembly.js";
 export type { AssemblyFiles } from "./assembly.js";
@@ -29,6 +31,8 @@ export { oneLine } from "./one-line.js";
 export interface GenerateInput {
   /** At least every file that `missingFiles` asks for. */
   readonly files: AssemblyFiles;
+  /** PROTOTYPE: how a security group that several elements use is shown. */
+  readonly sharedGroups?: SharedGroupMode;
 }
 
 export interface GenerateResult {
@@ -36,6 +40,8 @@ export interface GenerateResult {
   readonly model: string;
   /** Sorted, distinct; for stderr, never part of the output. */
   readonly warnings: readonly string[];
+  /** PROTOTYPE: the shared security groups and what was done with each. */
+  readonly decisions?: readonly string[];
 }
 
 /**
@@ -157,18 +163,34 @@ export function generate(input: GenerateInput): GenerateResult {
     ...byStack.map(inferMetrics),
     ...groups.map(({ template, absorbedBy, hidden }) => inferNetwork(template, absorbedBy, hidden)),
   ];
-  const merged = mergeStages(stacks.map(({ stack, folded }) => ({ layout: stack.layout, folded })));
-  const edges = results.flatMap((result) =>
-    result.edges
-      .map((edge) => ({
-        ...edge,
-        from: merged.logical.get(edge.from) as ConstructPath,
-        to: merged.logical.get(edge.to) as ConstructPath,
-      }))
-      .filter((edge) => edge.from !== edge.to),
+  const shown = showSharedGroups(
+    input.sharedGroups ?? { mode: "box" },
+    stacks.map(({ stack, model, folded }) => ({
+      folded,
+      templates: stack.templates.map(({ file, template }) => ({
+        template,
+        paths: resourcePaths(model, file),
+        types: new Map(template.resources.map((r) => [r.logicalId, r.type])),
+      })),
+    })),
+    results.flatMap((result) => result.edges),
   );
+  const merged = mergeStages(
+    stacks.map(({ stack }, index) => ({
+      layout: stack.layout,
+      folded: shown.stacks[index] as Folded,
+    })),
+  );
+  const edges = shown.edges
+    .map((edge) => ({
+      ...edge,
+      from: merged.logical.get(edge.from) as ConstructPath,
+      to: merged.logical.get(edge.to) as ConstructPath,
+    }))
+    .filter((edge) => edge.from !== undefined && edge.to !== undefined && edge.from !== edge.to);
   return {
     model: emit(merged.stacks, onePerDirection(edges)),
+    decisions: shown.decisions,
     warnings: [
       ...new Set(
         [...warnings, ...results.flatMap((result) => result.warnings)].map(maskAccountIds),

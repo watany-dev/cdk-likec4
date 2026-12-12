@@ -2,6 +2,7 @@ import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { firstDifferentLine, generate, InputError, maskAccountIds } from "../core/index.js";
 import { loadAssembly } from "./load.js";
+import { parseSharedGroupMode } from "../core/shared-sg.js";
 import { readModel } from "./read-model.js";
 import { validateWorkspace } from "./validate-workspace.js";
 import { writeModel } from "./write.js";
@@ -110,7 +111,12 @@ export async function main(
       `expected the command gen or check, got ${JSON.stringify(positionals.join(" "))}`,
     );
   try {
-    const result = generate(loadAssembly(resolve(cwd, values.assembly), values.assembly));
+    const result = generate({
+      ...loadAssembly(resolve(cwd, values.assembly), values.assembly),
+      sharedGroups: parseSharedGroupMode(process.env["CDK_LIKEC4_SHARED_SG"]),
+    });
+    if (process.env["CDK_LIKEC4_SHARED_SG_REPORT"] !== undefined)
+      for (const line of result.decisions ?? []) process.stderr.write(`shared-sg: ${line}\n`);
     for (const warning of result.warnings) io.stderr(`cdk-likec4: warning: ${warning}`);
     const out = resolve(cwd, values.out);
     if (command === "check") return await check(io, result.model, out, values);

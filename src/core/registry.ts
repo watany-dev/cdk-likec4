@@ -137,7 +137,7 @@ export const RELATION_STYLES: {
 };
 
 /** An icon bundled with LikeC4 (`@likec4/icons/aws`). */
-export type AwsIcon = `aws:${string}`;
+export type AwsIcon = `aws:${string}` | `bootstrap:${string}`;
 
 /** First matching rule wins; a type that matches none gets no icon. */
 export const ICON_RULES: readonly Rule<AwsIcon>[] = [
@@ -258,6 +258,16 @@ export const ATTACH_RULES: readonly AttachRule[] = [
   },
   { accessory: "AWS::WAFv2::WebACLAssociation", owners: ["*"], outgoing: ["ResourceArn"] },
   { accessory: "AWS::KMS::Alias", owners: ["AWS::KMS::Key"], outgoing: ["TargetKeyId"] },
+  {
+    accessory: "AWS::AutoScaling::LaunchConfiguration",
+    owners: ["AWS::AutoScaling::AutoScalingGroup"],
+    incoming: ["LaunchConfigurationName"],
+  },
+  {
+    accessory: "AWS::AutoScaling::ScalingPolicy",
+    owners: ["AWS::AutoScaling::AutoScalingGroup"],
+    outgoing: ["AutoScalingGroupName"],
+  },
 ];
 
 /**

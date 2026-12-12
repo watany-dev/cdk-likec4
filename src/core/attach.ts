@@ -6,7 +6,7 @@ import type { ConstructPath, Json } from "./ir.js";
 import { attachRuleOf, matches } from "./registry.js";
 import type { AttachRule } from "./registry.js";
 
-interface Reference {
+export interface Reference {
   readonly from: string;
   readonly key: string;
   readonly to: string;
@@ -23,7 +23,12 @@ const TASK = "TaskDefinitionArn";
  * (`Fn::Join`, `Fn::If`, ...) keep the name of the property that holds them. Inside `EcsParameters`
  * the other settings belong to the task, so their references come from its one task definition.
  */
-function keyedIds(value: Json | undefined, key: string, found: Reference[], from: string): void {
+export function keyedIds(
+  value: Json | undefined,
+  key: string,
+  found: Reference[],
+  from: string,
+): void {
   if (Array.isArray(value)) for (const item of value) keyedIds(item, key, found, from);
   else if (isJsonObject(value))
     for (const [name, inner] of Object.entries(value)) {
