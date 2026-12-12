@@ -22,6 +22,7 @@ export type ElementKind =
   | "filesystem"
   | "analytics"
   | "instance"
+  | "devtools"
   | "resource";
 
 type Rule<T> = readonly [pattern: string, value: T];
@@ -73,6 +74,8 @@ export const KIND_RULES: readonly Rule<ElementKind>[] = [
   ["AWS::Athena::*", "analytics"],
   ["AWS::EC2::Instance", "instance"],
   ["AWS::AutoScaling::AutoScalingGroup", "instance"],
+  ["AWS::CodePipeline::*", "devtools"],
+  ["AWS::CodeBuild::*", "devtools"],
 ];
 
 type LikeC4Color =
@@ -113,6 +116,7 @@ export const KIND_STYLES: {
   analytics: { color: "indigo", shape: "rectangle" },
   security: { color: "red", shape: "rectangle" },
   management: { color: "slate", shape: "rectangle" },
+  devtools: { color: "secondary", shape: "rectangle" },
   resource: { color: "gray", shape: "rectangle" },
 };
 
@@ -133,6 +137,7 @@ export const RELATION_STYLES: {
   publish: { title: "publishes", color: "secondary", line: "dashed" },
   uses: { title: "uses", color: "gray", line: "dotted" },
   monitor: { title: "monitors", color: "red", line: "dashed" },
+  deploy: { title: "deploys", color: "indigo", line: "dashed" },
   depends: { title: "depends on", color: "muted", line: "dotted" },
 };
 

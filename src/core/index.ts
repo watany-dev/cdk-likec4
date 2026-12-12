@@ -6,6 +6,7 @@ import { compare, emit } from "./emit.js";
 import { extract, resourcePaths, scopeTemplates } from "./extract.js";
 import { fold } from "./fold.js";
 import type { Element, Folded } from "./fold.js";
+import { inferDeploys } from "./infer-deploy.js";
 import { inferEvents } from "./infer-events.js";
 import { inferIam } from "./infer-iam.js";
 import { inferIntegrations } from "./infer-integrations.js";
@@ -74,6 +75,7 @@ function mergeStages(stacks: readonly { layout: StackLayout; folded: Folded }[])
       stagePath === undefined ? folded.stackPath : folded.stackPath.slice(stagePath.length + 1),
     );
     if (stagePath === undefined && stackName !== undefined) stackNames.set(stackPath, stackName);
+    logical.set(folded.stackPath, stackPath);
     const elements = merged.get(stackPath) ?? new Map();
     merged.set(stackPath, elements);
     for (const element of folded.elements) {
@@ -146,6 +148,12 @@ export function generate(input: GenerateInput): GenerateResult {
       },
     })),
   )();
+  const stackOfTemplate = new Map(
+    stacks.map(({ stack }) => [stack.layout.templateFile, stack.layout.stackPath]),
+  );
+  const ownStacks = stacks.flatMap(({ stack }) =>
+    stack.templates.map(() => stack.layout.stackPath),
+  );
   let first = 0;
   const byStack = stacks.map(({ stack }) => logged.slice(first, (first += stack.templates.length)));
   // For one direction, event sources win over integrations, integrations over IAM, IAM over
@@ -156,6 +164,10 @@ export function generate(input: GenerateInput): GenerateResult {
     ),
     ...byStack.map(inferMetrics),
     ...groups.map(({ template, absorbedBy, hidden }) => inferNetwork(template, absorbedBy, hidden)),
+    ...resolved.map(({ template, absorbedBy }, index) => ({
+      edges: inferDeploys(template, absorbedBy, ownStacks[index] as ConstructPath, stackOfTemplate),
+      warnings: [],
+    })),
   ];
   const merged = mergeStages(stacks.map(({ stack, folded }) => ({ layout: stack.layout, folded })));
   const edges = results.flatMap((result) =>

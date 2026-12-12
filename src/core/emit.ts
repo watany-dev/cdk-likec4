@@ -218,8 +218,9 @@ interface End {
   readonly path: ConstructPath;
 }
 
-/** `<module>.<id>` for a relation between modules. */
+/** `<module>.<id>` for a relation between modules; a module alone is its id. */
 function dotted(end: End): string {
+  if (end.id === "") return end.module;
   if (/^_[0-9]/.test(end.id))
     throw new InputError(
       `Construct ${end.path} has the LikeC4 id ${end.id}, which a relation from another stack cannot reference.`,
@@ -280,6 +281,7 @@ export function emit(
         "Rename the stack.",
       );
     stackOfModule.set(moduleId, stackPath);
+    ends.set(stackPath, { module: moduleId, id: "", path: stackPath });
     const ids = new Map<string, ConstructPath>();
     const elements = unmasked.elements.map((element) => {
       const path = mask(element.path);
