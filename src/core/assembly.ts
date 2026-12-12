@@ -1,5 +1,6 @@
 import { InputError } from "./errors.js";
 import { constructPath, isJsonObject } from "./ir.js";
+import { refAliases } from "./kms-alias.js";
 import type { ConstructPath, Json, JsonObject } from "./ir.js";
 
 export const SUPPORTED_MANIFEST_MAJORS: readonly number[] = [55];
@@ -281,30 +282,32 @@ export function parseTemplate(json: Json | undefined, file: string): Template {
     (entry): entry is [string, JsonObject] => isJsonObject(entry[1]),
   );
   const nestedStacks: [string, string][] = [];
-  const parsed = Object.entries(resources)
-    .map(([logicalId, value]): CfnResource => {
-      const what = `${file} resource ${logicalId}`;
-      const resource = expectObject(value, what);
-      const type = expectString(resource.Type, `${what} Type`);
-      const metadata = isJsonObject(resource.Metadata) ? resource.Metadata : {};
-      const path = optionalString(metadata["aws:cdk:path"]);
-      if (
-        type === "AWS::CloudFormation::Stack" &&
-        metadata["aws:asset:property"] === "TemplateURL" &&
-        metadata["aws:asset:path"] !== undefined
-      )
-        nestedStacks.push([
+  const parsed = refAliases(
+    Object.entries(resources)
+      .map(([logicalId, value]): CfnResource => {
+        const what = `${file} resource ${logicalId}`;
+        const resource = expectObject(value, what);
+        const type = expectString(resource.Type, `${what} Type`);
+        const metadata = isJsonObject(resource.Metadata) ? resource.Metadata : {};
+        const path = optionalString(metadata["aws:cdk:path"]);
+        if (
+          type === "AWS::CloudFormation::Stack" &&
+          metadata["aws:asset:property"] === "TemplateURL" &&
+          metadata["aws:asset:path"] !== undefined
+        )
+          nestedStacks.push([
+            logicalId,
+            relativeFile(metadata["aws:asset:path"], `${what} Metadata aws:asset:path`),
+          ]);
+        return {
           logicalId,
-          relativeFile(metadata["aws:asset:path"], `${what} Metadata aws:asset:path`),
-        ]);
-      return {
-        logicalId,
-        type,
-        ...(path === undefined ? {} : { path: constructPath(path) }),
-        properties: isJsonObject(resource.Properties) ? resource.Properties : {},
-      };
-    })
-    .sort((a, b) => (a.logicalId < b.logicalId ? -1 : 1));
+          type,
+          ...(path === undefined ? {} : { path: constructPath(path) }),
+          properties: isJsonObject(resource.Properties) ? resource.Properties : {},
+        };
+      })
+      .sort((a, b) => (a.logicalId < b.logicalId ? -1 : 1)),
+  );
   return {
     resources: parsed,
     exports: [

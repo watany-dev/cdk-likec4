@@ -1525,6 +1525,8 @@ describe("generator invariants", () => {
     "AWS::ECS::TaskDefinition",
     "AWS::ApplicationAutoScaling::ScalableTarget",
     "AWS::WAFv2::WebACLAssociation",
+    "AWS::KMS::Alias",
+    "AWS::KMS::Key",
     "AWS::IAM::Role",
   ];
   const ATTACH_KEYS = [
@@ -1534,6 +1536,7 @@ describe("generator invariants", () => {
     "TaskDefinition",
     "SecurityGroups",
     "ResourceArn",
+    "TargetKeyId",
     "EcsParameters",
     "Other",
   ];
@@ -1784,7 +1787,7 @@ describe("generator invariants", () => {
   const titleStackArb = fc.record({
     base: fc.constantFrom("App", "cross-region-stack", "Data"),
     account: fc.boolean(),
-    name: fc.constantFrom(undefined, "Dev-App-support-us-east-1", "app-123456789012", "Other"),
+    name: fc.constantFrom(undefined, "-support-us-east-1", "-123456789012", "-other"),
     staged: fc.boolean(),
   });
 
@@ -1800,7 +1803,9 @@ describe("generator invariants", () => {
           const stages: Record<string, Record<string, TestStack>> = { "": {}, Dev: {} };
           const unnamed: Record<string, Record<string, TestStack>> = { "": {}, Dev: {} };
           const titles = new Map<string, string>();
-          for (const { base, account, name, staged } of specs) {
+          for (const { base, account, name: suffix, staged } of specs) {
+            // Stack names are unique in an account and region.
+            const name = suffix === undefined ? undefined : `Dev-${base}${suffix}`;
             const id = account ? `${base}-123456789012:us-east-1` : base;
             const resources = { Q: { type: "AWS::SQS::Queue", path: "Q/Resource" } };
             const stage = staged ? "Dev" : "";
@@ -1830,6 +1835,109 @@ describe("generator invariants", () => {
           expect(restored).toBe(plain);
         },
       ),
+    );
+  });
+
+  const aliasUseArb = fc.record({
+    form: fc.constantFrom("bare", "arn", "join", "sub"),
+    alias: fc.nat({ max: 2 }),
+    by: fc.constantFrom("queue", "bucket", "policy"),
+  });
+
+  it("INV-31: a value naming a KMS alias of the template, alone or in an alias ARN of literals and pseudo parameters, gives the same model and warnings as a reference to the alias's key", () => {
+    const aliasValue = (form: string, name: string): Json =>
+      form === "bare"
+        ? name
+        : form === "arn"
+          ? `arn:aws:kms:us-east-1:123456789012:${name}`
+          : form === "join"
+            ? {
+                "Fn::Join": [
+                  "",
+                  [
+                    "arn:",
+                    { Ref: "AWS::Partition" },
+                    ":kms:",
+                    { Ref: "AWS::Region" },
+                    `:123456789012:${name}`,
+                  ],
+                ],
+              }
+            : {
+                "Fn::Sub": `arn:\${AWS::Partition}:kms:\${AWS::Region}:\${AWS::AccountId}:${name}`,
+              };
+    fc.assert(
+      fc.property(fc.array(aliasUseArb, { minLength: 1, maxLength: 5 }), (uses) => {
+        const stackOf = (direct: boolean) => {
+          const resources: Record<string, TestResource> = {
+            Fn: {
+              type: "AWS::Lambda::Function",
+              path: "Fn/Resource",
+              properties: { Role: getAtt("FnRole") },
+            },
+            FnRole: { type: "AWS::IAM::Role", path: "Fn/Role/Resource" },
+          };
+          for (const k of [0, 1]) {
+            resources[`Key${k}`] = { type: "AWS::KMS::Key", path: `Key${k}/Resource` };
+            resources[`Alias${k}`] = {
+              type: "AWS::KMS::Alias",
+              path: `Alias${k}/Resource`,
+              properties: { AliasName: `alias/key-${k}`, TargetKeyId: getAtt(`Key${k}`) },
+            };
+          }
+          uses.forEach(({ form, alias, by }, g) => {
+            // Alias 2 is not in the template, so its value stays a literal in both.
+            const value =
+              direct && alias < 2 ? getAtt(`Key${alias}`) : aliasValue(form, `alias/key-${alias}`);
+            resources[`U${g}`] =
+              by === "queue"
+                ? {
+                    type: "AWS::SQS::Queue",
+                    path: `U${g}/Resource`,
+                    properties: { KmsMasterKeyId: value },
+                  }
+                : by === "bucket"
+                  ? {
+                      type: "AWS::S3::Bucket",
+                      path: `U${g}/Resource`,
+                      properties: {
+                        BucketEncryption: {
+                          ServerSideEncryptionConfiguration: [
+                            {
+                              ServerSideEncryptionByDefault: {
+                                KMSMasterKeyID: value,
+                                SSEAlgorithm: "aws:kms",
+                              },
+                            },
+                          ],
+                        },
+                      },
+                    }
+                  : {
+                      type: "AWS::IAM::Policy",
+                      path: `Fn/Role/U${g}/Resource`,
+                      properties: {
+                        Roles: [{ Ref: "FnRole" }],
+                        PolicyDocument: {
+                          Statement: [{ Effect: "Allow", Action: "kms:Decrypt", Resource: value }],
+                        },
+                      },
+                    };
+          });
+          return assembly(resources);
+        };
+        const viaAlias = generate(stackOf(false));
+        const viaKey = generate(stackOf(true));
+        expect(viaAlias.model).toBe(viaKey.model);
+        expect(viaAlias.warnings).toEqual(viaKey.warnings);
+        expect(viaAlias.model).not.toMatch(/= resource 'Alias[01]'/);
+        const unknown = uses.filter(({ alias }) => alias === 2).length;
+        expect(
+          viaAlias.warnings.filter((w) => w.includes("not in this stack")).length,
+        ).toBeLessThanOrEqual(unknown);
+        if (unknown < uses.length)
+          expect(viaAlias.model).toMatch(/-\[(uses|read|write|manage)\]-> key\d/);
+      }),
     );
   });
 });

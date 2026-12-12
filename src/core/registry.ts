@@ -218,6 +218,7 @@ export const ATTACH_RULES: readonly AttachRule[] = [
     outgoing: ["ResourceId"],
   },
   { accessory: "AWS::WAFv2::WebACLAssociation", owners: ["*"], outgoing: ["ResourceArn"] },
+  { accessory: "AWS::KMS::Alias", owners: ["AWS::KMS::Key"], outgoing: ["TargetKeyId"] },
 ];
 
 /**
