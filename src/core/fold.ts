@@ -1,7 +1,7 @@
 import { constructPath } from "./ir.js";
 import type { ConstructPath, Model, Node } from "./ir.js";
 import { iconOf, isAuxiliary, kindOf, UNSPLIT_CONSTRUCT_FQNS } from "./registry.js";
-import type { AwsIcon, ElementKind } from "./registry.js";
+import type { ElementKind, Icon } from "./registry.js";
 
 export const PRIMARY_CHILD_IDS: readonly string[] = ["Resource", "Default"];
 
@@ -12,7 +12,7 @@ export interface Element {
   readonly primaryType: string;
   readonly kind: ElementKind;
   /** Decided by the same resource as `kind`; absent when no bundled icon fits. */
-  readonly icon: AwsIcon | undefined;
+  readonly icon: Icon | undefined;
   /** Sorted, distinct CloudFormation types of the absorbed resources. */
   readonly cfnTypes: readonly string[];
 }

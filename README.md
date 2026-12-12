@@ -117,7 +117,7 @@ L2 construct（主リソースを持つ construct）が 1 つの要素になり�
 IAM ロール、ロググループ、`Lambda::Permission` などの補助リソースは単独の要素にせず、それを使う要素に含めます。
 CDK が自分のために足す Lambda（`logRetention`、`addEventNotification`、`AwsCustomResource`、`BucketDeployment`、`autoDeleteObjects` やクロスリージョン参照など aws-cdk-lib 自身の custom resource provider）は図に出しません。自分で `CustomResourceProvider` を作った場合は図に残ります。
 `custom_resources.Provider` は framework の Lambda とステートマシンをまとめた1つの箱になり、そこから自分の onEvent・isComplete ハンドラへ `invokes` の矢印が出ます。
-要素の kind は主リソースの種別から決まります（Lambda → `function`、DynamoDB と RDS のクラスタ・インスタンス → `database`、S3 → `bucket`、SQS → `queue`、SNS・EventBridge のバス → `topic`、API Gateway → `api`、ECS Service → `service`、Step Functions → `workflow`、EventBridge ルール・RDS のイベントサブスクリプション → `rule`、ELB → `loadbalancer`、CloudFront → `cdn`、ECS のクラスタとタスク定義 → `ecs`、ECR → `registry`、KMS キー → `key`、CloudWatch の Alarm → `alarm`、VPC の部品 → `network`、WAF・GuardDuty・Security Hub・Lake Formation → `security`、CloudWatch（Alarm 以外）・CloudWatch Logs・Synthetics・CloudTrail・Config・Chatbot → `management`、FSx・EFS → `filesystem`、Glue・Athena → `analytics`、EC2 インスタンスと Auto Scaling グループ → `instance`、CodePipeline・CodeBuild → `devtools`、その他 → `resource`）。
+要素の kind は主リソースの種別から決まります（Lambda → `function`、DynamoDB と RDS のクラスタ・インスタンス → `database`、S3 → `bucket`、SQS → `queue`、SNS・EventBridge のバス → `topic`、API Gateway → `api`、ECS Service → `service`、Step Functions → `workflow`、EventBridge ルール・RDS のイベントサブスクリプション → `rule`、ELB → `loadbalancer`、CloudFront → `cdn`、ECS のクラスタとタスク定義 → `ecs`、ECR → `registry`、KMS キー → `key`、CloudWatch の Alarm → `alarm`、VPC の部品 → `network`、セキュリティグループ・WAF・GuardDuty・Security Hub・Lake Formation → `security`、CloudWatch（Alarm 以外）・CloudWatch Logs・Synthetics・CloudTrail・Config・Chatbot → `management`、FSx・EFS → `filesystem`、Glue・Athena → `analytics`、EC2 インスタンスと Auto Scaling グループ → `instance`、CodePipeline・CodeBuild → `devtools`、その他 → `resource`）。
 要素のタイトルは construct path の最後の部分で、親のパスを説明文に出します。kind ごとに色と形が、関係の kind ごとにラベル（`reads`、`routes` など）・色・線種が付きます。
 
 関係は次の 7 つから推論します。
@@ -134,7 +134,8 @@ CDK が自分のために足す Lambda（`logRetention`、`addEventNotification`
 
 IAM の `Describe*`・`GetQueueUrl`・`GetQueueAttributes` はメタデータの取得なので read に数えません。書き込み用の grant は `write` に、KMS キーだけへの権限は `uses` になります。
 プロパティの参照は、型ごとに「このプロパティは別のリソースを指す」と決めた表に載ったものだけを読みます。SSM パラメータの値のような、表にない `Ref` からは矢印を出しません。
-セキュリティグループは、相手が別の SG のルールだけを読み、CIDR やプレフィックスリストのルールからは矢印を出しません。SG を使う要素が 1 つなら SG はその要素に畳まれているので、矢印は使う要素どうしを結びます。複数の要素が使う SG は畳まれずに残り、矢印はその SG の箱に付きます。
+セキュリティグループは、相手が別の SG のルールだけを読み、CIDR やプレフィックスリストのルールからは矢印を出しません。SG を使う要素が 1 つなら SG はその要素に畳まれているので、矢印は使う要素どうしを結びます。複数の要素が使う SG は畳まれずに盾のアイコンの箱で残り、矢印はその SG の箱に付きます。SG を使う各要素からは、その箱へ `uses` の矢印（確度 high）が出ます。
+Auto Scaling グループの LaunchConfiguration・ScalingPolicy と、1 つのグループだけが使う LaunchTemplate はグループの箱に畳まれます。複数のグループが共有する LaunchTemplate は箱で残り、各グループから `uses` の矢印が出ます。
 
 ビューはスタックごとの `index` に加えて、次の 2 つを該当する要素があるときだけ出します。どちらの要素と関係もモデルには残るので、手書きのビューから参照できます。
 
@@ -229,7 +230,7 @@ construct の名前を変えると ID も変わり、`check` が手書きファ�
 - `aws:cdk:path` metadata が必要です。`NestedStack` があれば、テンプレートの場所を示す `aws:asset:path` metadata も必要です。`cdk synth` はどちらも既定で付けます。コード内で `new App()` から synth する場合は context `aws:cdk:enable-path-metadata: true` と `aws:cdk:enable-asset-metadata: true` を渡してください。
 - 出力は `model.c4` だけです。デプロイモデルはまだないので、どの Stage に何があるかは図に出ません。
 - 同じ両端の関係を Stage ごとに推論すると、Stage の construct path 順で最初の Stage の関係を残します。根拠の logicalId が Stage 名を含む場合（`WorkerSqsEventSourceDevApiJobs...`）、その Stage 名が出ます。
-- 要素には LikeC4 同梱の AWS アイコン（`icon aws:lambda` など）を付けます。合うアイコンがない種別（`AWS::EC2::SecurityGroup` など）には付けません。アイコンは LikeC4 の UI（`likec4 start`）で描かれ、Graphviz の SVG には描かれません。
+- 要素には LikeC4 同梱の AWS アイコン（`icon aws:lambda` など）を付けます。セキュリティグループは AWS のアイコンが LikeC4 に同梱されていないため、盾のアイコン（`icon bootstrap:shield-lock`）にします。合うアイコンがない種別には付けません。アイコンは LikeC4 の UI（`likec4 start`）で描かれ、Graphviz の SVG には描かれません。
 - 推論できない関係（IAM の `Resource: "*"`、スタック外の ARN や外部 URL など）は警告して飛ばします。CDK Pipelines（`pipelines.CodePipeline`）が自分で作るロールの警告は、パイプラインごとに件数だけの 1 行にまとめます。環境変数の参照から推論するのは Synthetics Canary の `RunConfig.EnvironmentVariables`（確度 medium）だけです。
 - CodePipeline の CloudFormation デプロイアクションの `TemplatePath` が同じ cloud assembly のスタックのテンプレートを指すとき、Pipeline → そのスタックに `deploys` の矢印を出します（CDK Pipelines の Stage のスタックが、別のアカウントやリージョンでもつながります）。
 

@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { Json } from "../src/core/ir.js";
+import { generate } from "../src/core/index.js";
 import { assembly, attachOnly } from "./helpers.js";
 import type { TestResource } from "./helpers.js";
+import { relations } from "./relations.js";
 
 const ref = (id: string): Json => ({ Ref: id });
 const arn = (id: string): Json => ({ "Fn::GetAtt": [id, "Arn"] });
@@ -319,6 +321,271 @@ describe("attach: accessories", () => {
         Odd: odd,
         Svc: at("AWS::ECS::Service", "Svc/Resource", { TaskDefinition: ref("Odd") }),
       }).absorbedBy,
-    ).toEqual({ Odd: "Svc", Sg: "Sg", Svc: "Svc" });
+    ).toEqual({ Odd: "Svc", Sg: "Svc", Svc: "Svc" });
+  });
+
+  it("keeps accessories that would fold into each other", () => {
+    const result = run({
+      A: at("AWS::EC2::SecurityGroup", "A/Resource", { SecurityGroups: [ref("B")] }),
+      B: at("AWS::EC2::SecurityGroup", "B/Resource", { SecurityGroups: [ref("A")] }),
+    });
+    expect(result.absorbedBy).toEqual({ A: "A", B: "B" });
+    expect(result.elements.map((element) => element.path)).toEqual(["A", "B"]);
+    const tail = run({
+      A: at("AWS::EC2::SecurityGroup", "A/Resource"),
+      B: at("AWS::EC2::SecurityGroup", "B/Resource", { SecurityGroups: [ref("A"), ref("C")] }),
+      C: at("AWS::EC2::SecurityGroup", "C/Resource", { SecurityGroups: [ref("B")] }),
+    });
+    expect(tail.absorbedBy).toEqual({ A: "A", B: "B", C: "C" });
+    const inward = run({
+      X: at("AWS::EC2::SecurityGroup", "X/Resource", { SecurityGroups: [ref("U"), ref("V")] }),
+      U: at("AWS::EC2::SecurityGroup", "U/Resource", { SecurityGroups: [ref("X")] }),
+      V: at("AWS::EC2::SecurityGroup", "V/Resource", { SecurityGroups: [ref("X")] }),
+    });
+    expect(inward.absorbedBy).toEqual({ U: "X", V: "X", X: "X" });
+  });
+});
+
+describe("attach: Auto Scaling", () => {
+  const asg = (properties: Record<string, Json>) =>
+    at("AWS::AutoScaling::AutoScalingGroup", "Web/ASG", properties);
+  const group = at("AWS::EC2::SecurityGroup", "Web/InstanceSecurityGroup/Resource");
+
+  it("folds the launch configuration, its own security group and the scaling policy into the group", () => {
+    const result = run({
+      Asg: asg({ LaunchConfigurationName: ref("Config") }),
+      Config: at("AWS::AutoScaling::LaunchConfiguration", "Web/LaunchConfig", {
+        SecurityGroups: [{ "Fn::GetAtt": ["Sg", "GroupId"] }],
+      }),
+      Policy: at("AWS::AutoScaling::ScalingPolicy", "Web/ScalingPolicyCpu/Resource", {
+        AutoScalingGroupName: ref("Asg"),
+      }),
+      Sg: group,
+    });
+    expect(result.elements).toEqual([
+      {
+        path: "Web/ASG",
+        kind: "instance",
+        cfnTypes: [
+          "AWS::AutoScaling::AutoScalingGroup",
+          "AWS::AutoScaling::LaunchConfiguration",
+          "AWS::AutoScaling::ScalingPolicy",
+          "AWS::EC2::SecurityGroup",
+        ],
+      },
+    ]);
+  });
+
+  it("folds a launch template that one group uses, and keeps one that two groups share", () => {
+    const template = (id: string) => ({
+      LaunchTemplateId: ref(id),
+      Version: { "Fn::GetAtt": [id, "LatestVersionNumber"] },
+    });
+    const own = at("AWS::EC2::LaunchTemplate", "Web/LaunchTemplate/Resource", {
+      LaunchTemplateData: { SecurityGroupIds: [{ "Fn::GetAtt": ["Sg", "GroupId"] }] },
+    });
+    expect(
+      run({ Asg: asg({ LaunchTemplate: template("Lt") }), Lt: own, Sg: group }).absorbedBy,
+    ).toEqual({ Asg: "Web/ASG", Lt: "Web/ASG", Sg: "Web/ASG" });
+
+    const { after, uses } = attachOnly(
+      assembly({
+        A: at("AWS::AutoScaling::AutoScalingGroup", "A/ASG", { LaunchTemplate: template("Lt") }),
+        B: at("AWS::AutoScaling::AutoScalingGroup", "B/ASG", {
+          MixedInstancesPolicy: {
+            LaunchTemplate: { LaunchTemplateSpecification: template("Lt") },
+          },
+        }),
+        Lt: at("AWS::EC2::LaunchTemplate", "Lt/Resource"),
+      }),
+    );
+    expect(after.elements.map((element) => element.path)).toEqual(["A/ASG", "B/ASG", "Lt"]);
+    expect(
+      run({
+        Vm: at("AWS::EC2::Instance", "Vm/Resource", {
+          LaunchTemplate: { LaunchTemplateName: { "Fn::GetAtt": ["Lt", "LaunchTemplateName"] } },
+        }),
+        Lt: at("AWS::EC2::LaunchTemplate", "Lt/Resource"),
+      }).absorbedBy,
+    ).toEqual({ Lt: "Vm", Vm: "Vm" });
+    expect(
+      run({
+        Asg: asg({
+          LaunchTemplate: {
+            LaunchTemplateId: "lt-0123",
+            Version: { "Fn::GetAtt": ["Lt", "LatestVersionNumber"] },
+          },
+        }),
+        Lt: at("AWS::EC2::LaunchTemplate", "Lt/Resource"),
+      }).absorbedBy,
+    ).toEqual({ Asg: "Web/ASG", Lt: "Web/ASG" });
+    expect(
+      run({
+        Asg: asg({ LaunchTemplate: { LaunchTemplateId: ref("Lt"), Version: "1" } }),
+        Lt: at("AWS::EC2::LaunchTemplate", "Lt/Resource"),
+      }).absorbedBy,
+    ).toEqual({ Asg: "Web/ASG", Lt: "Web/ASG" });
+    expect(uses.map(({ from, to, evidence }) => ({ from, to, evidence }))).toEqual([
+      { from: "A/ASG", to: "Lt", evidence: ["A: AWS::AutoScaling::AutoScalingGroup"] },
+      { from: "B/ASG", to: "Lt", evidence: ["B: AWS::AutoScaling::AutoScalingGroup"] },
+    ]);
+  });
+});
+
+describe("attach: shared security groups", () => {
+  const instance = (path: string) =>
+    at("AWS::EC2::Instance", path, { SecurityGroupIds: [{ "Fn::GetAtt": ["Sg", "GroupId"] }] });
+
+  it("keeps a group that two elements use, and each user uses it", () => {
+    const { after, uses } = attachOnly(
+      assembly({
+        Sg: at("AWS::EC2::SecurityGroup", "AppSg/Resource"),
+        Web0: instance("Web0/Resource"),
+        Web1: instance("Web1/Resource"),
+      }),
+    );
+    expect(after.elements.find((element) => element.path === "AppSg")).toMatchObject({
+      kind: "security",
+      icon: "bootstrap:shield-lock",
+    });
+    expect(uses).toEqual([
+      {
+        from: "Web0",
+        to: "AppSg",
+        kind: "uses",
+        via: "ref",
+        confidence: "high",
+        evidence: ["Web0: AWS::EC2::Instance"],
+      },
+      {
+        from: "Web1",
+        to: "AppSg",
+        kind: "uses",
+        via: "ref",
+        confidence: "high",
+        evidence: ["Web1: AWS::EC2::Instance"],
+      },
+    ]);
+  });
+
+  it("draws the user an accessory folded into, and nothing for a group that folds", () => {
+    const { uses } = attachOnly(
+      assembly({
+        Sg: at("AWS::EC2::SecurityGroup", "AppSg/Resource"),
+        Web: instance("Web/Resource"),
+        Asg: at("AWS::AutoScaling::AutoScalingGroup", "Fleet/ASG", {
+          LaunchConfigurationName: ref("Config"),
+        }),
+        Config: at("AWS::AutoScaling::LaunchConfiguration", "Fleet/LaunchConfig", {
+          SecurityGroups: [ref("Sg")],
+        }),
+      }),
+    );
+    expect(uses.map(({ from, to, evidence }) => ({ from, to, evidence }))).toEqual([
+      {
+        from: "Fleet/ASG",
+        to: "AppSg",
+        evidence: ["Config: AWS::AutoScaling::LaunchConfiguration"],
+      },
+      { from: "Web", to: "AppSg", evidence: ["Web: AWS::EC2::Instance"] },
+    ]);
+    expect(
+      attachOnly(
+        assembly({
+          Sg: at("AWS::EC2::SecurityGroup", "AppSg/Resource"),
+          Web: instance("Web/Resource"),
+        }),
+      ).uses,
+    ).toEqual([]);
+  });
+
+  it("draws nothing from a user that folds into the group it uses", () => {
+    const { after, uses } = attachOnly(
+      assembly({
+        Sg: at("AWS::EC2::SecurityGroup", "AppSg/Resource", { SecurityGroups: [ref("Inner")] }),
+        Inner: at("AWS::EC2::SecurityGroup", "InnerSg/Resource", { SecurityGroups: [ref("Sg")] }),
+        Web: instance("Web/Resource"),
+      }),
+    );
+    expect(after.absorbedBy.get("Inner")).toBe("AppSg");
+    expect(uses.map(({ from, to }) => `${from} -> ${to}`)).toEqual(["Web -> AppSg"]);
+  });
+
+  it("folds a group whose users all end up in one element", () => {
+    const result = run({
+      Sg: at("AWS::EC2::SecurityGroup", "AppSg/Resource"),
+      Vm: at("AWS::EC2::Instance", "Vm/Resource", {
+        SecurityGroupIds: [ref("Sg")],
+        LaunchTemplate: { LaunchTemplateId: ref("Lt") },
+      }),
+      Lt: at("AWS::EC2::LaunchTemplate", "Lt/Resource", {
+        LaunchTemplateData: { SecurityGroupIds: [ref("Sg")] },
+      }),
+    });
+    expect(result.absorbedBy).toEqual({ Lt: "Vm", Sg: "Vm", Vm: "Vm" });
+  });
+
+  it("names the target that passes a group to an ECS task as the evidence", () => {
+    const { uses } = attachOnly(
+      assembly({
+        Sg: at("AWS::EC2::SecurityGroup", "AppSg/Resource"),
+        Web: instance("Web/Resource"),
+        Task: at("AWS::ECS::TaskDefinition", "Task/Resource"),
+        Rule: at("AWS::Events::Rule", "Nightly/Resource", {
+          Targets: [
+            {
+              EcsParameters: {
+                TaskDefinitionArn: ref("Task"),
+                NetworkConfiguration: {
+                  AwsVpcConfiguration: { SecurityGroups: [ref("Sg")] },
+                },
+              },
+            },
+          ],
+        }),
+      }),
+    );
+    expect(uses.map(({ from, evidence }) => ({ from, evidence }))).toEqual([
+      { from: "Task", evidence: ["Rule: AWS::Events::Rule"] },
+      { from: "Web", evidence: ["Web: AWS::EC2::Instance"] },
+    ]);
+  });
+
+  it("lets a user's uses win over a security group rule in the same direction", () => {
+    const fn = (path: string, groups: string[]) =>
+      at("AWS::Lambda::Function", path, { VpcConfig: { SecurityGroupIds: groups.map(ref) } });
+    const drawn = relations(
+      generate(
+        assembly({
+          Shared: at("AWS::EC2::SecurityGroup", "Shared/Resource"),
+          Own: at("AWS::EC2::SecurityGroup", "Own/Resource"),
+          Ingress: at("AWS::EC2::SecurityGroupIngress", "Shared/from Own", {
+            GroupId: ref("Shared"),
+            SourceSecurityGroupId: ref("Own"),
+          }),
+          A: fn("A/Resource", ["Own", "Shared"]),
+          B: fn("B/Resource", ["Shared"]),
+        }),
+      ).model,
+    );
+    expect(drawn.map(({ from, kind, to }) => `${from} -[${kind}]-> ${to}`)).toEqual([
+      "a -[uses]-> shared",
+      "b -[uses]-> shared",
+    ]);
+  });
+
+  it("draws nothing for an unused group or one that only ingress rules name", () => {
+    const { after, uses } = attachOnly(
+      assembly({
+        Sg: at("AWS::EC2::SecurityGroup", "AppSg/Resource"),
+        Other: at("AWS::EC2::SecurityGroup", "OtherSg/Resource"),
+        Rule: at("AWS::EC2::SecurityGroupIngress", "AppSg/from Other", {
+          GroupId: ref("Sg"),
+          SourceSecurityGroupId: ref("Other"),
+        }),
+      }),
+    );
+    expect(after.elements.map((element) => element.path)).toEqual(["AppSg", "OtherSg"]);
+    expect(uses).toEqual([]);
   });
 });

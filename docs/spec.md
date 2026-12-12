@@ -185,7 +185,7 @@ L2/L3 constructを論理モデルの要素に、StageとStackをデプロイモ�
 | `AWS::KMS::Key`                                                                                                                  | `key`          |
 | `AWS::CloudWatch::Alarm`、`CompositeAlarm`                                                                                       | `alarm`        |
 | `AWS::EC2::VPC`・`Subnet`・`NatGateway`・`InternetGateway`・`VPCEndpoint`                                                        | `network`      |
-| `AWS::WAFv2::*`、`AWS::GuardDuty::*`、`AWS::SecurityHub::*`、`AWS::LakeFormation::*`                                             | `security`     |
+| `AWS::EC2::SecurityGroup`、`AWS::WAFv2::*`、`AWS::GuardDuty::*`、`AWS::SecurityHub::*`、`AWS::LakeFormation::*`                  | `security`     |
 | `AWS::CloudWatch::*`(Alarm以外)、`AWS::Logs::*`、`AWS::Synthetics::*`、`AWS::CloudTrail::*`、`AWS::Config::*`、`AWS::Chatbot::*` | `management`   |
 | `AWS::FSx::*`、`AWS::EFS::*`                                                                                                     | `filesystem`   |
 | `AWS::Glue::*`、`AWS::Athena::*`                                                                                                 | `analytics`    |
@@ -195,7 +195,7 @@ L2/L3 constructを論理モデルの要素に、StageとStackをデプロイモ�
 
 - C4の手書きモデルでよく使う `container`・`component`・`system`・`person` はkind名に使わない(手書きの `specification` と同じkindを宣言するとLikeC4が重複エラーにする)
 - `network` 以降の kind は、AWS のサービス分類（ネットワーク、セキュリティ、管理とガバナンス、ストレージ、分析、コンピュート）ごとに、既存の kind と同じ色を使う（`network`・`analytics` は `api`・`loadbalancer` と同じ indigo、`security` は `alarm` と同じ red、`management` は `key` と同じ slate、`filesystem` は `bucket` と同じ green で形は storage、`instance` は `function` と同じ amber、開発者ツールの `devtools` は `workflow` と同じ secondary）。LikeC4 のテーマで見分けられる色は8つで、すべて使っているため。`resource` の灰色は、対応していない種別だけに残す
-- `AWS::EC2::*` は名前空間が広いため、VPCの部品・インスタンスだけを対応させる(`LaunchTemplate` はアイコン `aws:ec2` を持つが kind は `resource`)。`SecurityGroup` は `resource` のまま。Auto Scaling は `AutoScalingGroup` だけで、`LaunchConfiguration`・`ScalingPolicy` などの付属物は `resource` のまま
+- `AWS::EC2::*` は名前空間が広いため、VPCの部品・インスタンス・`SecurityGroup` だけを対応させる(`LaunchTemplate` はアイコン `aws:ec2` を持つが kind は `resource`)。`SecurityGroup` の箱は、付属物の畳み込みで使う要素に入らずに残った SG(共有された SG など)だけで、新しい色は使わず `security` の red にする。Auto Scaling は `AutoScalingGroup` だけで、`LaunchConfiguration`・`ScalingPolicy`・`LaunchTemplate` は付属物としてASGに畳む(「付属物の畳み込み」)
 - RDSは名前空間全体でなく、データを持つ種別だけを `database` にする。`EventSubscription` を `database` にするとRDSのアイコンと合わせてDBが増えたように見えるため `rule` にする
 
 **kindと関係の見た目**
@@ -236,28 +236,34 @@ construct の木で決めた要素のうち、単独では構成を説明しな�
 
 | 付属物(kind を決めた型)                       | 所有者になれる型                                                         | 使う要素                                                                                                                                                                     |
 | --------------------------------------------- | ------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `AWS::EC2::SecurityGroup`                     | すべて(付属物は自分が畳まれないときだけ)                                 | `SecurityGroups`・`SecurityGroupIds`・`VpcSecurityGroupIds`・`VPCSecurityGroups`・`GroupSet`・`Groups` で SG を指す要素                                                      |
+| `AWS::EC2::SecurityGroup`                     | すべて(使う要素が付属物なら、それが畳まれる先)                           | `SecurityGroups`・`SecurityGroupIds`・`VpcSecurityGroupIds`・`VPCSecurityGroups`・`GroupSet`・`Groups` で SG を指す要素                                                      |
 | `AWS::ECS::TaskDefinition`                    | `AWS::ECS::Service`                                                      | `TaskDefinition`・`TaskDefinitionArn`(EventBridge の ECS ターゲットなど)でタスク定義を指す要素                                                                               |
 | `AWS::SNS::Subscription`                      | `AWS::SNS::Topic`                                                        | Subscription の `TopicArn` が指す Topic                                                                                                                                      |
 | `AWS::EC2::NetworkAcl`                        | `AWS::EC2::VPC`                                                          | NetworkAcl の `VpcId` が指す VPC                                                                                                                                             |
 | `AWS::ApplicationAutoScaling::ScalableTarget` | `AWS::ECS::Service`、`AWS::DynamoDB::*`、`AWS::Lambda::*`、`AWS::RDS::*` | ScalableTarget の `ResourceId` が指す、所有者になれる型の要素(Cluster は数えない)                                                                                            |
-| `AWS::WAFv2::WebACLAssociation`               | すべて(付属物は自分が畳まれないときだけ)                                 | WebACLAssociation の `ResourceArn` が指す要素(ALB、API Gateway のステージなど)。`WebACLArn` の Web ACL は数えない                                                            |
+| `AWS::WAFv2::WebACLAssociation`               | すべて(使う要素が付属物なら、それが畳まれる先)                           | WebACLAssociation の `ResourceArn` が指す要素(ALB、API Gateway のステージなど)。`WebACLArn` の Web ACL は数えない                                                            |
 | `AWS::KMS::Alias`                             | `AWS::KMS::Key`                                                          | Alias の `TargetKeyId` が指す Key。`kms.Alias` を Key と別の construct に置いたとき(CodePipeline の cross-region support stack など)に、Alias が単独の箱にならないようにする |
+| `AWS::AutoScaling::LaunchConfiguration`       | `AWS::AutoScaling::AutoScalingGroup`                                     | `LaunchConfigurationName` で LaunchConfiguration を指す要素                                                                                                                  |
+| `AWS::AutoScaling::ScalingPolicy`             | `AWS::AutoScaling::AutoScalingGroup`                                     | ScalingPolicy の `AutoScalingGroupName` が指す ASG                                                                                                                           |
+| `AWS::EC2::LaunchTemplate`                    | `AWS::AutoScaling::AutoScalingGroup`、`AWS::EC2::Instance`               | `LaunchTemplateId`・`LaunchTemplateName`・`Version` で LaunchTemplate を指す要素(ASG の `LaunchTemplate`、`MixedInstancesPolicy` の `LaunchTemplateSpecification` など)      |
 
-- 付属物を指す側のプロパティ(SG、TaskDefinition)では、指す要素を型を問わずすべて数える。付属物から指す側のプロパティ(Subscription、NetworkAcl、ScalableTarget、WebACLAssociation、Alias)では、所有者になれる型の要素だけを数える
+- 付属物を指す側のプロパティ(SG、TaskDefinition、LaunchConfiguration、LaunchTemplate)では、指す要素を型を問わずすべて数える。付属物から指す側のプロパティ(Subscription、NetworkAcl、ScalableTarget、WebACLAssociation、Alias、ScalingPolicy)では、所有者になれる型の要素だけを数える
 - プロパティ名は `Ref`・`Fn::GetAtt`・`Fn::Sub` のすぐ上の名前で見る(`NetworkConfiguration.AwsvpcConfiguration.SecurityGroups` は `SecurityGroups`)。`Fn::Join`・`Fn::If` などは、それを持つプロパティの名前を引き継ぐ。SG ingress・egress の `SourceSecurityGroupId` などは使う側に数えない
 - ECS タスクを実行するターゲットの `EcsParameters`(EventBridge ルールの `Targets[]`、Scheduler のスケジュールの `Target`)では、`TaskDefinitionArn` 以外の参照(`NetworkConfiguration.AwsVpcConfiguration.SecurityGroups` など)はターゲットではなく実行するタスク定義の要素が使う、と数える。タスクの SG はタスクが通信に使うため。`TaskDefinitionArn` が指すタスク定義がちょうど1つでなければ(リテラルの ARN、`Fn::If` で2つを切り替えるなど)ターゲットを持つ要素が使う、と数える。`TaskDefinitionArn` 自身は今までどおりターゲットを持つ要素が使う
-- 使う要素がちょうど1つで、それが所有者になれる型のときだけ畳む。0個か2個以上(SG の共有、サービスとスケジュール実行の両方が使うタスク定義など)なら要素のまま残す。使う要素が付属物なら、その付属物自身が畳まれないときだけ畳む(畳まれる付属物を使う付属物は要素のまま残す)
+- 使う要素がちょうど1つで、それが所有者になれる型のときだけ畳む。0個か2個以上(SG の共有、サービスとスケジュール実行の両方が使うタスク定義など)なら要素のまま残す。使う要素が付属物で、それ自身も畳まれるなら、畳まれる先をたどった最後の要素に畳む(ASG が自分で作る SG は、使う要素の LaunchConfiguration・LaunchTemplate ごと ASG に入る)。たどる先が輪になる付属物は要素のまま残す。使う要素は畳まれた先の要素に置き換えて数え直し、畳まれる付属物が増えなくなるまで繰り返す(LaunchTemplate とそれを使うインスタンスの両方が指す SG は、使う要素が1つになるのでインスタンスに畳む)
 - 判定はスタックごとに行う。他スタックが `Fn::ImportValue` で使っていても数えない。NestedStack を含むスタックでは、参照はテンプレートの中だけで数える(`Parameters`・`Outputs` を通る参照は使う要素にならない)。Stage ごとのスタックは Stage ごとに畳んでから統合する
 - 畳んだ要素の吸収リソースは所有者の要素に移り、関係もそこに付け替わる。所有者の kind・icon は変えない
 - `ApplicationLoadBalancedFargateService` では、タスク定義とサービスの SG がサービスの要素に入り、タスクロールの IAM 関係はサービスから出る
+- 共有された付属物(規則に `drawUsers` を付けた SG と LaunchTemplate)が要素のまま残るときは、`incoming` のプロパティで指す各要素(使う要素。畳まれていれば畳まれる先の要素)→ 付属物の要素へ、kind `uses`・via `ref`・確度 high の関係を出す(INV-35)。根拠は指したリソースの `<logicalId>: <CloudFormationの型>`(ECS ターゲットの SG なら、使う要素はタスク定義、根拠はターゲットを持つルール)。使う要素が1つで畳まれた付属物からは出さない。同じ向きに SG の規則の `connect` もあれば、確度の高い `uses` を残す。見せ方は使う要素の数や SG の規則の相手の数で切り替えない(SG を消して `connect` を使う要素に張り替える案は、相手と使う要素の掛け算で矢印が増えるため採らない)。要素の ID は畳み込みの前と同じ
+  - SG の箱は kind `security`・アイコン `bootstrap:shield-lock` になり、「使う要素 -\[uses\]-> SG」と「相手 -\[connect\]-> SG」の2段で、誰が誰と通信できるかを読む
+  - LaunchTemplate は ASG が自分で作るもの(feature flag `@aws-cdk/aws-autoscaling:generateLaunchTemplateInsteadOfLaunchConfig`)も利用者が作って渡すものも、LaunchConfiguration と同じく起動設定で、単独では構成を説明しないので、使う ASG・インスタンスが1つなら畳む。2つ以上の ASG が共有するものは要素のまま残し、`uses` で結ぶ(矢印がないと、どの ASG の起動設定か図から読めないため)。kind は `resource` のまま
 - `ScheduledFargateTask` では、タスク定義はルールも使うので要素のまま残り、`securityGroups` で渡した SG はタスク定義の要素に入る(SG を渡さないときに CDK が作る SG は、もともとタスク定義の construct の下にあるので同じ要素に入る)。ルールの要素には入らない
 
 **アイコンの既定対応**
 
-- kindを決めたリソース(主リソース、なければ要素自身のリソース、Providerなら配下でパス順に最初の補助型でないリソース)のCloudFormation種別から、LikeC4同梱のAWSアイコン(`aws:` で始まるもの)を1つ選び、要素に `icon aws:<名前>` を出力する。表は `src/core/registry.ts` の `ICON_RULES` で、先に合った規則を使う
+- kindを決めたリソース(主リソース、なければ要素自身のリソース、Providerなら配下でパス順に最初の補助型でないリソース)のCloudFormation種別から、LikeC4同梱のAWSアイコン(`aws:` で始まるもの)を1つ選び、要素に `icon aws:<名前>` を出力する。`AWS::EC2::SecurityGroup` は LikeC4 に AWS のアイコンが同梱されていないため、同梱の Bootstrap の盾(`bootstrap:shield-lock`)を使う。`aws:` 以外のアイコンはこれだけ。表は `src/core/registry.ts` の `ICON_RULES` で、先に合った規則を使う
 - 規則はおおむねサービスの名前空間単位(`AWS::Lambda::*` → `aws:lambda`)。`AWS::EC2::*` は名前空間が広いため、`VPC`・`Subnet`・`NatGateway`・`InternetGateway`(`aws:virtual-private-cloud`)、`VPCEndpoint`(`aws:private-link`)、`Instance`・`LaunchTemplate`(`aws:ec2`)だけを対応させる
-- 合うアイコンがない種別(`AWS::EC2::SecurityGroup` など)の要素は `icon` 行を出さない。推測でアイコンを当てない
+- 合うアイコンがない種別(`AWS::Bedrock::*` など)の要素は `icon` 行を出さない。推測でアイコンを当てない
 - 表のアイコンはすべて同梱パッケージ(`@likec4/icons`)にあることをunit testで、LikeC4のパーサが受け付けることをパーステストで確かめる
 - アイコンはGraphvizのDOT/SVG(`diagram:export`)には描かれない。アイコン付きの図は `npm run diagram:png` でLikeC4のUIを描画して確かめる(`likec4 export png` はアイコンの読み込み前に撮るため使わない)
 
@@ -273,6 +279,7 @@ construct の木で決めた要素のうち、単独では構成を説明しな�
 | 統合設定                 | API GatewayのIntegration、CloudFrontのOrigin、ALBのTargetGroup           | api -\[route\]-> function       | high   |
 | プロパティの参照(表)     | Alarmの `AlarmActions`、テーブルの `KMSMasterKeyId`                      | alarm -\[trigger\]-> topic      | high   |
 | セキュリティグループ     | Auroraのセキュリティグループのingressのsourceが、ECSサービスのSG         | service -\[connect\]-> database | medium |
+| 共有された付属物         | 2つのEC2インスタンスが同じSGを `SecurityGroupIds` で指す                 | instance -\[uses\]-> sg         | high   |
 | 環境変数の参照           | Canaryの環境変数がCloudFrontのドメイン名を参照                           | canary -\[uses\]-> cdn          | medium |
 | メトリクスの名前         | MetricFilterの出すメトリクスをAlarmが見る                                | resource -\[publish\]-> alarm   | medium |
 | 表にない `Ref`・`GetAtt` | SSMパラメータの `Value` など                                             | depends                         | low    |
@@ -351,7 +358,7 @@ construct の木で決めた要素のうち、単独では構成を説明しな�
 - 関係は通信を許された側の要素 → 許した側の要素を向き、kindは `connect`、viaは `security-group`、確度はmedium(SGは通信を許すだけで、実際に通信するかは示さない)
   - ingress(`AWS::EC2::SecurityGroupIngress`、SG自身の `SecurityGroupIngress[]`): `SourceSecurityGroupId` のSG → `GroupId` のSG(インラインならSG自身)
   - egress(`AWS::EC2::SecurityGroupEgress`、SG自身の `SecurityGroupEgress[]`): `GroupId` のSG(インラインならSG自身) → `DestinationSecurityGroupId` のSG
-- SGの端点は、そのSGを吸収した要素。SGを使う要素が1つならSGはその要素に畳まれている(付属物の畳み込み)ので、矢印は使う要素どうしを結ぶ。複数の要素が使うSGや、どの要素も使わないSGは畳まれずに自分の要素として残り、矢印はそのSGの要素に付く。使う要素の1つを選んだり、全員に矢印を広げたりはしない。ただし、construct ツリーの畳み込みですでに要素に入ったSG(Lambdaが自分で作ったSGなど)は、ほかの要素が使い回してもその要素を指す。EventBridgeルールやSchedulerのECSタスクのターゲットが使うSGは、実行するタスク定義の要素に畳まれるので、矢印はルールではなくタスク定義の要素に付く
+- SGの端点は、そのSGを吸収した要素。SGを使う要素が1つならSGはその要素に畳まれている(付属物の畳み込み)ので、矢印は使う要素どうしを結ぶ。複数の要素が使うSGや、どの要素も使わないSGは畳まれずに自分の要素として残り、矢印はそのSGの要素に付く。使う要素の1つを選んだり、全員に矢印を広げたりはしない。残った SG の要素には、使う要素からそれぞれ `uses` の矢印が付く(「付属物の畳み込み」)。ただし、construct ツリーの畳み込みですでに要素に入ったSG(Lambdaが自分で作ったSGなど)は、ほかの要素が使い回してもその要素を指す。EventBridgeルールやSchedulerのECSタスクのターゲットが使うSGは、実行するタスク定義の要素に畳まれるので、矢印はルールではなくタスク定義の要素に付く
 - 同じテンプレートのSG以外のリソースを指す値(VPCの `DefaultSecurityGroup` など)は端点にせず、警告もしない。ネストしたスタックのパラメータと出力(`Fn::GetAtt` の `Outputs.<名前>`)、`Fn::ImportValue` は、ほかの推論と同じ規則で解決するが、値がSGを指すときだけ解決する。値がSG以外のリソース(他スタックのVPCの `DefaultSecurityGroup` など)を指すなら解決せず、スタック外の端点として警告する。自分自身を許すルール(両端が同じ要素)は関係にしない
 - 端点の読み方、根拠の形(`<logicalId>: <CloudFormationの型>`)、両端ごとのまとめ方、`Fn::ImportValue` の解決、スタック外の端点の警告(リテラルの `sg-...` など)はイベントソースと同じで、警告の主語は `Security group rule`
 
@@ -373,7 +380,7 @@ construct の木で決めた要素のうち、単独では構成を説明しな�
 - 解決しないimportは関係を作らず、スタック外の参照と同じ警告を出す。どのスタックもexportしていない名前、同じ名前のexportが2つ以上(同じスタックの中でも)、`Value` が要素を指さない(リテラルや捨てた補助リソース)か2つ以上の要素を指す場合がこれに当たる。名前を組み込み関数(`Fn::Sub` など)で作るimportはexportと照合しない
 - ポリシーの呼び出す側(ロールを使う要素)は、ポリシーと同じスタックのロールだけで決める。他スタックからimportしたロールに付けたポリシーは、使う要素がないと警告する
 - リージョンをまたぐ参照(`crossRegionReferences`)は、SSMパラメータを引かずにテンプレートだけで解決する。書く側の `Custom::CrossRegionExportWriter` の `WriterProps.exports` の各キー(`/cdk/exports/` で始まるSSMパラメータのパス)を export 名、その値を `Value` とみなし、読む側の `Fn::GetAtt: [<Reader>, <パス>]`(属性名が `/cdk/exports/` で始まるもの)をその名前の `Fn::ImportValue` とみなす。あとは上の import と同じ1つの規則で解決し、解決しないものは同じ警告を出す
-- 同じ両端の関係は1本にまとめ、確度の高い根拠を優先する。向きは区別する。確度が同じなら、イベントソース、統合設定、IAM、プロパティの参照の順に優先する。(EventBridgeルールがStep Functionsを起動する権限は、起動そのものを表すルールの関係に含める)。セキュリティグループの関係(medium)は、同じ向きにほかの関係がないときだけ残る(ALB → ECSサービスは統合設定の `route` になる)。残った関係と kind・via が同じ関係がほかのテンプレートやStageにあれば、その根拠を足す(SGのegressとingressの組が親とネストしたスタックに分かれる場合や、Stageごとのイベントソース)
+- 同じ両端の関係は1本にまとめ、確度の高い根拠を優先する。向きは区別する。確度が同じなら、イベントソース、統合設定、IAM、プロパティの参照(共有された付属物の `uses` を含む)の順に優先する。(EventBridgeルールがStep Functionsを起動する権限は、起動そのものを表すルールの関係に含める)。セキュリティグループの関係(medium)は、同じ向きにほかの関係がないときだけ残る(ALB → ECSサービスは統合設定の `route` になる)。残った関係と kind・via が同じ関係がほかのテンプレートやStageにあれば、その根拠を足す(SGのegressとingressの組が親とネストしたスタックに分かれる場合や、Stageごとのイベントソース)
 - 既定では確度medium以上だけを出力する。`depends` は出力しない
 - SDK経由の実行時呼び出しのうちIAMにも環境変数にも現れないものは検出できない。ヒントで補う
 
