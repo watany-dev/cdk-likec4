@@ -73,7 +73,7 @@ construct木のノードが持つ項目は、[toolkit-libの型定義](https://c
 
 ## 4. 中間モデル(IR)
 
-IRは、出力形式に依存しない型付きグラフです。`--emit-ir` でJSONとして書き出せ、デバッグと他形式のEmitterの入力になります。
+IRは、出力形式に依存しない型付きグラフです。`--emit-ir` でJSONとして書き出せ、デバッグに使います。cdk-likec4自身は `.c4` 以外のEmitterを持たず、Mermaidなど他の形式へは生成した `.c4` をLikeC4のCLIで変換します(READMEの「他の形式に変換する」)。
 
 ```ts
 interface Model {
@@ -581,7 +581,7 @@ v1.0まで準備 + 5フェーズ、合計約21週を見込みます。期間は1
 - [ ] LikeC4同梱のAWSアイコンとkindの対応表(P1で決める)
 - [x] `DescribeTable`、`GetQueueUrl`、`GetQueueAttributes` のようなメタデータ取得のアクションもreadに数えるか。数えない(6章のIAMアクションの分類)
 - [ ] ECSのサービス(子ID `Service`)を主リソースとして扱う慣例を足すか
-- [ ] Mermaidなど他形式のEmitterをどのフェーズで入れるか
+- [x] Mermaidなど他形式のEmitterをどのフェーズで入れるか。入れない。cdk-likec4自身は他形式のEmitterを持たず、LikeC4のCLIで変換する(READMEの「他の形式に変換する」)
 
 ## 参考
 
