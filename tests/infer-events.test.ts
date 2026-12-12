@@ -267,7 +267,11 @@ describe("event-source and IAM relations together", () => {
     expect(model).not.toContain("-[invoke]->");
   });
 
-  const polling = (actions: Json, more: Record<string, TestResource> = {}) =>
+  const polling = (
+    actions: Json,
+    more: Record<string, TestResource> = {},
+    source = "AWS::SQS::Queue",
+  ) =>
     generate(
       assembly({
         Fn: {
@@ -286,7 +290,7 @@ describe("event-source and IAM relations together", () => {
             },
           },
         },
-        Jobs: queue("Jobs/Resource"),
+        Jobs: { type: source, path: "Jobs/Resource" },
         Esm: {
           type: "AWS::Lambda::EventSourceMapping",
           path: "Fn/Esm/Resource",
@@ -309,6 +313,35 @@ describe("event-source and IAM relations together", () => {
         "        evidence 'FnPolicy: SQS:GetQueueAttributes, sqs:DeleteMessage, sqs:ReceiveMessage'",
       ].join("\n"),
     );
+  });
+
+  it.each([
+    [
+      "AWS::DynamoDB::Table",
+      [
+        "dynamodb:DescribeStream",
+        "dynamodb:GetRecords",
+        "dynamodb:GetShardIterator",
+        "dynamodb:ListStreams",
+      ],
+    ],
+    [
+      "AWS::Kinesis::Stream",
+      [
+        "kinesis:DescribeStream",
+        "kinesis:DescribeStreamConsumer",
+        "kinesis:DescribeStreamSummary",
+        "kinesis:GetRecords",
+        "kinesis:GetShardIterator",
+        "kinesis:ListShards",
+        "kinesis:ListStreams",
+        "kinesis:SubscribeToShard",
+      ],
+    ],
+  ])("draws only the trigger when a %s mapping's receiver may just poll it", (source, actions) => {
+    const model = polling(actions, {}, source);
+    expect(model).not.toContain("fn -[");
+    expect(model).toContain(`evidence 'FnPolicy: ${actions.join(", ")}'`);
   });
 
   it("keeps an IAM relation with only the actions that the event source mapping does not take", () => {

@@ -252,22 +252,19 @@ export function inferIam(
     return users.length > 0 ? users : own === undefined ? [] : [own];
   };
 
-  const polls = template.resources.flatMap(({ logicalId, type, properties }) => {
+  const polls = template.resources.flatMap(({ type, properties }) => {
     const poller = POLLERS[type];
     if (poller === undefined) return [];
-    const receivers = referencedIds(properties[poller.receiver])
-      .map((id) => absorbedBy.get(id))
-      .filter((element) => element !== undefined);
+    const receivers = referencedIds(properties[poller.receiver]).map((id) => absorbedBy.get(id));
     return [
       {
-        evidence: `${logicalId}: ${type}`,
         sources: new Set(referencedIds(properties[poller.source])),
         receivers: new Set(receivers),
         actions: new Set(poller.actions.map((action) => action.toLowerCase())),
       },
     ];
   });
-  const triggers = new Map<string, Grant & { readonly mappings: Set<string> }>();
+  const triggers = new Map<string, Grant>();
   const add = (grant: Grant, policy: string, actions: readonly string[]) => {
     const set = grant.actionsByPolicy.get(policy) ?? new Set<string>();
     for (const action of actions) set.add(action);
@@ -330,9 +327,7 @@ export function inferIam(
                 from: to,
                 to: from,
                 actionsByPolicy: new Map(),
-                mappings: new Set<string>(),
               };
-              for (const poll of fed) trigger.mappings.add(poll.evidence);
               add(trigger, policy.logicalId, polled);
               triggers.set(key, trigger);
             }
@@ -347,29 +342,28 @@ export function inferIam(
     }
   }
 
-  const evidenceOf = ({ actionsByPolicy }: Grant) =>
-    [...actionsByPolicy]
-      .sort(([a], [b]) => (a < b ? -1 : 1))
-      .map(([id, actions]) => `${id}: ${[...actions].sort().join(", ")}`);
-  const byEnds = (a: Edge, b: Edge) =>
-    a.from < b.from || (a.from === b.from && a.to < b.to) ? -1 : 1;
-  const edges = [...grants.values()].map((grant): Edge => ({
-    from: grant.from,
-    to: grant.to,
-    kind: kindFor([...grant.actionsByPolicy.values()].flatMap((actions) => [...actions])),
-    via: "iam",
-    confidence: "high",
-    evidence: evidenceOf(grant),
-  }));
-  edges.sort(byEnds);
-  const triggerEdges = [...triggers.values()].map((trigger): Edge => ({
-    from: trigger.from,
-    to: trigger.to,
+  const edges = [...grants.values()].map(({ from, to, actionsByPolicy }): Edge => {
+    const policies = [...actionsByPolicy].sort(([a], [b]) => (a < b ? -1 : 1));
+    return {
+      from,
+      to,
+      kind: kindFor(policies.flatMap(([, actions]) => [...actions])),
+      via: "iam",
+      confidence: "high",
+      evidence: policies.map(([id, actions]) => `${id}: ${[...actions].sort().join(", ")}`),
+    };
+  });
+  edges.sort((a, b) => (a.from < b.from || (a.from === b.from && a.to < b.to) ? -1 : 1));
+  // Each joins the event source relation of its mapping, which sorts the evidence.
+  const triggerEdges = [...triggers.values()].map(({ from, to, actionsByPolicy }): Edge => ({
+    from,
+    to,
     kind: "trigger",
     via: "event-source",
     confidence: "high",
-    evidence: [...[...trigger.mappings].sort(), ...evidenceOf(trigger)],
+    evidence: [...actionsByPolicy].map(
+      ([id, actions]) => `${id}: ${[...actions].sort().join(", ")}`,
+    ),
   }));
-  triggerEdges.sort(byEnds);
   return { edges, triggers: triggerEdges, warnings, cdkPipelines };
 }
