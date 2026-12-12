@@ -66,11 +66,9 @@ export function hideInternal(stack: TreeNode, template: Template): Hidden {
     if (!POLICY_TYPES.includes(resource.type)) return false;
     const roles = [
       ...referencedIds(resource.properties.Roles),
-      ...template.resources
-        .filter((role) =>
-          referencedIds(role.properties.ManagedPolicyArns).includes(resource.logicalId),
-        )
-        .map((role) => role.logicalId),
+      ...(referrers.get(resource.logicalId) ?? [])
+        .filter(({ key }) => key === "ManagedPolicyArns")
+        .map(({ logicalId }) => logicalId),
     ];
     return roles.length > 0 && roles.every((role) => hidden.has(role));
   };

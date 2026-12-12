@@ -119,8 +119,9 @@ export function generate(input: GenerateInput): GenerateResult {
     );
     return { stack: { layout, templates: visible }, model, folded, hidden: hiddenByFile };
   });
-  const resolved = resolveStacks(stacks);
-  const groups = resolveStacks(stacks, (node) => node.cfnType === "AWS::EC2::SecurityGroup");
+  const resolve = resolveStacks(stacks);
+  const resolved = resolve();
+  const groups = resolve((node) => node.cfnType === "AWS::EC2::SecurityGroup");
   // For one direction, event sources win over integrations, integrations over IAM, IAM over
   // property references, and those over security group rules.
   const results = [

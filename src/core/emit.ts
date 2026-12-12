@@ -186,8 +186,9 @@ function groupLines(moduleId: string, group: Group): string[] {
 const SEVERAL_STACK_VIEWS: readonly string[] = ["index", ...SPLIT_VIEWS.map(({ view }) => view)];
 
 function quote(value: string): string {
-  const escaped = Array.from(value, (char) => (char < " " || char === "\u007f" ? " " : char))
-    .join("")
+  const escaped = value
+    // oxlint-disable-next-line no-control-regex -- control characters are what this replaces
+    .replace(/[\u0000-\u001f\u007f]/g, " ")
     .replaceAll("\\", "\\\\")
     .replaceAll("'", "\\'");
   return `'${escaped}'`;
