@@ -238,6 +238,23 @@ describe("property reference inference", () => {
     expect(warnings).toEqual([]);
   });
 
+  it("names the full property path of an FSx access point volume outside the stack", () => {
+    const attachment = (properties: Record<string, Json>): TestResource => ({
+      type: "AWS::FSx::S3AccessPointAttachment",
+      path: "Ap/Resource",
+      properties,
+    });
+    for (const engine of ["OntapConfiguration", "OpenZFSConfiguration"])
+      expect(
+        infer({ Ap: attachment({ [engine]: { VolumeId: "fsvol-0123456789abcdef0" } }) }),
+      ).toEqual({
+        edges: [],
+        warnings: [
+          `Reference Ap (AWS::FSx::S3AccessPointAttachment): ${engine}.VolumeId is not in this stack; no relation inferred.`,
+        ],
+      });
+  });
+
   it("points a resource at the web ACL that a WAF association attaches to it", () => {
     const { edges } = infer({
       Acl: { type: "AWS::WAFv2::WebACL", path: "Acl/Resource" },

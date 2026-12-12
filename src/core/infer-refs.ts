@@ -28,7 +28,7 @@ const logBuckets = (r: CfnResource): End => ({
   ),
 });
 
-const REFS: readonly (readonly [EdgeKind, Readonly<Record<string, Ends>>])[] = [
+const REFS: readonly (readonly [EdgeKind, Readonly<Record<string, Ends | readonly Ends[]>>])[] = [
   [
     "trigger",
     {
@@ -51,9 +51,9 @@ const REFS: readonly (readonly [EdgeKind, Readonly<Record<string, Ends>>])[] = [
       "AWS::ECR::Repository": selfTo("EncryptionConfiguration.KmsKey"),
       "AWS::EFS::FileSystem": selfTo("KmsKeyId"),
       "AWS::FSx::FileSystem": selfTo("KmsKeyId"),
-      "AWS::FSx::S3AccessPointAttachment": (r) => [
-        self(r),
-        at(r, "OntapConfiguration.VolumeId", "OpenZFSConfiguration.VolumeId"),
+      "AWS::FSx::S3AccessPointAttachment": [
+        selfTo("OntapConfiguration.VolumeId"),
+        selfTo("OpenZFSConfiguration.VolumeId"),
       ],
       "AWS::FSx::StorageVirtualMachine": selfTo("FileSystemId"),
       "AWS::FSx::Volume": selfTo("OntapConfiguration.StorageVirtualMachineId"),
