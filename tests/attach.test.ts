@@ -138,7 +138,7 @@ describe("attach: accessories", () => {
       { path: "Topic", kind: "topic", cfnTypes: ["AWS::SNS::Subscription", "AWS::SNS::Topic"] },
       {
         path: "Vpc",
-        kind: "resource",
+        kind: "network",
         cfnTypes: ["AWS::EC2::NetworkAcl", "AWS::EC2::NetworkAclEntry", "AWS::EC2::VPC"],
       },
     ]);

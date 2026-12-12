@@ -1,3 +1,4 @@
+import fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 import { emit, HEADER, RESERVED_IDS, toId } from "../src/core/emit.js";
 import { InputError } from "../src/core/errors.js";
@@ -262,6 +263,7 @@ describe("emit", () => {
         "    title 'Alarms'",
         "    include stack.* where kind is alarm",
         "    include stack.* -> * where source.kind is alarm",
+        "    include * -> stack.* where target.kind is alarm",
         "  }",
         "}",
         "",
@@ -293,6 +295,7 @@ describe("emit", () => {
         "    title 'Alarms'",
         "    include stack.* where kind is alarm",
         "    include stack.* -> * where source.kind is alarm",
+        "    include * -> stack.* where target.kind is alarm",
         "  }",
         "",
         "  view encryption of stack {",
@@ -301,6 +304,7 @@ describe("emit", () => {
         "    include * -> stack.* where target.kind is key",
         "    include stack.* -> * where source.kind is key",
         "    exclude * -> * where source.kind is alarm",
+        "    exclude * -> * where target.kind is alarm",
         "  }",
         "}",
         "",
@@ -448,6 +452,42 @@ describe("emit", () => {
     expect(text).toContain("      cdkPath 'Stage/My-Stack'");
     expect(text).toContain("    itSX = resource 'It\\'s\\\\x' {");
     expect(text).toContain("        cdkPath 'Stage/My-Stack/It\\'s\\\\x'");
+  });
+  it("writes each control character as one space and escapes quotes and backslashes, code point by code point", () => {
+    const pieces: [string, string][] = [
+      ...Array.from({ length: 32 }, (_, code): [string, string] => [
+        String.fromCharCode(code),
+        " ",
+      ]),
+      ["\u007f", " "],
+      ["'", "\\'"],
+      ["\\", "\\\\"],
+      ["a", "a"],
+      [" ", " "],
+      ["~", "~"],
+      ["\u0080", "\u0080"],
+      ["\u009f", "\u009f"],
+      ["\u2028", "\u2028"],
+      ["\ud83d\ude00", "\ud83d\ude00"],
+      ["\ud800", "\ud800"],
+      ["\udc00", "\udc00"],
+    ];
+    fc.assert(
+      fc.property(fc.array(fc.constantFrom(...pieces)), (chosen) => {
+        const text = emit(
+          [
+            folded([
+              ["A", "function"],
+              ["B", "function"],
+            ]),
+          ],
+          [edge("Stack/A", "Stack/B", "invoke", [chosen.map(([raw]) => raw).join("")])],
+        );
+        expect(text).toContain(
+          `\n        evidence '${chosen.map(([, quoted]) => quoted).join("")}'\n`,
+        );
+      }),
+    );
   });
   it("masks account ids in ids, titles, descriptions, paths and evidence", () => {
     const text = emit(
@@ -679,25 +719,30 @@ describe("emit", () => {
           "    include *",
           "    exclude api.* where kind is alarm",
           "    exclude * -> * where source.kind is alarm",
+          "    exclude * -> * where target.kind is alarm",
           "  }",
           "",
           "  view data of data {",
           "    include *",
           "    exclude * -> * where source.kind is alarm",
+          "    exclude * -> * where target.kind is alarm",
           "  }",
           "",
           "  view ops of ops {",
           "    include *",
           "    exclude ops.* where kind is alarm",
           "    exclude * -> * where source.kind is alarm",
+          "    exclude * -> * where target.kind is alarm",
           "  }",
           "",
           "  view alarms {",
           "    title 'Alarms'",
           "    include api.* where kind is alarm",
           "    include api.* -> * where source.kind is alarm",
+          "    include * -> api.* where target.kind is alarm",
           "    include ops.* where kind is alarm",
           "    include ops.* -> * where source.kind is alarm",
+          "    include * -> ops.* where target.kind is alarm",
           "  }",
           "}",
           "",

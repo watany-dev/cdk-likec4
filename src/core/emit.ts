@@ -112,9 +112,22 @@ const SPLIT_VIEWS: readonly {
   readonly view: string;
   readonly title: string;
   readonly kindAt: readonly ("target" | "source")[];
+  readonly hidesModules: boolean;
 }[] = [
-  { kind: "alarm", view: "alarms", title: "Alarms", kindAt: ["source"] },
-  { kind: "key", view: "encryption", title: "Encryption", kindAt: ["target", "source"] },
+  {
+    kind: "alarm",
+    view: "alarms",
+    title: "Alarms",
+    kindAt: ["source", "target"],
+    hidesModules: false,
+  },
+  {
+    kind: "key",
+    view: "encryption",
+    title: "Encryption",
+    kindAt: ["target", "source"],
+    hidesModules: true,
+  },
 ];
 
 /** Kinds that leave the default views for a view of their own. */
@@ -186,8 +199,9 @@ function groupLines(moduleId: string, group: Group): string[] {
 const SEVERAL_STACK_VIEWS: readonly string[] = ["index", ...SPLIT_VIEWS.map(({ view }) => view)];
 
 function quote(value: string): string {
-  const escaped = Array.from(value, (char) => (char < " " || char === "\u007f" ? " " : char))
-    .join("")
+  const escaped = value
+    // oxlint-disable-next-line no-control-regex -- control characters are what this replaces
+    .replace(/[\u0000-\u001f\u007f]/g, " ")
     .replaceAll("\\", "\\\\")
     .replaceAll("'", "\\'");
   return `'${escaped}'`;
@@ -447,7 +461,7 @@ export function emit(
                 ]),
                 ...splits.slice(0, index).flatMap((earlier) => earlier.claimed),
                 // LikeC4 adds the module boxes of a relation between modules that two includes match.
-                ...(several && split.kindAt.length > 1 ? ["exclude * where kind is module"] : []),
+                ...(several && split.hidesModules ? ["exclude * where kind is module"] : []),
               ],
             },
           ],
