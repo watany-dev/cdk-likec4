@@ -35,11 +35,6 @@ specification {
     color green
     line solid
   }
-  relationship readwrite {
-    technology 'reads/writes'
-    color blue
-    line solid
-  }
   relationship trigger {
     technology 'triggers'
     color secondary
@@ -135,6 +130,7 @@ model {
       metadata {
         via 'event-source'
         confidence 'high'
+        evidence 'WorkerServiceRoleDefaultPolicyAE71B5FA: sqs:ChangeMessageVisibility, sqs:DeleteMessage, sqs:GetQueueAttributes, sqs:GetQueueUrl, sqs:ReceiveMessage'
         evidence 'WorkerSqsEventSourceDevApiJobsF3A7038E178B9790: AWS::Lambda::EventSourceMapping'
         evidence 'WorkerSqsEventSourceProdApiJobs493B804D072BC543: AWS::Lambda::EventSourceMapping'
       }
@@ -144,13 +140,6 @@ model {
         via 'iam'
         confidence 'high'
         evidence 'NotifierServiceRoleDefaultPolicy0848DC19: sqs:GetQueueAttributes, sqs:GetQueueUrl, sqs:SendMessage'
-      }
-    }
-    workersWorker -[readwrite]-> jobs {
-      metadata {
-        via 'iam'
-        confidence 'high'
-        evidence 'WorkerServiceRoleDefaultPolicyAE71B5FA: sqs:ChangeMessageVisibility, sqs:DeleteMessage, sqs:GetQueueAttributes, sqs:GetQueueUrl, sqs:ReceiveMessage'
       }
     }
   }

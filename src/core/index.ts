@@ -182,8 +182,13 @@ export function generate(input: GenerateInput): GenerateResult {
     inferIam(template, absorbedBy, hidden, pipelinePolicies.get(file)),
   );
   const results = [
-    ...[inferEvents, inferIntegrations].flatMap((infer) =>
-      resolved.map(({ template, absorbedBy, hidden }) => infer(template, absorbedBy, hidden)),
+    ...resolved.map(({ template, absorbedBy, hidden }) =>
+      inferEvents(template, absorbedBy, hidden),
+    ),
+    // Grants that only feed an event source's poller are evidence of its trigger.
+    ...iam.map(({ triggers }) => ({ edges: triggers, warnings: [] })),
+    ...resolved.map(({ template, absorbedBy, hidden }) =>
+      inferIntegrations(template, absorbedBy, hidden),
     ),
     ...iam,
     ...resolved.map(({ template, absorbedBy, hidden }) => inferRefs(template, absorbedBy, hidden)),

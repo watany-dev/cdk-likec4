@@ -150,6 +150,7 @@ describe("IAM policy inference", () => {
     expect(
       infer(base([allow(["dynamodb:PutItem", "dynamodb:DescribeTable"], [arn("Table")])])),
     ).toEqual({
+      triggers: [],
       cdkPipelines: [],
       edges: [
         {
@@ -202,6 +203,7 @@ describe("IAM policy inference", () => {
         ]),
       ),
     ).toEqual({
+      triggers: [],
       cdkPipelines: [],
       edges: [],
       warnings: [
@@ -222,7 +224,7 @@ describe("IAM policy inference", () => {
     ]);
     resources.Logs = { type: "AWS::Logs::LogGroup", path: "Fn/LogGroup/Resource" };
     resources.Loose = role("Loose/Resource");
-    expect(infer(resources)).toEqual({ edges: [], warnings: [], cdkPipelines: [] });
+    expect(infer(resources)).toEqual({ edges: [], triggers: [], warnings: [], cdkPipelines: [] });
   });
   it("warns about NotAction and NotResource statements", () => {
     const { edges, warnings } = infer(
@@ -297,11 +299,13 @@ describe("IAM policy inference", () => {
     expect(infer(loose([{ Ref: "LooseRole" }]))).toEqual({
       edges: [],
       warnings: [warning],
+      triggers: [],
       cdkPipelines: [],
     });
     expect(infer(loose(["imported-role-name"]))).toEqual({
       edges: [],
       warnings: [warning],
+      triggers: [],
       cdkPipelines: [],
     });
     const noDocument = loose([{ Ref: "LooseRole" }]);
@@ -311,7 +315,7 @@ describe("IAM policy inference", () => {
       path: "LooseRole/DefaultPolicy/Resource",
       properties: { Roles: [{ Ref: "LooseRole" }] },
     };
-    expect(infer(noDocument)).toEqual({ edges: [], warnings: [], cdkPipelines: [] });
+    expect(infer(noDocument)).toEqual({ edges: [], triggers: [], warnings: [], cdkPipelines: [] });
   });
   it("reads managed policies attached through Roles or ManagedPolicyArns and inline role policies", () => {
     const resources: Record<string, TestResource> = {
@@ -359,6 +363,7 @@ describe("IAM policy inference", () => {
       evidence: [evidence],
     });
     expect(infer(resources)).toEqual({
+      triggers: [],
       cdkPipelines: [],
       edges: [
         edge("Bucket", "write", "ByRoles: s3:PutObject"),

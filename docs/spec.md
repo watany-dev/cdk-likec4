@@ -320,6 +320,9 @@ construct の木で決めた要素のうち、単独では構成を説明しな�
   - `AWS::Events::Rule`: ルール自身 → `Targets[].Arn`。`DeadLetterConfig` と `RoleArn` は端点にしない
 - 根拠は `<logicalId>: <CloudFormationの型>`。同じ両端の根拠は1本の関係にまとめる
 - 端点がスタック外なら警告して飛ばす。警告にはプロパティ名だけを出し、値(メールアドレスやARN)は出さない。宛先を書いていないバケットとルールは警告しない
+- EventSourceMappingは、受け取る関数のロールでイベントソースを読みに行く(ポーリング)。そのためのIAMの許可は、関数 → イベントソースの関係にせず、trigger の根拠に `<ポリシーのlogicalId>: <アクション, ...>` として足す。表は `src/core/infer-iam.ts` の `POLLERS` で、イベントソースの方式(CloudFormationの型)ごとに、ソースと受け取る側のプロパティ、ポーリングが使うアクション(SQSの `ReceiveMessage`・`DeleteMessage`・`ChangeMessageVisibility`・`GetQueueAttributes`・`GetQueueUrl`、DynamoDB Streamsの `DescribeStream`・`GetRecords`・`GetShardIterator`・`ListStreams`、Kinesisの `DescribeStream`・`DescribeStreamConsumer`・`DescribeStreamSummary`・`GetRecords`・`GetShardIterator`・`ListShards`・`ListStreams`・`SubscribeToShard`)を持つ
+  - 吸収するのは、文の `Resource` がマッピングの `EventSourceArn` と同じlogicalId(または import)を指し、principal がマッピングの `FunctionName` の要素であるアクションだけ。アクション名は大文字小文字を区別せずに完全一致で比べ、`sqs:*` や `sqs:Receive*` のようなワイルドカードは吸収しない
+  - 残ったアクション(同じキューへの `SendMessage` など)があれば、残りだけで kind を決めた IAM の関係を今までどおり出す。マッピングのない principal の許可は吸収しない
 
 **統合設定からの推論(P1の実装)**
 

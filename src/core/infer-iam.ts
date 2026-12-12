@@ -30,6 +30,45 @@ export const ACTION_RULES: readonly (readonly [
   ["send*", ["write"]],
 ];
 
+/**
+ * Event sources whose poller calls the source with the receiver's role, by CloudFormation type:
+ * the properties that name the source and the receiver, and the actions the poller takes. A grant
+ * of only these actions from the receiver to its source is evidence of the trigger, not a read.
+ */
+export const POLLERS: Readonly<
+  Record<
+    string,
+    { readonly source: string; readonly receiver: string; readonly actions: readonly string[] }
+  >
+> = {
+  "AWS::Lambda::EventSourceMapping": {
+    source: "EventSourceArn",
+    receiver: "FunctionName",
+    actions: [
+      // SQS
+      "sqs:ChangeMessageVisibility",
+      "sqs:DeleteMessage",
+      "sqs:GetQueueAttributes",
+      "sqs:GetQueueUrl",
+      "sqs:ReceiveMessage",
+      // DynamoDB Streams
+      "dynamodb:DescribeStream",
+      "dynamodb:GetRecords",
+      "dynamodb:GetShardIterator",
+      "dynamodb:ListStreams",
+      // Kinesis Data Streams, with enhanced fan-out consumers
+      "kinesis:DescribeStream",
+      "kinesis:DescribeStreamConsumer",
+      "kinesis:DescribeStreamSummary",
+      "kinesis:GetRecords",
+      "kinesis:GetShardIterator",
+      "kinesis:ListShards",
+      "kinesis:ListStreams",
+      "kinesis:SubscribeToShard",
+    ],
+  },
+};
+
 interface Grant {
   readonly from: ConstructPath;
   readonly to: ConstructPath;
@@ -176,6 +215,8 @@ export interface InferResult {
 }
 
 export interface IamResult extends InferResult {
+  /** Event-source relations, source → receiver, whose evidence is the grants their pollers use. */
+  readonly triggers: readonly Edge[];
   readonly cdkPipelines: readonly (readonly [pipeline: ConstructPath, warning: string])[];
 }
 
@@ -209,6 +250,28 @@ export function inferIam(
       .filter((element) => element !== undefined);
     const own = absorbedBy.get(role);
     return users.length > 0 ? users : own === undefined ? [] : [own];
+  };
+
+  const polls = template.resources.flatMap(({ logicalId, type, properties }) => {
+    const poller = POLLERS[type];
+    if (poller === undefined) return [];
+    const receivers = referencedIds(properties[poller.receiver])
+      .map((id) => absorbedBy.get(id))
+      .filter((element) => element !== undefined);
+    return [
+      {
+        evidence: `${logicalId}: ${type}`,
+        sources: new Set(referencedIds(properties[poller.source])),
+        receivers: new Set(receivers),
+        actions: new Set(poller.actions.map((action) => action.toLowerCase())),
+      },
+    ];
+  });
+  const triggers = new Map<string, Grant & { readonly mappings: Set<string> }>();
+  const add = (grant: Grant, policy: string, actions: readonly string[]) => {
+    const set = grant.actionsByPolicy.get(policy) ?? new Set<string>();
+    for (const action of actions) set.add(action);
+    grant.actionsByPolicy.set(policy, set);
   };
 
   for (const policy of policySources(template, resolve)) {
@@ -252,15 +315,31 @@ export function inferIam(
           );
           continue;
         }
-        for (const to of targets
-          .map((id) => absorbedBy.get(id))
-          .filter((element) => element !== undefined)) {
+        for (const id of targets) {
+          const to = absorbedBy.get(id);
+          if (to === undefined) continue;
           for (const from of principals.filter((principal) => principal !== to)) {
+            const fed = polls.filter((poll) => poll.sources.has(id) && poll.receivers.has(from));
+            const polled = actions.filter((action) =>
+              fed.some((poll) => poll.actions.has(action.toLowerCase())),
+            );
+            const rest = actions.filter((action) => !polled.includes(action));
+            if (polled.length > 0) {
+              const key = JSON.stringify([to, from]);
+              const trigger = triggers.get(key) ?? {
+                from: to,
+                to: from,
+                actionsByPolicy: new Map(),
+                mappings: new Set<string>(),
+              };
+              for (const poll of fed) trigger.mappings.add(poll.evidence);
+              add(trigger, policy.logicalId, polled);
+              triggers.set(key, trigger);
+            }
+            if (rest.length === 0) continue;
             const key = JSON.stringify([from, to]);
             const grant = grants.get(key) ?? { from, to, actionsByPolicy: new Map() };
-            const set = grant.actionsByPolicy.get(policy.logicalId) ?? new Set<string>();
-            for (const action of actions) set.add(action);
-            grant.actionsByPolicy.set(policy.logicalId, set);
+            add(grant, policy.logicalId, rest);
             grants.set(key, grant);
           }
         }
@@ -268,17 +347,29 @@ export function inferIam(
     }
   }
 
-  const edges = [...grants.values()].map(({ from, to, actionsByPolicy }): Edge => {
-    const policies = [...actionsByPolicy].sort(([a], [b]) => (a < b ? -1 : 1));
-    return {
-      from,
-      to,
-      kind: kindFor(policies.flatMap(([, actions]) => [...actions])),
-      via: "iam",
-      confidence: "high",
-      evidence: policies.map(([id, actions]) => `${id}: ${[...actions].sort().join(", ")}`),
-    };
-  });
-  edges.sort((a, b) => (a.from < b.from || (a.from === b.from && a.to < b.to) ? -1 : 1));
-  return { edges, warnings, cdkPipelines };
+  const evidenceOf = ({ actionsByPolicy }: Grant) =>
+    [...actionsByPolicy]
+      .sort(([a], [b]) => (a < b ? -1 : 1))
+      .map(([id, actions]) => `${id}: ${[...actions].sort().join(", ")}`);
+  const byEnds = (a: Edge, b: Edge) =>
+    a.from < b.from || (a.from === b.from && a.to < b.to) ? -1 : 1;
+  const edges = [...grants.values()].map((grant): Edge => ({
+    from: grant.from,
+    to: grant.to,
+    kind: kindFor([...grant.actionsByPolicy.values()].flatMap((actions) => [...actions])),
+    via: "iam",
+    confidence: "high",
+    evidence: evidenceOf(grant),
+  }));
+  edges.sort(byEnds);
+  const triggerEdges = [...triggers.values()].map((trigger): Edge => ({
+    from: trigger.from,
+    to: trigger.to,
+    kind: "trigger",
+    via: "event-source",
+    confidence: "high",
+    evidence: [...[...trigger.mappings].sort(), ...evidenceOf(trigger)],
+  }));
+  triggerEdges.sort(byEnds);
+  return { edges, triggers: triggerEdges, warnings, cdkPipelines };
 }
