@@ -21,6 +21,8 @@ export interface TestStack {
   readonly nested?: Record<string, TestNestedStack>;
   /** `constructInfo.fqn` by stack-relative construct path. */
   readonly fqns?: { readonly [path: string]: string };
+  /** `properties.stackName` of the stack's artifact. */
+  readonly stackName?: string;
 }
 
 export interface TestNestedStack extends TestStack {
@@ -121,7 +123,10 @@ export function stagedAssembly(stages: Record<string, Record<string, TestStack>>
             {
               type: "aws:cloudformation:stack",
               displayName: root.path,
-              properties: { templateFile: `${stack}.template.json` },
+              properties: {
+                templateFile: `${stack}.template.json`,
+                ...(each.stackName === undefined ? {} : { stackName: each.stackName }),
+              },
             },
           ];
         }),

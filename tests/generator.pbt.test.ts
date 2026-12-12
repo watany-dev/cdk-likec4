@@ -27,7 +27,7 @@ import type { AttachRule } from "../src/core/registry.js";
 import type { Json } from "../src/core/ir.js";
 import { foldPlaced, foldViolations } from "./fold-contract.js";
 import type { PlacedResource, Violation } from "./fold-contract.js";
-import { assembly, attachOnly, foldOnly, multiStackAssembly } from "./helpers.js";
+import { assembly, attachOnly, foldOnly, multiStackAssembly, stagedAssembly } from "./helpers.js";
 import type { TestResource, TestStack } from "./helpers.js";
 
 const BUCKET_DEPLOYMENT_HANDLER = "Custom::CDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C";
@@ -1778,6 +1778,58 @@ describe("generator invariants", () => {
         );
         expect(edges).toHaveLength(want.size);
       }),
+    );
+  });
+
+  const titleStackArb = fc.record({
+    base: fc.constantFrom("App", "cross-region-stack", "Data"),
+    account: fc.boolean(),
+    name: fc.constantFrom(undefined, "Dev-App-support-us-east-1", "app-123456789012", "Other"),
+    staged: fc.boolean(),
+  });
+
+  it("INV-30: a module whose construct id holds an account ID takes its stack name as its title when that name holds none and the stack is outside a Stage; ids and the rest of the output stay as without the name", () => {
+    fc.assert(
+      fc.property(
+        fc.uniqueArray(titleStackArb, {
+          minLength: 1,
+          maxLength: 3,
+          selector: ({ base, account }) => `${base}${account}`,
+        }),
+        (specs) => {
+          const stages: Record<string, Record<string, TestStack>> = { "": {}, Dev: {} };
+          const unnamed: Record<string, Record<string, TestStack>> = { "": {}, Dev: {} };
+          const titles = new Map<string, string>();
+          for (const { base, account, name, staged } of specs) {
+            const id = account ? `${base}-123456789012:us-east-1` : base;
+            const resources = { Q: { type: "AWS::SQS::Queue", path: "Q/Resource" } };
+            const stage = staged ? "Dev" : "";
+            (stages[stage] as Record<string, TestStack>)[id] = {
+              resources,
+              ...(name === undefined ? {} : { stackName: name }),
+            };
+            (unnamed[stage] as Record<string, TestStack>)[id] = { resources };
+            const masked = id.replace("123456789012", "************");
+            const named = account && !staged && name !== undefined && !/\d{12}/.test(name);
+            titles.set(masked, named ? (name as string) : masked);
+          }
+          const prune = (all: Record<string, Record<string, TestStack>>) =>
+            Object.fromEntries(
+              Object.entries(all).filter(([, stacks]) => Object.keys(stacks).length > 0),
+            );
+          const model = generate(stagedAssembly(prune(stages))).model;
+          const plain = generate(stagedAssembly(prune(unnamed))).model;
+          const modules = [...model.matchAll(/^ {2}(\S+) = module '([^']*)' \{$/gm)];
+          const plainModules = [...plain.matchAll(/^ {2}(\S+) = module '([^']*)' \{$/gm)];
+          expect(modules.map(([, id]) => id)).toEqual(plainModules.map(([, id]) => id));
+          expect(new Set(modules.map(([, , title]) => title))).toEqual(new Set(titles.values()));
+          expect(model).not.toMatch(/\d{12}/);
+          let restored = model;
+          for (const [masked, title] of titles)
+            if (title !== masked) restored = restored.replaceAll(`'${title}'`, `'${masked}'`);
+          expect(restored).toBe(plain);
+        },
+      ),
     );
   });
 });

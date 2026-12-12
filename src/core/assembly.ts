@@ -15,6 +15,8 @@ export interface StackLayout {
   /** Construct path of the innermost Stage around the stack, absent outside Stages. */
   readonly stagePath?: ConstructPath;
   readonly templateFile: string;
+  /** `properties.stackName` of the artifact, which CDK writes when it differs from the artifact id. */
+  readonly stackName?: string;
 }
 
 export interface StackTemplate {
@@ -137,19 +139,20 @@ function walk(get: (file: string) => Json | undefined): Assembly | undefined {
     manifests.push(manifest);
     for (const [id, artifact] of artifacts(manifest, file)) {
       const what = `${file} artifact ${id}`;
-      if (artifact.type === "aws:cloudformation:stack")
+      if (artifact.type === "aws:cloudformation:stack") {
+        const properties = expectObject(artifact.properties, `${what} properties`);
+        const stackName = optionalString(properties.stackName);
         layouts.push({
           artifactId: id,
           stackPath: constructPath(optionalString(artifact.displayName) ?? id),
           ...(stagePath === undefined ? {} : { stagePath }),
           templateFile: resolveSibling(
             file,
-            relativeFile(
-              expectObject(artifact.properties, `${what} properties`).templateFile,
-              `${what} properties.templateFile`,
-            ),
+            relativeFile(properties.templateFile, `${what} properties.templateFile`),
           ),
+          ...(stackName === undefined ? {} : { stackName }),
         });
+      }
       if (artifact.type === "cdk:cloud-assembly") {
         const properties = expectObject(artifact.properties, `${what} properties`);
         const directory = relativeFile(
