@@ -211,15 +211,16 @@ export function compare(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-/** Where a relation end is written: its module, its id there, and its full construct path. */
+/** Where a relation end is written: its module, its id there unless it is the module, and its full construct path. */
 interface End {
   readonly module: string;
-  readonly id: string;
+  readonly id?: string;
   readonly path: ConstructPath;
 }
 
 /** `<module>.<id>` for a relation between modules. */
 function dotted(end: End): string {
+  if (end.id === undefined) return end.module;
   if (/^_[0-9]/.test(end.id))
     throw new InputError(
       `Construct ${end.path} has the LikeC4 id ${end.id}, which a relation from another stack cannot reference.`,
@@ -280,6 +281,7 @@ export function emit(
         "Rename the stack.",
       );
     stackOfModule.set(moduleId, stackPath);
+    ends.set(stackPath, { module: moduleId, path: stackPath });
     const ids = new Map<string, ConstructPath>();
     const elements = unmasked.elements.map((element) => {
       const path = mask(element.path);
@@ -318,8 +320,8 @@ export function emit(
         ...edge,
         evidence: edge.evidence.map(maskAccountIds),
         module: inner ? from.module : undefined,
-        fromRef: inner ? from.id : dotted(from),
-        toRef: inner ? to.id : dotted(to),
+        fromRef: inner ? (from.id ?? from.module) : dotted(from),
+        toRef: inner ? (to.id ?? to.module) : dotted(to),
       };
     })
     .sort(

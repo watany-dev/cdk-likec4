@@ -112,6 +112,7 @@ interface Edge {
     | "connect"
     | "uses"
     | "monitor"
+    | "deploy"
     | "depends";
   via:
     | "iam"
@@ -121,6 +122,7 @@ interface Edge {
     | "env"
     | "ref"
     | "metric"
+    | "pipeline"
     | "hint";
   confidence: "high" | "medium" | "low";
   evidence: string[]; // 根拠にしたlogicalIdやポリシー文
@@ -188,10 +190,11 @@ L2/L3 constructを論理モデルの要素に、StageとStackをデプロイモ�
 | `AWS::FSx::*`、`AWS::EFS::*`                                                                                                     | `filesystem`   |
 | `AWS::Glue::*`、`AWS::Athena::*`                                                                                                 | `analytics`    |
 | `AWS::EC2::Instance`、`AWS::AutoScaling::AutoScalingGroup`                                                                       | `instance`     |
+| `AWS::CodePipeline::*`、`AWS::CodeBuild::*`                                                                                      | `devtools`     |
 | その他(`AWS::RDS::DBSubnetGroup`・`DBProxy` などRDSの付属物を含む)                                                               | `resource`     |
 
 - C4の手書きモデルでよく使う `container`・`component`・`system`・`person` はkind名に使わない(手書きの `specification` と同じkindを宣言するとLikeC4が重複エラーにする)
-- `network` 以降の kind は、AWS のサービス分類（ネットワーク、セキュリティ、管理とガバナンス、ストレージ、分析、コンピュート）ごとに、既存の kind と同じ色を使う（`network`・`analytics` は `api`・`loadbalancer` と同じ indigo、`security` は `alarm` と同じ red、`management` は `key` と同じ slate、`filesystem` は `bucket` と同じ green で形は storage、`instance` は `function` と同じ amber）。LikeC4 のテーマで見分けられる色は8つで、すべて使っているため。`resource` の灰色は、対応していない種別だけに残す
+- `network` 以降の kind は、AWS のサービス分類（ネットワーク、セキュリティ、管理とガバナンス、ストレージ、分析、コンピュート）ごとに、既存の kind と同じ色を使う（`network`・`analytics` は `api`・`loadbalancer` と同じ indigo、`security` は `alarm` と同じ red、`management` は `key` と同じ slate、`filesystem` は `bucket` と同じ green で形は storage、`instance` は `function` と同じ amber、開発者ツールの `devtools` は `workflow` と同じ secondary）。LikeC4 のテーマで見分けられる色は8つで、すべて使っているため。`resource` の灰色は、対応していない種別だけに残す
 - `AWS::EC2::*` は名前空間が広いため、VPCの部品・インスタンスだけを対応させる(`LaunchTemplate` はアイコン `aws:ec2` を持つが kind は `resource`)。`SecurityGroup` は `resource` のまま。Auto Scaling は `AutoScalingGroup` だけで、`LaunchConfiguration`・`ScalingPolicy` などの付属物は `resource` のまま
 - RDSは名前空間全体でなく、データを持つ種別だけを `database` にする。`EventSubscription` を `database` にするとRDSのアイコンと合わせてDBが増えたように見えるため `rule` にする
 
@@ -199,7 +202,7 @@ L2/L3 constructを論理モデルの要素に、StageとStackをデプロイモ�
 
 - kindごとの色と形は `src/core/registry.ts` の `KIND_STYLES`、関係のkindごとのラベル・色・線種は同じファイルの `RELATION_STYLES` で決め、`model.c4` の `specification` に書く。要素と関係のブロックにはスタイルを書かない
 - 色はおおむねAWSのカテゴリに合わせる(コンピュートはamber、データベースはblue、ストレージはgreen、連携はsecondary、ネットワークの入口はindigo、キーはslate、Alarmはred、その他はgray)。形はdatabaseがstorage、bucketがbucket、queueがqueue、ほかはrectangle
-- 関係のラベルは `technology` で付ける(`reads`、`writes`、`reads/writes`、`invokes`、`routes`、`connects`、`triggers`、`publishes`、`uses`、`monitors`、`depends on`)。データの読み書きと呼び出し・振り分けは実線、イベント(`trigger`・`publish`)、セキュリティグループの許可(`connect`)、Alarmの監視(`monitor`、Alarmと同じred)は破線、`uses`・`depends` は点線
+- 関係のラベルは `technology` で付ける(`reads`、`writes`、`reads/writes`、`invokes`、`routes`、`connects`、`triggers`、`publishes`、`uses`、`monitors`、`deploys`、`depends on`)。データの読み書きと呼び出し・振り分けは実線、イベント(`trigger`・`publish`)、セキュリティグループの許可(`connect`)、Alarmの監視(`monitor`、Alarmと同じred)、パイプラインのデプロイ(`deploy`、indigo)は破線、`uses`・`depends` は点線
 
 **PoCで確定した畳み込みの挙動**
 
@@ -351,6 +354,14 @@ construct の木で決めた要素のうち、単独では構成を説明しな�
 - SGの端点は、そのSGを吸収した要素。SGを使う要素が1つならSGはその要素に畳まれている(付属物の畳み込み)ので、矢印は使う要素どうしを結ぶ。複数の要素が使うSGや、どの要素も使わないSGは畳まれずに自分の要素として残り、矢印はそのSGの要素に付く。使う要素の1つを選んだり、全員に矢印を広げたりはしない。ただし、construct ツリーの畳み込みですでに要素に入ったSG(Lambdaが自分で作ったSGなど)は、ほかの要素が使い回してもその要素を指す。EventBridgeルールやSchedulerのECSタスクのターゲットが使うSGは、実行するタスク定義の要素に畳まれるので、矢印はルールではなくタスク定義の要素に付く
 - 同じテンプレートのSG以外のリソースを指す値(VPCの `DefaultSecurityGroup` など)は端点にせず、警告もしない。ネストしたスタックのパラメータと出力(`Fn::GetAtt` の `Outputs.<名前>`)、`Fn::ImportValue` は、ほかの推論と同じ規則で解決するが、値がSGを指すときだけ解決する。値がSG以外のリソース(他スタックのVPCの `DefaultSecurityGroup` など)を指すなら解決せず、スタック外の端点として警告する。自分自身を許すルール(両端が同じ要素)は関係にしない
 - 端点の読み方、根拠の形(`<logicalId>: <CloudFormationの型>`)、両端ごとのまとめ方、`Fn::ImportValue` の解決、スタック外の端点の警告(リテラルの `sg-...` など)はイベントソースと同じで、警告の主語は `Security group rule`
+
+**パイプラインのデプロイ先の推論(P1の実装)**
+
+- `AWS::CodePipeline::Pipeline` の `Stages[].Actions[]` のうち、`ActionTypeId` の `Category` が `Deploy`、`Provider` が `CloudFormation` で、`Configuration.TemplatePath` が `<入力アーティファクト>::<ファイル>` の文字列のものを読む。`<ファイル>` が同じ cloud assembly のスタックのテンプレート(ルートからの相対パス、Stage なら `assembly-<Stage>/<テンプレート>`)と一致すれば、Pipeline の要素 → そのスタックの module を via `pipeline`・確度high・kind `deploy` で作る。根拠は `<logicalId>: AWS::CodePipeline::Pipeline TemplatePath <ファイル>`
+- CDK Pipelines は Stage のスタックごとに、合成出力のテンプレートをこの形で指す CloudFormation アクションを作る。スタック名・ロール名・アカウント・リージョンの文字列は見ないので、別のアカウントやリージョンへのデプロイも同じ根拠でつながる
+- 一致するスタックがないファイル(外部のテンプレート、合成出力でない入力)、文字列でない `TemplatePath`、`::` のないパス、パイプラインと同じ論理 module のスタック(パイプライン自身のスタック、Stage の外と中の同じ名前のスタック)のテンプレートからは関係も警告も作らない。LikeC4 は要素からそれを含む module への関係を親子の関係として受け付けないため。`CHANGE_SET_EXECUTE` は `TemplatePath` を持たないので読まない
+- Stage ごとの同じスタックは1つの module なので、Stage ごとのアクションは1本の関係にまとまり、根拠が並ぶ
+- 関係の先は module なので、`index` では Pipeline のスタック → デプロイ先のスタックの矢印になり、Pipeline のスタックのビューではデプロイ先の module が外側に並ぶ
 
 **解決と整理の規則**
 

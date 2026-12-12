@@ -42,6 +42,7 @@ export type EdgeKind =
   | "connect"
   | "uses"
   | "monitor"
+  | "deploy"
   | "depends";
 
 export interface Edge {
@@ -58,6 +59,7 @@ export interface Edge {
     | "env"
     | "ref"
     | "metric"
+    | "pipeline"
     | "hint";
   readonly confidence: "high" | "medium" | "low";
   readonly evidence: readonly string[];

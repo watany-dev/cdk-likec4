@@ -23,7 +23,7 @@ export const self = (resource: CfnResource): End => ({
   values: [{ Ref: resource.logicalId }],
 });
 
-function dig(value: Json | undefined, keys: readonly string[]): Json[] {
+export function dig(value: Json | undefined, keys: readonly string[]): Json[] {
   if (Array.isArray(value)) return value.flatMap((item) => dig(item, keys));
   if (keys.length === 0) return value === undefined ? [] : [value];
   const [key, ...rest] = keys;
