@@ -272,10 +272,10 @@ construct の木で決めた要素のうち、単独では構成を説明しな�
 - 呼び出す側は、ポリシーの `Roles` が参照するロールを、トップレベルのプロパティ名が `Role` または `RoleArn` で終わるプロパティ(Lambdaの `Role`、ECSタスク定義の `TaskRoleArn`・`ExecutionRoleArn` など)で参照するリソースの要素。ECSでは関係の起点はタスク定義の要素で、タスク定義がサービスに畳まれていればサービスの要素になる。該当がなければロールを吸収した要素、それもなければ警告する
 - 呼び出される側は、Resourceの `Ref`・`Fn::GetAtt`・`Fn::Join`・`Fn::Sub` が指すlogicalIdを吸収した要素と、`Fn::ImportValue` が指す他スタックの要素(後述の解決の規則)。スタック外のARNは警告して飛ばす
 - 根拠は `<ポリシーのlogicalId>: <アクション, ...>` の形で、ポリシーごとに1件
-- CDK Pipelines(fqnが `aws-cdk-lib.pipelines.CodePipeline` のconstruct)が自分で作るロールに付いたポリシーの警告は、1件ずつ出さずに CodePipeline ごとに1行 `CDK Pipelines <constructのパス>: IAM warnings on the roles it creates are not listed (<件数>); ...` にまとめる。これらはbootstrapロール、CodeStar接続、別リージョンのreplicationバケット、`Resource "*"` を指し、利用者のコードを変えても消えないため。関係の推論は変えないので図は同じになる
-  - 対象のロールは、CodePipelineの下のconstruct pathとfqn(`aws-cdk-lib.aws_iam.Role`)で決める。表は `src/core/registry.ts` の `CDK_PIPELINES_ROLES` で、`Pipeline/Role`(CodePipelineのサービスロール)、`CodeBuildActionRole`、`UpdatePipeline/SelfMutation/Role`、`Assets/FileRole`・`Assets/DockerRole`、`Pipeline/<ステージ>/<アクション>/CodePipelineActionRole`(ソース接続などのアクションのロール)。ロール名やARNの文字列では判定しない
-  - 付いた先がすべて対象のロールのポリシーだけをまとめる。利用者のロールにも付いたポリシー、利用者が渡したロール(`CodeBuildStep` の `role` など)、各Stepが自分で作るプロジェクトのロール(`rolePolicyStatements` の文を持つ)の警告は今までどおり1件ずつ出す
-  - `codeBuildDefaults`・`selfMutationCodeBuildDefaults`・`assetPublishingCodeBuildDefaults` の `rolePolicy` で利用者が足した文は、CDK Pipelinesの文と同じポリシーに入り、テンプレートからは見分けられない。その警告も件数に入るので、まとめの行で `rolePolicy` に触れる
+- CDK Pipelines(fqnが `aws-cdk-lib.pipelines.CodePipeline` のconstruct)が自分で作るロールの `DefaultPolicy` の警告は、1件ずつ出さずに CodePipeline ごとに1行 `CDK Pipelines <constructのパス>: IAM warnings on the roles it creates are not listed (<件数>); ...` にまとめる。これらはbootstrapロール、CodeStar接続、別リージョンのreplicationバケット、`Resource "*"` を指し、利用者のコードを変えても消えないため。関係の推論は変えないので図は同じになる
+  - 対象のロールは、CodePipelineの下のconstruct pathとfqn(`aws-cdk-lib.aws_iam.Role`)で決める。表は `src/core/registry.ts` の `CDK_PIPELINES_ROLES` で、`Pipeline/Role`(CodePipelineのサービスロール)、`CodeBuildActionRole`、`UpdatePipeline/SelfMutation/Role`、`Assets/FileRole`・`Assets/DockerRole`、`Pipeline/Source/<アクション>/CodePipelineActionRole`(ソース接続などのアクションのロール)。ロール名やARNの文字列では判定しない
+  - まとめるのは、パスが対象のロールの `DefaultPolicy/Resource` で、`Roles` が解決するロールがちょうど1つのポリシーだけ。利用者が `new iam.Policy` で対象のロールに付けたポリシー、利用者のロールにも付いたポリシー、利用者が渡したロール(`CodeBuildStep` の `role` など)、各Stepが作るプロジェクトのロール、利用者が足したステージのアクションのロールの警告は今までどおり1件ずつ出す
+  - 利用者のコードが対象のロールに足す文(`codeBuildDefaults` などの `rolePolicy`、`addToRolePolicy`、`grant*`、`dockerCredentials`、利用者が渡す artifact バケットなど)は、CDK Pipelinesの文と同じ `DefaultPolicy` に入り、テンプレートからは見分けられない。その警告も件数に入るので、まとめの行でこれらに触れる
 
 **イベントソースからの推論(P1の実装)**
 

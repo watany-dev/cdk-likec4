@@ -22,7 +22,6 @@ function nodes(node: TreeNode): TreeNode[] {
   return [node, ...node.children.flatMap(nodes)];
 }
 
-/** `aws:cdk:path`, or the path of the tree.json node with the resource's logical id. */
 function resourcePathOf(stack: TreeNode): (resource: CfnResource) => ConstructPath | undefined {
   const treePaths = new Map(nodes(stack).map((node) => [node.logicalId, node.path]));
   return (resource) => resource.path ?? treePaths.get(resource.logicalId);
@@ -97,20 +96,17 @@ export function hideInternal(stack: TreeNode, template: Template): Hidden {
 
 const ROLE_FQN = "aws-cdk-lib.aws_iam.Role";
 
-/**
- * The roles that a `pipelines.CodePipeline` below `stack` creates for itself (`CDK_PIPELINES_ROLES`),
- * by the logical id of their `AWS::IAM::Role` in `template`, each with the path of its CodePipeline.
- */
-export function cdkPipelinesRoles(
+export function pipelineByDefaultPolicy(
   stack: TreeNode,
   template: Template,
 ): ReadonlyMap<string, ConstructPath> {
   const pipelineOf = new Map<ConstructPath | undefined, ConstructPath>();
+  const rules = Object.values(CDK_PIPELINES_ROLES);
   for (const pipeline of nodes(stack).filter((node) => node.fqn === CDK_PIPELINES_FQN))
     for (const role of nodes(pipeline)) {
       const below = role.path.slice(pipeline.path.length + 1);
-      if (role.fqn === ROLE_FQN && CDK_PIPELINES_ROLES.some((rule) => rule.test(below)))
-        pipelineOf.set(constructPath(`${role.path}/Resource`), pipeline.path);
+      if (role.fqn === ROLE_FQN && rules.some((rule) => rule.test(below)))
+        pipelineOf.set(constructPath(`${role.path}/DefaultPolicy/Resource`), pipeline.path);
     }
   const pathOf = resourcePathOf(stack);
   return new Map(

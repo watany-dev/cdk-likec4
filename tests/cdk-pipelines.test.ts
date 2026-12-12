@@ -3,7 +3,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { App, Stack, Stage } from "aws-cdk-lib";
 import type { Construct } from "constructs";
-import { PolicyStatement, Role, ServicePrincipal } from "aws-cdk-lib/aws-iam";
+import { LambdaInvokeAction } from "aws-cdk-lib/aws-codepipeline-actions";
+import { DockerImageAsset } from "aws-cdk-lib/aws-ecr-assets";
+import { Policy, PolicyStatement, Role, ServicePrincipal } from "aws-cdk-lib/aws-iam";
 import { Code, Function, Runtime } from "aws-cdk-lib/aws-lambda";
 import { CodeBuildStep, CodePipeline, CodePipelineSource, ShellStep } from "aws-cdk-lib/pipelines";
 import type { IFileSetProducer } from "aws-cdk-lib/pipelines";
@@ -20,30 +22,31 @@ afterAll(() => {
 });
 
 const env = { account: "123456789012", region: "ap-northeast-1" };
+const REST =
+  "they come from its own policies, and from any statement your code adds to those roles " +
+  "(rolePolicy, addToRolePolicy, grants, dockerCredentials).";
 const anything = (action: string) => new PolicyStatement({ actions: [action], resources: ["*"] });
 
-class App1 extends Stage {
+class StageWithFileAndDockerAssets extends Stage {
   constructor(scope: Construct, id: string, code: string) {
     super(scope, id, { env });
-    new Function(new Stack(this, "App"), "Fn", {
+    const stack = new Stack(this, "App");
+    new Function(stack, "Fn", {
       runtime: Runtime.NODEJS_22_X,
       handler: "index.handler",
       code: Code.fromAsset(code),
     });
+    new DockerImageAsset(stack, "Image", { directory: code });
   }
 }
 
-/**
- * A pipeline as BLEA writes one: the synth step runs with the user's own role, a post step adds
- * its own statement, and the deployed Stage has a file asset, so CDK Pipelines makes every role
- * of `CDK_PIPELINES_ROLES` but the Docker one.
- */
-function synthPipeline(): string {
+function synthPipelineWithUserRolesPoliciesAndActions(): string {
   const outdir = mkdtempSync(join(tmpdir(), "cdk-likec4-pipelines-"));
   dirs.push(outdir);
   const code = mkdtempSync(join(tmpdir(), "cdk-likec4-pipelines-code-"));
   dirs.push(code);
   writeFileSync(join(code, "index.js"), "exports.handler = async () => {};\n");
+  writeFileSync(join(code, "Dockerfile"), "FROM scratch\n");
   const app = new App({ outdir, analyticsReporting: false });
   const stack = new Stack(app, "Delivery", { env });
   const userRole = new Role(stack, "SynthRole", {
@@ -60,7 +63,7 @@ function synthPipeline(): string {
   });
   // `primaryOutput` is optional on a Step but required by IFileSetProducer under exactOptionalPropertyTypes.
   const pipeline = new CodePipeline(stack, "Pipeline", { synth: synth as IFileSetProducer });
-  pipeline.addStage(new App1(stack, "Dev", code), {
+  pipeline.addStage(new StageWithFileAndDockerAssets(stack, "Dev", code), {
     post: [
       new CodeBuildStep("Check", {
         commands: ["true"],
@@ -69,18 +72,41 @@ function synthPipeline(): string {
       new ShellStep("Echo", { commands: ["true"] }),
     ],
   });
+  pipeline.buildPipeline();
+  new Policy(stack, "Extra", {
+    roles: [pipeline.pipeline.role],
+    statements: [
+      new PolicyStatement({ actions: ["s3:GetObject"], resources: ["arn:aws:s3:::mine/*"] }),
+    ],
+  });
+  const ping = Function.fromFunctionArn(
+    stack,
+    "Ping",
+    "arn:aws:lambda:ap-northeast-1:123456789012:function:ping",
+  );
+  pipeline.pipeline.addStage({
+    stageName: "Notify",
+    actions: [new LambdaInvokeAction({ actionName: "Ping", lambda: ping })],
+  });
   app.synth();
   return outdir;
 }
 
 describe("roles that CDK Pipelines creates", () => {
-  const { warnings } = generate(loadAssembly(synthPipeline()));
+  const { warnings } = generate(loadAssembly(synthPipelineWithUserRolesPoliciesAndActions()));
 
-  it("folds the warnings on them into one line for the pipeline, and lists those on the user's role and on a step's own role", () => {
+  it("folds the warnings on them into one line, and lists those on the user's roles, policies and actions", () => {
+    const outside = (id: string, arn: string) =>
+      `IAM policy ${id}: resource "${arn}" is not in this stack; no relation inferred.`;
+    const ping = "PipelineNotifyPingCodePipelineActionRoleDefaultPolicyBFE4C0B2";
+    const fn = "arn:aws:lambda:ap-northeast-1:************:function:ping";
     expect(warnings).toEqual([
-      "CDK Pipelines Delivery/Pipeline: IAM warnings on the roles it creates are not listed (10); " +
-        "they come from its own policies, and from any statement you add to those roles (rolePolicy).",
+      `CDK Pipelines Delivery/Pipeline: IAM warnings on the roles it creates are not listed (14); ${REST}`,
+      outside("Extra6C4EAC05", "arn:aws:s3:::mine/*"),
       'IAM policy PipelineDevCheckRoleDefaultPolicyEFF280E8: Resource "*" for sts:GetCallerIdentity; no relation inferred.',
+      `IAM policy ${ping}: Resource "*" for lambda:ListFunctions; no relation inferred.`,
+      outside(ping, fn),
+      outside(ping, `${fn}:*`),
       'IAM policy SynthRoleDefaultPolicyE17FAFBF: Resource "*" for ec2:DescribeRegions; no relation inferred.',
     ]);
   });
@@ -110,8 +136,7 @@ const resources = (
   P: policy(`${rolePath}/DefaultPolicy/Resource`, roles, ["*", arn("Bucket")]),
 });
 const summary = (count: number) =>
-  `CDK Pipelines S/P: IAM warnings on the roles it creates are not listed (${count}); ` +
-  "they come from its own policies, and from any statement you add to those roles (rolePolicy).";
+  `CDK Pipelines S/P: IAM warnings on the roles it creates are not listed (${count}); ${REST}`;
 
 describe("which roles count as CDK Pipelines' own", () => {
   it.each([
@@ -171,6 +196,12 @@ describe("which roles count as CDK Pipelines' own", () => {
       ROLE,
     ],
     [
+      "the role of an action outside the Source stage",
+      "P/Pipeline/Notify/Ping/CodePipelineActionRole",
+      PIPELINES,
+      ROLE,
+    ],
+    [
       "a listed path one level deeper",
       "P/Pipeline/Source/a/b/CodePipelineActionRole",
       PIPELINES,
@@ -195,14 +226,27 @@ describe("which roles count as CDK Pipelines' own", () => {
     ]);
   });
 
-  it("counts every warning of every policy on them", () => {
+  it("lists a policy of the user's that is attached to one of them", () => {
     const rolePath = "P/CodeBuildActionRole";
     const two = {
       ...resources(rolePath),
-      Q: policy(`${rolePath}/Extra/Resource`, ["R"], ["*", "arn:aws:s3:::outside"]),
+      Q: policy("Mine/Resource", ["R"], "arn:aws:s3:::outside"),
     };
     const { warnings } = generate(assembly(two, "S", { P: PIPELINES, [rolePath]: ROLE }));
-    expect(warnings).toEqual([summary(3)]);
+    expect(warnings).toEqual([
+      summary(1),
+      'IAM policy Q: resource "arn:aws:s3:::outside" is not in this stack; no relation inferred.',
+    ]);
+  });
+
+  it("counts every warning of the policy", () => {
+    const rolePath = "P/CodeBuildActionRole";
+    const two = {
+      ...resources(rolePath),
+      P: policy(`${rolePath}/DefaultPolicy/Resource`, ["R"], ["*", "arn:aws:s3:::outside"]),
+    };
+    const { warnings } = generate(assembly(two, "S", { P: PIPELINES, [rolePath]: ROLE }));
+    expect(warnings).toEqual([summary(2)]);
   });
 
   it("counts a policy whose role nothing uses", () => {

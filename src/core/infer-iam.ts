@@ -176,21 +176,20 @@ export interface InferResult {
 }
 
 export interface IamResult extends InferResult {
-  /** Warnings on policies of the roles CDK Pipelines creates, as `[CodePipeline path, warning]`. */
-  readonly cdkPipelines: readonly (readonly [ConstructPath, string])[];
+  readonly cdkPipelines: readonly (readonly [pipeline: ConstructPath, warning: string])[];
 }
 
 export function inferIam(
   template: Template,
   absorbedBy: ReadonlyMap<string, ConstructPath>,
   hidden: ReadonlySet<string> = new Set(),
-  pipelineRoles: ReadonlyMap<string, ConstructPath> = new Map(),
+  pipelineByDefaultPolicy: ReadonlyMap<string, ConstructPath> = new Map(),
 ): IamResult {
   const ids = new Set(template.resources.map((resource) => resource.logicalId));
   const resolve = (value: Json | undefined) =>
     [...new Set(referencedIds(value))].filter((id) => ids.has(id));
   const warnings: string[] = [];
-  const cdkPipelines: (readonly [ConstructPath, string])[] = [];
+  const cdkPipelines: (readonly [pipeline: ConstructPath, warning: string])[] = [];
   const grants = new Map<string, Grant>();
 
   const usersByRole = new Map<string, string[]>();
@@ -213,9 +212,8 @@ export function inferIam(
   };
 
   for (const policy of policySources(template, resolve)) {
-    const pipeline = policy.roles.every((role) => pipelineRoles.has(role))
-      ? pipelineRoles.get(policy.roles[0] as string)
-      : undefined;
+    const pipeline =
+      policy.roles.length === 1 ? pipelineByDefaultPolicy.get(policy.logicalId) : undefined;
     const warn = (warning: string) =>
       pipeline === undefined ? warnings.push(warning) : cdkPipelines.push([pipeline, warning]);
     const principals = [...new Set(policy.roles.flatMap(principalsOf))];

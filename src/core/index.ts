@@ -11,7 +11,7 @@ import { inferIam } from "./infer-iam.js";
 import { inferIntegrations } from "./infer-integrations.js";
 import { inferNetwork } from "./infer-network.js";
 import { inferRefs } from "./infer-refs.js";
-import { cdkPipelinesRoles, hideInternal } from "./internal.js";
+import { hideInternal, pipelineByDefaultPolicy } from "./internal.js";
 import { constructPath } from "./ir.js";
 import type { ConstructPath, Edge } from "./ir.js";
 import { InputError } from "./errors.js";
@@ -100,18 +100,17 @@ function mergeStages(stacks: readonly { stagePath: string | undefined; folded: F
   };
 }
 
-/**
- * One line per CDK Pipelines construct for the warnings on the roles it creates, which name
- * bootstrap roles, `Resource "*"` and other ARNs that no change to the user's code removes.
- */
-function cdkPipelinesSummary(warnings: readonly (readonly [ConstructPath, string])[]): string[] {
+function cdkPipelinesSummary(
+  warnings: readonly (readonly [pipeline: ConstructPath, warning: string])[],
+): string[] {
   const byPipeline = new Map<ConstructPath, Set<string>>();
   for (const [pipeline, warning] of warnings)
     byPipeline.set(pipeline, (byPipeline.get(pipeline) ?? new Set()).add(maskAccountIds(warning)));
   return [...byPipeline].map(
     ([pipeline, distinct]) =>
       `CDK Pipelines ${pipeline}: IAM warnings on the roles it creates are not listed (${distinct.size}); ` +
-      "they come from its own policies, and from any statement you add to those roles (rolePolicy).",
+      "they come from its own policies, and from any statement your code adds to those roles " +
+      "(rolePolicy, addToRolePolicy, grants, dockerCredentials).",
   );
 }
 
@@ -119,14 +118,17 @@ export function generate(input: GenerateInput): GenerateResult {
   const assembly = readAssembly(input.files);
   const warnings = assembly.manifests.flatMap(manifestWarnings);
   const tree = parseTree(assembly.tree);
-  const pipelineRoles = new Map<string, ReadonlyMap<string, ConstructPath>>();
+  const pipelinePolicies = new Map<string, ReadonlyMap<string, ConstructPath>>();
   const stacks = assembly.stacks.map(({ layout, templates }) => {
     const roots = scopeTemplates(layout, tree, templates).map(({ root }) => root);
     const hiddenByFile = new Map<string, ReadonlySet<string>>();
     const visible = templates.map((each, index) => {
       const { template, hidden } = hideInternal(roots[index] as TreeNode, each.template);
       hiddenByFile.set(each.file, hidden);
-      pipelineRoles.set(each.file, cdkPipelinesRoles(roots[index] as TreeNode, each.template));
+      pipelinePolicies.set(
+        each.file,
+        pipelineByDefaultPolicy(roots[index] as TreeNode, each.template),
+      );
       return { ...each, template };
     });
     const model = extract(layout, tree, visible);
@@ -142,7 +144,7 @@ export function generate(input: GenerateInput): GenerateResult {
   // For one direction, event sources win over integrations, integrations over IAM, IAM over
   // property references, and those over security group rules.
   const iam = resolved.map(({ file, template, absorbedBy, hidden }) =>
-    inferIam(template, absorbedBy, hidden, pipelineRoles.get(file)),
+    inferIam(template, absorbedBy, hidden, pipelinePolicies.get(file)),
   );
   const results = [
     ...[inferEvents, inferIntegrations].flatMap((infer) =>
