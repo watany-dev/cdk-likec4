@@ -161,7 +161,56 @@ describe("property reference inference", () => {
       "trigger",
       "other",
     ],
+    [
+      "AWS::Config::RemediationConfiguration",
+      { ConfigRuleName: { Ref: "Other" } },
+      "trigger",
+      "other",
+    ],
+    ["AWS::Config::DeliveryChannel", { S3BucketName: { Ref: "Other" } }, "write", "self"],
+    [
+      "AWS::Athena::WorkGroup",
+      {
+        WorkGroupConfiguration: {
+          ResultConfiguration: {
+            OutputLocation: { "Fn::Join": ["", ["s3://", { Ref: "Other" }, "/results/"]] },
+          },
+        },
+      },
+      "write",
+      "self",
+    ],
+    [
+      "AWS::Athena::WorkGroup",
+      {
+        WorkGroupConfiguration: {
+          ResultConfiguration: { EncryptionConfiguration: { KmsKey: arn("Other") } },
+        },
+      },
+      "uses",
+      "self",
+    ],
     ["AWS::ECR::Repository", { EncryptionConfiguration: { KmsKey: arn("Other") } }, "uses", "self"],
+    ["AWS::FSx::FileSystem", { KmsKeyId: arn("Other") }, "uses", "self"],
+    ["AWS::FSx::StorageVirtualMachine", { FileSystemId: { Ref: "Other" } }, "uses", "self"],
+    [
+      "AWS::FSx::Volume",
+      { OntapConfiguration: { StorageVirtualMachineId: { Ref: "Other" } } },
+      "uses",
+      "self",
+    ],
+    [
+      "AWS::FSx::S3AccessPointAttachment",
+      { OntapConfiguration: { VolumeId: { Ref: "Other" } } },
+      "uses",
+      "self",
+    ],
+    [
+      "AWS::FSx::S3AccessPointAttachment",
+      { OpenZFSConfiguration: { VolumeId: { Ref: "Other" } } },
+      "uses",
+      "self",
+    ],
     ["AWS::EFS::FileSystem", { KmsKeyId: arn("Other") }, "uses", "self"],
     ["AWS::Kinesis::Stream", { StreamEncryption: { KeyId: arn("Other") } }, "uses", "self"],
     ["AWS::Lambda::Function", { KmsKeyArn: arn("Other") }, "uses", "self"],

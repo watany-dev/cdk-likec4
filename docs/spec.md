@@ -153,26 +153,34 @@ L2/L3 constructを論理モデルの要素に、StageとStackをデプロイモ�
 
 **kindの既定対応**(設定で上書き可)
 
-| CloudFormationの種別                                                                   | kind           |
-| -------------------------------------------------------------------------------------- | -------------- |
-| `AWS::Lambda::Function`                                                                | `function`     |
-| `AWS::DynamoDB::Table`、`AWS::RDS::DBCluster`・`DBInstance`・`GlobalCluster`           | `database`     |
-| `AWS::S3::Bucket`                                                                      | `bucket`       |
-| `AWS::SQS::Queue`                                                                      | `queue`        |
-| `AWS::SNS::Topic`、`AWS::Events::EventBus`                                             | `topic`        |
-| `AWS::ApiGateway::*`、`AWS::ApiGatewayV2::*`                                           | `api`          |
-| `AWS::ECS::Service`                                                                    | `service`      |
-| `AWS::StepFunctions::StateMachine`                                                     | `workflow`     |
-| `AWS::Events::Rule`、`AWS::RDS::EventSubscription`                                     | `rule`         |
-| `AWS::ElasticLoadBalancingV2::LoadBalancer`、`AWS::ElasticLoadBalancing::LoadBalancer` | `loadbalancer` |
-| `AWS::CloudFront::Distribution`                                                        | `cdn`          |
-| `AWS::ECS::Cluster`、`AWS::ECS::TaskDefinition`                                        | `ecs`          |
-| `AWS::ECR::Repository`                                                                 | `registry`     |
-| `AWS::KMS::Key`                                                                        | `key`          |
-| `AWS::CloudWatch::Alarm`、`CompositeAlarm`                                             | `alarm`        |
-| その他(`AWS::RDS::DBSubnetGroup`・`DBProxy` などRDSの付属物を含む)                     | `resource`     |
+| CloudFormationの種別                                                                                                             | kind           |
+| -------------------------------------------------------------------------------------------------------------------------------- | -------------- |
+| `AWS::Lambda::Function`                                                                                                          | `function`     |
+| `AWS::DynamoDB::Table`、`AWS::RDS::DBCluster`・`DBInstance`・`GlobalCluster`                                                     | `database`     |
+| `AWS::S3::Bucket`                                                                                                                | `bucket`       |
+| `AWS::SQS::Queue`                                                                                                                | `queue`        |
+| `AWS::SNS::Topic`、`AWS::Events::EventBus`                                                                                       | `topic`        |
+| `AWS::ApiGateway::*`、`AWS::ApiGatewayV2::*`                                                                                     | `api`          |
+| `AWS::ECS::Service`                                                                                                              | `service`      |
+| `AWS::StepFunctions::StateMachine`                                                                                               | `workflow`     |
+| `AWS::Events::Rule`、`AWS::RDS::EventSubscription`                                                                               | `rule`         |
+| `AWS::ElasticLoadBalancingV2::LoadBalancer`、`AWS::ElasticLoadBalancing::LoadBalancer`                                           | `loadbalancer` |
+| `AWS::CloudFront::Distribution`                                                                                                  | `cdn`          |
+| `AWS::ECS::Cluster`、`AWS::ECS::TaskDefinition`                                                                                  | `ecs`          |
+| `AWS::ECR::*`                                                                                                                    | `registry`     |
+| `AWS::KMS::Key`                                                                                                                  | `key`          |
+| `AWS::CloudWatch::Alarm`、`CompositeAlarm`                                                                                       | `alarm`        |
+| `AWS::EC2::VPC`・`Subnet`・`NatGateway`・`InternetGateway`・`VPCEndpoint`                                                        | `network`      |
+| `AWS::WAFv2::*`、`AWS::GuardDuty::*`、`AWS::SecurityHub::*`、`AWS::LakeFormation::*`                                             | `security`     |
+| `AWS::CloudWatch::*`(Alarm以外)、`AWS::Logs::*`、`AWS::Synthetics::*`、`AWS::CloudTrail::*`、`AWS::Config::*`、`AWS::Chatbot::*` | `management`   |
+| `AWS::FSx::*`、`AWS::EFS::*`                                                                                                     | `filesystem`   |
+| `AWS::Glue::*`、`AWS::Athena::*`                                                                                                 | `analytics`    |
+| `AWS::EC2::Instance`、`AWS::AutoScaling::AutoScalingGroup`                                                                       | `instance`     |
+| その他(`AWS::RDS::DBSubnetGroup`・`DBProxy` などRDSの付属物を含む)                                                               | `resource`     |
 
 - C4の手書きモデルでよく使う `container`・`component`・`system`・`person` はkind名に使わない(手書きの `specification` と同じkindを宣言するとLikeC4が重複エラーにする)
+- `network` 以降の kind は、AWS のサービス分類（ネットワーク、セキュリティ、管理とガバナンス、ストレージ、分析、コンピュート）ごとに、既存の kind と同じ色を使う（`network`・`analytics` は `api`・`loadbalancer` と同じ indigo、`security` は `alarm` と同じ red、`management` は `key` と同じ slate、`filesystem` は `bucket` と同じ green で形は storage、`instance` は `function` と同じ amber）。LikeC4 のテーマで見分けられる色は8つで、すべて使っているため。`resource` の灰色は、対応していない種別だけに残す
+- `AWS::EC2::*` は名前空間が広いため、アイコンと同じくVPCの部品・インスタンスだけを対応させる。`SecurityGroup` は `resource` のまま。Auto Scaling は `AutoScalingGroup` だけで、`LaunchConfiguration`・`ScalingPolicy` などの付属物は `resource` のまま
 - RDSは名前空間全体でなく、データを持つ種別だけを `database` にする。`EventSubscription` を `database` にするとRDSのアイコンと合わせてDBが増えたように見えるため `rule` にする
 
 **kindと関係の見た目**
@@ -306,9 +314,9 @@ construct の木で決めた要素のうち、単独では構成を説明しな�
 
 - 型ごとに「このプロパティは別のリソースを指す」と決めた表(`src/core/infer-refs.ts` の `REFS`)に載ったプロパティだけを読む。表にないプロパティの参照(SSMパラメータの `Value` など)からは関係を作らない。セキュリティグループの参照は次の規則で読む
 - via は `ref`、確度はhigh。kindと向きは表の行ごとに次のとおり。端点の読み方、根拠の形(`<logicalId>: <CloudFormationの型>`)、両端ごとのまとめ方、スタック外の端点の警告はイベントソースと同じで、警告の主語は `Reference`
-  - `trigger`(状態の変化を知らせる側 → 受け取る側): `AWS::CloudWatch::Alarm`・`CompositeAlarm` 自身 → `AlarmActions`・`OKActions`・`InsufficientDataActions`。`AWS::RDS::EventSubscription` 自身 → `SnsTopicArn`。`AWS::Chatbot::SlackChannelConfiguration`・`MicrosoftTeamsChannelConfiguration` の `SnsTopicArns` → 自身
-  - `uses`(使う側 → KMSキーやWeb ACL): リソース自身 → DynamoDBの `SSESpecification.KMSMasterKeyId`、S3の `BucketEncryption` の `KMSMasterKeyID`、SQS・SNSの `KmsMasterKeyId`、RDSの `KmsKeyId`・`PerformanceInsightsKmsKeyId`(DBInstanceは `PerformanceInsightsKMSKeyId`)、Lambdaの `KmsKeyArn`、Secrets Manager・EFSの `KmsKeyId`、Kinesisの `StreamEncryption.KeyId`、ECRの `EncryptionConfiguration.KmsKey`、Step Functionsの `EncryptionConfiguration.KmsKeyId`、CloudFrontの `DistributionConfig.WebACLId`。`AWS::WAFv2::WebACLAssociation` の `ResourceArn` → `WebACLArn`
-  - `write`(ログを書く側 → 書き込み先): リソース自身 → CloudFrontの `DistributionConfig.Logging.Bucket`、`AWS::EC2::FlowLog` の `LogDestination`、S3の `LoggingConfiguration.DestinationBucketName`、ELBv2のロードバランサの `LoadBalancerAttributes` のうちキーが `.s3.bucket` で終わるものの `Value`
+  - `trigger`(状態の変化を知らせる側 → 受け取る側): `AWS::CloudWatch::Alarm`・`CompositeAlarm` 自身 → `AlarmActions`・`OKActions`・`InsufficientDataActions`。`AWS::RDS::EventSubscription` 自身 → `SnsTopicArn`。`AWS::Chatbot::SlackChannelConfiguration`・`MicrosoftTeamsChannelConfiguration` の `SnsTopicArns` → 自身。`AWS::Config::RemediationConfiguration` の `ConfigRuleName` → 自身(ルールが非準拠を見つけると修復が動く)
+  - `uses`(使う側 → KMSキーやWeb ACL): リソース自身 → DynamoDBの `SSESpecification.KMSMasterKeyId`、S3の `BucketEncryption` の `KMSMasterKeyID`、SQS・SNSの `KmsMasterKeyId`、RDSの `KmsKeyId`・`PerformanceInsightsKmsKeyId`(DBInstanceは `PerformanceInsightsKMSKeyId`)、Lambdaの `KmsKeyArn`、Secrets Manager・EFSの `KmsKeyId`、Kinesisの `StreamEncryption.KeyId`、ECRの `EncryptionConfiguration.KmsKey`、Step Functionsの `EncryptionConfiguration.KmsKeyId`、FSxの `KmsKeyId`、Athenaのワークグループの `WorkGroupConfiguration.ResultConfiguration.EncryptionConfiguration.KmsKey`、CloudFrontの `DistributionConfig.WebACLId`。`AWS::WAFv2::WebACLAssociation` の `ResourceArn` → `WebACLArn`。FSxの部品は載っている先を使う側として、`StorageVirtualMachine` 自身 → `FileSystemId`、`Volume` 自身 → `OntapConfiguration.StorageVirtualMachineId`、`S3AccessPointAttachment` 自身 → `OntapConfiguration.VolumeId`・`OpenZFSConfiguration.VolumeId`(S3アクセスポイント → ボリューム → SVM → ファイルシステムの1本の鎖になる)
+  - `write`(ログを書く側 → 書き込み先): リソース自身 → CloudFrontの `DistributionConfig.Logging.Bucket`、`AWS::EC2::FlowLog` の `LogDestination`、S3の `LoggingConfiguration.DestinationBucketName`、ELBv2のロードバランサの `LoadBalancerAttributes` のうちキーが `.s3.bucket` で終わるものの `Value`、`AWS::Config::DeliveryChannel` の `S3BucketName`、Athenaのワークグループの `WorkGroupConfiguration.ResultConfiguration.OutputLocation`(クエリ結果の書き込み先)
 - 環境変数の参照は `AWS::Synthetics::Canary` の `RunConfig.EnvironmentVariables` だけを読む(`ENV` の表)。Canaryのスクリプトは見に行く先を環境変数で受け取るため、スタックのリソースを指す変数ごとに Canary → 指す先を via `env`・確度medium・kind `uses` で作る。リテラルと疑似パラメータだけの変数は関係も警告も作らない。警告の主語は `Environment variable`。Lambdaの環境変数は呼び出さない値(テーブル名をログに出すだけなど)も入るため読まない
 - `Fn::ImportValue` の端点はほかの推論と同じ規則でスタックをまたぐ。AWS管理キーのエイリアス(`alias/aws/` で始まるリテラル)はスタックに置けないため、関係も警告も出さない。それ以外のリテラルはスタック外として警告し、警告には `DistributionConfig.WebACLId` のように点区切りのプロパティのパスを出す
 - 補助リソース(`AWS::Logs::LogGroup` など)は表に載せない。単独のロググループは要素にならず、起点がないため
