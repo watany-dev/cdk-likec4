@@ -120,6 +120,8 @@ describe("icon registry", () => {
     ["AWS::KMS::Example", "aws:key-management-service"],
     ["AWS::SecretsManager::Example", "aws:secrets-manager"],
     ["AWS::SSM::Example", "aws:systems-manager"],
+    ["AWS::ServiceCatalog::Portfolio", "aws:service-catalog"],
+    ["AWS::ServiceCatalog::CloudFormationProduct", "aws:service-catalog"],
     ["AWS::CertificateManager::Example", "aws:certificate-manager"],
     ["AWS::WAFv2::Example", "aws:waf"],
     ["AWS::Route53::Example", "aws:route-53"],
