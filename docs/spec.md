@@ -167,36 +167,39 @@ L2/L3 constructを論理モデルの要素に、StageとStackをデプロイモ�
 
 **kindの既定対応**(設定で上書き可)
 
-| CloudFormationの種別                                                                                                             | kind           |
-| -------------------------------------------------------------------------------------------------------------------------------- | -------------- |
-| `AWS::Lambda::Function`                                                                                                          | `function`     |
-| `AWS::DynamoDB::Table`、`AWS::RDS::DBCluster`・`DBInstance`・`GlobalCluster`                                                     | `database`     |
-| `AWS::S3::Bucket`                                                                                                                | `bucket`       |
-| `AWS::SQS::Queue`                                                                                                                | `queue`        |
-| `AWS::SNS::Topic`、`AWS::Events::EventBus`                                                                                       | `topic`        |
-| `AWS::ApiGateway::*`、`AWS::ApiGatewayV2::*`                                                                                     | `api`          |
-| `AWS::ECS::Service`                                                                                                              | `service`      |
-| `AWS::StepFunctions::StateMachine`                                                                                               | `workflow`     |
-| `AWS::Events::Rule`、`AWS::RDS::EventSubscription`                                                                               | `rule`         |
-| `AWS::ElasticLoadBalancingV2::LoadBalancer`、`AWS::ElasticLoadBalancing::LoadBalancer`                                           | `loadbalancer` |
-| `AWS::CloudFront::Distribution`                                                                                                  | `cdn`          |
-| `AWS::ECS::Cluster`、`AWS::ECS::TaskDefinition`                                                                                  | `ecs`          |
-| `AWS::ECR::*`                                                                                                                    | `registry`     |
-| `AWS::KMS::Key`                                                                                                                  | `key`          |
-| `AWS::CloudWatch::Alarm`、`CompositeAlarm`                                                                                       | `alarm`        |
-| `AWS::EC2::VPC`・`Subnet`・`NatGateway`・`InternetGateway`・`VPCEndpoint`                                                        | `network`      |
-| `AWS::EC2::SecurityGroup`、`AWS::WAFv2::*`、`AWS::GuardDuty::*`、`AWS::SecurityHub::*`、`AWS::LakeFormation::*`                  | `security`     |
-| `AWS::CloudWatch::*`(Alarm以外)、`AWS::Logs::*`、`AWS::Synthetics::*`、`AWS::CloudTrail::*`、`AWS::Config::*`、`AWS::Chatbot::*` | `management`   |
-| `AWS::FSx::*`、`AWS::EFS::*`                                                                                                     | `filesystem`   |
-| `AWS::Glue::*`、`AWS::Athena::*`                                                                                                 | `analytics`    |
-| `AWS::EC2::Instance`、`AWS::AutoScaling::AutoScalingGroup`                                                                       | `instance`     |
-| `AWS::CodePipeline::*`、`AWS::CodeBuild::*`                                                                                      | `devtools`     |
-| その他(`AWS::RDS::DBSubnetGroup`・`DBProxy` などRDSの付属物を含む)                                                               | `resource`     |
+kind はサービス(`AWS::<サービス>::*`)ごとに1つ決め、サービスの中で kind が分かれるもの(ECS、EventBridge、CloudWatch、EC2、Auto Scaling)と、データを持つ型だけに付ける形の kind(`database`・`bucket`・`queue`)だけを型ごとに決める。型の行はサービスの行より先に照合する。新しいサービスは表に1行足せばよい。表は `src/core/registry.ts` の `KIND_RULES`。
+
+| CloudFormationの種別                                                                                                                                                                        | kind           |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------- |
+| `AWS::Lambda::*`                                                                                                                                                                            | `function`     |
+| `AWS::DynamoDB::*`、`AWS::RDS::DBCluster`・`DBInstance`・`GlobalCluster`                                                                                                                    | `database`     |
+| `AWS::S3::Bucket`                                                                                                                                                                           | `bucket`       |
+| `AWS::SQS::Queue`                                                                                                                                                                           | `queue`        |
+| `AWS::SNS::*`、`AWS::Events::EventBus`                                                                                                                                                      | `topic`        |
+| `AWS::ApiGateway::*`、`AWS::ApiGatewayV2::*`、`AWS::AppSync::*`                                                                                                                             | `api`          |
+| `AWS::ECS::Service`                                                                                                                                                                         | `service`      |
+| `AWS::StepFunctions::*`                                                                                                                                                                     | `workflow`     |
+| `AWS::Events::*`(EventBus以外)、`AWS::RDS::EventSubscription`                                                                                                                               | `rule`         |
+| `AWS::ElasticLoadBalancing::*`、`AWS::ElasticLoadBalancingV2::*`                                                                                                                            | `loadbalancer` |
+| `AWS::CloudFront::*`                                                                                                                                                                        | `cdn`          |
+| `AWS::ECS::*`(Service以外)                                                                                                                                                                  | `ecs`          |
+| `AWS::ECR::*`                                                                                                                                                                               | `registry`     |
+| `AWS::KMS::*`                                                                                                                                                                               | `key`          |
+| `AWS::CloudWatch::Alarm`、`CompositeAlarm`                                                                                                                                                  | `alarm`        |
+| `AWS::EC2::VPC`・`Subnet`・`NatGateway`・`InternetGateway`・`VPCEndpoint`、`AWS::Route53::*`                                                                                                | `network`      |
+| `AWS::EC2::SecurityGroup`、`AWS::WAFv2::*`、`AWS::GuardDuty::*`、`AWS::SecurityHub::*`、`AWS::LakeFormation::*`、`AWS::Cognito::*`、`AWS::SecretsManager::*`、`AWS::CertificateManager::*`  | `security`     |
+| `AWS::CloudWatch::*`(Alarm以外)、`AWS::Logs::*`、`AWS::Synthetics::*`、`AWS::CloudTrail::*`、`AWS::Config::*`、`AWS::Chatbot::*`、`AWS::SSM::*`、`AWS::ServiceCatalog::*`、`AWS::Backup::*` | `management`   |
+| `AWS::FSx::*`、`AWS::EFS::*`                                                                                                                                                                | `filesystem`   |
+| `AWS::Glue::*`、`AWS::Athena::*`、`AWS::OpenSearchService::*`、`AWS::Kinesis::*`、`AWS::KinesisFirehose::*`、`AWS::MSK::*`                                                                  | `analytics`    |
+| `AWS::EC2::Instance`、`AWS::AutoScaling::AutoScalingGroup`、`AWS::EKS::*`、`AWS::Batch::*`                                                                                                  | `instance`     |
+| `AWS::CodePipeline::*`、`AWS::CodeBuild::*`、`AWS::CodeCommit::*`、`AWS::CodeDeploy::*`                                                                                                     | `devtools`     |
+| その他(`AWS::RDS::DBSubnetGroup`・`DBProxy`・パラメータグループなどRDSの付属物、S3・SQSのバケット・キュー以外、表にないサービスを含む)                                                      | `resource`     |
 
 - C4の手書きモデルでよく使う `container`・`component`・`system`・`person` はkind名に使わない(手書きの `specification` と同じkindを宣言するとLikeC4が重複エラーにする)
 - `network` 以降の kind は、AWS のサービス分類（ネットワーク、セキュリティ、管理とガバナンス、ストレージ、分析、コンピュート）ごとに、既存の kind と同じ色を使う（`network`・`analytics` は `api`・`loadbalancer` と同じ indigo、`security` は `alarm` と同じ red、`management` は `key` と同じ slate、`filesystem` は `bucket` と同じ green で形は storage、`instance` は `function` と同じ amber、開発者ツールの `devtools` は `workflow` と同じ secondary）。LikeC4 のテーマで見分けられる色は8つで、すべて使っているため。`resource` の灰色は、対応していない種別だけに残す
 - `AWS::EC2::*` は名前空間が広いため、VPCの部品・インスタンス・`SecurityGroup` だけを対応させる(`LaunchTemplate` はアイコン `aws:ec2` を持つが kind は `resource`)。`SecurityGroup` の箱は、付属物の畳み込みで使う要素に入らずに残った SG(共有された SG など)だけで、新しい色は使わず `security` の red にする。Auto Scaling は `AutoScalingGroup` だけで、`LaunchConfiguration`・`ScalingPolicy`・`LaunchTemplate` は付属物としてASGに畳む(「付属物の畳み込み」)
-- RDSは名前空間全体でなく、データを持つ種別だけを `database` にする。`EventSubscription` を `database` にするとRDSのアイコンと合わせてDBが増えたように見えるため `rule` にする
+- RDSは名前空間全体でなく、データを持つ種別だけを `database` にする。`EventSubscription` を `database` にするとRDSのアイコンと合わせてDBが増えたように見えるため `rule` にする。S3 の `Bucket`、SQS の `Queue` も同じ理由で型だけにする(アクセスポイントやキューのポリシーがバケット・キューの形になるのを避ける)。パラメータグループなどの部品は、kind を付けるより親の要素に畳む方がよいので `resource` に残す
+- アイコンを持つサービスのうち、データを持つ型と部品が同じ名前空間に混ざる ElastiCache・DocumentDB・Neptune・Redshift、合う分類の kind がない Application Auto Scaling・Amazon MQ・SES・SageMaker は、サービスの行を持たず `resource` になる
 
 **kindと関係の見た目**
 
@@ -261,7 +264,7 @@ construct の木で決めた要素のうち、単独では構成を説明しな�
 
 **アイコンの既定対応**
 
-- kindを決めたリソース(主リソース、なければ要素自身のリソース、Providerなら配下でパス順に最初の補助型でないリソース)のCloudFormation種別から、LikeC4同梱のAWSアイコン(`aws:` で始まるもの)を1つ選び、要素に `icon aws:<名前>` を出力する。`AWS::EC2::SecurityGroup` は LikeC4 に AWS のアイコンが同梱されていないため、同梱の Bootstrap の盾(`bootstrap:shield-lock`)を使う。`aws:` 以外のアイコンはこれだけ。表は `src/core/registry.ts` の `ICON_RULES` で、先に合った規則を使う
+- kindを決めたリソース(主リソース、なければ要素自身のリソース、Providerなら配下でパス順に最初の補助型でないリソース)のCloudFormation種別から、LikeC4同梱のAWSアイコン(`aws:` で始まるもの)を1つ選び、要素に `icon aws:<名前>` を出力する。`AWS::EC2::SecurityGroup` は LikeC4 に AWS のアイコンが同梱されていないため、同梱の Bootstrap の盾(`bootstrap:shield-lock`)を使う。`aws:` 以外のアイコンはこれだけ。表は `src/core/registry.ts` の `ICON_RULES` で、先に合った規則を使う。`KIND_RULES` と同じくサービスの行が中心だが、型の例外が kind と違う(EC2 の `LaunchTemplate` はアイコンだけ、RDS・S3・SQS はアイコンがサービス単位で kind は型単位)ため、2つの表は分けたままにする。アイコンを持つサービスに kind の行がないとテストが失敗する(上の `resource` に残すサービスを除く)
 - 規則はおおむねサービスの名前空間単位(`AWS::Lambda::*` → `aws:lambda`)。`AWS::EC2::*` は名前空間が広いため、`VPC`・`Subnet`・`NatGateway`・`InternetGateway`(`aws:virtual-private-cloud`)、`VPCEndpoint`(`aws:private-link`)、`Instance`・`LaunchTemplate`(`aws:ec2`)だけを対応させる
 - 合うアイコンがない種別(`AWS::Bedrock::*` など)の要素は `icon` 行を出さない。推測でアイコンを当てない
 - 表のアイコンはすべて同梱パッケージ(`@likec4/icons`)にあることをunit testで、LikeC4のパーサが受け付けることをパーステストで確かめる
