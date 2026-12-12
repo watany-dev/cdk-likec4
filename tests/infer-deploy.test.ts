@@ -307,6 +307,11 @@ describe("pipeline action relations", () => {
         },
       },
       Q: { type: "AWS::SQS::Queue", path: "Q/Resource" },
+      NotGroup: {
+        type: "AWS::Custom::Group",
+        path: "NotGroup/Resource",
+        properties: { AutoScalingGroups: [{ Ref: "Fleet" }] },
+      },
       ...more,
     },
   });
@@ -396,6 +401,10 @@ describe("pipeline action relations", () => {
       act("Deploy", "CodeDeploy", { DeploymentGroupName: { Ref: "Fleet" } }),
     ],
     ["a CodeBuild invoke action", act("Invoke", "CodeBuild", { ProjectName: { Ref: "Build" } })],
+    [
+      "a deployment group name that names another type with the same properties",
+      act("Deploy", "CodeDeploy", { DeploymentGroupName: { Ref: "NotGroup" } }),
+    ],
   ])("draws nothing for %s", (_, action) => {
     expect(fromPipeline(modelOf([action]).model)).toEqual([]);
   });
@@ -520,6 +529,20 @@ describe("pipeline action relations", () => {
         expect(granted.model).not.toContain("-> p {");
       },
     );
+    it("keeps grants on a bucket that a resource other than a pipeline names as its ArtifactStore", () => {
+      const { model } = withStore(
+        {},
+        store({
+          ...writer("BuildRole", arn("Bucket")),
+          Other: {
+            type: "AWS::Custom::Store",
+            path: "P/Other/Resource",
+            properties: { ArtifactStore: { Location: { Ref: "Bucket" } } },
+          },
+        }),
+      );
+      expect(model).toContain("    build -[readwrite]-> p {");
+    });
     it("keeps grants on an artifact store that is an element of its own", () => {
       const { model } = withStore(
         { ArtifactStore: { Location: { Ref: "Own" } } },
