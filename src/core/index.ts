@@ -174,9 +174,6 @@ export function generate(input: GenerateInput): GenerateResult {
   const stackOfTemplate = new Map(
     stacks.map(({ stack }) => [stack.layout.templateFile, stack.layout.stackPath]),
   );
-  const ownStacks = stacks.flatMap(({ stack }) =>
-    stack.templates.map(() => stack.layout.stackPath),
-  );
   let first = 0;
   const byStack = stacks.map(({ stack }) => logged.slice(first, (first += stack.templates.length)));
   // For one direction, event sources win over integrations, integrations over IAM, IAM over
@@ -192,8 +189,8 @@ export function generate(input: GenerateInput): GenerateResult {
     ...resolved.map(({ template, absorbedBy, hidden }) => inferRefs(template, absorbedBy, hidden)),
     ...byStack.map(inferMetrics),
     ...groups.map(({ template, absorbedBy, hidden }) => inferNetwork(template, absorbedBy, hidden)),
-    ...resolved.map(({ template, absorbedBy }, index) => ({
-      edges: inferDeploys(template, absorbedBy, ownStacks[index] as ConstructPath, stackOfTemplate),
+    ...resolved.map(({ template, absorbedBy }) => ({
+      edges: inferDeploys(template, absorbedBy, stackOfTemplate),
       warnings: [],
     })),
   ];
@@ -205,7 +202,9 @@ export function generate(input: GenerateInput): GenerateResult {
         from: merged.logical.get(edge.from) as ConstructPath,
         to: merged.logical.get(edge.to) as ConstructPath,
       }))
-      .filter((edge) => edge.from !== edge.to),
+      // A relation into the logical module that holds its source is a parent-child relation,
+      // which LikeC4 rejects; a Stage's stack and its top-level namesake are one module.
+      .filter((edge) => edge.from !== edge.to && !edge.from.startsWith(`${edge.to}/`)),
   );
   return {
     model: emit(merged.stacks, onePerDirection(edges)),

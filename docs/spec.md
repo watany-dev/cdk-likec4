@@ -359,7 +359,7 @@ construct の木で決めた要素のうち、単独では構成を説明しな�
 
 - `AWS::CodePipeline::Pipeline` の `Stages[].Actions[]` のうち、`ActionTypeId` の `Category` が `Deploy`、`Provider` が `CloudFormation` で、`Configuration.TemplatePath` が `<入力アーティファクト>::<ファイル>` の文字列のものを読む。`<ファイル>` が同じ cloud assembly のスタックのテンプレート(ルートからの相対パス、Stage なら `assembly-<Stage>/<テンプレート>`)と一致すれば、Pipeline の要素 → そのスタックの module を via `pipeline`・確度high・kind `deploy` で作る。根拠は `<logicalId>: AWS::CodePipeline::Pipeline TemplatePath <ファイル>`
 - CDK Pipelines は Stage のスタックごとに、合成出力のテンプレートをこの形で指す CloudFormation アクションを作る。スタック名・ロール名・アカウント・リージョンの文字列は見ないので、別のアカウントやリージョンへのデプロイも同じ根拠でつながる
-- 一致するスタックがないファイル(外部のテンプレート、合成出力でない入力)、文字列でない `TemplatePath`、`::` のないパス、パイプライン自身のスタックのテンプレートからは関係も警告も作らない。`CHANGE_SET_EXECUTE` は `TemplatePath` を持たないので読まない
+- 一致するスタックがないファイル(外部のテンプレート、合成出力でない入力)、文字列でない `TemplatePath`、`::` のないパス、パイプラインと同じ論理 module のスタック(パイプライン自身のスタック、Stage の外と中の同じ名前のスタック)のテンプレートからは関係も警告も作らない。LikeC4 は要素からそれを含む module への関係を親子の関係として受け付けないため。`CHANGE_SET_EXECUTE` は `TemplatePath` を持たないので読まない
 - Stage ごとの同じスタックは1つの module なので、Stage ごとのアクションは1本の関係にまとまり、根拠が並ぶ
 - 関係の先は module なので、`index` では Pipeline のスタック → デプロイ先のスタックの矢印になり、Pipeline のスタックのビューではデプロイ先の module が外側に並ぶ
 

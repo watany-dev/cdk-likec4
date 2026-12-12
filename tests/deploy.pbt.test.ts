@@ -5,10 +5,10 @@ import type { Json } from "../src/core/ir.js";
 import { stagedAssembly } from "./helpers.js";
 
 const STAGES = ["Dev", "Prod"];
-const STACKS = ["Api", "Data"];
+// A Stage's `Tools` is one logical module with the top-level `Tools` that holds the pipeline.
+const STACKS = ["Api", "Data", "Tools"];
 const queue = { Q: { type: "AWS::SQS::Queue", path: "Q/Resource" } };
 
-/** Files a deploy action may name: Stage stacks' templates, the pipeline's own, and files no stack has. */
 const FILES = [
   ...STAGES.flatMap((stage) => STACKS.map((stack) => `assembly-${stage}/${stack}.template.json`)),
   "Tools.template.json",
@@ -88,8 +88,8 @@ describe("deploy relations", () => {
           );
           const expected = new Map<string, Set<string>>();
           for (const [file] of targets) {
-            if (!present.has(file)) continue;
-            const stack = (/\/(\w+)\.template\.json$/.exec(file) as RegExpExecArray)[1] as string;
+            const stack = (/(\w+)\.template\.json$/.exec(file) as RegExpExecArray)[1] as string;
+            if (!present.has(file) || stack === "Tools") continue;
             const id = stack.charAt(0).toLowerCase() + stack.slice(1);
             expected.set(id, (expected.get(id) ?? new Set()).add(file));
           }

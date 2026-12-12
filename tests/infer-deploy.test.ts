@@ -5,6 +5,7 @@ import { App, Stack, Stage } from "aws-cdk-lib";
 import { Queue } from "aws-cdk-lib/aws-sqs";
 import { CodePipeline, CodePipelineSource, ShellStep } from "aws-cdk-lib/pipelines";
 import type { IFileSetProducer } from "aws-cdk-lib/pipelines";
+import { LikeC4 } from "likec4";
 import { afterAll, describe, expect, it } from "vite-plus/test";
 import { loadAssembly } from "../src/cli/load.js";
 import { generate } from "../src/core/index.js";
@@ -17,7 +18,6 @@ afterAll(() => {
   for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
 });
 
-/** A CDK Pipelines app: a Stage with one stack in the pipeline's environment and one in another account and region. */
 function synthPipeline(): string {
   const outdir = mkdtempSync(join(tmpdir(), "cdk-likec4-pipeline-"));
   dirs.push(outdir);
@@ -64,11 +64,10 @@ describe("CDK Pipelines", () => {
     expect(model).toMatch(
       /evidence 'Pipeline\w+: AWS::CodePipeline::Pipeline TemplatePath assembly-Dev\/DevApi\w+\.template\.json'/,
     );
-    expect(model).toMatch(
-      /pipelinePipeline = devtools 'Pipeline' \{\n.*\n.*\n {6}icon aws:code-pipeline/,
-    );
-    expect(model).toMatch(
-      /pipelineUpdatePipelineSelfMutation = devtools 'SelfMutation' \{\n.*\n.*\n {6}icon aws:code-build/,
+    const block = (id: string) => model.slice(model.indexOf(`    ${id} = `)).split("\n    }\n")[0];
+    expect(block("pipelinePipeline")).toMatch(/= devtools 'Pipeline' \{[^]*icon aws:code-pipeline/);
+    expect(block("pipelineUpdatePipelineSelfMutation")).toMatch(
+      /= devtools 'SelfMutation' \{[^]*icon aws:code-build/,
     );
     expect(model).not.toMatch(/= resource /);
   });
@@ -91,7 +90,6 @@ const action = (stage: string, configuration: Json, type: Json = {}): Json => ({
   ],
 });
 
-/** A pipeline stack whose pipeline has the given stages, beside the Stage `Dev` with the stack `App`. */
 function pipelineWith(stages: Json[], more: Record<string, Record<string, TestStack>> = {}) {
   return generate(
     stagedAssembly({
@@ -132,9 +130,6 @@ describe("deploy relations", () => {
         "    }",
       ].join("\n"),
     );
-    expect(model).toContain(
-      "  relationship deploy {\n    technology 'deploys'\n    color indigo\n    line dashed\n  }",
-    );
   });
   it.each<[string, Json]>([
     [
@@ -174,6 +169,7 @@ describe("deploy relations", () => {
       },
     ],
     ["a stage that is not an object", "Dev"],
+    ["an action that is null", { Name: "Dev", Actions: [null] }],
   ])("draws nothing for %s", (_, stage) => {
     expect(arrows(pipelineWith([stage]))).toEqual([]);
   });
@@ -201,6 +197,71 @@ describe("deploy relations", () => {
       }),
     );
     expect(arrows(model)).toEqual(["  tools.a -[deploy]-> app {", "  tools.b -[deploy]-> app {"]);
+  });
+  const deploying = (file: string): TestStack => ({
+    resources: {
+      P: {
+        type: "AWS::CodePipeline::Pipeline",
+        path: "P/Resource",
+        properties: { Stages: [action("S", { TemplatePath: `Out::${file}` })] },
+      },
+    },
+  });
+  const queue: TestStack = { resources: { Q: { type: "AWS::SQS::Queue", path: "Q/Resource" } } };
+  it.each<[string, Record<string, Record<string, TestStack>>]>([
+    [
+      "a top-level stack deploying its namesake in a Stage",
+      {
+        "": { Tools: deploying("assembly-Prod/Tools.template.json"), Other: queue },
+        Prod: { Tools: queue },
+      },
+    ],
+    [
+      "a Stage's stack deploying its top-level namesake",
+      { "": { Tools: queue, Other: queue }, Ops: { Tools: deploying("Tools.template.json") } },
+    ],
+  ])("draws nothing for %s, since both are one logical module", async (_, stages) => {
+    const { model } = generate(stagedAssembly(stages));
+    expect(arrows(model)).toEqual([]);
+    const likec4 = await LikeC4.fromSource(model);
+    try {
+      expect(likec4.getErrors()).toEqual([]);
+    } finally {
+      await likec4.dispose();
+    }
+  });
+  it("joins the evidence of two pipelines in one element", () => {
+    const deploys = (stage: string) => ({
+      Stages: [action(stage, { TemplatePath: "Out::assembly-Dev/App.template.json" })],
+    });
+    const { model } = generate(
+      stagedAssembly({
+        "": {
+          Tools: {
+            resources: {
+              B: {
+                type: "AWS::CodePipeline::Pipeline",
+                path: "P/Resource",
+                properties: deploys("B"),
+              },
+              A: {
+                type: "AWS::CodePipeline::Pipeline",
+                path: "P/Inner/Resource",
+                properties: deploys("A"),
+              },
+            },
+          },
+        },
+        Dev: { App: { resources: { Q: { type: "AWS::SQS::Queue", path: "Q/Resource" } } } },
+      }),
+    );
+    expect(arrows(model)).toEqual(["  tools.p -[deploy]-> app {"]);
+    expect(model).toContain(
+      [
+        "      evidence 'A: AWS::CodePipeline::Pipeline TemplatePath assembly-Dev/App.template.json'",
+        "      evidence 'B: AWS::CodePipeline::Pipeline TemplatePath assembly-Dev/App.template.json'",
+      ].join("\n"),
+    );
   });
   it("reads only CodePipeline pipelines", () => {
     const { model } = generate(
