@@ -112,7 +112,6 @@ const SPLIT_VIEWS: readonly {
   readonly view: string;
   readonly title: string;
   readonly kindAt: readonly ("target" | "source")[];
-  /** Whether the view draws no module box; the alarms view keeps them as frames around each stack's alarms. */
   readonly hidesModules: boolean;
 }[] = [
   {

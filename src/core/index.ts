@@ -10,6 +10,7 @@ import { inferEvents } from "./infer-events.js";
 import { inferIam } from "./infer-iam.js";
 import { inferIntegrations } from "./infer-integrations.js";
 import { inferNetwork } from "./infer-network.js";
+import { creditLogGroupsToSoleWriter, inferMetrics } from "./infer-metrics.js";
 import { inferRefs } from "./infer-refs.js";
 import { hideInternal } from "./internal.js";
 import { constructPath } from "./ir.js";
@@ -121,12 +122,33 @@ export function generate(input: GenerateInput): GenerateResult {
   });
   const resolved = resolveStacks(stacks);
   const groups = resolveStacks(stacks, (node) => node.cfnType === "AWS::EC2::SecurityGroup");
+  const logged = resolveStacks(
+    stacks.map((each) => ({
+      ...each,
+      folded: {
+        ...each.folded,
+        absorbedBy: new Map([
+          ...each.folded.absorbedBy,
+          ...each.stack.templates.flatMap(({ file, template }) =>
+            creditLogGroupsToSoleWriter(
+              template,
+              resourcePaths(each.model, file),
+              each.folded.absorbedBy,
+            ),
+          ),
+        ]),
+      },
+    })),
+  );
+  let first = 0;
+  const byStack = stacks.map(({ stack }) => logged.slice(first, (first += stack.templates.length)));
   // For one direction, event sources win over integrations, integrations over IAM, IAM over
   // property references, and those over security group rules.
   const results = [
     ...[inferEvents, inferIntegrations, inferIam, inferRefs].flatMap((infer) =>
       resolved.map(({ template, absorbedBy, hidden }) => infer(template, absorbedBy, hidden)),
     ),
+    ...byStack.map(inferMetrics),
     ...groups.map(({ template, absorbedBy, hidden }) => inferNetwork(template, absorbedBy, hidden)),
   ];
   const merged = mergeStages(

@@ -24,10 +24,11 @@ import {
   matches,
 } from "../src/core/registry.js";
 import type { AttachRule } from "../src/core/registry.js";
-import type { Edge, Json } from "../src/core/ir.js";
+import type { Json } from "../src/core/ir.js";
 import { foldPlaced, foldViolations } from "./fold-contract.js";
 import type { PlacedResource, Violation } from "./fold-contract.js";
 import { assembly, attachOnly, foldOnly, multiStackAssembly } from "./helpers.js";
+import { relations } from "./relations.js";
 import type { TestResource, TestStack } from "./helpers.js";
 
 const BUCKET_DEPLOYMENT_HANDLER = "Custom::CDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C";
@@ -570,6 +571,7 @@ describe("generator invariants", () => {
     Logs: "AWS::S3::Bucket",
     T: "AWS::SNS::Topic",
   };
+  const namesOnlyStackResources = new Set(["canary", "dimension"]);
   const referrerArb = fc.record({
     type: fc.constantFrom(
       "alarm",
@@ -624,9 +626,8 @@ describe("generator invariants", () => {
           const [type, properties, kind] = shapes[shape];
           resources[id] = { type, path: `${id}/Resource`, properties };
           if (kind === undefined) return;
-          // A literal environment variable or dimension names nothing, so it is not a reference to warn about.
           if (target === undefined) {
-            if (shape !== "canary" && shape !== "dimension") outside++;
+            if (!namesOnlyStackResources.has(shape)) outside++;
             return;
           }
           const [from, to] = shape === "chat" ? [target, id] : [id, target];
@@ -683,7 +684,10 @@ describe("generator invariants", () => {
             };
             writers.set(group, [...(writers.get(group) ?? []), `Trail${t}`]);
           });
-          const expected = new Map<string, Edge>();
+          const expected = new Map<
+            string,
+            Omit<ReturnType<typeof relations>[number], "from" | "to">
+          >();
           filters.forEach(({ metrics, group }, f) => {
             const id = `Filter${f}`;
             resources[id] = {
@@ -700,9 +704,7 @@ describe("generator invariants", () => {
             };
             const [writer, ...others] = writers.get(group) ?? [];
             if (writer !== undefined && others.length === 0)
-              expected.set(`${writer}->${id}`, {
-                from: constructPath(writer),
-                to: constructPath(id),
+              expected.set(`${toId(writer)}->${toId(id)}`, {
                 kind: "write",
                 via: "ref",
                 confidence: "high",
@@ -721,9 +723,7 @@ describe("generator invariants", () => {
               const filter = `Filter${f}`;
               const name = literal(metric);
               if (name !== undefined && metrics.some((each) => literal(each) === name))
-                expected.set(`${filter}->${id}`, {
-                  from: constructPath(filter),
-                  to: constructPath(id),
+                expected.set(`${toId(filter)}->${toId(id)}`, {
                   kind: "publish",
                   via: "metric",
                   confidence: "medium",
@@ -731,10 +731,12 @@ describe("generator invariants", () => {
                 });
             });
           });
-          const { template, absorbedBy } = foldOnly(assembly(resources));
-          const { edges, warnings } = inferRefs(template, absorbedBy);
-          expect(new Map(edges.map((e) => [`${e.from}->${e.to}`, e]))).toEqual(expected);
-          expect(edges).toHaveLength(expected.size);
+          const { model, warnings } = generate(assembly(resources));
+          const found = relations(model);
+          expect(new Map(found.map(({ from, to, ...rest }) => [`${from}->${to}`, rest]))).toEqual(
+            expected,
+          );
+          expect(found).toHaveLength(expected.size);
           expect(warnings).toEqual([]);
         },
       ),
@@ -1199,7 +1201,7 @@ describe("generator invariants", () => {
     );
   }, 120000);
 
-  it("INV-28: KMS keys and the relations into or out of them stay out of each module's default view and the index, and fill one view of their own with every such relation that no alarm starts, which exists only when there are keys", async () => {
+  it("INV-28: KMS keys and the relations into or out of them stay out of each module's default view and the index, and fill one view of their own with every such relation that has no alarm at either end, which exists only when there are keys", async () => {
     const numRuns = Math.ceil((fc.readConfigureGlobal().numRuns ?? 100) / 10);
     const listArb = fc.uniqueArray(
       fc.record({
