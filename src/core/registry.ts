@@ -243,6 +243,21 @@ export const BUCKET_DEPLOYMENT_FQNS: readonly string[] = [
   "aws-cdk-lib.aws_s3_deployment.DeployTimeSubstitutedFile",
 ];
 
+/**
+ * Roles that `pipelines.CodePipeline` creates for itself, by construct path below it: the
+ * CodePipeline service role, the role the pipeline runs CodeBuild actions with, the self-mutation
+ * and asset publishing projects' roles, and the role of each action CodePipeline makes one for
+ * (the source connection). A Step's own project role, and a role passed in, are not here.
+ */
+export const CDK_PIPELINES_FQN = "aws-cdk-lib.pipelines.CodePipeline";
+export const CDK_PIPELINES_ROLES: readonly RegExp[] = [
+  /^Pipeline\/Role$/,
+  /^CodeBuildActionRole$/,
+  /^UpdatePipeline\/SelfMutation\/Role$/,
+  /^Assets\/(?:File|Docker)Role$/,
+  /^Pipeline\/[^/]+\/[^/]+\/CodePipelineActionRole$/,
+];
+
 export const UNSPLIT_CONSTRUCT_FQNS: readonly string[] = ["aws-cdk-lib.custom_resources.Provider"];
 
 export function matches(pattern: string, type: string): boolean {

@@ -173,15 +173,22 @@ export interface InferResult {
   readonly warnings: readonly string[];
 }
 
+export interface IamResult extends InferResult {
+  /** Warnings on policies of the roles CDK Pipelines creates, as `[CodePipeline path, warning]`. */
+  readonly cdkPipelines: readonly (readonly [ConstructPath, string])[];
+}
+
 export function inferIam(
   template: Template,
   absorbedBy: ReadonlyMap<string, ConstructPath>,
   hidden: ReadonlySet<string> = new Set(),
-): InferResult {
+  pipelineRoles: ReadonlyMap<string, ConstructPath> = new Map(),
+): IamResult {
   const ids = new Set(template.resources.map((resource) => resource.logicalId));
   const resolve = (value: Json | undefined) =>
     [...new Set(referencedIds(value))].filter((id) => ids.has(id));
   const warnings: string[] = [];
+  const cdkPipelines: (readonly [ConstructPath, string])[] = [];
   const grants = new Map<string, Grant>();
 
   const principalsOf = (role: string): ConstructPath[] => {
@@ -198,9 +205,14 @@ export function inferIam(
   };
 
   for (const policy of policySources(template, resolve)) {
+    const pipeline = policy.roles.every((role) => pipelineRoles.has(role))
+      ? pipelineRoles.get(policy.roles[0] as string)
+      : undefined;
+    const warn = (warning: string) =>
+      pipeline === undefined ? warnings.push(warning) : cdkPipelines.push([pipeline, warning]);
     const principals = [...new Set(policy.roles.flatMap(principalsOf))];
     if (principals.length === 0) {
-      warnings.push(
+      warn(
         `IAM policy ${policy.logicalId}: no element in this stack uses its roles; no relation inferred.`,
       );
       continue;
@@ -210,16 +222,14 @@ export function inferIam(
     for (const statement of statements.filter(isJsonObject)) {
       if (statement.Effect !== "Allow") continue;
       if (statement.NotAction !== undefined || statement.NotResource !== undefined) {
-        warnings.push(
-          `IAM policy ${policy.logicalId}: NotAction/NotResource statements are not inferred.`,
-        );
+        warn(`IAM policy ${policy.logicalId}: NotAction/NotResource statements are not inferred.`);
         continue;
       }
       const actions = list(statement.Action).filter((action) => typeof action === "string");
       if (actions.length === 0) continue;
       for (const resource of list(statement.Resource)) {
         if (resource === "*") {
-          warnings.push(
+          warn(
             `IAM policy ${policy.logicalId}: Resource "*" for ${actions.join(", ")}; no relation inferred.`,
           );
           continue;
@@ -231,7 +241,7 @@ export function inferIam(
         if (targets.length === 0) {
           const ids = referencedIds(resource);
           if (ids.length > 0 && ids.every((id) => hidden.has(id))) continue;
-          warnings.push(
+          warn(
             `IAM policy ${policy.logicalId}: resource ${JSON.stringify(resource)} is not in this stack; no relation inferred.`,
           );
           continue;
@@ -264,5 +274,5 @@ export function inferIam(
     };
   });
   edges.sort((a, b) => (a.from < b.from || (a.from === b.from && a.to < b.to) ? -1 : 1));
-  return { edges, warnings };
+  return { edges, warnings, cdkPipelines };
 }

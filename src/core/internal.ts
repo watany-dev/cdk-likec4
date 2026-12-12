@@ -1,6 +1,13 @@
 import type { CfnResource, Template, TreeNode } from "./assembly.js";
 import { PRINCIPAL_PROPERTY, referencedIds } from "./infer-iam.js";
-import { BUCKET_DEPLOYMENT_FQNS, isInternalConstruct } from "./registry.js";
+import { constructPath } from "./ir.js";
+import type { ConstructPath } from "./ir.js";
+import {
+  BUCKET_DEPLOYMENT_FQNS,
+  CDK_PIPELINES_FQN,
+  CDK_PIPELINES_ROLES,
+  isInternalConstruct,
+} from "./registry.js";
 
 const POLICY_TYPES: readonly string[] = ["AWS::IAM::Policy", "AWS::IAM::ManagedPolicy"];
 
@@ -15,6 +22,12 @@ function nodes(node: TreeNode): TreeNode[] {
   return [node, ...node.children.flatMap(nodes)];
 }
 
+/** `aws:cdk:path`, or the path of the tree.json node with the resource's logical id. */
+function resourcePathOf(stack: TreeNode): (resource: CfnResource) => ConstructPath | undefined {
+  const treePaths = new Map(nodes(stack).map((node) => [node.logicalId, node.path]));
+  return (resource) => resource.path ?? treePaths.get(resource.logicalId);
+}
+
 export interface Hidden {
   readonly template: Template;
   readonly hidden: ReadonlySet<string>;
@@ -26,8 +39,7 @@ export function hideInternal(stack: TreeNode, template: Template): Hidden {
     .filter((child) => isInternalConstruct(child.id, child.fqn))
     .map((child) => `${child.path}/`);
   const stackNodes = nodes(stack);
-  const treePaths = new Map(stackNodes.map((node) => [node.logicalId, node.path]));
-  const pathOf = (resource: CfnResource) => resource.path ?? treePaths.get(resource.logicalId);
+  const pathOf = resourcePathOf(stack);
   const deploymentLayers = stackNodes
     .filter((node) => node.fqn !== undefined && BUCKET_DEPLOYMENT_FQNS.includes(node.fqn))
     .flatMap((node) => node.children.filter((child) => child.fqn === AWS_CLI_LAYER_FQN))
@@ -83,4 +95,30 @@ export function hideInternal(stack: TreeNode, template: Template): Hidden {
     },
     hidden,
   };
+}
+
+const ROLE_FQN = "aws-cdk-lib.aws_iam.Role";
+
+/**
+ * The roles that a `pipelines.CodePipeline` below `stack` creates for itself (`CDK_PIPELINES_ROLES`),
+ * by the logical id of their `AWS::IAM::Role` in `template`, each with the path of its CodePipeline.
+ */
+export function cdkPipelinesRoles(
+  stack: TreeNode,
+  template: Template,
+): ReadonlyMap<string, ConstructPath> {
+  const pipelineOf = new Map<ConstructPath | undefined, ConstructPath>();
+  for (const pipeline of nodes(stack).filter((node) => node.fqn === CDK_PIPELINES_FQN))
+    for (const role of nodes(pipeline)) {
+      const below = role.path.slice(pipeline.path.length + 1);
+      if (role.fqn === ROLE_FQN && CDK_PIPELINES_ROLES.some((rule) => rule.test(below)))
+        pipelineOf.set(constructPath(`${role.path}/Resource`), pipeline.path);
+    }
+  const pathOf = resourcePathOf(stack);
+  return new Map(
+    template.resources.flatMap((resource) => {
+      const pipeline = pipelineOf.get(pathOf(resource));
+      return pipeline === undefined ? [] : [[resource.logicalId, pipeline] as const];
+    }),
+  );
 }

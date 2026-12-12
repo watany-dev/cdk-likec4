@@ -14,6 +14,7 @@ export interface FoldedStack {
 }
 
 export interface ResolvedTemplate {
+  readonly file: string;
   readonly template: Template;
   /** Reference → full construct path of the element that inference attaches relations to. */
   readonly absorbedBy: ReadonlyMap<string, ConstructPath>;
@@ -149,6 +150,7 @@ export function resolveStacks(
     templates.flatMap(({ template }) => template.exports.map(([name]) => name)),
   );
   return templates.map(({ file, stage, template, local, hidden }) => ({
+    file,
     template,
     absorbedBy: refsOf(file, local),
     hidden: new Set([
