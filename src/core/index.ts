@@ -3,7 +3,7 @@ import type { AssemblyFiles, StackLayout, TreeNode } from "./assembly.js";
 import { attach } from "./attach.js";
 import { resolveStacks } from "./cross-stack.js";
 import { compare, emit } from "./emit.js";
-import { extract, resourcePaths, scopeTemplates } from "./extract.js";
+import { extract, resourcePaths, scopeTemplates, withProducts } from "./extract.js";
 import { fold } from "./fold.js";
 import type { Element, Folded } from "./fold.js";
 import { inferEvents } from "./infer-events.js";
@@ -110,7 +110,11 @@ export function generate(input: GenerateInput): GenerateResult {
   const assembly = readAssembly(input.files);
   const warnings = assembly.manifests.flatMap(manifestWarnings);
   const tree = parseTree(assembly.tree);
-  const stacks = assembly.stacks.map(({ layout, templates }) => {
+  const drawn = assembly.stacks.map((stack) => ({
+    layout: stack.layout,
+    ...withProducts(tree, stack),
+  }));
+  const stacks = drawn.map(({ layout, templates }) => {
     const roots = scopeTemplates(layout, tree, templates).map(({ root }) => root);
     const hiddenByFile = new Map<string, ReadonlySet<string>>();
     const visible = templates.map((each, index) => {
@@ -171,7 +175,11 @@ export function generate(input: GenerateInput): GenerateResult {
     model: emit(merged.stacks, onePerDirection(edges)),
     warnings: [
       ...new Set(
-        [...warnings, ...results.flatMap((result) => result.warnings)].map(maskAccountIds),
+        [
+          ...warnings,
+          ...drawn.flatMap((stack) => stack.warnings),
+          ...results.flatMap((result) => result.warnings),
+        ].map(maskAccountIds),
       ),
     ].sort(),
   };

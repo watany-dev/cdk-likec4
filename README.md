@@ -215,6 +215,9 @@ Stage を含む `cdk.out` は、Stage を除いた construct path でスタッ�
 
 `NestedStack` のリソースは親スタックの `module` に入れます。親が `Parameters` で渡す値と、親が `Fn::GetAtt` で読む `Outputs` をたどるので、親子や兄弟のネストしたスタックをまたぐ関係（`jobs -[trigger]-> workersWorker`）も出ます。
 
+Service Catalog の製品（`CloudFormationProduct`）のテンプレートが `ProductStack` なら、そのリソースも製品を持つスタックの `module` に、`ProductStack` の名前の枠で入れます。
+`ProductStackHistory` の古いバージョン、`CloudFormationTemplate.fromAsset` のファイル、`fromUrl` の URL は中身を描けないので、バージョンごとに警告します。
+
 要素の ID は、スタックからの construct path を lowerCamelCase にしたものです（`Artifacts/Bucket` → `artifactsBucket`）。
 construct の名前を変えると ID も変わり、`check` が手書きファイルの参照切れとして知らせます。
 

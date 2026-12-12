@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { parseTree, readAssembly } from "../src/core/assembly.js";
 import type { StackLayout, StackTemplate, Template, TreeNode } from "../src/core/assembly.js";
 import { attach } from "../src/core/attach.js";
@@ -21,9 +22,29 @@ export interface TestStack {
   readonly nested?: Record<string, TestNestedStack>;
   /** `constructInfo.fqn` by stack-relative construct path. */
   readonly fqns?: { readonly [path: string]: string };
+  /** ProductStacks by stack-relative construct path. Their resource paths are relative to them. */
+  readonly productStacks?: Record<string, TestStack>;
+  /** AWS::ServiceCatalog::CloudFormationProduct resources by logical id. */
+  readonly products?: Record<string, TestProduct>;
   /** `properties.stackName` of the stack's artifact. */
   readonly stackName?: string;
 }
+
+export interface TestProduct {
+  /** Stack-relative construct path of the product resource. */
+  readonly path: string;
+  readonly versions: readonly TestVersion[];
+}
+
+/**
+ * One provisioning artifact: it loads the template of the ProductStack at a stack-relative path,
+ * an asset file holding `asset` (resource paths relative to the stack), or a URL.
+ */
+export type TestVersion = { readonly name?: string } & (
+  | { readonly productStack: string }
+  | { readonly asset: TestStack }
+  | { readonly url: string }
+);
 
 export interface TestNestedStack extends TestStack {
   /** `Parameters` of the parent's AWS::CloudFormation::Stack. */
@@ -34,6 +55,7 @@ interface MutableNode {
   id: string;
   path: string;
   constructInfo?: { fqn: string };
+  attributes?: { "aws:cdk:cloudformation:logicalId": string };
   children: Record<string, MutableNode>;
 }
 
@@ -51,39 +73,17 @@ export function nestedStackId(path: string): string {
   return `${path.replaceAll("/", "")}NestedStackResource`;
 }
 
-/** Adds the stack's templates to `files` and its constructs below `root`. */
-function addStack(
-  files: Record<string, Json>,
+/** Asset files of a stack's products by hash, each a sibling of the stack's template. */
+type Assets = Record<string, string>;
+
+const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
+
+function templateJson(
   root: MutableNode,
-  file: string,
-  { resources, outputs, nested = {}, fqns = {} }: TestStack,
-): void {
-  for (const resource of Object.values(resources))
-    if (resource.path !== undefined) nodeAt(root, resource.path);
-  for (const [path, fqn] of Object.entries(fqns)) nodeAt(root, path).constructInfo = { fqn };
-  const nestedResources = Object.entries(nested).map(([path, stack]) => {
-    const node = nodeAt(root, path);
-    node.constructInfo = { fqn: "aws-cdk-lib.NestedStack" };
-    const nestedFile = `${file.replace(/\.json$/, "")}.${path.replaceAll("/", "")}.nested.json`;
-    addStack(files, node, nestedFile, stack);
-    const cut = path.lastIndexOf("/");
-    const id = path.slice(cut + 1);
-    const resourcePath = `${path.slice(0, cut + 1)}${id}.NestedStack/${id}.NestedStackResource`;
-    nodeAt(root, resourcePath);
-    return [
-      nestedStackId(path),
-      {
-        Type: "AWS::CloudFormation::Stack",
-        ...(stack.parameters === undefined ? {} : { Properties: { Parameters: stack.parameters } }),
-        Metadata: {
-          "aws:cdk:path": `${root.path}/${resourcePath}`,
-          "aws:asset:path": nestedFile.slice(nestedFile.lastIndexOf("/") + 1),
-          "aws:asset:property": "TemplateURL",
-        },
-      },
-    ] as const;
-  });
-  files[file] = {
+  { resources, outputs }: TestStack,
+  more: readonly (readonly [string, Json])[] = [],
+): Json {
+  return {
     Resources: Object.fromEntries([
       ...Object.entries(resources).map(([logicalId, resource]) => [
         logicalId,
@@ -95,10 +95,98 @@ function addStack(
             : { Metadata: { "aws:cdk:path": `${root.path}/${resource.path}` } }),
         },
       ]),
-      ...nestedResources,
+      ...more,
     ]),
     ...(outputs === undefined ? {} : { Outputs: outputs }),
   };
+}
+
+/**
+ * Adds the stack's templates to `files` and its constructs below `root`. Returns `assets` with
+ * the asset files of its products added.
+ */
+function addStack(
+  files: Record<string, Json>,
+  root: MutableNode,
+  file: string,
+  stack: TestStack,
+  assets: Assets = {},
+): Assets {
+  const { resources, nested = {}, fqns = {}, productStacks = {}, products = {} } = stack;
+  for (const resource of Object.values(resources))
+    if (resource.path !== undefined) nodeAt(root, resource.path);
+  for (const [path, fqn] of Object.entries(fqns)) nodeAt(root, path).constructInfo = { fqn };
+  const directory = file.slice(0, file.lastIndexOf("/") + 1);
+  const stem = file.slice(directory.length).replace(/\.json$/, "");
+  const nestedResources = Object.entries(nested).map(([path, inner]) => {
+    const node = nodeAt(root, path);
+    node.constructInfo = { fqn: "aws-cdk-lib.NestedStack" };
+    const nestedFile = `${directory}${stem}.${path.replaceAll("/", "")}.nested.json`;
+    addStack(files, node, nestedFile, inner, assets);
+    const cut = path.lastIndexOf("/");
+    const id = path.slice(cut + 1);
+    const resourcePath = `${path.slice(0, cut + 1)}${id}.NestedStack/${id}.NestedStackResource`;
+    nodeAt(root, resourcePath);
+    return [
+      nestedStackId(path),
+      {
+        Type: "AWS::CloudFormation::Stack",
+        ...(inner.parameters === undefined ? {} : { Properties: { Parameters: inner.parameters } }),
+        Metadata: {
+          "aws:cdk:path": `${root.path}/${resourcePath}`,
+          "aws:asset:path": nestedFile.slice(directory.length),
+          "aws:asset:property": "TemplateURL",
+        },
+      },
+    ] as const;
+  });
+  const productStackFile = (path: string) =>
+    `${stem}.${path.replaceAll("/", "")}.product.template.json`;
+  for (const [path, productStack] of Object.entries(productStacks)) {
+    const node = nodeAt(root, path);
+    node.constructInfo = { fqn: "aws-cdk-lib.aws_servicecatalog.ProductStack" };
+    addStack(files, node, `${directory}${productStackFile(path)}`, productStack, assets);
+    // CDK writes every L1 construct's logical id to tree.json. Here only ProductStacks get them,
+    // because matching a product template needs them and other tests assume their absence.
+    for (const [logicalId, resource] of Object.entries(productStack.resources))
+      if (resource.path !== undefined)
+        nodeAt(node, resource.path).attributes = { "aws:cdk:cloudformation:logicalId": logicalId };
+  }
+  const productResources = Object.entries(products).map(([logicalId, { path, versions }]) => {
+    nodeAt(root, path);
+    const artifacts = versions.map((version): Json => {
+      let url: Json;
+      if ("url" in version) url = version.url;
+      else {
+        let name: string;
+        if ("productStack" in version) name = productStackFile(version.productStack);
+        else {
+          const template = templateJson(root, version.asset);
+          name = `asset.${sha256(JSON.stringify(template))}.json`;
+          files[`${directory}${name}`] = template;
+        }
+        const hash = sha256(name);
+        assets[hash] = name;
+        url = {
+          "Fn::Sub": `https://s3.\${AWS::Region}.\${AWS::URLSuffix}/cdk-assets/${hash}.json`,
+        };
+      }
+      return {
+        Info: { LoadTemplateFromURL: url },
+        ...(version.name === undefined ? {} : { Name: version.name }),
+      };
+    });
+    return [
+      logicalId,
+      {
+        Type: "AWS::ServiceCatalog::CloudFormationProduct",
+        Properties: { Name: logicalId, Owner: "o", ProvisioningArtifactParameters: artifacts },
+        Metadata: { "aws:cdk:path": `${root.path}/${path}` },
+      },
+    ] as const;
+  });
+  files[file] = templateJson(root, stack, [...nestedResources, ...productResources]);
+  return assets;
 }
 
 /**
@@ -115,19 +203,33 @@ export function stagedAssembly(stages: Record<string, Record<string, TestStack>>
     return {
       version: "55.0.0",
       artifacts: Object.fromEntries(
-        Object.entries(stacks).map(([stack, each]) => {
+        Object.entries(stacks).flatMap(([stack, each]): [string, Json][] => {
           const root = nodeAt(parent, stack);
-          addStack(files, root, `${dir}${stack}.template.json`, each);
-          return [
-            stack,
-            {
-              type: "aws:cloudformation:stack",
-              displayName: root.path,
-              properties: {
-                templateFile: `${stack}.template.json`,
-                ...(each.stackName === undefined ? {} : { stackName: each.stackName }),
-              },
+          const assets = addStack(files, root, `${dir}${stack}.template.json`, each);
+          const artifact = {
+            type: "aws:cloudformation:stack",
+            displayName: root.path,
+            properties: {
+              templateFile: `${stack}.template.json`,
+              ...(each.stackName === undefined ? {} : { stackName: each.stackName }),
             },
+          };
+          if (Object.keys(assets).length === 0) return [[stack, artifact]];
+          files[`${dir}${stack}.assets.json`] = {
+            version: "55.0.0",
+            files: Object.fromEntries(
+              Object.entries(assets).map(([hash, path]) => [
+                hash,
+                { source: { path, packaging: "file" }, destinations: {} },
+              ]),
+            ),
+          };
+          return [
+            [stack, { ...artifact, dependencies: [`${stack}.assets`] }],
+            [
+              `${stack}.assets`,
+              { type: "cdk:asset-manifest", properties: { file: `${stack}.assets.json` } },
+            ],
           ];
         }),
       ),
