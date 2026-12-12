@@ -190,6 +190,7 @@ export const ICON_RULES: readonly Rule<AwsIcon>[] = [
   ["AWS::KMS::*", "aws:key-management-service"],
   ["AWS::SecretsManager::*", "aws:secrets-manager"],
   ["AWS::SSM::*", "aws:systems-manager"],
+  ["AWS::ServiceCatalog::*", "aws:service-catalog"],
   ["AWS::CertificateManager::*", "aws:certificate-manager"],
   ["AWS::WAFv2::*", "aws:waf"],
   ["AWS::Route53::*", "aws:route-53"],
@@ -287,6 +288,15 @@ export const BUCKET_DEPLOYMENT_FQNS: readonly string[] = [
   "aws-cdk-lib.aws_s3_deployment.BucketDeployment",
   "aws-cdk-lib.aws_s3_deployment.DeployTimeSubstitutedFile",
 ];
+
+export const CDK_PIPELINES_FQN = "aws-cdk-lib.pipelines.CodePipeline";
+export const CDK_PIPELINES_ROLES = {
+  serviceRole: /^Pipeline\/Role$/,
+  codeBuildActionRole: /^CodeBuildActionRole$/,
+  selfMutationRole: /^UpdatePipeline\/SelfMutation\/Role$/,
+  assetPublishingRoles: /^Assets\/(?:File|Docker)Role$/,
+  sourceActionRole: /^Pipeline\/Source\/[^/]+\/CodePipelineActionRole$/,
+} as const;
 
 export const UNSPLIT_CONSTRUCT_FQNS: readonly string[] = ["aws-cdk-lib.custom_resources.Provider"];
 

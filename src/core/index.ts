@@ -3,7 +3,7 @@ import type { AssemblyFiles, StackLayout, TreeNode } from "./assembly.js";
 import { attach } from "./attach.js";
 import { resolveStacks } from "./cross-stack.js";
 import { compare, emit } from "./emit.js";
-import { extract, resourcePaths, scopeTemplates } from "./extract.js";
+import { extract, resourcePaths, scopeTemplates, withProducts } from "./extract.js";
 import { fold } from "./fold.js";
 import type { Element, Folded } from "./fold.js";
 import { inferDeploys } from "./infer-deploy.js";
@@ -13,7 +13,7 @@ import { inferIntegrations } from "./infer-integrations.js";
 import { inferNetwork } from "./infer-network.js";
 import { creditLogGroupsToSoleWriter, inferMetrics } from "./infer-metrics.js";
 import { inferRefs } from "./infer-refs.js";
-import { hideInternal } from "./internal.js";
+import { hideInternal, pipelineByDefaultPolicy } from "./internal.js";
 import { constructPath } from "./ir.js";
 import type { ConstructPath, Edge } from "./ir.js";
 import { InputError } from "./errors.js";
@@ -108,16 +108,39 @@ function mergeStages(stacks: readonly { layout: StackLayout; folded: Folded }[])
   };
 }
 
+function cdkPipelinesSummary(
+  warnings: readonly (readonly [pipeline: ConstructPath, warning: string])[],
+): string[] {
+  const byPipeline = new Map<ConstructPath, Set<string>>();
+  for (const [pipeline, warning] of warnings)
+    byPipeline.set(pipeline, (byPipeline.get(pipeline) ?? new Set()).add(maskAccountIds(warning)));
+  return [...byPipeline].map(
+    ([pipeline, distinct]) =>
+      `CDK Pipelines ${pipeline}: IAM warnings on the roles it creates are not listed (${distinct.size}); ` +
+      "they come from its own policies, and from any statement your code adds to those roles " +
+      "(rolePolicy, addToRolePolicy, grants, dockerCredentials).",
+  );
+}
+
 export function generate(input: GenerateInput): GenerateResult {
   const assembly = readAssembly(input.files);
   const warnings = assembly.manifests.flatMap(manifestWarnings);
   const tree = parseTree(assembly.tree);
-  const stacks = assembly.stacks.map(({ layout, templates }) => {
+  const pipelinePolicies = new Map<string, ReadonlyMap<string, ConstructPath | undefined>>();
+  const drawn = assembly.stacks.map((stack) => ({
+    layout: stack.layout,
+    ...withProducts(tree, stack),
+  }));
+  const stacks = drawn.map(({ layout, templates }) => {
     const roots = scopeTemplates(layout, tree, templates).map(({ root }) => root);
     const hiddenByFile = new Map<string, ReadonlySet<string>>();
     const visible = templates.map((each, index) => {
       const { template, hidden } = hideInternal(roots[index] as TreeNode, each.template);
       hiddenByFile.set(each.file, hidden);
+      pipelinePolicies.set(
+        each.file,
+        pipelineByDefaultPolicy(roots[index] as TreeNode, each.template),
+      );
       return { ...each, template };
     });
     const model = extract(layout, tree, visible);
@@ -158,10 +181,15 @@ export function generate(input: GenerateInput): GenerateResult {
   const byStack = stacks.map(({ stack }) => logged.slice(first, (first += stack.templates.length)));
   // For one direction, event sources win over integrations, integrations over IAM, IAM over
   // property references, and those over security group rules.
+  const iam = resolved.map(({ file, template, absorbedBy, hidden }) =>
+    inferIam(template, absorbedBy, hidden, pipelinePolicies.get(file)),
+  );
   const results = [
-    ...[inferEvents, inferIntegrations, inferIam, inferRefs].flatMap((infer) =>
+    ...[inferEvents, inferIntegrations].flatMap((infer) =>
       resolved.map(({ template, absorbedBy, hidden }) => infer(template, absorbedBy, hidden)),
     ),
+    ...iam,
+    ...resolved.map(({ template, absorbedBy, hidden }) => inferRefs(template, absorbedBy, hidden)),
     ...byStack.map(inferMetrics),
     ...groups.map(({ template, absorbedBy, hidden }) => inferNetwork(template, absorbedBy, hidden)),
     ...resolved.map(({ template, absorbedBy }, index) => ({
@@ -183,7 +211,12 @@ export function generate(input: GenerateInput): GenerateResult {
     model: emit(merged.stacks, onePerDirection(edges)),
     warnings: [
       ...new Set(
-        [...warnings, ...results.flatMap((result) => result.warnings)].map(maskAccountIds),
+        [
+          ...warnings,
+          ...drawn.flatMap((stack) => stack.warnings),
+          ...results.flatMap((result) => result.warnings),
+          ...cdkPipelinesSummary(iam.flatMap((result) => result.cdkPipelines)),
+        ].map(maskAccountIds),
       ),
     ].sort(),
   };

@@ -215,6 +215,9 @@ Stage を含む `cdk.out` は、Stage を除いた construct path でスタッ�
 
 `NestedStack` のリソースは親スタックの `module` に入れます。親が `Parameters` で渡す値と、親が `Fn::GetAtt` で読む `Outputs` をたどるので、親子や兄弟のネストしたスタックをまたぐ関係（`jobs -[trigger]-> workersWorker`）も出ます。
 
+Service Catalog の製品（`CloudFormationProduct`）のテンプレートが `ProductStack` なら、そのリソースも製品を持つスタックの `module` に、`ProductStack` の名前の枠で入れます。
+`ProductStackHistory` の古いバージョン、`CloudFormationTemplate.fromAsset` のファイル、`fromUrl` の URL は中身を描けないので、バージョンごとに警告します。
+
 要素の ID は、スタックからの construct path を lowerCamelCase にしたものです（`Artifacts/Bucket` → `artifactsBucket`）。
 construct の名前を変えると ID も変わり、`check` が手書きファイルの参照切れとして知らせます。
 
@@ -226,7 +229,7 @@ construct の名前を変えると ID も変わり、`check` が手書きファ�
 - 出力は `model.c4` だけです。デプロイモデルはまだないので、どの Stage に何があるかは図に出ません。
 - 同じ両端の関係を Stage ごとに推論すると、Stage の construct path 順で最初の Stage の関係を残します。根拠の logicalId が Stage 名を含む場合（`WorkerSqsEventSourceDevApiJobs...`）、その Stage 名が出ます。
 - 要素には LikeC4 同梱の AWS アイコン（`icon aws:lambda` など）を付けます。合うアイコンがない種別（`AWS::EC2::SecurityGroup` など）には付けません。アイコンは LikeC4 の UI（`likec4 start`）で描かれ、Graphviz の SVG には描かれません。
-- 推論できない関係（IAM の `Resource: "*"`、スタック外の ARN や外部 URL など）は警告して飛ばします。環境変数の参照から推論するのは Synthetics Canary の `RunConfig.EnvironmentVariables`（確度 medium）だけです。
+- 推論できない関係（IAM の `Resource: "*"`、スタック外の ARN や外部 URL など）は警告して飛ばします。CDK Pipelines（`pipelines.CodePipeline`）が自分で作るロールの警告は、パイプラインごとに件数だけの 1 行にまとめます。環境変数の参照から推論するのは Synthetics Canary の `RunConfig.EnvironmentVariables`（確度 medium）だけです。
 - CodePipeline の CloudFormation デプロイアクションの `TemplatePath` が同じ cloud assembly のスタックのテンプレートを指すとき、Pipeline → そのスタックに `deploys` の矢印を出します（CDK Pipelines の Stage のスタックが、別のアカウントやリージョンでもつながります）。
 
 今後の予定は [docs/spec.md のロードマップ](docs/spec.md#10-ロードマップ) にあります。仕様の詳細も同じ文書を参照してください。

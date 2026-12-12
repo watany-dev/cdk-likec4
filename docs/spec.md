@@ -50,6 +50,7 @@ synthの実行には [CDK Toolkit Library](https://docs.aws.amazon.com/ja_jp/cdk
 | `manifest.json`   | スタックのartifact、`environment`(account/region)、ネストしたassembly、pathごとのmetadata | StageとStackの列挙、ヒントの取得 |
 | `tree.json`       | `id`、`path`、`children`、`attributes`、`constructInfo.fqn`                               | construct木と、L1/L2/L3の判別    |
 | `*.template.json` | `Resources` の `Type`・`Properties`・`DependsOn`・`Metadata`、`Outputs` の `Export`       | リソースの実体と参照関係         |
+| `*.assets.json`   | `files` の `source.path`・`packaging`                                                     | 製品テンプレートの特定           |
 
 construct木のノードが持つ項目は、[toolkit-libの型定義](https://cdn.jsdelivr.net/npm/@aws-cdk/toolkit-lib@1.26.2/lib/api/tree.d.ts) で確認したものです。
 
@@ -59,6 +60,7 @@ construct木のノードが持つ項目は、[toolkit-libの型定義](https://c
 - `aws:cdk:path` のないリソースは、`tree.json` のノードの `attributes` にある `aws:cdk:cloudformation:logicalId` で探す(`CfnInclude` のリソースや、`cfnOptions.metadata` を置き換えたL1はパスを持たない)。どちらにもなければエラーで停止し、有効化の方法を案内する
 - Stageはネストしたcloud assemblyとして現れる。Stageがないアプリは `default` という1つのStageとして扱う
 - `NestedStack` のテンプレートは、親テンプレートの `AWS::CloudFormation::Stack` の `Metadata` にある `aws:asset:path`(`aws:asset:property` が `TemplateURL`)で探す。ネストしたスタックのリソースは、`tree.json` の `aws-cdk-lib.NestedStack` のノード(`P/X`)の下にあり、そのスタックのリソースは親テンプレートの `P/X.NestedStack/X.NestedStackResource` にある。logicalIdはテンプレートごとの名前空間なので、logicalIdからのパスの探索はテンプレートの範囲(ネストしたスタックの中に入らない部分木)に限る
+- Service Catalog の `ProductStack` のテンプレートは、製品(`AWS::ServiceCatalog::CloudFormationProduct`)の `ProvisioningArtifactParameters[].Info.LoadTemplateFromURL`(文字列か `Fn::Sub`)にある asset hash(`.json` の前の64桁の16進)で探す。スタックのartifactの `dependencies` にある `cdk:asset-manifest` の `properties.file` を読み、`files[hash].source.path`(`packaging` が `file`)をテンプレートとする。そのリソースが `tree.json` の `aws-cdk-lib.aws_servicecatalog.ProductStack` のノードの配下のL1とちょうど一致する(各リソースが配下のconstruct pathにあり、そのノードにlogicalIdがあれば同じで、logicalIdを持つ配下のL1がすべてある)ときだけ、そのProductStackの今のテンプレートとみなす。`ProductStackHistory` の古いスナップショット、`CloudFormationTemplate.fromAsset` のファイル、`fromUrl` のURLはこれに当たらない。logicalIdからのパスの探索はProductStackの中にも入らない
 - 未解決のTokenはテンプレート上で `Ref`、`Fn::GetAtt`、`Fn::ImportValue` などの組み込み関数になっている。これを参照として解析する
 - `manifest.json` のスキーマバージョンを検査し、未対応のバージョンは警告する
 
@@ -69,7 +71,7 @@ construct木のノードが持つ項目は、[toolkit-libの型定義](https://c
 - `manifest.json` のスタックは `type: aws:cloudformation:stack` のartifactで、`displayName` がスタックのconstruct path、`properties.templateFile` がテンプレートのファイル名。construct木は `type: cdk:tree` のartifactの `properties.file`(既定 `tree.json`)
 - `tree.json` のノードは `id`、`path`(Appは空文字)、子のidをキーにした `children`、`constructInfo.fqn` を持つ。L1のノードは `attributes` に `aws:cdk:cloudformation:type` と `aws:cdk:cloudformation:logicalId` を持つ
 - `*.metadata.json` は `aws:cdk:creationStack` に絶対パスを含むため読まない
-- 現在の実装(P0)は既存の `cdk.out` だけを `node:fs` で読む。ルートの `manifest.json` から、Stage(`cdk:cloud-assembly` の `properties.directoryName` にあるネストしたassembly、入れ子も含む)の `manifest.json`、各スタックのテンプレート、`NestedStack` のテンプレートをたどって読み、スタックごとに処理する(§6のスタック間の参照、§7の `model.c4` の形)。Stageごとのスタックは論理モデルで1つにまとめる(§5「論理要素の同一性」)。テンプレートを特定できない `NestedStack`(`aws:asset:path` がない)、パスを特定できないリソース、`tree.json` とテンプレートの不一致、Stageによって種別かアイコンが変わる要素は、原因と直し方を示して終了コード2で止める。manifestのメジャーバージョンが55以外なら警告する。`--out` に書き込めない場合も終了コード2で止める。`check` は同じ生成を行い、`--out` の `model.c4` とバイト単位で比べる。違うか存在しなければ最初に違う行番号と `gen` の実行例を示して1、`model.c4` を読めなければ2。一致したら `--out` の親ディレクトリ(§7の `architecture/`)をLikeC4のAPIでワークスペースとして読み、手書きファイルが消えたIDを参照しているなどエラーが1件でもあれば、`<ファイル>:<行>: <メッセージ>` を(ファイル, 行, メッセージ)の順に重複なく示して1、なければ0。各エラーは1行で、複数行のメッセージは空でない最初と最後の行を前後に空白を置いた `...` でつなぎ、メッセージ中のワークスペースの絶対パスは `--out` から作るパスに置き換える。LikeC4自身のコンソール出力は抑える。`likec4`(peerDependency)を読み込めなければ2。どの場合も何も書き込まない。警告とエラーはstderrに出す。12桁のaccount IDは、`model.c4`(ID、タイトル、`description`、`cdkPath`、根拠)と警告・エラーのどれでも `************` にマスクする
+- 現在の実装(P0)は既存の `cdk.out` だけを `node:fs` で読む。ルートの `manifest.json` から、Stage(`cdk:cloud-assembly` の `properties.directoryName` にあるネストしたassembly、入れ子も含む)の `manifest.json`、各スタックのテンプレート、`NestedStack` のテンプレート、Service Catalog の製品が読むテンプレート(製品を持つスタックだけasset manifestを読む)をたどって読み、スタックごとに処理する(§6のスタック間の参照、§7の `model.c4` の形)。Stageごとのスタックは論理モデルで1つにまとめる(§5「論理要素の同一性」)。テンプレートを特定できない `NestedStack`(`aws:asset:path` がない)、パスを特定できないリソース、`tree.json` とテンプレートの不一致、Stageによって種別かアイコンが変わる要素は、原因と直し方を示して終了コード2で止める。manifestのメジャーバージョンが55以外なら警告する。製品のバージョンが読むテンプレートがassemblyのファイルでないか、ProductStackの今のテンプレートでなければ、製品のconstruct pathとバージョン名(なければ位置)を示して、そのリソースを図に描かないことを警告する。`--out` に書き込めない場合も終了コード2で止める。`check` は同じ生成を行い、`--out` の `model.c4` とバイト単位で比べる。違うか存在しなければ最初に違う行番号と `gen` の実行例を示して1、`model.c4` を読めなければ2。一致したら `--out` の親ディレクトリ(§7の `architecture/`)をLikeC4のAPIでワークスペースとして読み、手書きファイルが消えたIDを参照しているなどエラーが1件でもあれば、`<ファイル>:<行>: <メッセージ>` を(ファイル, 行, メッセージ)の順に重複なく示して1、なければ0。各エラーは1行で、複数行のメッセージは空でない最初と最後の行を前後に空白を置いた `...` でつなぎ、メッセージ中のワークスペースの絶対パスは `--out` から作るパスに置き換える。LikeC4自身のコンソール出力は抑える。`likec4`(peerDependency)を読み込めなければ2。どの場合も何も書き込まない。警告とエラーはstderrに出す。12桁のaccount IDは、`model.c4`(ID、タイトル、`description`、`cdkPath`、根拠)と警告・エラーのどれでも `************` にマスクする
 
 ## 4. 中間モデル(IR)
 
@@ -90,7 +92,7 @@ interface Node {
   fqn?: string; // constructInfo.fqn
   cfnType?: string; // 例: 'AWS::Lambda::Function'
   logicalId?: string;
-  templateFile?: string; // リソースを宣言したテンプレート。NestedStackは親と別のファイル
+  templateFile?: string; // リソースを宣言したテンプレート。NestedStackとProductStackは親と別のファイル
   env?: { account?: string; region?: string };
   hints?: Hints; // CDK側ヒント
   props?: Record<string, unknown>; // 許可リストにある項目だけ
@@ -153,6 +155,7 @@ L2/L3 constructを論理モデルの要素に、StageとStackをデプロイモ�
 - 同じ論理要素の `cfnTypes` はStageの和集合。kindかアイコンがStageによって変わる場合はエラーで止める。`cdkPath` もStageを除いたパスにする
 - 同じ両端の関係がStageごとにあれば、Stageのconstruct path順で最初のものを残す。両端がStageを除くと同じ要素になる関係は出さない
 - `NestedStack` は親スタックの中のconstructとして扱い、そのリソースは親スタックの `module` に入る。ネストしたスタック自身の `AWS::CloudFormation::Stack` は要素にしない
+- Service Catalog の `ProductStack` も、製品がその今のテンプレートを読むなら、製品を持つスタックの中のconstructとして扱い、そのリソースはそのスタックの `module` に入る。製品と `ProductStack` はそれぞれ要素や枠になる。テンプレートはService Catalogが後で別の場所にデプロイするので、その `Outputs` の `Export` はexportとして数えない
 
 **畳み込みの既定規則**
 
@@ -294,6 +297,10 @@ construct の木で決めた要素のうち、単独では構成を説明しな�
 - 呼び出す側は、ポリシーの `Roles` が参照するロールを、トップレベルのプロパティ名が `Role` または `RoleArn` で終わるプロパティ(Lambdaの `Role`、ECSタスク定義の `TaskRoleArn`・`ExecutionRoleArn` など)で参照するリソースの要素。ECSでは関係の起点はタスク定義の要素で、タスク定義がサービスに畳まれていればサービスの要素になる。該当がなければロールを吸収した要素、それもなければ警告する
 - 呼び出される側は、Resourceの `Ref`・`Fn::GetAtt`・`Fn::Join`・`Fn::Sub` が指すlogicalIdを吸収した要素と、`Fn::ImportValue` が指す他スタックの要素(後述の解決の規則)。スタック外のARNは警告して飛ばす
 - 根拠は `<ポリシーのlogicalId>: <アクション, ...>` の形で、ポリシーごとに1件
+- CDK Pipelines(fqnが `aws-cdk-lib.pipelines.CodePipeline` のconstruct)が自分で作るロールの `DefaultPolicy` の警告は、1件ずつ出さずに CodePipeline ごとに1行 `CDK Pipelines <constructのパス>: IAM warnings on the roles it creates are not listed (<件数>); ...` にまとめる。これらはbootstrapロール、CodeStar接続、別リージョンのreplicationバケット、`Resource "*"` を指し、利用者のコードを変えても消えないため。関係の推論は変えないので図は同じになる
+  - 対象のロールは、CodePipelineの下のconstruct pathとfqn(`aws-cdk-lib.aws_iam.Role`)で決める。表は `src/core/registry.ts` の `CDK_PIPELINES_ROLES` で、`Pipeline/Role`(CodePipelineのサービスロール)、`CodeBuildActionRole`、`UpdatePipeline/SelfMutation/Role`、`Assets/FileRole`・`Assets/DockerRole`、`Pipeline/Source/<アクション>/CodePipelineActionRole`(ソース接続などのアクションのロール)。ロール名やARNの文字列では判定しない
+  - まとめるのは、パスが対象のロールの `DefaultPolicy/Resource` で、`Roles` が解決するロールがちょうど1つのポリシーだけ。利用者が `new iam.Policy` で対象のロールに付けたポリシー、利用者のロールにも付いたポリシー、利用者が渡したロール(`CodeBuildStep` の `role` など)、各Stepが作るプロジェクトのロール、利用者が足したステージのアクションのロールの警告は今までどおり1件ずつ出す
+  - 利用者のコードが対象のロールに足す文(`codeBuildDefaults` などの `rolePolicy`、`addToRolePolicy`、`grant*`、`dockerCredentials`、利用者が渡す artifact バケットなど)は、CDK Pipelinesの文と同じ `DefaultPolicy` に入り、テンプレートからは見分けられない。その警告も件数に入るので、まとめの行でこれらに触れる
 
 **イベントソースからの推論(P1の実装)**
 
