@@ -125,6 +125,32 @@ describe("hiding CDK internal handlers", () => {
     expect(generate(input)).toEqual(baseline);
   });
 
+  it("drops a managed policy on a handler's role that a user's resource names in another property", () => {
+    const input = asm({
+      ...user,
+      ...handler("Lr", `LogRetention${HEX}`),
+      LrRoleExtra: {
+        type: "AWS::IAM::ManagedPolicy",
+        path: "Extra/Resource",
+        properties: { PolicyDocument: statement(getAtt("Bucket")) },
+      },
+      Param: {
+        type: "AWS::SSM::Parameter",
+        path: "Param/Resource",
+        properties: { Value: { Ref: "LrRoleExtra" } },
+      },
+    });
+    const template = input.files["S.template.json"] as {
+      Resources: Record<string, { Properties?: Record<string, Json> }>;
+    };
+    (template.Resources.LrRole as { Properties?: Json }).Properties = {
+      ManagedPolicyArns: [{ Ref: "LrRoleExtra" }],
+    };
+    expect(generate(input).warnings.filter((warning) => warning.includes("LrRoleExtra"))).toEqual(
+      [],
+    );
+  });
+
   it("keeps the policies of a user's role that a user's resource also runs with, or that nothing runs with", () => {
     const shared = asm({ ...user, ...handler("Lr", `LogRetention${HEX}`, getAtt("FnRole")) });
     expect(generate(shared).model).toBe(baseline.model);
