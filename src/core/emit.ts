@@ -112,9 +112,22 @@ const SPLIT_VIEWS: readonly {
   readonly view: string;
   readonly title: string;
   readonly kindAt: readonly ("target" | "source")[];
+  readonly hidesModules: boolean;
 }[] = [
-  { kind: "alarm", view: "alarms", title: "Alarms", kindAt: ["source"] },
-  { kind: "key", view: "encryption", title: "Encryption", kindAt: ["target", "source"] },
+  {
+    kind: "alarm",
+    view: "alarms",
+    title: "Alarms",
+    kindAt: ["source", "target"],
+    hidesModules: false,
+  },
+  {
+    kind: "key",
+    view: "encryption",
+    title: "Encryption",
+    kindAt: ["target", "source"],
+    hidesModules: true,
+  },
 ];
 
 /** Kinds that leave the default views for a view of their own. */
@@ -233,7 +246,10 @@ function relationLines(indent: string, relation: Edge & { fromRef: string; toRef
  * relations inside a module use short ids, relations between modules follow the modules.
  */
 export function emit(
-  unmaskedStacks: readonly Pick<Folded, "stackPath" | "elements">[],
+  unmaskedStacks: readonly (Pick<Folded, "stackPath" | "elements"> & {
+    /** The CloudFormation stack name, the module's title when its construct id holds an account ID. */
+    readonly stackName?: string | undefined;
+  })[],
   unmaskedEdges: readonly Edge[],
 ): string {
   const mask = (path: string) => constructPath(maskAccountIds(path));
@@ -242,8 +258,16 @@ export function emit(
   const ends = new Map<ConstructPath, End>();
   const modules = unmaskedStacks.map((unmasked) => {
     const stackPath = mask(unmasked.stackPath);
-    const title = stackPath.split("/").at(-1) as string;
-    const moduleId = toId(title);
+    const constructId = stackPath.split("/").at(-1) as string;
+    const moduleId = toId(constructId);
+    const { stackName } = unmasked;
+    // A masked account ID means nothing to a reader; the stack name says what the stack is.
+    const title =
+      constructId !== unmasked.stackPath.split("/").at(-1) &&
+      stackName !== undefined &&
+      maskAccountIds(stackName) === stackName
+        ? stackName
+        : constructId;
     const other = stackOfModule.get(moduleId);
     if (other !== undefined)
       throw new InputError(
@@ -437,7 +461,7 @@ export function emit(
                 ]),
                 ...splits.slice(0, index).flatMap((earlier) => earlier.claimed),
                 // LikeC4 adds the module boxes of a relation between modules that two includes match.
-                ...(several && split.kindAt.length > 1 ? ["exclude * where kind is module"] : []),
+                ...(several && split.hidesModules ? ["exclude * where kind is module"] : []),
               ],
             },
           ],

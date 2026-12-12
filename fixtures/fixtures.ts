@@ -6,6 +6,7 @@ import { defineApp as customResources } from "./custom-resources/app.js";
 import { defineApp as ecsFargate } from "./ecs-fargate/app.js";
 import { defineApp as eventDriven } from "./event-driven/app.js";
 import { defineApp as multiStack } from "./multi-stack/app.js";
+import { defineApp as serviceCatalog } from "./service-catalog/app.js";
 import { defineApp as stageNested } from "./stage-nested/app.js";
 
 export const FIXTURES = {
@@ -15,6 +16,7 @@ export const FIXTURES = {
   "ecs-fargate": ecsFargate,
   "event-driven": eventDriven,
   "multi-stack": multiStack,
+  "service-catalog": serviceCatalog,
   "stage-nested": stageNested,
 } as const satisfies Record<string, (app: App) => void>;
 

@@ -16,6 +16,12 @@ export type ElementKind =
   | "registry"
   | "key"
   | "alarm"
+  | "network"
+  | "security"
+  | "management"
+  | "filesystem"
+  | "analytics"
+  | "instance"
   | "resource";
 
 type Rule<T> = readonly [pattern: string, value: T];
@@ -42,10 +48,31 @@ export const KIND_RULES: readonly Rule<ElementKind>[] = [
   ["AWS::CloudFront::Distribution", "cdn"],
   ["AWS::ECS::Cluster", "ecs"],
   ["AWS::ECS::TaskDefinition", "ecs"],
-  ["AWS::ECR::Repository", "registry"],
+  ["AWS::ECR::*", "registry"],
   ["AWS::KMS::Key", "key"],
   ["AWS::CloudWatch::Alarm", "alarm"],
   ["AWS::CloudWatch::CompositeAlarm", "alarm"],
+  ["AWS::EC2::VPC", "network"],
+  ["AWS::EC2::Subnet", "network"],
+  ["AWS::EC2::NatGateway", "network"],
+  ["AWS::EC2::InternetGateway", "network"],
+  ["AWS::EC2::VPCEndpoint", "network"],
+  ["AWS::WAFv2::*", "security"],
+  ["AWS::GuardDuty::*", "security"],
+  ["AWS::SecurityHub::*", "security"],
+  ["AWS::LakeFormation::*", "security"],
+  ["AWS::CloudWatch::*", "management"],
+  ["AWS::Logs::*", "management"],
+  ["AWS::Synthetics::*", "management"],
+  ["AWS::CloudTrail::*", "management"],
+  ["AWS::Config::*", "management"],
+  ["AWS::Chatbot::*", "management"],
+  ["AWS::FSx::*", "filesystem"],
+  ["AWS::EFS::*", "filesystem"],
+  ["AWS::Glue::*", "analytics"],
+  ["AWS::Athena::*", "analytics"],
+  ["AWS::EC2::Instance", "instance"],
+  ["AWS::AutoScaling::AutoScalingGroup", "instance"],
 ];
 
 type LikeC4Color =
@@ -80,6 +107,12 @@ export const KIND_STYLES: {
   cdn: { color: "indigo", shape: "rectangle" },
   key: { color: "slate", shape: "rectangle" },
   alarm: { color: "red", shape: "rectangle" },
+  instance: { color: "amber", shape: "rectangle" },
+  filesystem: { color: "green", shape: "storage" },
+  network: { color: "indigo", shape: "rectangle" },
+  analytics: { color: "indigo", shape: "rectangle" },
+  security: { color: "red", shape: "rectangle" },
+  management: { color: "slate", shape: "rectangle" },
   resource: { color: "gray", shape: "rectangle" },
 };
 
@@ -99,6 +132,7 @@ export const RELATION_STYLES: {
   trigger: { title: "triggers", color: "secondary", line: "dashed" },
   publish: { title: "publishes", color: "secondary", line: "dashed" },
   uses: { title: "uses", color: "gray", line: "dotted" },
+  monitor: { title: "monitors", color: "red", line: "dashed" },
   depends: { title: "depends on", color: "muted", line: "dotted" },
 };
 
@@ -134,6 +168,7 @@ export const ICON_RULES: readonly Rule<AwsIcon>[] = [
   ["AWS::EC2::InternetGateway", "aws:virtual-private-cloud"],
   ["AWS::EC2::VPCEndpoint", "aws:private-link"],
   ["AWS::EFS::*", "aws:efs"],
+  ["AWS::FSx::*", "aws:fsx"],
   ["AWS::ElastiCache::*", "aws:elasti-cache"],
   ["AWS::OpenSearchService::*", "aws:open-search-service"],
   ["AWS::DocDB::*", "aws:document-db"],
@@ -150,6 +185,7 @@ export const ICON_RULES: readonly Rule<AwsIcon>[] = [
   ["AWS::KMS::*", "aws:key-management-service"],
   ["AWS::SecretsManager::*", "aws:secrets-manager"],
   ["AWS::SSM::*", "aws:systems-manager"],
+  ["AWS::ServiceCatalog::*", "aws:service-catalog"],
   ["AWS::CertificateManager::*", "aws:certificate-manager"],
   ["AWS::WAFv2::*", "aws:waf"],
   ["AWS::Route53::*", "aws:route-53"],
@@ -158,6 +194,10 @@ export const ICON_RULES: readonly Rule<AwsIcon>[] = [
   ["AWS::Synthetics::*", "aws:cloud-watch"],
   ["AWS::CloudTrail::*", "aws:cloud-trail"],
   ["AWS::Chatbot::*", "aws:chatbot"],
+  ["AWS::Config::*", "aws:config"],
+  ["AWS::GuardDuty::*", "aws:guard-duty"],
+  ["AWS::SecurityHub::*", "aws:security-hub"],
+  ["AWS::LakeFormation::*", "aws:lake-formation"],
   ["AWS::Backup::*", "aws:backup"],
   ["AWS::Batch::*", "aws:batch"],
   ["AWS::CodeBuild::*", "aws:code-build"],
@@ -218,6 +258,7 @@ export const ATTACH_RULES: readonly AttachRule[] = [
     outgoing: ["ResourceId"],
   },
   { accessory: "AWS::WAFv2::WebACLAssociation", owners: ["*"], outgoing: ["ResourceArn"] },
+  { accessory: "AWS::KMS::Alias", owners: ["AWS::KMS::Key"], outgoing: ["TargetKeyId"] },
 ];
 
 /**

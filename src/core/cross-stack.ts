@@ -7,7 +7,7 @@ import { constructPath } from "./ir.js";
 import type { ConstructPath, Json, Model, Node } from "./ir.js";
 
 export interface FoldedStack {
-  readonly stack: StackInput;
+  readonly stack: Pick<StackInput, "layout" | "templates">;
   readonly model: Model;
   readonly folded: Folded;
   readonly hidden: ReadonlyMap<string, ReadonlySet<string>>;
