@@ -1,4 +1,3 @@
-import { compare } from "./compare.js";
 import type { Config, Rename } from "./config.js";
 import { InputError } from "./errors.js";
 import { constructPath } from "./ir.js";
@@ -153,7 +152,7 @@ export function names(stacks: readonly NamedStack[], config: Config): Names {
   ]);
   const renames = new Map<ConstructPath, readonly [key: string, to: Rename]>();
   const unknown: string[] = [];
-  for (const [key, to] of [...config.rename].sort(([a], [b]) => compare(a, b))) {
+  for (const [key, to] of config.rename) {
     const named = paths.filter((path) => path === key || maskAccountIds(path) === key);
     const [path] = named;
     if (path === undefined) unknown.push(key);
@@ -189,11 +188,10 @@ export function names(stacks: readonly NamedStack[], config: Config): Names {
     for (const { path } of elements) {
       const cdkPath = constructPath(`${stackPath}/${path}`);
       const renamed = renames.get(cdkPath);
-      const module = renamed?.[1].module;
-      if (renamed !== undefined && module !== undefined && module !== moduleId)
+      if (renamed?.[1].module !== undefined && renamed[1].module !== moduleId)
         throw new InputError(
           `${file} renames ${JSON.stringify(renamed[0])} to ` +
-            `${JSON.stringify(`${module}.${renamed[1].id}`)}, ` +
+            `${JSON.stringify(`${renamed[1].module}.${renamed[1].id}`)}, ` +
             `but the element is in the module ${moduleId}.`,
           `Write ${moduleId}.${renamed[1].id}, or the element id alone.`,
         );

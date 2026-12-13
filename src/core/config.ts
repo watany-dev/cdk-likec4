@@ -35,6 +35,7 @@ export interface Rename {
 export interface Config {
   /** The config file as the user gave it, for messages. */
   readonly file: string;
+  /** In key order, so that errors come in the same order whatever order the file wrote them. */
   readonly rename: ReadonlyMap<string, Rename>;
   readonly title: ReadonlyMap<string, string>;
   readonly describe: ReadonlyMap<string, string>;
