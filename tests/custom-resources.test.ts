@@ -115,6 +115,31 @@ describe("custom resources named by Ref", () => {
     expect(unused.model).not.toContain(element);
   });
 
+  it("leaves out one behind an Outputs attribute that no nested stack's output defines", () => {
+    const leftOut = (name: Json, nested: TestStack["nested"] = {}) => {
+      const result = generate(
+        multiStackAssembly({
+          S: {
+            resources: {
+              C: cluster,
+              Other: { type: "AWS::SQS::Queue", path: "Other/Resource" },
+              N: nodegroup(name),
+            },
+            nested,
+          },
+        }),
+      );
+      expect(result.model).not.toContain("resource 'Resource'");
+    };
+    leftOut({ "Fn::GetAtt": ["Other", "Outputs.Name"] });
+    leftOut(
+      { "Fn::GetAtt": [nestedStackId("Inner"), "Outputs.Missing"] },
+      {
+        Inner: { resources: { C: cluster }, outputs: { Name: { Value: ref("C") } } },
+      },
+    );
+  });
+
   it("follows a Ref that a nested stack's Parameters or Outputs wrap in another function", () => {
     const join: Json = { "Fn::Join": ["-", [ref("C"), "q"]] };
     const flat = generate(

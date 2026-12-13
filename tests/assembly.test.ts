@@ -377,6 +377,36 @@ describe("parseTemplate", () => {
       ["/cdk/exports/E/a", { Ref: "Q" }],
     ]);
   });
+  it("reads a nested stack from the TemplateURL asset of an AWS::CloudFormation::Stack, sorted by logical id", () => {
+    const stack = (metadata: Json) => ({ Type: "AWS::CloudFormation::Stack", Metadata: metadata });
+    const asset = (path: string, property = "TemplateURL") => ({
+      "aws:asset:path": path,
+      "aws:asset:property": property,
+    });
+    const parsed = parseTemplate(
+      {
+        Resources: {
+          C: stack(asset("C.nested.json")),
+          A: stack(asset("A.nested.json")),
+          B: stack(asset("B.nested.json")),
+          Body: stack(asset("Body.json", "TemplateBody")),
+          NoAsset: stack({ "aws:asset:property": "TemplateURL" }),
+          Bucket: { Type: "AWS::S3::Bucket", Metadata: asset("Bucket.json") },
+        },
+      },
+      "S.template.json",
+    );
+    expect(parsed.nestedStacks).toEqual([
+      ["A", "A.nested.json"],
+      ["B", "B.nested.json"],
+      ["C", "C.nested.json"],
+    ]);
+    expect(
+      inputError(() =>
+        parseTemplate({ Resources: { N: stack(asset("../N.nested.json")) } }, "S.template.json"),
+      ).message,
+    ).toMatch(/^S\.template\.json resource N Metadata aws:asset:path \(\.\.\/N\.nested\.json\) /);
+  });
   it("rejects templates without resources or types", () => {
     expect(inputError(() => parseTemplate({}, "S.template.json")).message).toMatch(
       /^S\.template\.json Resources must be a JSON object/,

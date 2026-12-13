@@ -156,6 +156,20 @@ describe("extract", () => {
     );
     expect(message(() => extract(layout, tree, template("S")))).toMatch(/not a construct/);
   });
+  it("lists nodes by construct path in code unit order", () => {
+    const { nodes } = run({
+      A: { type: "AWS::S3::Bucket", path: "A/B/Resource" },
+      D: { type: "AWS::S3::Bucket", path: "A-x/Resource" },
+    });
+    expect(nodes.map(({ id }) => id)).toEqual([
+      "S",
+      "S/A",
+      "S/A-x",
+      "S/A-x/Resource",
+      "S/A/B",
+      "S/A/B/Resource",
+    ]);
+  });
   it("rejects two resources with the same path", () => {
     expect(
       message(() =>
@@ -165,13 +179,13 @@ describe("extract", () => {
         }),
       ),
     ).toMatch(
-      /^S\.template\.json resource A and S\.template\.json resource C share aws:cdk:path S\/B\/Resource\.\nFix: /,
+      /^S\.template\.json resource A and S\.template\.json resource C share aws:cdk:path S\/B\/Resource\.\nFix: Give each resource its own construct/,
     );
   });
   it("rejects a stack path that tree.json does not have", () => {
     const tree = { tree: { id: "App", path: "", children: { T: { id: "T", path: "T" } } } };
     expect(message(() => run({}, tree))).toMatch(
-      /^tree\.json has no construct at the stack path S\.\nFix: /,
+      /^tree\.json has no construct at the stack path S\.\nFix: Re-run `cdk synth`/,
     );
   });
 });
