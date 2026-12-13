@@ -18,6 +18,7 @@ import { creditLogGroupsToSoleWriter, inferMetrics } from "./infer-metrics.js";
 import { inferRefs } from "./infer-refs.js";
 import { hideInternal, libraryIam, pipelineByDefaultPolicy } from "./internal.js";
 import type { Hidden } from "./internal.js";
+import { internals } from "./internals.js";
 import { constructPath } from "./ir.js";
 import type { ConstructPath, Edge } from "./ir.js";
 import { InputError } from "./errors.js";
@@ -224,12 +225,21 @@ function build(input: GenerateInput): {
         parent,
       })),
     );
+    const inside = internals(
+      folded,
+      templates.map((each, index) => ({
+        ...each,
+        ...(scoped[index] as (typeof scoped)[number]),
+        hidden: hiddenByFile.get(each.file) as ReadonlySet<string>,
+      })),
+    );
     return {
       stack: { layout, templates: visible },
       model,
       folded,
       uses,
       hidden: hiddenByFile,
+      internals: inside,
       explained: {
         originals: templates.map((each, index) => ({
           ...each,
@@ -291,8 +301,15 @@ function build(input: GenerateInput): {
     ...byStack.map(inferMetrics),
     ...groups.map(({ template, absorbedBy, hidden }) => inferNetwork(template, absorbedBy, hidden)),
     { edges: actions.flat().filter(({ kind }) => kind !== "deploy"), warnings: [] },
+    { edges: stacks.flatMap((each) => each.internals.edges), warnings: [] },
   ];
-  const merged = mergeStages(stacks.map(({ stack, folded }) => ({ layout: stack.layout, folded })));
+  // Only the model gets CDK's internals; inference above sees none of them.
+  const merged = mergeStages(
+    stacks.map(({ stack, folded, internals: inside }) => ({
+      layout: stack.layout,
+      folded: { ...folded, elements: [...folded.elements, ...inside.elements] },
+    })),
+  );
   const edges = results.flatMap((result) =>
     result.edges
       .map((edge) => ({
@@ -325,54 +342,63 @@ function build(input: GenerateInput): {
     for (const [full, logical] of merged.logical)
       fullPaths.set(logical, [...(fullPaths.get(logical) ?? []), full].sort(compare));
     const logicalOf = (full: string) => merged.logical.get(constructPath(full)) as ConstructPath;
-    const resources = stacks.flatMap(({ stack, model, folded, explained }): ExplainResource[] => {
-      const { stackPath } = stack.layout;
-      const module = logicalOf(stackPath);
-      return explained.originals.flatMap(({ file, template, paths: declared }) => {
-        const paths = resourcePaths(model, file);
-        const nested = new Map(template.nestedStacks);
-        const reasons = explained.reasons.get(file) as Hidden["reasons"];
-        return template.resources.map((resource): ExplainResource => {
-          const hidden = reasons.get(resource.logicalId);
-          const full = declared.get(resource.logicalId) as ConstructPath;
-          const path = paths.get(resource.logicalId);
-          const element = path === undefined ? undefined : folded.absorbedBy.get(path);
-          const foldedInto =
-            path === undefined ? undefined : explained.prefolded.absorbedBy.get(path);
-          const nestedFile = nested.get(resource.logicalId);
-          const fate: Fate =
-            hidden !== undefined
-              ? { drawn: "hidden", reason: hidden }
-              : nestedFile !== undefined
-                ? { drawn: "nested-stack", file: nestedFile }
-                : element === undefined
-                  ? { drawn: "auxiliary" }
-                  : {
-                      drawn: "element",
-                      element: logicalOf(`${stackPath}/${element}`),
-                      ...(foldedInto === element || foldedInto === undefined
-                        ? {}
-                        : {
-                            attachedFrom: {
-                              path: constructPath(`${module}/${foldedInto}`),
-                              type: explained.prefolded.elements.find(
-                                (each) => each.path === foldedInto,
-                              )?.primaryType as string,
-                            },
-                          }),
-                    };
-          return {
-            module,
-            file,
-            logicalId: resource.logicalId,
-            type: resource.type,
-            path: full,
-            logicalPath: constructPath(`${module}${full.slice(stackPath.length)}`),
-            fate,
-          };
+    const resources = stacks.flatMap(
+      ({ stack, model, folded, explained, internals: inside }): ExplainResource[] => {
+        const { stackPath } = stack.layout;
+        const module = logicalOf(stackPath);
+        return explained.originals.flatMap(({ file, template, paths: declared }) => {
+          const paths = resourcePaths(model, file);
+          const nested = new Map(template.nestedStacks);
+          const reasons = explained.reasons.get(file) as Hidden["reasons"];
+          return template.resources.map((resource): ExplainResource => {
+            const hidden = reasons.get(resource.logicalId);
+            const full = declared.get(resource.logicalId) as ConstructPath;
+            const path = paths.get(resource.logicalId);
+            const element = path === undefined ? undefined : folded.absorbedBy.get(path);
+            const foldedInto =
+              path === undefined ? undefined : explained.prefolded.absorbedBy.get(path);
+            const nestedFile = nested.get(resource.logicalId);
+            const internal = inside.members.get(file)?.get(resource.logicalId);
+            const fate: Fate =
+              internal !== undefined
+                ? {
+                    drawn: "internal",
+                    element: logicalOf(`${stackPath}/${internal}`),
+                    ...(hidden === undefined ? {} : { reason: hidden }),
+                  }
+                : hidden !== undefined
+                  ? { drawn: "hidden", reason: hidden }
+                  : nestedFile !== undefined
+                    ? { drawn: "nested-stack", file: nestedFile }
+                    : element === undefined
+                      ? { drawn: "auxiliary" }
+                      : {
+                          drawn: "element",
+                          element: logicalOf(`${stackPath}/${element}`),
+                          ...(foldedInto === element || foldedInto === undefined
+                            ? {}
+                            : {
+                                attachedFrom: {
+                                  path: constructPath(`${module}/${foldedInto}`),
+                                  type: explained.prefolded.elements.find(
+                                    (each) => each.path === foldedInto,
+                                  )?.primaryType as string,
+                                },
+                              }),
+                        };
+            return {
+              module,
+              file,
+              logicalId: resource.logicalId,
+              type: resource.type,
+              path: full,
+              logicalPath: constructPath(`${module}${full.slice(stackPath.length)}`),
+              fate,
+            };
+          });
         });
-      });
-    });
+      },
+    );
     return {
       modules: merged.stacks.map(({ stackPath }) => ({
         id: moduleIdOf(stackPath),

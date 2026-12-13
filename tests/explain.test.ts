@@ -128,17 +128,23 @@ describe("explain", () => {
     ]);
   });
 
-  it("says why a resource is hidden or not drawn, for every resource below a construct path", () => {
+  it("says why a resource is hidden or not drawn, and which internal element draws a hidden handler", () => {
     expect(explainAssembly(input, [`S/${LOG_RETENTION}`])).toEqual([
-      "resource H (AWS::Lambda::Function)",
-      `  cdkPath: S/${LOG_RETENTION}/Resource`,
-      "  template: S.template.json",
-      `  hidden: below S/${LOG_RETENTION}, a construct that CDK adds for its own handlers (INV-18)`,
-      "",
+      `element s.${LOG_RETENTION.charAt(0).toLowerCase()}${LOG_RETENTION.slice(1)}`,
+      `  cdkPath: S/${LOG_RETENTION}`,
+      "  kind: internal, from AWS::Lambda::Function",
+      "  icon: aws:lambda",
+      "  resources (2):",
+      `    H AWS::Lambda::Function at S/${LOG_RETENTION}/Resource in S.template.json`,
+      `    HRole AWS::IAM::Role at S/${LOG_RETENTION}/ServiceRole/Resource in S.template.json`,
+      "  relations (0):",
+    ]);
+    expect(explainAssembly(input, [`S/${LOG_RETENTION}/ServiceRole/Resource`])).toEqual([
       "resource HRole (AWS::IAM::Role)",
       `  cdkPath: S/${LOG_RETENTION}/ServiceRole/Resource`,
       "  template: S.template.json",
       `  hidden: below S/${LOG_RETENTION}, a construct that CDK adds for its own handlers (INV-18)`,
+      `  drawn in: s.${LOG_RETENTION.charAt(0).toLowerCase()}${LOG_RETENTION.slice(1)}, an internal element that only the internals view draws (INV-42)`,
     ]);
     expect(explainAssembly(input, ["HGrant"]).at(-1)).toBe(
       "  hidden: attached only to hidden roles: HRole (INV-18)",
@@ -196,9 +202,10 @@ describe("explain", () => {
       "  template: S.template.json",
       "  not drawn: a nested stack; the resources of its template S.template.N.nested.json stand for it",
     ]);
-    expect(explainAssembly(nested, ["P"]).at(-1)).toBe(
+    expect(explainAssembly(nested, ["P"]).slice(-2)).toEqual([
       "  hidden: in the template of the nested stack S/@aws-cdk--aws-eks.ClusterResourceProvider, which is in a construct that CDK adds for its own handlers (INV-18)",
-    );
+      "  drawn in: s.awsCdkAwsEksClusterResourceProvider, an internal element that only the internals view draws (INV-42)",
+    ]);
   });
 
   it("finds an element of a Stage by its full construct path, and lists each Stage's resource", () => {
@@ -331,7 +338,7 @@ describe("explain", () => {
   it("explains the fixtures' custom resources and their handlers", () => {
     const site = fixture("custom-resources");
     expect(explainAssembly(site, ["Seed"]).at(-1)).toBe(
-      "  not drawn: an auxiliary type, and no construct above it is an element (INV-7)",
+      "  drawn in: site.seed, an internal element that only the internals view draws (INV-42)",
     );
     expect(explainAssembly(site, ["site.seedProvider"]).slice(0, 4)).toEqual([
       "element site.seedProvider",
