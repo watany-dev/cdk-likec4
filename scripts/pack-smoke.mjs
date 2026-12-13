@@ -1,6 +1,8 @@
 // Packs cdk-likec4 as npm would publish it, installs the tarball into an empty
 // app outside the repository, and runs `npx cdk-likec4 gen` and `check` there
-// against the cdk.out that `npm run synth` wrote. Run `npm run synth` first.
+// against the cdk.out that `npm run synth` wrote, without a config file and then
+// with a cdk-likec4.config.ts that imports defineConfig from the package, in a
+// package.json that names no type and in a CommonJS one. Run `npm run synth` first.
 import { execFileSync, spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -30,7 +32,8 @@ try {
   const [packed] = JSON.parse(
     execFileSync(npm, ["pack", "--json", "--pack-destination", work], { encoding: "utf8" }),
   );
-  const allowed = /^(package\.json|README\.md|LICENSE|lib\/(bin|src\/(cli|core))\/[\w-]+\.js)$/;
+  const allowed =
+    /^(package\.json|README\.md|LICENSE|lib\/(bin\/|src\/((cli|core)\/)?)[\w-]+\.(js|d\.ts))$/;
   const unexpected = packed.files.map((file) => file.path).filter((path) => !allowed.test(path));
   if (unexpected.length > 0) throw new Error(`Unexpected files in the tarball: ${unexpected}`);
   console.log(`Packed ${packed.filename}: ${packed.files.length} files, ${packed.size} bytes`);
@@ -46,6 +49,31 @@ try {
   if (!readFileSync(model).equals(readFileSync(expected)))
     throw new Error(`${model} differs from ${expected}`);
   run(npx, ["--no-install", "cdk-likec4", "check"], app, 0);
+
+  writeFileSync(
+    join(app, "cdk-likec4.config.ts"),
+    [
+      'import { defineConfig } from "cdk-likec4";',
+      "",
+      "const title: string = 'Artifact store';",
+      "export default defineConfig({",
+      '  rename: { "CdkLikec4Sample/Artifacts/Bucket": "store" },',
+      '  title: { "cdkLikec4Sample.store": title },',
+      "});",
+      "",
+    ].join("\n"),
+  );
+  for (const type of [undefined, "commonjs"]) {
+    writeFileSync(
+      join(app, "package.json"),
+      `${JSON.stringify({ private: true, ...(type === undefined ? {} : { type }) }, null, 2)}\n`,
+    );
+    const { stderr } = run(npx, ["--no-install", "cdk-likec4", "gen"], app, 0);
+    if (stderr !== "") throw new Error(`gen with a config file wrote to stderr: ${stderr}`);
+    if (!readFileSync(model, "utf8").includes("    store = bucket 'Artifact store' {\n"))
+      throw new Error(`${model} does not have the config's id and title`);
+    run(npx, ["--no-install", "cdk-likec4", "check"], app, 0);
+  }
 
   writeFileSync(join(app, "architecture", "views.c4"), "views {\n  view gone of gone {}\n}\n");
   run(npx, ["--no-install", "cdk-likec4", "check"], app, 1);

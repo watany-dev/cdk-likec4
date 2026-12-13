@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import { DEFAULT_CONFIG, parseConfig } from "../src/core/config.js";
 import { InputError } from "../src/core/errors.js";
+import { defineConfig } from "../src/index.js";
 
 const FILE = "cdk-likec4.config.ts";
 
@@ -37,6 +38,12 @@ describe("parseConfig", () => {
       describe: new Map([["apiStack", "注文 API"]]),
       minConfidence: "high",
     });
+  });
+
+  it("takes from defineConfig exactly what the author wrote", () => {
+    const written = { rename: { S: "s2" }, relations: { minConfidence: "low" } } as const;
+    expect(defineConfig(written)).toBe(written);
+    expect(parseConfig(defineConfig(written), FILE)).toEqual(parseConfig(written, FILE));
   });
 
   it("gives the defaults for an empty config and for empty sections", () => {
