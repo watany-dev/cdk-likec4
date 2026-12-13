@@ -14,9 +14,9 @@ const PATH_METADATA_FIX =
   '`"pathMetadata": false` in cdk.json is set; an App created in code needs the context ' +
   '`"aws:cdk:enable-path-metadata": true`.';
 
-const NESTED_STACK_FQN = "aws-cdk-lib.NestedStack";
-const STACK_FQN = "aws-cdk-lib.Stack";
-const PRODUCT_STACK_FQN = "aws-cdk-lib.aws_servicecatalog.ProductStack";
+export const NESTED_STACK_FQN = "aws-cdk-lib.NestedStack";
+export const STACK_FQN = "aws-cdk-lib.Stack";
+export const PRODUCT_STACK_FQN = "aws-cdk-lib.aws_servicecatalog.ProductStack";
 
 const ASSET_METADATA_FIX =
   "Synthesize with asset metadata enabled: the CDK CLI enables it unless `--no-asset-metadata` or " +

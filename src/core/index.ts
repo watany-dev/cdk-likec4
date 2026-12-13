@@ -9,13 +9,12 @@ import type { Element, Folded } from "./fold.js";
 import { inferDeploys } from "./infer-deploy.js";
 import { inferEvents } from "./infer-events.js";
 import { inferIam } from "./infer-iam.js";
-import type { InferResult } from "./infer-iam.js";
+import type { InferResult, LibraryIam } from "./infer-iam.js";
 import { inferIntegrations } from "./infer-integrations.js";
 import { inferNetwork } from "./infer-network.js";
 import { creditLogGroupsToSoleWriter, inferMetrics } from "./infer-metrics.js";
 import { inferRefs } from "./infer-refs.js";
 import { hideInternal, libraryIam, pipelineByDefaultPolicy } from "./internal.js";
-import type { LibraryIam } from "./internal.js";
 import { constructPath } from "./ir.js";
 import type { ConstructPath, Edge } from "./ir.js";
 import { InputError } from "./errors.js";
@@ -129,25 +128,22 @@ function cdkPipelinesSummary(
   );
 }
 
-/** `iam` and `keys` are distinct and masked. */
-function unlistedSummary(iam: readonly string[], keys: readonly string[]): string[] {
-  return [
-    ...(iam.length === 0
-      ? []
-      : [
-          `IAM warnings on roles that library constructs create are not listed (${iam.length}); ` +
-            'their statements name no specific resource (Resource "*" for actions that take no ' +
-            "resource, or ARNs with a wildcard in the resource name). They come from the constructs, " +
-            "and from any such statement your code adds to those roles (addToRolePolicy, " +
-            "rolePolicyStatements, grants). Run with --verbose to list them.",
-        ]),
-    ...(keys.length === 0
-      ? []
-      : [
-          `References to AWS managed KMS keys (alias/aws/*) are not listed (${keys.length}); ` +
-            "those keys are in no stack. Run with --verbose to list them.",
-        ]),
-  ];
+function unlistedSummary(library: number, keys: number): string[] {
+  const lines: string[] = [];
+  if (library > 0)
+    lines.push(
+      `IAM warnings on roles that library constructs create are not listed (${library}); ` +
+        'their statements name no specific resource (Resource "*" for actions that take no ' +
+        "resource, or ARNs with a wildcard in the resource name). They come from the constructs, " +
+        "and from any such statement your code adds to those roles (addToRolePolicy, " +
+        "rolePolicyStatements, grants). Run with --verbose to list them.",
+    );
+  if (keys > 0)
+    lines.push(
+      `References to AWS managed KMS keys (alias/aws/*) are not listed (${keys}); ` +
+        "those keys are in no stack. Run with --verbose to list them.",
+    );
+  return lines;
 }
 
 export function generate(input: GenerateInput): GenerateResult {
@@ -237,10 +233,8 @@ export function generate(input: GenerateInput): GenerateResult {
       // which LikeC4 rejects; a Stage's stack and its top-level namesake are one module.
       .filter((edge) => edge.from !== edge.to && !edge.from.startsWith(`${edge.to}/`)),
   );
-  const unlistedIam = iam.flatMap((result) => result.unlisted);
-  const unlistedKeys = results
-    .filter((result) => !iam.some((each) => each === result))
-    .flatMap((result) => result.unlisted ?? []);
+  const library = iam.flatMap((result) => result.library);
+  const keys = results.flatMap((result) => result.unlisted ?? []);
   const distinct = (list: readonly string[]) => [...new Set(list.map(maskAccountIds))].sort();
   const listed = distinct([
     ...warnings,
@@ -248,21 +242,23 @@ export function generate(input: GenerateInput): GenerateResult {
     ...results.flatMap((result) => result.warnings),
   ]);
   // A text that one stack lists is not summed up from another, so the counts match --verbose.
+  const isListed = new Set(listed);
   const unlisted = (list: readonly string[]) =>
-    distinct(list).filter((warning) => !listed.includes(warning));
+    distinct(list).filter((warning) => !isListed.has(warning));
   const pipelines = iam.flatMap((result) => result.cdkPipelines);
-  const shown = distinct([
-    ...listed,
-    ...cdkPipelinesSummary(pipelines),
-    ...unlistedSummary(unlisted(unlistedIam), unlisted(unlistedKeys)),
-  ]);
+  const libraryUnlisted = unlisted(library);
+  const keysUnlisted = unlisted(keys);
   return {
     model: emit(merged.stacks, onePerDirection(edges)),
-    warnings: shown,
+    warnings: distinct([
+      ...listed,
+      ...cdkPipelinesSummary(pipelines),
+      ...unlistedSummary(libraryUnlisted.length, keysUnlisted.length),
+    ]),
     unlisted: unlisted([
       ...pipelines.map(([, warning]) => warning),
-      ...unlistedIam,
-      ...unlistedKeys,
+      ...libraryUnlisted,
+      ...keysUnlisted,
     ]),
   };
 }

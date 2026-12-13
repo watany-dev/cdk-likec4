@@ -184,12 +184,14 @@ export interface InferResult {
 export interface IamResult extends InferResult {
   readonly cdkPipelines: readonly (readonly [pipeline: ConstructPath, warning: string])[];
   /** Warnings on library roles' statements that name no specific resource; listed with --verbose. */
-  readonly unlisted: readonly string[];
+  readonly library: readonly string[];
 }
 
-/** The roles and policies a library construct creates, from `libraryIam`. */
-export interface LibraryIamIds {
+/** The roles and policies of a template that a library construct creates, from `libraryIam`. */
+export interface LibraryIam {
+  /** Roles whose construct a library construct (a jsii class such as `lambda.Function`) creates as its child. */
   readonly roles: ReadonlySet<string>;
+  /** Policies whose construct is the child of such a role (its `DefaultPolicy`) or of a library construct. */
   readonly policies: ReadonlySet<string>;
 }
 
@@ -198,14 +200,14 @@ export function inferIam(
   absorbedBy: ReadonlyMap<string, ConstructPath>,
   hidden: ReadonlySet<string> = new Set(),
   pipelineByDefaultPolicy: ReadonlyMap<string, ConstructPath | undefined> = new Map(),
-  library: LibraryIamIds = { roles: new Set(), policies: new Set() },
+  libraryIam: LibraryIam = { roles: new Set(), policies: new Set() },
 ): IamResult {
   const ids = new Set(template.resources.map((resource) => resource.logicalId));
   const resolve = (value: Json | undefined) =>
     [...new Set(referencedIds(value))].filter((id) => ids.has(id));
   const warnings: string[] = [];
   const cdkPipelines: (readonly [pipeline: ConstructPath, warning: string])[] = [];
-  const unlisted: string[] = [];
+  const library: string[] = [];
   const grants = new Map<string, Grant>();
 
   const usersByRole = new Map<string, string[]>();
@@ -232,11 +234,11 @@ export function inferIam(
       policy.roles.length === 1 ? pipelineByDefaultPolicy.get(policy.logicalId) : undefined;
     const fromLibrary =
       policy.roles.length > 0 &&
-      policy.roles.every((role) => library.roles.has(role)) &&
-      (policy.inline === true || library.policies.has(policy.logicalId));
+      policy.roles.every((role) => libraryIam.roles.has(role)) &&
+      (policy.inline === true || libraryIam.policies.has(policy.logicalId));
     const warn = (warning: string, unspecific = false) => {
       if (pipeline !== undefined) cdkPipelines.push([pipeline, warning]);
-      else if (unspecific && fromLibrary) unlisted.push(warning);
+      else if (unspecific && fromLibrary) library.push(warning);
       else warnings.push(warning);
     };
     const principals = [...new Set(policy.roles.flatMap(principalsOf))];
@@ -305,5 +307,5 @@ export function inferIam(
     };
   });
   edges.sort((a, b) => (a.from < b.from || (a.from === b.from && a.to < b.to) ? -1 : 1));
-  return { edges, warnings, cdkPipelines, unlisted };
+  return { edges, warnings, cdkPipelines, library };
 }

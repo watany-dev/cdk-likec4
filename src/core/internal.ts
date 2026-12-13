@@ -1,5 +1,7 @@
 import type { CfnResource, Template, TreeNode } from "./assembly.js";
 import { PRINCIPAL_PROPERTY, referencedIds } from "./infer-iam.js";
+import type { LibraryIam } from "./infer-iam.js";
+import { NESTED_STACK_FQN, PRODUCT_STACK_FQN, STACK_FQN } from "./extract.js";
 import { constructPath } from "./ir.js";
 import type { ConstructPath } from "./ir.js";
 import {
@@ -119,9 +121,9 @@ const APP_SCOPE_FQNS: readonly string[] = [
   "constructs.Construct",
   "aws-cdk-lib.App",
   "aws-cdk-lib.Stage",
-  "aws-cdk-lib.Stack",
-  "aws-cdk-lib.NestedStack",
-  "aws-cdk-lib.aws_servicecatalog.ProductStack",
+  STACK_FQN,
+  NESTED_STACK_FQN,
+  PRODUCT_STACK_FQN,
   // The base class of a user's own L2-style construct.
   "aws-cdk-lib.Resource",
 ];
@@ -129,13 +131,6 @@ const POLICY_FQNS: readonly string[] = [
   "aws-cdk-lib.aws_iam.Policy",
   "aws-cdk-lib.aws_iam.ManagedPolicy",
 ];
-
-export interface LibraryIam {
-  /** Roles whose construct a library construct (a jsii class such as `lambda.Function`) creates as its child. */
-  readonly roles: ReadonlySet<string>;
-  /** Policies whose construct is the child of such a role (its `DefaultPolicy`) or of a library construct. */
-  readonly policies: ReadonlySet<string>;
-}
 
 /**
  * The IAM roles and policies of a template that a library construct creates, by construct path and

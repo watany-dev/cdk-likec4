@@ -151,7 +151,7 @@ describe("IAM policy inference", () => {
       infer(base([allow(["dynamodb:PutItem", "dynamodb:DescribeTable"], [arn("Table")])])),
     ).toEqual({
       cdkPipelines: [],
-      unlisted: [],
+      library: [],
       edges: [
         {
           from: "Fn",
@@ -204,7 +204,7 @@ describe("IAM policy inference", () => {
       ),
     ).toEqual({
       cdkPipelines: [],
-      unlisted: [],
+      library: [],
       edges: [],
       warnings: [
         'IAM policy FnPolicy: Resource "*" for xray:PutTraceSegments, xray:PutTelemetryRecords; no relation inferred.',
@@ -224,7 +224,7 @@ describe("IAM policy inference", () => {
     ]);
     resources.Logs = { type: "AWS::Logs::LogGroup", path: "Fn/LogGroup/Resource" };
     resources.Loose = role("Loose/Resource");
-    expect(infer(resources)).toEqual({ edges: [], warnings: [], cdkPipelines: [], unlisted: [] });
+    expect(infer(resources)).toEqual({ edges: [], warnings: [], cdkPipelines: [], library: [] });
   });
   it("warns about NotAction and NotResource statements", () => {
     const { edges, warnings } = infer(
@@ -300,13 +300,13 @@ describe("IAM policy inference", () => {
       edges: [],
       warnings: [warning],
       cdkPipelines: [],
-      unlisted: [],
+      library: [],
     });
     expect(infer(loose(["imported-role-name"]))).toEqual({
       edges: [],
       warnings: [warning],
       cdkPipelines: [],
-      unlisted: [],
+      library: [],
     });
     const noDocument = loose([{ Ref: "LooseRole" }]);
     noDocument.User = fn("User/Resource", "LooseRole");
@@ -315,7 +315,7 @@ describe("IAM policy inference", () => {
       path: "LooseRole/DefaultPolicy/Resource",
       properties: { Roles: [{ Ref: "LooseRole" }] },
     };
-    expect(infer(noDocument)).toEqual({ edges: [], warnings: [], cdkPipelines: [], unlisted: [] });
+    expect(infer(noDocument)).toEqual({ edges: [], warnings: [], cdkPipelines: [], library: [] });
   });
   it("reads managed policies attached through Roles or ManagedPolicyArns and inline role policies", () => {
     const resources: Record<string, TestResource> = {
@@ -364,7 +364,7 @@ describe("IAM policy inference", () => {
     });
     expect(infer(resources)).toEqual({
       cdkPipelines: [],
-      unlisted: [],
+      library: [],
       edges: [
         edge("Bucket", "write", "ByRoles: s3:PutObject"),
         edge("Queue", "write", "FnRole/Inline: sqs:SendMessage"),
