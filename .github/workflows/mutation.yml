@@ -8,14 +8,22 @@ concurrency:
   group: mutation-${{ github.ref }}
   cancel-in-progress: false
 jobs:
+  # src 全体の --force は4414 mutant あり、1 job では2時間を超える。
+  # scripts/mutation-shards.mjs の表で src を mutant 数がほぼ均等な6つに分け、shard ごとに測る。
   stryker:
+    name: stryker (shard ${{ matrix.shard }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 90
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5]
     env:
       FC_RUNS: "100"
       FC_SEED: "42"
+      SHARD: ${{ matrix.shard }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -29,11 +37,43 @@ jobs:
           echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
           echo "npm_config_cache=$RUNNER_TEMP/npm-cache" >> "$GITHUB_ENV"
       - run: npm ci
-      - run: npm run mutation -- --force
+      # 閾値は report job が src 全体の合計で判定する。shard 単体の break（終了コード1）では落とさず、
+      # Stryker が途中で止まって JSON がなければ upload で落とす。runner の 4 vCPU に合わせて4並列にする。
+      - name: Stryker
+        run: |
+          files=$(node scripts/mutation-shards.mjs files "$SHARD")
+          echo "mutate: $files"
+          npm run mutation -- --force --concurrency 4 --mutate "$files" || echo "stryker exited with $?"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutation-shard-${{ matrix.shard }}
+          path: reports/mutation
+          if-no-files-found: error
+          retention-days: 14
+  report:
+    needs: stryker
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: mutation-shard-*
+          path: reports/shards
+      # shard の数・重複・未完了の mutant を確かめ、src 全体のスコアを stryker.config.json の break と比べる
+      - run: node scripts/mutation-shards.mjs merge reports/shards
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: mutation-report
-          path: reports/mutation
+          path: reports/shards/mutation.json
           if-no-files-found: error
           retention-days: 14

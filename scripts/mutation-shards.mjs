@@ -1,0 +1,105 @@
+import { readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+// mutation.yml の matrix で src を分ける表。mutant 数（2026-12 時点、計4414）がほぼ均等になるように並べる。
+// 表にないファイルは最後の shard に入るので、src にファイルを足しても測り漏れない。
+// shard を足し引きしたら mutation.yml の matrix.shard も揃える（merge が数の違いを検出する）。
+export const SHARDS = [
+  ["src/core/registry.ts"],
+  ["src/core/emit.ts", "src/core/cross-stack.ts"],
+  ["src/core/infer-iam.ts", "src/core/attach.ts", "src/core/iam-actions.ts"],
+  ["src/core/assembly.ts", "src/core/extract.ts", "src/core/unspecific.ts", "src/core/errors.ts"],
+  [
+    "src/core/index.ts",
+    "src/core/internal.ts",
+    "src/core/infer-deploy.ts",
+    "src/core/infer-refs.ts",
+    "src/core/kms-alias.ts",
+  ],
+  [],
+];
+
+const UNDETECTED = new Set(["Survived", "NoCoverage"]);
+const DETECTED = new Set(["Killed", "Timeout"]);
+const INVALID = new Set(["CompileError", "RuntimeError", "Ignored"]);
+
+export function shardFiles(srcFiles, index) {
+  if (!Number.isInteger(index) || index < 0 || index >= SHARDS.length)
+    throw new Error(`shard must be 0..${SHARDS.length - 1}: ${index}`);
+  const listed = SHARDS.flat();
+  const unknown = listed.filter((file) => !srcFiles.includes(file));
+  if (unknown.length) throw new Error(`SHARDS lists missing files: ${unknown.join(", ")}`);
+  if (index < SHARDS.length - 1) return SHARDS[index];
+  return [...SHARDS[index], ...srcFiles.filter((file) => !listed.includes(file))];
+}
+
+// Stryker と同じ数え方: (Killed + Timeout) / (CompileError・RuntimeError・Ignored を除いた全 mutant)
+export function tally(mutants) {
+  const counts = { detected: 0, undetected: 0 };
+  for (const { status } of mutants) {
+    if (DETECTED.has(status)) counts.detected++;
+    else if (UNDETECTED.has(status)) counts.undetected++;
+    else if (!INVALID.has(status)) throw new Error(`unfinished mutant status: ${status}`);
+  }
+  const valid = counts.detected + counts.undetected;
+  return { ...counts, score: valid === 0 ? 100 : (counts.detected / valid) * 100 };
+}
+
+export function mergeReports(reports, shardCount) {
+  if (reports.length !== shardCount)
+    throw new Error(`expected ${shardCount} shard reports, got ${reports.length}`);
+  const files = {};
+  for (const report of reports) {
+    for (const [name, file] of Object.entries(report.files)) {
+      if (files[name]) throw new Error(`file reported by two shards: ${name}`);
+      files[name] = file;
+    }
+  }
+  const sorted = Object.fromEntries(Object.entries(files).sort(([a], [b]) => a.localeCompare(b)));
+  return { ...reports[0], files: sorted };
+}
+
+function listSrc() {
+  return readdirSync("src", { recursive: true })
+    .filter((file) => file.endsWith(".ts"))
+    .map((file) => `src/${file.split("\\").join("/")}`)
+    .sort();
+}
+
+function readReports(dir) {
+  return readdirSync(dir, { recursive: true })
+    .filter((file) => file.endsWith("mutation.json"))
+    .sort()
+    .map((file) => JSON.parse(readFileSync(join(dir, file), "utf8")));
+}
+
+function main([command, arg]) {
+  if (command === "files") {
+    console.log(shardFiles(listSrc(), Number(arg)).join(","));
+    return 0;
+  }
+  if (command === "merge") {
+    const merged = mergeReports(readReports(arg), SHARDS.length);
+    const missing = listSrc().filter((file) => !merged.files[file]);
+    if (missing.length) throw new Error(`files missing from reports: ${missing.join(", ")}`);
+    writeFileSync(join(arg, "mutation.json"), `${JSON.stringify(merged)}\n`);
+    const { thresholds } = JSON.parse(readFileSync("stryker.config.json", "utf8"));
+    const row = (label, { score, undetected }) =>
+      `${score.toFixed(2).padStart(6)}  ${String(undetected).padStart(4)}  ${label}`;
+    for (const [name, file] of Object.entries(merged.files))
+      console.log(row(name, tally(file.mutants)));
+    const total = tally(Object.values(merged.files).flatMap((file) => file.mutants));
+    console.log(
+      `${total.score.toFixed(2).padStart(6)}  ${String(total.undetected).padStart(4)}  All files`,
+    );
+    if (total.score < thresholds.break) {
+      console.error(`mutation score ${total.score.toFixed(2)} < break ${thresholds.break}`);
+      return 1;
+    }
+    return 0;
+  }
+  throw new Error("usage: node scripts/mutation-shards.mjs files <shard> | merge <dir>");
+}
+
+if (process.argv[1]?.endsWith("mutation-shards.mjs"))
+  process.exitCode = main(process.argv.slice(2));
