@@ -13,6 +13,8 @@ specification {
     }
   }
   element module
+  deploymentNode environment
+  deploymentNode cfnStack
   tag generated
 }
 
@@ -45,8 +47,32 @@ model {
   }
 }
 
+deployment {
+  default = environment 'default' {
+    #generated
+
+    cdkLikec4Sample = cfnStack 'CdkLikec4Sample' {
+      #generated
+      metadata {
+        cdkPath 'CdkLikec4Sample'
+        stackName 'CdkLikec4Sample'
+      }
+      instanceOf cdkLikec4Sample.artifactsBucket
+      instanceOf cdkLikec4Sample.artifactsCatalog
+    }
+  }
+}
+
 views {
   view index of cdkLikec4Sample {
     include *
+  }
+
+  deployment view default {
+    title 'default'
+    include
+      default,
+      default.cdkLikec4Sample,
+      default.**
   }
 }

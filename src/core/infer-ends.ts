@@ -3,6 +3,7 @@ import { referencedIds } from "./infer-iam.js";
 import type { InferResult } from "./infer-iam.js";
 import { isJsonObject } from "./ir.js";
 import type { ConstructPath, Edge, Json } from "./ir.js";
+import type { NameLookup } from "./names.js";
 import { isAwsManagedKey } from "./unspecific.js";
 
 export interface End {
@@ -38,6 +39,10 @@ export const at = (resource: CfnResource, path: string, ...more: readonly string
   values: [path, ...more].flatMap((each) => dig(resource.properties, each.split("."))),
 });
 
+type Naming =
+  | { readonly byRef: true }
+  | { readonly byRef: false; readonly nameEvidence: readonly string[] };
+
 export interface Relation {
   readonly kind: Edge["kind"];
   readonly via: Edge["via"];
@@ -51,24 +56,41 @@ export function inferFromEnds(
   template: Template,
   absorbedBy: ReadonlyMap<string, ConstructPath>,
   hidden: ReadonlySet<string>,
+  named: NameLookup = () => undefined,
 ): InferResult {
   const isHidden = (value: Json) => {
     const ids = referencedIds(value);
     return ids.length > 0 && ids.every((id) => hidden.has(id));
   };
-  const elementsOf = (end: End): ConstructPath[] => [
-    ...new Set(
-      referencedIds(end.values)
+  const elementsOf = (end: End): Map<ConstructPath, Naming> => {
+    const elements = new Map<ConstructPath, Naming>();
+    for (const value of end.values) {
+      const byRef = referencedIds(value)
         .map((id) => absorbedBy.get(id))
-        .filter((element) => element !== undefined),
-    ),
-  ];
+        .filter((element) => element !== undefined);
+      for (const element of byRef) elements.set(element, { byRef: true });
+      const byName = byRef.length === 0 ? named(value) : undefined;
+      const naming = byName === undefined ? undefined : elements.get(byName.element);
+      if (byName !== undefined && naming?.byRef !== true)
+        elements.set(byName.element, {
+          byRef: false,
+          nameEvidence: [...(naming?.nameEvidence ?? []), byName.evidence],
+        });
+    }
+    return elements;
+  };
   const warnings: string[] = [];
   const unlisted: string[] = [];
   // Resources arrive sorted by logical id, so evidence is already in order.
   const evidenceByPair = new Map<
     string,
-    { from: ConstructPath; to: ConstructPath; evidence: Set<string> }
+    {
+      from: ConstructPath;
+      to: ConstructPath;
+      evidence: Set<string>;
+      nameEvidence: Set<string>;
+      byRef: boolean;
+    }
   >();
 
   for (const resource of template.resources)
@@ -80,7 +102,7 @@ export function inferFromEnds(
       if (source.values.length === 0 || target.values.length === 0) continue;
       const sources = elementsOf(source);
       const targets = elementsOf(target);
-      const missing = sources.length === 0 ? source : targets.length === 0 ? target : undefined;
+      const missing = sources.size === 0 ? source : targets.size === 0 ? target : undefined;
       if (missing !== undefined) {
         if (missing.quiet) continue;
         (missing.values.every(isAwsManagedKey) ? unlisted : warnings).push(
@@ -88,23 +110,34 @@ export function inferFromEnds(
         );
         continue;
       }
-      for (const from of sources) {
-        for (const to of targets.filter((target) => target !== from)) {
+      for (const [from, fromNaming] of sources) {
+        for (const [to, toNaming] of [...targets].filter(([target]) => target !== from)) {
           const key = JSON.stringify([from, to]);
-          const pair = evidenceByPair.get(key) ?? { from, to, evidence: new Set<string>() };
+          const pair = evidenceByPair.get(key) ?? {
+            from,
+            to,
+            evidence: new Set<string>(),
+            nameEvidence: new Set<string>(),
+            byRef: false,
+          };
           pair.evidence.add(`${resource.logicalId}: ${resource.type}`);
+          for (const naming of [fromNaming, toNaming])
+            if (!naming.byRef) for (const each of naming.nameEvidence) pair.nameEvidence.add(each);
+          if (fromNaming.byRef && toNaming.byRef) pair.byRef = true;
           evidenceByPair.set(key, pair);
         }
       }
     }
 
-  const edges = [...evidenceByPair.values()].map(({ from, to, evidence }): Edge => ({
-    from,
-    to,
-    kind: relation.kind,
-    via: relation.via,
-    confidence: relation.confidence,
-    evidence: [...evidence],
-  }));
+  const edges = [...evidenceByPair.values()].map(
+    ({ from, to, evidence, nameEvidence, byRef }): Edge => ({
+      from,
+      to,
+      kind: relation.kind,
+      via: relation.via,
+      confidence: byRef ? relation.confidence : "medium",
+      evidence: [...evidence, ...[...nameEvidence].sort()],
+    }),
+  );
   return { edges, warnings, unlisted };
 }

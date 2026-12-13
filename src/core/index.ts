@@ -28,6 +28,8 @@ import { InputError } from "./errors.js";
 import { maskAccountIds } from "./mask.js";
 import { names } from "./naming.js";
 import type { Name } from "./naming.js";
+import { nameLookup } from "./names.js";
+import type { Place } from "./names.js";
 import { isInternalConstruct } from "./registry.js";
 
 export { missingFiles, parseJson } from "./assembly.js";
@@ -58,13 +60,19 @@ export interface GenerateResult {
   readonly unlisted: readonly string[];
 }
 
+const RANK: Readonly<Record<Edge["confidence"], number>> = { high: 0, medium: 1, low: 2 };
+const rank = (edge: Edge) =>
+  edge.via === "pipeline" && edge.kind === "uses" ? 3 : RANK[edge.confidence];
+
 /**
- * Edges in priority order; the first edge of each direction wins, and later edges of the same kind
- * and `via` add their evidence to it.
+ * Edges in priority order. Of each direction the first edge of the highest confidence wins, a
+ * pipeline's build `uses` only when nothing else is left, and later edges of the same kind and
+ * `via` add their evidence to it.
  */
 function onePerDirection(edges: readonly Edge[]): Edge[] {
   const taken = new Map<string, Edge>();
-  for (const edge of edges) {
+  const ranked = [...edges].sort((a, b) => rank(a) - rank(b));
+  for (const edge of ranked) {
     const key = JSON.stringify([edge.from, edge.to]);
     const kept = taken.get(key);
     if (kept === undefined) taken.set(key, edge);
@@ -296,8 +304,27 @@ function build(
   // For one direction, deploy actions win over event sources, event sources over integrations,
   // integrations over IAM, IAM over property references, those over security group rules, and
   // those over the builds a pipeline runs.
-  const iam = resolved.map(({ file, template, absorbedBy, hidden }) =>
-    inferIam(template, absorbedBy, hidden, pipelinePolicies.get(file), libraries.get(file)),
+  // A Service Catalog product's resources deploy wherever the product is provisioned.
+  const places = stacks.flatMap(({ stack: { layout, templates } }) =>
+    templates.map(({ product }): Place =>
+      product === undefined
+        ? { deployGroup: layout.stackPath, account: layout.account, region: layout.region }
+        : { deployGroup: product },
+    ),
+  );
+  const lookup = nameLookup(
+    resolved.map((each, index) => ({ ...each, ...(places[index] as Place) })),
+  );
+  const named = places.map(lookup);
+  const iam = resolved.map(({ file, template, absorbedBy, hidden }, index) =>
+    inferIam(
+      template,
+      absorbedBy,
+      hidden,
+      pipelinePolicies.get(file),
+      libraries.get(file),
+      named[index],
+    ),
   );
   const actions = resolved.map(({ template, absorbedBy }) =>
     inferPipelineActions(template, absorbedBy, stackOfTemplate),
@@ -313,7 +340,9 @@ function build(
       inferIntegrations(template, absorbedBy, hidden),
     ),
     ...iam,
-    ...resolved.map(({ template, absorbedBy, hidden }) => inferRefs(template, absorbedBy, hidden)),
+    ...resolved.map(({ template, absorbedBy, hidden }, index) =>
+      inferRefs(template, absorbedBy, hidden, named[index]),
+    ),
     ...stacks.map(({ uses }) => ({ edges: uses, warnings: [] })),
     ...byStack.map(inferMetrics),
     ...groups.map(({ template, absorbedBy, hidden }) => inferNetwork(template, absorbedBy, hidden)),
@@ -338,6 +367,26 @@ function build(
       // which LikeC4 rejects; a Stage's stack and its top-level namesake are one module.
       .filter((edge) => edge.from !== edge.to && !edge.from.startsWith(`${edge.to}/`)),
   );
+  // CDK's internals stay out of the deployment model, as out of every view but `internals`.
+  const placements = stacks.map(({ stack: { layout }, folded }) => ({
+    stagePath: layout.stagePath,
+    cdkPath: folded.stackPath,
+    stackPath: merged.logical.get(folded.stackPath) as ConstructPath,
+    stackName: layout.stackName ?? layout.artifactId,
+    account: layout.account,
+    region: layout.region,
+    elements: folded.elements.map(
+      (element) =>
+        merged.logical.get(constructPath(`${folded.stackPath}/${element.path}`)) as ConstructPath,
+    ),
+  }));
+  const naming = names(merged.stacks, config);
+  const lowest = CONFIDENCES.indexOf(config.minConfidence);
+  const relations: Edge[] = [];
+  const undrawn: Edge[] = [];
+  for (const relation of onePerDirection(edges))
+    (CONFIDENCES.indexOf(relation.confidence) >= lowest ? relations : undrawn).push(relation);
+  const model = emit(merged.stacks, relations, naming, placements);
   const library = iam.flatMap((result) => result.library);
   const keys = results.flatMap((result) => result.unlisted ?? []);
   const distinct = (list: readonly string[]) => [...new Set(list.map(maskAccountIds))].sort();
@@ -345,6 +394,7 @@ function build(
     ...warnings,
     ...drawn.flatMap((stack) => stack.warnings),
     ...results.flatMap((result) => result.warnings),
+    ...model.warnings,
   ]);
   // A text that one stack lists is not summed up from another, so the counts match --verbose.
   const isListed = new Set(listed);
@@ -353,12 +403,6 @@ function build(
   const pipelines = iam.flatMap((result) => result.cdkPipelines);
   const libraryUnlisted = unlisted(library);
   const keysUnlisted = unlisted(keys);
-  const named = names(merged.stacks, config);
-  const lowest = CONFIDENCES.indexOf(config.minConfidence);
-  const relations: Edge[] = [];
-  const undrawn: Edge[] = [];
-  for (const relation of onePerDirection(edges))
-    (CONFIDENCES.indexOf(relation.confidence) >= lowest ? relations : undrawn).push(relation);
   const index = (): ExplainIndex => {
     const fullPaths = new Map<ConstructPath, ConstructPath[]>();
     for (const [full, logical] of merged.logical)
@@ -423,7 +467,7 @@ function build(
     );
     return {
       modules: merged.stacks.map(({ stackPath }) => {
-        const { id, title, description } = named.modules.get(stackPath) as Name;
+        const { id, title, description } = naming.modules.get(stackPath) as Name;
         return {
           id,
           title,
@@ -435,9 +479,9 @@ function build(
       elements: merged.stacks.flatMap(({ stackPath, elements }) =>
         elements.map((element) => {
           const path = constructPath(`${stackPath}/${element.path}`);
-          const { id, title, description } = named.elements.get(path) as Name;
+          const { id, title, description } = naming.elements.get(path) as Name;
           return {
-            id: `${(named.modules.get(stackPath) as Name).id}.${id}`,
+            id: `${(naming.modules.get(stackPath) as Name).id}.${id}`,
             title,
             description,
             path,
@@ -463,7 +507,7 @@ function build(
     };
   };
   const result = {
-    model: emit(merged.stacks, relations, named),
+    model: model.text,
     warnings: distinct([
       ...listed,
       ...cdkPipelinesSummary(pipelines),

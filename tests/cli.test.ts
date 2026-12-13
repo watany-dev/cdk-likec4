@@ -619,7 +619,7 @@ describe("cdk-likec4 with a config file", () => {
     expect(out).toEqual([`${join("o", "model.c4")} is up to date`]);
     expect(await main(["check", "--out", "o"], io, dir)).toBe(1);
     expect(err.at(-1)).toBe(
-      `cdk-likec4: ${join("o", "model.c4")} is out of date (first difference at line 20).\n` +
+      `cdk-likec4: ${join("o", "model.c4")} is out of date (first difference at line 22).\n` +
         "Fix: Run `cdk-likec4 gen --assembly cdk.out --out o` and commit the result.",
     );
     writeConfig("other.config.ts", "export default {};\n");

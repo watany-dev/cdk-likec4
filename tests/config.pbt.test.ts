@@ -47,7 +47,7 @@ function parse(model: string): {
   readonly elements: ReadonlyMap<string, Written>;
   readonly relations: readonly string[];
 } {
-  const lines = model.slice(0, model.indexOf("\nviews {")).split("\n");
+  const lines = model.slice(0, model.search(/\n(?:deployment|views) \{/)).split("\n");
   const modules = new Map<string, Written>();
   const elements = new Map<string, Written>();
   const pathOf = new Map<string, string>();
@@ -235,7 +235,15 @@ describe("config invariants", () => {
       const renamed = await LikeC4.fromSource(generate(input, parseConfig({ rename }, FILE)).model);
       try {
         expect(renamed.getErrors(), name).toEqual([]);
-        const mapped = (id: string) => ids.get(id) ?? id;
+        // A deployment node's id ends in its module's or element's id, after its environment and region.
+        const mapped = (id: string) => {
+          const parts = id.split(".");
+          for (let k = 0; k < parts.length; k++) {
+            const to = ids.get(parts.slice(k).join("."));
+            if (to !== undefined) return [...parts.slice(0, k), to].join(".");
+          }
+          return id;
+        };
         const before = [...(await plain.computedModel()).views()];
         const after = await renamed.computedModel();
         const drawing = (view: (typeof before)[number], map: (id: string) => string) => ({
@@ -300,13 +308,26 @@ describe("config invariants", () => {
         const expected: string[] = [];
         let module = "";
         let views = false;
+        let inModel = false;
         for (let i = 0; i < lines.length; i++) {
           const line = lines[i] as string;
           views ||= line === "views {";
+          inModel = line === "model {" || (inModel && line !== "}");
           const moduleHead = /^ {2}(\S+) = module ('.*') \{$/.exec(line);
-          const elementHead = views ? null : /^ {4}(\S+) = (\S+) ('.*') \{$/.exec(line);
+          const elementHead = inModel ? /^ {4}(\S+) = (\S+) ('.*') \{$/.exec(line) : null;
+          // A stack's deployment node takes the title of its module.
+          const stackNode = /^( +)(\S+) = cfnStack ('.*') \{$/.exec(line);
           const frame = views ? /^ {4}group ('.*') \{$/.exec(line) : null;
-          if (moduleHead !== null) {
+          if (stackNode !== null) {
+            const [, indent, id] = stackNode as unknown as [string, string, string];
+            expected.push(
+              titled(id) ? `${indent}${id} = cfnStack ${quoted(title[id] as string)} {` : line,
+            );
+          } else if (!inModel) {
+            if (frame !== null && frameTitles.has(frame[1] as string))
+              expected.push(`    group ${frameTitles.get(frame[1] as string) as string} {`);
+            else expected.push(line);
+          } else if (moduleHead !== null) {
             module = moduleHead[1] as string;
             if (titled(module))
               frameTitles.set(moduleHead[2] as string, quoted(title[module] as string));

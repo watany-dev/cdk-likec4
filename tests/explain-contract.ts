@@ -3,6 +3,7 @@ import { withProducts } from "../src/core/extract.js";
 import { explainAssembly, explainIndexOf, generate, maskAccountIds } from "../src/core/index.js";
 import type { GenerateInput } from "../src/core/index.js";
 import { isAuxiliary } from "../src/core/registry.js";
+import { logicalPart } from "./helpers.js";
 
 const unquote = (text: string) => text.slice(1, -1).replaceAll("\\'", "'").replaceAll("\\\\", "\\");
 
@@ -58,7 +59,7 @@ function parseModelC4(model: string): {
 export function explainViolations(input: GenerateInput): string[] {
   const problems: string[] = [];
   const { model } = generate(input);
-  const { cdkPathById, relations } = parseModelC4(model);
+  const { cdkPathById, relations } = parseModelC4(logicalPart(model));
   const index = explainIndexOf(input);
   if (index.elements.length !== cdkPathById.size)
     problems.push(`index has ${index.elements.length} elements, model.c4 ${cdkPathById.size}`);

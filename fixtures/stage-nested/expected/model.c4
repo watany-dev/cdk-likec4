@@ -25,6 +25,9 @@ specification {
       shape queue
     }
   }
+  deploymentNode environment
+  deploymentNode region
+  deploymentNode cfnStack
   relationship monitor {
     technology 'monitors'
     color red
@@ -169,6 +172,71 @@ model {
   }
 }
 
+deployment {
+  dev = environment 'Dev' {
+    #generated
+    metadata {
+      cdkPath 'Dev'
+    }
+
+    api = cfnStack 'Api' {
+      #generated
+      metadata {
+        cdkPath 'Dev/Api'
+        stackName 'Dev-Api'
+      }
+      instanceOf api.auditRecorder
+      instanceOf api.jobs
+      instanceOf api.notifier
+      instanceOf api.workersFailures
+      instanceOf api.workersWorker
+    }
+
+    data = cfnStack 'Data' {
+      #generated
+      metadata {
+        cdkPath 'Dev/Data'
+        stackName 'Dev-Data'
+      }
+      instanceOf data.orders
+    }
+  }
+
+  prod = environment 'Prod' {
+    #generated
+    metadata {
+      cdkPath 'Prod'
+    }
+
+    apNortheast1 = region 'ap-northeast-1' {
+      #generated
+
+      api = cfnStack 'Api' {
+        #generated
+        metadata {
+          cdkPath 'Prod/Api'
+          stackName 'Prod-Api'
+        }
+        instanceOf api.auditRecorder
+        instanceOf api.backlog
+        instanceOf api.jobs
+        instanceOf api.notifier
+        instanceOf api.workersFailures
+        instanceOf api.workersWorker
+      }
+
+      data = cfnStack 'Data' {
+        #generated
+        metadata {
+          cdkPath 'Prod/Data'
+          stackName 'Prod-Data'
+        }
+        instanceOf data.orders
+      }
+    }
+  }
+}
+
 views {
   view index {
     include *
@@ -206,5 +274,25 @@ views {
     include api.* where kind is alarm
     include api.* -> * where source.kind is alarm
     include * -> api.* where target.kind is alarm
+  }
+
+  deployment view dev {
+    title 'Dev'
+    include
+      dev,
+      dev.api,
+      dev.data,
+      dev.**
+  }
+
+  deployment view prod {
+    title 'Prod'
+    include
+      prod,
+      prod.apNortheast1,
+      prod.apNortheast1.api,
+      prod.apNortheast1.data,
+      prod.**
+    exclude * where kind is alarm
   }
 }
