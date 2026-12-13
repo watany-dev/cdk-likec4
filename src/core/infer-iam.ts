@@ -1,6 +1,6 @@
 import type { Template } from "./assembly.js";
 import { isJsonObject } from "./ir.js";
-import type { ConstructPath, Edge, EdgeKind, Json } from "./ir.js";
+import type { ConstructPath, Edge, EdgeKind, Json, JsonObject } from "./ir.js";
 import { matches } from "./registry.js";
 import { hasNoResourceTypes, isWildcardArn } from "./unspecific.js";
 
@@ -77,6 +77,12 @@ interface Grant {
 }
 
 export const PRINCIPAL_PROPERTY = /Role(Arn)?$/;
+
+const INTEGRATION_ROLE: Readonly<Record<string, (properties: JsonObject) => Json | undefined>> = {
+  "AWS::ApiGateway::Method": ({ Integration }) =>
+    isJsonObject(Integration) ? Integration.Credentials : undefined,
+  "AWS::ApiGatewayV2::Integration": ({ CredentialsArn }) => CredentialsArn,
+};
 
 export function classify(action: string): readonly ActionClass[] {
   const name = action.slice(action.indexOf(":") + 1).toLowerCase();
@@ -263,10 +269,14 @@ export function inferIam(
   const grants = new Map<string, Grant>();
 
   const usersByRole = new Map<string, string[]>();
-  for (const { logicalId, properties } of template.resources) {
-    const roles = Object.entries(properties)
-      .filter(([key]) => PRINCIPAL_PROPERTY.test(key))
-      .flatMap(([, value]) => resolve(value));
+  for (const { logicalId, type, properties } of template.resources) {
+    const integrationRole = INTEGRATION_ROLE[type];
+    const roles = [
+      ...Object.entries(properties)
+        .filter(([key]) => PRINCIPAL_PROPERTY.test(key))
+        .flatMap(([, value]) => resolve(value)),
+      ...resolve(integrationRole?.(properties)),
+    ];
     for (const role of new Set(roles)) {
       const users = usersByRole.get(role) ?? [];
       users.push(logicalId);

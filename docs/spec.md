@@ -24,7 +24,7 @@ cdk-likec4(仮称)は、CDKアプリのcloud assemblyからLikeC4 DSLを生成�
 
 処理は一方向の6段で、状態を持ちません。各段は純粋関数として実装し、I/OはLoaderとEmitterに限ります。
 
-1. **Loader**: cloud assemblyを読む。既存の `cdk.out` を読むか、`--app` 指定時はsynthを実行する
+1. **Loader**: cloud assemblyを読む。既存の `cdk.out` を `node:fs` で読むだけで、synthは実行しない
 2. **Extractor**: construct木とテンプレートを突き合わせ、中間モデル(IR)を作る
 3. **Inference**: リソース間の関係を推論し、IRにエッジを足す
 4. **Mapper**: 設定ルールでIRを畳み、LikeC4の要素・関係・デプロイノードに写像する
@@ -33,13 +33,13 @@ cdk-likec4(仮称)は、CDKアプリのcloud assemblyからLikeC4 DSLを生成�
 
 当面は単一の npm パッケージ `cdk-likec4` で始め、下表の境界は `src/core/` と `src/cli/` のディレクトリで守ります。`hints` を足す P3 で、パッケージ分割を再検討します。
 
-| 将来のパッケージ(当面はディレクトリ) | 役割                               | 主な依存               |
-| ------------------------------------ | ---------------------------------- | ---------------------- |
-| `@cdk-likec4/core`                   | IR、推論、Mapper、Emitter。I/Oなし | なし                   |
-| `cdk-likec4`                         | CLIとLoader                        | `@aws-cdk/toolkit-lib` |
-| `@cdk-likec4/hints`                  | CDK側のヒントAPI(任意導入)         | `constructs`           |
+| 将来のパッケージ(当面はディレクトリ) | 役割                               | 主な依存                                             |
+| ------------------------------------ | ---------------------------------- | ---------------------------------------------------- |
+| `@cdk-likec4/core`                   | IR、推論、Mapper、Emitter。I/Oなし | なし                                                 |
+| `cdk-likec4`                         | CLIとLoader                        | なし(`check` だけがpeerDependencyの `likec4` を使う) |
+| `@cdk-likec4/hints`                  | CDK側のヒントAPI(任意導入)         | `constructs`                                         |
 
-synthの実行には [CDK Toolkit Library](https://docs.aws.amazon.com/ja_jp/cdk/v2/guide/toolkit-library-configure-ca.html) を使います。`fromAssemblyDirectory` で既存の `cdk.out` を、`fromCdkApp` で任意言語のCDKアプリを扱えます。
+cdk-likec4はsynthを実行しません。利用者が `cdk synth` を先に回し、その `cdk.out` を `gen` と `check` に渡します。synthは任意のコマンドを動かし、lookupで資格情報やネットワークを使うことがあり、生成時にAWSとネットワークを使わない規則(9章)の外にあるためです。CDKの記述言語に依存しないことは、`cdk.out` だけを読むことで満たします。
 
 ## 3. 入力仕様
 
@@ -71,11 +71,11 @@ construct木のノードが持つ項目は、[toolkit-libの型定義](https://c
 - `manifest.json` のスタックは `type: aws:cloudformation:stack` のartifactで、`displayName` がスタックのconstruct path、`properties.templateFile` がテンプレートのファイル名。construct木は `type: cdk:tree` のartifactの `properties.file`(既定 `tree.json`)
 - `tree.json` のノードは `id`、`path`(Appは空文字)、子のidをキーにした `children`、`constructInfo.fqn` を持つ。L1のノードは `attributes` に `aws:cdk:cloudformation:type` と `aws:cdk:cloudformation:logicalId` を持つ
 - `*.metadata.json` は `aws:cdk:creationStack` に絶対パスを含むため読まない
-- 現在の実装(P0)は既存の `cdk.out` だけを `node:fs` で読む。ルートの `manifest.json` から、Stage(`cdk:cloud-assembly` の `properties.directoryName` にあるネストしたassembly、入れ子も含む)の `manifest.json`、各スタックのテンプレート、`NestedStack` のテンプレート、Service Catalog の製品が読むテンプレート(製品を持つスタックだけasset manifestを読む)をたどって読み、スタックごとに処理する(§6のスタック間の参照、§7の `model.c4` の形)。Stageごとのスタックは論理モデルで1つにまとめる(§5「論理要素の同一性」)。テンプレートを特定できない `NestedStack`(`aws:asset:path` がない)、パスを特定できないリソース、`tree.json` とテンプレートの不一致、Stageによって種別かアイコンが変わる要素は、原因と直し方を示して終了コード2で止める。manifestのメジャーバージョンが55以外なら警告する。製品のバージョンが読むテンプレートがassemblyのファイルでないか、ProductStackの今のテンプレートでなければ、製品のconstruct pathとバージョン名(なければ位置)を示して、そのリソースを図に描かないことを警告する。`--out` に書き込めない場合も終了コード2で止める。`check` は同じ生成を行い、`--out` の `model.c4` とバイト単位で比べる。違うか存在しなければ最初に違う行番号と `gen` の実行例を示して1、`model.c4` を読めなければ2。一致したら `--out` の親ディレクトリ(§7の `architecture/`)をLikeC4のAPIでワークスペースとして読み、手書きファイルが消えたIDを参照しているなどエラーが1件でもあれば、`<ファイル>:<行>: <メッセージ>` を(ファイル, 行, メッセージ)の順に重複なく示して1、なければ0。各エラーは1行で、複数行のメッセージは空でない最初と最後の行を前後に空白を置いた `...` でつなぎ、メッセージ中のワークスペースの絶対パスは `--out` から作るパスに置き換える。LikeC4自身のコンソール出力は抑える。`likec4`(peerDependency)を読み込めなければ2。どの場合も何も書き込まない。警告とエラーはstderrに出す。`gen` と `check` は `--verbose` を受け付け、まとめの行(§6のCDK Pipelinesと、描く対象のない警告)が数えた警告を、今までの形で1件ずつ並べて出す。まとめの行も残し、全体を文字列順に並べる。`model.c4` は `--verbose` の有無で変わらない。12桁のaccount IDは、`model.c4`(ID、タイトル、`description`、`cdkPath`、根拠)と警告・エラーのどれでも `************` にマスクする
+- 現在の実装は既存の `cdk.out` だけを `node:fs` で読む。ルートの `manifest.json` から、Stage(`cdk:cloud-assembly` の `properties.directoryName` にあるネストしたassembly、入れ子も含む)の `manifest.json`、各スタックのテンプレート、`NestedStack` のテンプレート、Service Catalog の製品が読むテンプレート(製品を持つスタックだけasset manifestを読む)をたどって読み、スタックごとに処理する(§6のスタック間の参照、§7の `model.c4` の形)。Stageごとのスタックは論理モデルで1つにまとめる(§5「論理要素の同一性」)。テンプレートを特定できない `NestedStack`(`aws:asset:path` がない)、パスを特定できないリソース、`tree.json` とテンプレートの不一致、Stageによって種別かアイコンが変わる要素は、原因と直し方を示して終了コード2で止める。manifestのメジャーバージョンが55以外なら警告する。製品のバージョンが読むテンプレートがassemblyのファイルでないか、ProductStackの今のテンプレートでなければ、製品のconstruct pathとバージョン名(なければ位置)を示して、そのリソースを図に描かないことを警告する。`--out` に書き込めない場合も終了コード2で止める。`check` は同じ生成を行い、`--out` の `model.c4` とバイト単位で比べる。違うか存在しなければ最初に違う行番号と `gen` の実行例を示して1、`model.c4` を読めなければ2。一致したら `--out` の親ディレクトリ(§7の `architecture/`)をLikeC4のAPIでワークスペースとして読み、手書きファイルが消えたIDを参照しているなどエラーが1件でもあれば、`<ファイル>:<行>: <メッセージ>` を(ファイル, 行, メッセージ)の順に重複なく示して1、なければ0。各エラーは1行で、複数行のメッセージは空でない最初と最後の行を前後に空白を置いた `...` でつなぎ、メッセージ中のワークスペースの絶対パスは `--out` から作るパスに置き換える。LikeC4自身のコンソール出力は抑える。`likec4`(peerDependency)を読み込めなければ2。どの場合も何も書き込まない。警告とエラーはstderrに出す。`gen` と `check` は `--verbose` を受け付け、まとめの行(§6のCDK Pipelinesと、描く対象のない警告)が数えた警告を、今までの形で1件ずつ並べて出す。まとめの行も残し、全体を文字列順に並べる。`model.c4` は `--verbose` の有無で変わらない。12桁のaccount IDは、`model.c4`(ID、タイトル、`description`、`cdkPath`、根拠)と警告・エラーのどれでも `************` にマスクする
 
 ## 4. 中間モデル(IR)
 
-IRは、出力形式に依存しない型付きグラフです。`--emit-ir` でJSONとして書き出せ、デバッグに使います。cdk-likec4自身は `.c4` 以外のEmitterを持たず、Mermaidなど他の形式へは生成した `.c4` をLikeC4のCLIで変換します(READMEの「他の形式に変換する」)。
+IRは、出力形式に依存しない型付きグラフです。生成器の内部の型(`src/core/ir.ts`)で、ファイルには書き出しません。関係の根拠と確度は `model.c4` の関係のmetadataに出ます。cdk-likec4自身は `.c4` 以外のEmitterを持たず、Mermaidなど他の形式へは生成した `.c4` をLikeC4のCLIで変換します(READMEの「他の形式に変換する」)。
 
 ```ts
 interface Model {
@@ -131,7 +131,7 @@ interface Edge {
 
 - `props` には環境変数の値やシークレットを入れない。許可リストはランタイム、メモリ、エンジン種別など図に出す価値のある項目に限る
 - すべてのエッジは `evidence` を持つ。`explain` コマンドはこれを表示する
-- `schemaVersion` はv1.0で凍結する。それまでは予告なく変わる
+- IRは公開しないので凍結しない。`schemaVersion` は内部の目印で、予告なく変わる
 
 ## 5. マッピング仕様
 
@@ -161,7 +161,7 @@ L2/L3 constructを論理モデルの要素に、StageとStackをデプロイモ�
 
 1. 主リソース(子IDが `Resource` または `Default` のL1)を持つconstructを葉要素にする。その配下のリソースはすべて葉要素に吸収する
 2. 主リソースを持たず、葉要素を2つ以上含むconstructをコンテナ要素にする。1つしか含まない場合は葉要素と統合する
-3. 補助リソース(`AWS::IAM::*`、`AWS::Logs::LogGroup`、`AWS::Lambda::Permission`、`AWS::CDK::Metadata`、`Custom::*`、`AWS::CloudFormation::CustomResource`)は単独では要素にしない。CustomResourceは `resourceType` を付けると `Custom::*`、付けないと `AWS::CloudFormation::CustomResource` になるが、どちらも同じく隠す。`ServiceToken` は推論の根拠にしないので、残すと矢印のない箱になるため。providerのLambdaや `custom_resources.Provider` の要素、利用者のハンドラは残る。ただし、補助型でないリソースがプロパティの中で `Ref` で指すカスタムリソースは、補助型でないリソースと同じく要素にする(INV-39)。カスタムリソースの `Ref` は物理IDで、ほかのリソースがそれを名前として使うなら、カスタムリソースは作ったもの(aws-eks v1の `Custom::AWSCDK-EKS-Cluster` が作るEKSクラスタなど)を表すため。`Ref` はネストしたスタックの `Parameters`・`Outputs` を通ってもよく、渡す値が `Fn::Join` などで包んでいてもたどる。`Fn::GetAtt` で属性を読むだけ(`CfnJson` の `Value`、`AwsCustomResource` の応答、`Custom::CrossRegionExportReader` の値など)、指すのが補助型か別のカスタムリソースだけ、別スタックからの `Fn::ImportValue` だけなら隠したまま。kindは `resource`、アイコンは `ICON_RULES` に型があれば付く(`Custom::AWSCDK-EKS-Cluster` はEKS)
+3. 補助リソース(`AWS::IAM::*`、`AWS::Logs::LogGroup`、`AWS::Lambda::Permission`、`AWS::CDK::Metadata`、`Custom::*`、`AWS::CloudFormation::CustomResource`)は単独では要素にしない。CustomResourceは `resourceType` を付けると `Custom::*`、付けないと `AWS::CloudFormation::CustomResource` になるが、どちらも同じく隠す。`ServiceToken` は既定のビューでは推論の根拠にしないので、残すと矢印のない箱になるため。どの要素にも吸収されないものは、`internals` ビューにだけkind `internal` の要素として描く(下の「CDKの内部を描く規則」)。providerのLambdaや `custom_resources.Provider` の要素、利用者のハンドラは残る。ただし、補助型でないリソースがプロパティの中で `Ref` で指すカスタムリソースは、補助型でないリソースと同じく要素にする(INV-39)。カスタムリソースの `Ref` は物理IDで、ほかのリソースがそれを名前として使うなら、カスタムリソースは作ったもの(aws-eks v1の `Custom::AWSCDK-EKS-Cluster` が作るEKSクラスタなど)を表すため。`Ref` はネストしたスタックの `Parameters`・`Outputs` を通ってもよく、渡す値が `Fn::Join` などで包んでいてもたどる。`Fn::GetAtt` で属性を読むだけ(`CfnJson` の `Value`、`AwsCustomResource` の応答、`Custom::CrossRegionExportReader` の値など)、指すのが補助型か別のカスタムリソースだけ、別スタックからの `Fn::ImportValue` だけなら隠したまま。kindは `resource`、アイコンは `ICON_RULES` に型があれば付く(`Custom::AWSCDK-EKS-Cluster` はEKS)
 4. 階層が `maxDepth`(既定3)を超えたら、超えた部分を親に畳む
 5. 畳んだリソースに付く関係は、吸収先の要素に付け替える。自分自身への関係は捨てる
 
@@ -204,7 +204,7 @@ kind はサービス(`AWS::<サービス>::*`)ごとに1つ決め、サービス
 **kindと関係の見た目**
 
 - kindごとの色と形は `src/core/registry.ts` の `KIND_STYLES`、関係のkindごとのラベル・色・線種は同じファイルの `RELATION_STYLES` で決め、`model.c4` の `specification` に書く。要素と関係のブロックにはスタイルを書かない
-- 色はおおむねAWSのカテゴリに合わせる(コンピュートはamber、データベースはblue、ストレージはgreen、連携はsecondary、ネットワークの入口はindigo、キーはslate、Alarmはred、その他はgray)。形はdatabaseがstorage、bucketがbucket、queueがqueue、ほかはrectangle
+- 色はおおむねAWSのカテゴリに合わせる(コンピュートはamber、データベースはblue、ストレージはgreen、連携はsecondary、ネットワークの入口はindigo、キーはslate、Alarmはred、その他はgray、CDKの内部の `internal` はほかのkindに使っていないmuted)。形はdatabaseがstorage、bucketがbucket、queueがqueue、ほかはrectangle
 - 関係のラベルは `technology` で付ける(`reads`、`writes`、`reads/writes`、`invokes`、`routes`、`connects`、`triggers`、`publishes`、`uses`、`monitors`、`deploys`、`depends on`)。データの読み書きと呼び出し・振り分けは実線、イベント(`trigger`・`publish`)、セキュリティグループの許可(`connect`)、Alarmの監視(`monitor`、Alarmと同じred)、パイプラインのデプロイ(`deploy`、indigo)は破線、`uses`・`depends` は点線
 
 **PoCで確定した畳み込みの挙動**
@@ -217,7 +217,7 @@ kind はサービス(`AWS::<サービス>::*`)ごとに1つ決め、サービス
 
 **CDK内部リソースを隠す規則**
 
-- CDKが自前のハンドラ用にスタック直下へ足すconstructの配下にあるリソースは、畳み込みと推論の前に取り除く。図には要素も関係も出さず、そこから警告も出さない。表は `src/core/registry.ts` の `INTERNAL_CONSTRUCT_RULES` で、construct IDの正規表現と、必要ならtree.jsonのfqnで照合する
+- CDKが自前のハンドラ用にスタック直下へ足すconstructの配下にあるリソースは、畳み込みと推論の前に取り除く。既定のビュー(moduleのビュー、`index`、`alarms`、`encryption`)には要素も関係も出さず、そこから警告も出さない。隠したものは `internals` ビューにだけ描く(下の「CDKの内部を描く規則」)。表は `src/core/registry.ts` の `INTERNAL_CONSTRUCT_RULES` で、construct IDの正規表現と、必要ならtree.jsonのfqnで照合する
   - `LogRetention<32桁の16進>` でfqnが `constructs.Construct` のもの(`logRetention` のLambda。利用者が `lambdaPurpose: "LogRetention"` で作る `SingletonFunction` はfqnが `aws-cdk-lib.aws_lambda.Function` なので隠さない)
   - `BucketNotificationsHandler<32桁の16進>` でfqnが `constructs.Construct` のもの(`addEventNotification` のLambda)
   - `AWS679f53fac002430cb0da5b7982bd2287`(`AwsCustomResource` のLambda)
@@ -232,7 +232,18 @@ kind はサービス(`AWS::<サービス>::*`)ごとに1つ決め、サービス
 - 利用者のリソースが隠したリソースを指す場合(隠したLambdaへの `grantInvoke`、EventBridgeルールのターゲット、隠したリソースだけを指すexportの `Fn::ImportValue` など)は、関係も警告も出さずにその値を捨てる。exportはimporterのStageでの解決の規則(Stageに同名があればそれ、なければassembly全体で1つ)で選んだものを見る。端点のほかの値は今までどおり解決し、スタック内の要素を指せば関係を作り、どれも解決しなければ警告する。NestedStackのParameters・Outputsを経由した隠したリソースへの参照はスタック外として警告する(CDKはハンドラのシングルトンを使うスタック自身に置くため、まれ)
 - `custom_resources.Provider` のLambdaは隠さず、Providerごと1つの要素に畳む(「PoCで確定した畳み込みの挙動」)
 - パスはテンプレートの `aws:cdk:path` を使い、なければtree.jsonのlogicalIdから引く(要素への対応づけと同じ)
-- 利用者が書いたリソースから隠したリソースへの関係(`Custom::S3BucketNotifications` の `ServiceToken` など)は、もともと推論の根拠にしない
+- 利用者が書いたリソースから隠したリソースへの関係(`Custom::S3BucketNotifications` の `ServiceToken` など)は、もともと推論の根拠にしない。`ServiceToken` の関係は `internals` ビューにだけ描く
+
+**CDKの内部を描く規則**
+
+「デプロイ時に何が動くか」(バケットの自動削除、`BucketDeployment`、クロスリージョン参照のハンドラ、`CustomResource` など)を確かめられるように、隠したものとどの要素にも吸収されないカスタムリソースを、kind `internal` の要素としてモデルに残す。CLIのフラグや設定はなく、いつも出す。導出は `src/core/internals.ts`。
+
+- 上の規則で隠すconstruct(テンプレートの根の直下で `INTERNAL_CONSTRUCT_RULES` に合うもの。ハンドラだけのネストしたスタックなら、そのネストしたスタックのconstruct)のうち、隠したリソースを1つ以上持つものは、そのconstruct pathの要素1つになる。`cfnTypes` は配下の隠したリソースの型。規則に合うconstructの中に規則に合うconstructがあれば(ハンドラだけのネストしたスタックの中のLogRetentionなど)、外側の1つにまとめる。constructの外で隠したリソース(隠したロールだけに付いたポリシー、`AwsCliLayer`、隠したリソースだけが指すセキュリティグループ)は描かない
+- どの要素にも吸収されないカスタムリソース(規則3)は、自身と祖先のconstruct pathのうち、ほかの要素のパスと同じでなく、ほかの要素のパスを配下に持たない最も外側のものの要素に入る。`BucketDeployment` なら `DeployWebsite`、`new CustomResource(stack, "Seed", ...)` なら `Seed` になる。同じパスに入るカスタムリソースは1つの要素を共有する。そうしたパスがない(カスタムリソースのパスの下に別の要素がある)ものは描かない
+- アイコンは、`AWS::Lambda::Function` を持てばLambdaのもの、持たなければ型を辞書順に並べた最初のものから `ICON_RULES` で決まる。カスタムリソースだけの要素には、ふつう付かない
+- カスタムリソースの `ServiceToken` が `Ref`・`Fn::GetAtt` で指すリソース(ネストしたスタックの `Parameters`・`Outputs` を通るものを含む)が別の要素に入るとき、カスタムリソースの要素 → その要素の関係を、kind `invoke`、via `service-token`、confidence `high`、evidence `<カスタムリソースのlogicalId>: <型>` で作る。どちらかの端が `internal` の要素のときだけ作り、`internal` でない要素どうしの関係は増やさない。IAM・セキュリティグループ・イベントソースの推論は、隠したリソースには行わない
+- 推論は `internal` の要素を見ないので、ほかの要素・関係・警告は今までと同じ(INV-18)。`internal` の要素はStageの統合、account IDのマスク、IDの衝突検査を、普通の要素と同じに通る。Stageによって同じパスの要素のkindかアイコンが変わればエラーで止める
+- `internal` の要素とそれを端点とする関係は、`internals` ビューにだけ出す(7章、INV-42)
 
 **付属物の畳み込み**
 
@@ -323,7 +334,7 @@ API の Route・Integration・Stage のように、親リソースの ID を必�
 
 - 対象は `AWS::IAM::Policy`、`AWS::IAM::ManagedPolicy`(`Roles` か、ロールの `ManagedPolicyArns` で付いたもの)、`AWS::IAM::Role` の `Policies`(インラインポリシー)の `Effect: Allow` の文。`NotAction`・`NotResource` の文は警告して飛ばす
 - 根拠は `<ポリシーのlogicalId>: <アクション>`。インラインポリシーは `<ロールのlogicalId>/<PolicyName>` を使う
-- 呼び出す側は、ポリシーの `Roles` が参照するロールを、トップレベルのプロパティ名が `Role` または `RoleArn` で終わるプロパティ(Lambdaの `Role`、ECSタスク定義の `TaskRoleArn`・`ExecutionRoleArn` など)で参照するリソースの要素。ECSでは関係の起点はタスク定義の要素で、タスク定義がサービスに畳まれていればサービスの要素になる。該当がなければロールを吸収した要素、それもなければ警告する
+- 呼び出す側は、ポリシーの `Roles` が参照するロールを、トップレベルのプロパティ名が `Role` または `RoleArn` で終わるプロパティ(Lambdaの `Role`、ECSタスク定義の `TaskRoleArn`・`ExecutionRoleArn` など)で参照するリソースの要素(API Gatewayの統合が引き受けるロール、`AWS::ApiGateway::Method` の `Integration.Credentials` と `AWS::ApiGatewayV2::Integration` の `CredentialsArn` も同じく数え、要素はAPIになる)。ECSでは関係の起点はタスク定義の要素で、タスク定義がサービスに畳まれていればサービスの要素になる。該当がなければロールを吸収した要素、それもなければ警告する
 - 呼び出される側は、Resourceの `Ref`・`Fn::GetAtt`・`Fn::Join`・`Fn::Sub` が指すlogicalIdを吸収した要素と、`Fn::ImportValue` が指す他スタックの要素(後述の解決の規則)。スタック外のARNは警告して飛ばす
 - 根拠は `<ポリシーのlogicalId>: <アクション, ...>` の形で、ポリシーごとに1件
 - CDK Pipelines(fqnが `aws-cdk-lib.pipelines.CodePipeline` のconstruct)が自分で作るロールの `DefaultPolicy` の警告は、1件ずつ出さずに CodePipeline ごとに1行 `CDK Pipelines <constructのパス>: IAM warnings on the roles it creates are not listed (<件数>); ...` にまとめる。これらはbootstrapロール、CodeStar接続、別リージョンのreplicationバケット、`Resource "*"` を指し、利用者のコードを変えても消えないため。関係の推論は変えないので図は同じになる
@@ -375,13 +386,21 @@ API の Route・Integration・Stage のように、親リソースの ID を必�
 - via は `ref`、確度はhigh。kindと向きは表の行ごとに次のとおり。端点の読み方、根拠の形(`<logicalId>: <CloudFormationの型>`)、両端ごとのまとめ方、スタック外の端点の警告はイベントソースと同じで、警告の主語は `Reference`
   - `trigger`(状態の変化を知らせる側 → 受け取る側): `AWS::CloudWatch::Alarm`・`CompositeAlarm` 自身 → `AlarmActions`・`OKActions`・`InsufficientDataActions`。`AWS::RDS::EventSubscription` 自身 → `SnsTopicArn`。`AWS::Chatbot::SlackChannelConfiguration`・`MicrosoftTeamsChannelConfiguration` の `SnsTopicArns` → 自身。`AWS::Config::RemediationConfiguration` の `ConfigRuleName` → 自身(ルールが非準拠を見つけると修復が動く)
   - `monitor`(監視する側 → 監視先): `AWS::CloudWatch::Alarm` 自身 → `Dimensions[].Value`・`Metrics[].MetricStat.Metric.Dimensions[].Value`(メトリクス数式のAlarmは、式が読む各メトリクスのリソース)。Dimensionsの値はリソースを指さないリテラル(API Gatewayの `ApiName` など)が多いため、要素を指さない値(リテラル、疑似パラメータ、要素にならないリソース、解決しないimport)からは関係も警告も作らない。Dimensionsを持たないAlarmは監視先の矢印を持たない
-  - `uses`(使う側 → KMSキーやWeb ACL): リソース自身 → CloudTrailの `KMSKeyId`、DynamoDBの `SSESpecification.KMSMasterKeyId`、S3の `BucketEncryption` の `KMSMasterKeyID`、SQS・SNSの `KmsMasterKeyId`、RDSの `KmsKeyId`・`PerformanceInsightsKmsKeyId`(DBInstanceは `PerformanceInsightsKMSKeyId`)、Lambdaの `KmsKeyArn`、Secrets Manager・EFSの `KmsKeyId`、Kinesisの `StreamEncryption.KeyId`、ECRの `EncryptionConfiguration.KmsKey`、Step Functionsの `EncryptionConfiguration.KmsKeyId`、FSxの `KmsKeyId`、Athenaのワークグループの `WorkGroupConfiguration.ResultConfiguration.EncryptionConfiguration.KmsKey`、CloudFrontの `DistributionConfig.WebACLId`。`AWS::WAFv2::WebACLAssociation` の `ResourceArn` → `WebACLArn`。FSxの部品は載っている先を使う側として、`StorageVirtualMachine` 自身 → `FileSystemId`、`Volume` 自身 → `OntapConfiguration.StorageVirtualMachineId`、`S3AccessPointAttachment` 自身 → `OntapConfiguration.VolumeId`・`OpenZFSConfiguration.VolumeId`(ONTAPではS3アクセスポイント → ボリューム → SVM → ファイルシステムの1本の鎖になる。OpenZFSはSVMを持たず、アクセスポイント → ボリュームまで)
-  - `write`(ログを書く側 → 書き込み先): リソース自身 → CloudTrailの `S3BucketName`、CloudFrontの `DistributionConfig.Logging.Bucket`、`AWS::EC2::FlowLog` の `LogDestination`、S3の `LoggingConfiguration.DestinationBucketName`、ELBv2のロードバランサの `LoadBalancerAttributes` のうちキーが `.s3.bucket` で終わるものの `Value`、`AWS::Config::DeliveryChannel` の `S3BucketName`、Athenaのワークグループの `WorkGroupConfiguration.ResultConfiguration.OutputLocation`(クエリ結果の書き込み先)
+  - `uses`(使う側 → KMSキーやWeb ACL): リソース自身 → CloudTrailの `KMSKeyId`、DynamoDBの `SSESpecification.KMSMasterKeyId`、S3の `BucketEncryption` の `KMSMasterKeyID`、SQS・SNSの `KmsMasterKeyId`、RDSの `KmsKeyId`・`PerformanceInsightsKmsKeyId`(DBInstanceは `PerformanceInsightsKMSKeyId`)、Lambdaの `KmsKeyArn`、Secrets Manager・EFSの `KmsKeyId`、Kinesisの `StreamEncryption.KeyId`、ECRの `EncryptionConfiguration.KmsKey`、Step Functionsの `EncryptionConfiguration.KmsKeyId`、FSxの `KmsKeyId`、Athenaのワークグループの `WorkGroupConfiguration.ResultConfiguration.EncryptionConfiguration.KmsKey`、CloudFrontの `DistributionConfig.WebACLId`・`DistributionConfig.ViewerCertificate.AcmCertificateArn`(ACM証明書)、RDSの `MasterUserSecret.KmsKeyId`、`AWS::ApiGateway::Authorizer` の `ProviderARNs`(Cognitoユーザープール。AuthorizerはAPIの部品なので、使う側はAPI)、RDSの `MasterUsername`・`MasterUserPassword`(CDKが `{{resolve:secretsmanager:...}}` で指すSecret。リテラルのユーザー名や要素を指さない値からは関係も警告も作らない)、`AWS::CodeDeploy::DeploymentGroup` の `LoadBalancerInfo` の `TargetGroupPairInfoList[].TargetGroups[].Name`・`TargetGroupInfoList[].Name`(切り替えるターゲットグループ)。`AWS::WAFv2::WebACLAssociation` の `ResourceArn` → `WebACLArn`。FSxの部品は載っている先を使う側として、`StorageVirtualMachine` 自身 → `FileSystemId`、`Volume` 自身 → `OntapConfiguration.StorageVirtualMachineId`、`S3AccessPointAttachment` 自身 → `OntapConfiguration.VolumeId`・`OpenZFSConfiguration.VolumeId`(ONTAPではS3アクセスポイント → ボリューム → SVM → ファイルシステムの1本の鎖になる。OpenZFSはSVMを持たず、アクセスポイント → ボリュームまで)
+  - `route`(レコード → 向け先): `AWS::Route53::RecordSet` 自身 → `AliasTarget.DNSName`(CloudFront、ロードバランサ、API Gatewayのドメインなど。リテラルのDNS名はスタック外として警告する)
+  - `deploy`(デプロイグループ → デプロイ先): `AWS::CodeDeploy::DeploymentGroup` 自身 → `ECSServices[].ServiceName`・`AutoScalingGroups`。パイプラインからデプロイグループを通るデプロイ先の関係(パイプラインのデプロイ先の推論)とは別に、デプロイグループ自身の関係として出す
+  - `write`(ログやメッセージを書く側 → 書き込み先): リソース自身 → CloudTrailの `S3BucketName`、CloudFrontの `DistributionConfig.Logging.Bucket`、`AWS::EC2::FlowLog` の `LogDestination`、S3の `LoggingConfiguration.DestinationBucketName`、ELBv2のロードバランサの `LoadBalancerAttributes` のうちキーが `.s3.bucket` で終わるものの `Value`、`AWS::Config::DeliveryChannel` の `S3BucketName`、Athenaのワークグループの `WorkGroupConfiguration.ResultConfiguration.OutputLocation`(クエリ結果の書き込み先)、SQSの `RedrivePolicy.deadLetterTargetArn`(受け取れなかったメッセージを移すデッドレターキュー)
 - 環境変数の参照は `AWS::Synthetics::Canary` の `RunConfig.EnvironmentVariables` だけを読む(`ENV` の表)。Canaryのスクリプトは見に行く先を環境変数で受け取るため、スタックのリソースを指す変数ごとに Canary → 指す先を via `env`・確度medium・kind `uses` で作る。リテラルと疑似パラメータだけの変数は関係も警告も作らない。警告の主語は `Environment variable`。Lambdaの環境変数は呼び出さない値(テーブル名をログに出すだけなど)も入るため読まない
 - KMSのエイリアスを名前で指す値(`alias/<名前>`、またはエイリアスのARN。リテラルと疑似パラメータだけでできた `Fn::Join`・`Fn::Sub` を含む)は、同じテンプレートに `AliasName` が一致する `AWS::KMS::Alias` があれば、そのAliasへの `Ref` とみなす。CDKは `kms.Alias` をキーとして渡すと、`Ref`・`Fn::GetAtt` を使わずにエイリアスのARNを文字列で書くため。読み替えはテンプレートを読むときに行うので、IAMのポリシーの `Resource` など、ほかの推論にも効く。Aliasは付属物として対象のKeyに畳まれるので、関係はKeyの要素を指す。別のテンプレートのAliasは名前では探さず、今までどおりスタック外として警告する
 - `Fn::ImportValue` の端点はほかの推論と同じ規則でスタックをまたぐ。AWS管理キー(`alias/aws/` で始まるエイリアスのリテラル、またはそのエイリアスのARN。`arn:${Partition}:kms:...:alias/aws/sns` を擬似パラメータで組んだ `Fn::Join` などを含む)はスタックに置けないため関係を作らず、警告は1件ずつ出さずに全体で1行 `References to AWS managed KMS keys (alias/aws/*) are not listed (<件数>); ...` にまとめ、`--verbose` で1件ずつ出す(イベントソース・統合設定・SG規則の端点でも同じ)。それ以外のリテラルはスタック外として警告し、警告には `DistributionConfig.WebACLId` のように点区切りのプロパティのパスを出す
 - 補助リソース(`AWS::Logs::LogGroup` など)は表に載せない。単独のロググループは要素にならず、起点がないため。ただし `AWS::Logs::MetricFilter` の `LogGroupName` → MetricFilter 自身(`write`)だけは、要素に入らないロググループを、それを同じテンプレートで `CloudWatchLogsLogGroupArn` で指すCloudTrailのTrailの要素がちょうど1つならその要素とみなす(`src/core/infer-metrics.ts` の `LOG_WRITERS`)。ほかの表の行、IAM、イベントソースはこのみなしを使わない。NestedStackの `Parameters` で渡るロググループも、このみなしのうえでほかの参照と同じ規則で解決する。CloudTrail → ロググループ → メトリクスフィルタの流れを、ロググループの箱を足さずに1本の矢印で描くため。書く側が0か2つ以上のロググループや、リテラルの名前のロググループからは関係も警告も作らない
 - メトリクスフィルタとAlarmは参照ではなくメトリクスの名前空間と名前でつながる。MetricFilter の `MetricTransformations[]` の `MetricNamespace`・`MetricName` が、同じスタック(NestedStackを含む)のAlarmの `Namespace`・`MetricName`(メトリクス数式なら `Metrics[].MetricStat.Metric` の同じ2つ)とどちらもリテラルで一致するとき、MetricFilter → Alarm を via `metric`・確度medium・kind `publish` で作る(MetricFilterがメトリクスを出し、Alarmがそれを見る向き)。根拠は両方の `<logicalId>: <CloudFormationの型>`。参照ではないため確度はmediumにし、名前を組み込み関数で作るものや、別のスタックのものは照合しない。`AWS/` で始まる名前空間はAWSが予約しているので、メトリクスフィルタのメトリクスとAWSのメトリクスが一致することはない
+
+**VPCへの配置は関係にしない**
+
+- VPCへの配置を表す参照(SG・ALB・TargetGroupの `VpcId`、ALB・ASG・Instance・ECS Service・FSx・DBSubnetGroupのサブネット)は、参照の表(`REFS`)に載せず、関係も警告も作らない。配置は呼び出しでもデータの流れでもなく、この章の向き(呼び出す側 → 呼び出される側)に当たらないため。VPCの中の要素すべてからVPCへ矢印を引くと、図がその矢印で埋まるためでもある。付属物の畳み込みがNetworkAclの `VpcId` を読むのは、NetworkAclをVPCに畳むためで、関係は作らない
+- そのためVPCの要素は、ほかの推論の関係(FlowLogの `LogDestination` のbucketへの `write` など)だけでつながり、それもなければ矢印のない箱になる(FlowLogの先が補助型のロググループの場合など)。これは正しい出力とする
+- どの要素がどのVPC・サブネットにあるかの見せ方(ビューの `group` の枠か、Stageごとのデプロイビューか)はまだ決めていない。畳み込みの規則2(#95)とデプロイモデル(#97)の結論を待つ
 
 **セキュリティグループの規則からの推論(P1の実装)**
 
@@ -437,15 +456,14 @@ API の Route・Integration・Stage のように、親リソースの ID を必�
 ```text
 architecture/
   generated/          再生成で上書き。編集禁止
-    spec.c4           kindとtagの定義
-    model.c4          論理モデルと関係
-    deployment.c4     Stageごとの配置
-    views.c4          既定ビュー(--no-views で省略)
+    model.c4          kindとtagの定義、論理モデルと関係、既定ビュー(P2でStageごとの配置も入れる)
   views.c4            手書き: チームのビュー
   context.c4          手書き: 外部システム、利用者、extend
 ```
 
-**出力イメージ**(デプロイモデルとビューはP2で入れる。P0が出力する `model.c4` の形は後述)
+生成物は `model.c4` の1ファイルにまとめ、kindごと・ブロックごとに分けない。LikeC4はワークスペースの `.c4` をまとめて読むので分けても図は変わらず、`check` が比べるのも1ファイルで済むため。既定ビューを出さないオプションも持たない。手書きのビューは既定ビューと並べて書けるが、既定ビューの名前(`index`・`alarms`・`encryption`)は使えない(後述)。
+
+**出力イメージ**(`deployment` ブロックとデプロイビューはP2で入れる。今出力する `model.c4` の形と既定ビューは後述)
 
 ```text
 // @generated by cdk-likec4. DO NOT EDIT.
@@ -506,14 +524,15 @@ views {
 - 同じスタックの要素どうしの関係は `module` のブロックの中に短いIDで書き、metadataに `via`・`confidence`・`evidence` を持たせる。根拠が複数あれば `evidence` を1件1行で繰り返す(LikeC4は配列として読む)
 - スタックをまたぐ関係は、すべての `module` の後ろ、`model` の直下に `<moduleのID>.<要素のID>` の点区切りで書く。metadataは同じスタックの関係と同じ
 - スタックが1つなら、ビューは `view index of <module> { include * }` を1つだけ出す。最上位の `include *` はmoduleしか描かないため。2つ以上なら、moduleとmodule間の関係を描く `view index { include * }` と、moduleごとの `view <moduleのID> of <moduleのID> { include * }` を出す
+- kind `internal` の要素(5章「CDKの内部を描く規則」)があれば、`internals` ビューに分ける。moduleのビュー(スタックが1つなら `index`)からは、`include *` を `include * where kind is not internal` にして外す。`include *` の後の `exclude` で外すと、LikeC4は外した要素との関係も使ってほかの要素を並べ、今までの図の配置が変わるため(`alarm`・`key` は今までどおり `exclude` で外す)。スタックが2つ以上なら、各moduleのビューと `index` に `exclude * -> * where source.kind is internal` と `exclude * -> * where target.kind is internal` も足す。スタックが1つなら `view internals of <module>`、2つ以上なら `view internals`。moduleごとに、moduleのタイトルの `group` の中に `include <module>.* where kind is internal`、`include <module>.* -> * where source.kind is internal`、`include * -> <module>.* where target.kind is internal` を書き、スタックごとの枠で囲む。スタックが2つ以上なら `exclude * where kind is module` も足す。LikeC4は、別のmoduleの要素も取るビューで要素を2つ以上取ったmoduleの箱を描き、それが同じタイトルの枠と重なるため。分けるビューの表で最初に置くので、`alarms` と `encryption` は `internal` を端点とする関係を `exclude * -> * where source.kind is internal` と `exclude * -> * where target.kind is internal` で外し、`alarms` のフィード元への `include` も `internal` からの関係では足さない。デプロイ時だけ動くものは主経路を読むときには要らないので、モデルに残したままビューを分ける。`internal` の要素がなければ `internals` ビューは出さない。スタックが2つ以上でmoduleのIDが `internals` になる場合も、生成時に終了コード2で止める
 - kind `alarm` の要素があれば、moduleのビュー(スタックが1つなら `index`)からは `exclude <module>.* where kind is alarm` で外し、Alarmだけを集めた `alarms` ビューを出す。スタックが2つ以上でどこかのmoduleにAlarmがあれば、各moduleのビューと `index` に `exclude * -> * where source.kind is alarm` も足し、他のmoduleのAlarmから入る関係と、それだけでできたmodule間の矢印も既定ビューに出さない。スタックが1つなら `view alarms of <module>`、2つ以上なら全moduleのAlarmを `include` する `view alarms`。`alarms` ビューはmoduleごとに `include <module>.* -> * where source.kind is alarm` と `include * -> <module>.* where target.kind is alarm` も持ち、Alarmから出る関係の先(通知先のトピックや監視先、他のmoduleの要素を含む)と、Alarmに向かう関係の元(メトリクスを出すメトリクスフィルタ)も描く。さらに、Alarmに向かう関係の元のうちAlarmでもキーでもない要素(フィード元)へ向かう関係も描き、CloudTrail → メトリクスフィルタ → Alarm → トピックを1つのビューで通して読めるようにする。LikeC4の述語は2ホップを書けないので、フィード元ごと、その関係の元のmoduleごとに `include <元のmodule>.* -> <module>.<フィード元>` を1行ずつ、フィード元のID、元のmoduleのIDの辞書順に足す。`include * -> <フィード元>` と書くと、他のmoduleから入る関係の元が要素ではなくmoduleの箱になるため、元のmoduleで絞る。広げるのはAlarmに向かう関係の元の1段上流だけで、Alarmから出る先の上流・下流、フィード元の上流のさらに上流は描かない。既定ビュー・`index`・`encryption` は変えない(フィード元へ向かう関係はもともと既定ビューに出る)。フィード元のIDが `_` と数字で始まるとLikeC4がドットの後で解決できないため、生成時に終了コード2で止める。スタックが2つ以上なら、各moduleのビューと `index` に `exclude * -> * where target.kind is alarm` も足す。`alarms` は module の箱を各スタックの Alarm を囲む枠として描く(`encryption` と違い `exclude * where kind is module` を足さない)。Alarmは監視対象の数だけ増えて既定ビューを埋めるため、モデルには残したままビューを分ける。Alarmがなければ `alarms` ビューは出さない。スタックが2つ以上でmoduleのIDが `index` か `alarms` になる場合は、ビュー名と重なるため生成時に終了コード2で止める
-- kind `key`(KMSキー)の要素があれば、同じ形で `encryption` ビューに分ける。moduleのビューからは `exclude <module>.* where kind is key` で外し、スタックが2つ以上でどこかのmoduleにキーがあれば、各moduleのビューと `index` に `exclude * -> * where target.kind is key` と `exclude * -> * where source.kind is key` も足して、他のmoduleのキーとの関係と、それだけでできたmodule間の矢印も既定ビューに出さない。スタックが1つなら `view encryption of <module>`、2つ以上なら `view encryption`。moduleごとに `include <module>.* where kind is key`、`include * -> <module>.* where target.kind is key`、`include <module>.* -> * where source.kind is key` を持ち、キーへ向かう関係(他のmoduleから入るものを含む)とその使う側を描く。Alarmから出る関係とAlarmに向かう関係は、キーとのものも `alarms` だけに描くため、Alarmがあれば `exclude * -> * where source.kind is alarm` と `exclude * -> * where target.kind is alarm` を足す。スタックが2つ以上なら `exclude * where kind is module` も足す。LikeC4は、2つの `include` に当てはまるmodule間の関係(別スタックのキーどうしなど)があると、両端のmoduleの箱も描くため。キーが起点の関係は、キーの construct に畳まれたリソース(キーと同じ construct のキューなど)の参照からだけ生じ、まれだが、キーの箱を既定ビューから外すとどのビューにも出なくなるので `encryption` に描く。暗号鍵への依存は主経路を読むときに二次的な情報で、使う側の数だけ点線が増えて既定ビューを埋めるため、関係・根拠・確度はモデルに残したままビューを分ける。キーの箱は、キーへ向かう関係を外すと矢印のない孤立した箱になるので既定ビューに残さない。キーだけのスタックは、Alarmだけのスタックと同じく、moduleのビューが空になる。キーがなければ `encryption` ビューは出さない。スタックが2つ以上でmoduleのIDが `encryption` になる場合も、キーの有無によらず生成時に終了コード2で止める。手書きのビューに `index`・`alarms`・`encryption` の名前は使えない(LikeC4がビュー名の重複として `check` で止める)
-- moduleのビュー(スタックが1つなら `index`、2つ以上ならmoduleごとのビュー)では、そのビューに出す要素(kind `alarm`・`key` を除く)を、スタック相対のconstruct pathの親でLikeC4の `group` にまとめる。BLEAなら `EcsApp`・`Datastore`・`Monitoring`・`Networking`、`Api` の中の `LambdaNodejs`・`LambdaPython` の枠になる。枠はビューにだけ書き、要素のID・`model` の中身・関係は変えない(要素を入れ子にすると点区切りのIDが変わり、手書きの関係が解決できなくなるため。LikeC4 1.61では `customer -> api.handler` が `Could not resolve reference` になる)
+- kind `key`(KMSキー)の要素があれば、同じ形で `encryption` ビューに分ける。moduleのビューからは `exclude <module>.* where kind is key` で外し、スタックが2つ以上でどこかのmoduleにキーがあれば、各moduleのビューと `index` に `exclude * -> * where target.kind is key` と `exclude * -> * where source.kind is key` も足して、他のmoduleのキーとの関係と、それだけでできたmodule間の矢印も既定ビューに出さない。スタックが1つなら `view encryption of <module>`、2つ以上なら `view encryption`。moduleごとに `include <module>.* where kind is key`、`include * -> <module>.* where target.kind is key`、`include <module>.* -> * where source.kind is key` を持ち、キーへ向かう関係(他のmoduleから入るものを含む)とその使う側を描く。Alarmから出る関係とAlarmに向かう関係は、キーとのものも `alarms` だけに描くため、Alarmがあれば `exclude * -> * where source.kind is alarm` と `exclude * -> * where target.kind is alarm` を足す。スタックが2つ以上なら `exclude * where kind is module` も足す。LikeC4は、2つの `include` に当てはまるmodule間の関係(別スタックのキーどうしなど)があると、両端のmoduleの箱も描くため。キーが起点の関係は、キーの construct に畳まれたリソース(キーと同じ construct のキューなど)の参照からだけ生じ、まれだが、キーの箱を既定ビューから外すとどのビューにも出なくなるので `encryption` に描く。暗号鍵への依存は主経路を読むときに二次的な情報で、使う側の数だけ点線が増えて既定ビューを埋めるため、関係・根拠・確度はモデルに残したままビューを分ける。キーの箱は、キーへ向かう関係を外すと矢印のない孤立した箱になるので既定ビューに残さない。キーだけのスタックは、Alarmだけのスタックと同じく、moduleのビューが空になる。キーがなければ `encryption` ビューは出さない。スタックが2つ以上でmoduleのIDが `encryption` になる場合も、キーの有無によらず生成時に終了コード2で止める。手書きのビューに `index`・`internals`・`alarms`・`encryption` の名前は使えない(LikeC4がビュー名の重複として `check` で止める)
+- moduleのビュー(スタックが1つなら `index`、2つ以上ならmoduleごとのビュー)では、そのビューに出す要素(kind `internal`・`alarm`・`key` を除く)を、スタック相対のconstruct pathの親でLikeC4の `group` にまとめる。BLEAなら `EcsApp`・`Datastore`・`Monitoring`・`Networking`、`Api` の中の `LambdaNodejs`・`LambdaPython` の枠になる。枠はビューにだけ書き、要素のID・`model` の中身・関係は変えない(要素を入れ子にすると点区切りのIDが変わり、手書きの関係が解決できなくなるため。LikeC4 1.61では `customer -> api.handler` が `Could not resolve reference` になる)
   - constructの配下に出す要素が2つ以上あれば、そのconstructに枠を作る。1つだけなら枠を作らず、その要素は外側の枠に入る。箱1つの枠は、要素の `description` に出ている親のパスを繰り返すだけで場所を取るため
   - 枠の中身が外側の枠と同じになる場合(constructの配下に枠が1つだけで、ほかの要素がない)は外側を作らず、内側の枠のタイトルを `Api/LambdaNodejs` のように外側の名前からつなぐ。スタックの要素すべてを含む枠も同じ扱いで、スタックの枠に吸収する
   - 枠が1つでもあれば、スタック自身も `group '<スタック名>'` の枠にし、スタック直下の要素と、1つだけで枠にならない要素(BLEAのserverless-apiの `Datastore/Table` など)をその中に直接置く。LikeC4は要素の箱の中に `group` を描かないため、moduleの箱をビューから `exclude <module>` で外し、同じタイトルの枠で置き換える。スタック直下の要素を「その他」の枠に入れないのは、名前のない枠が意味を持たないため
   - 枠が1つもできないビュー(すべての要素がスタック直下にある、constructごとに1つずつ、すべてが1つのconstructの下に枠を分けずに並ぶなど)は今までどおり `include *` だけで、moduleの箱を描く
-  - 枠の `include` は要素のIDの辞書順、枠はconstructの名前の辞書順に並べ、1要素1行で書く。`alarms`・`encryption`、スタックが2つ以上のときの `index` には枠を作らない
+  - 枠の `include` は要素のIDの辞書順、枠はconstructの名前の辞書順に並べ、1要素1行で書く。`alarms`・`encryption`、スタックが2つ以上のときの `index` には枠を作らない(`internals` はmoduleごとの枠だけを作る)
 - `module.child` のような点区切りの参照は、`_` と数字で始まるID(`_1abc`)を解決できない。手書きファイルからそのような要素を参照する場合はconstructの名前を変える。スタックをまたぐ関係の端点がそのようなIDになる場合は、生成時に原因と直し方を示して終了コード2で止める
 - 環境変数の値、account ID、時刻、絶対パスは出力しない。construct IDやARNに含まれる12桁の数字はaccount IDとみなしてマスクする
 
@@ -536,12 +555,12 @@ views {
 
 **デプロイモデルの形(P2の実装、LikeC4 1.61.1 の `likec4 validate` で確認)**
 
-- `model` の後ろ、`views` の前に `deployment` ブロックを置き、`specification` に `deploymentNode environment`、(リージョンのノードがあれば)`deploymentNode region`、`deploymentNode cfnStack` を element kind と relationship kind の間に足す。論理モデルと既存のビューは変えない。デプロイモデルを除いた出力は、manifest に `environment` がない assembly の出力とバイト単位で同じ(INV-41)
+- `model` の後ろ、`views` の前に `deployment` ブロックを置き、`specification` に `deploymentNode environment`、(リージョンのノードがあれば)`deploymentNode region`、`deploymentNode cfnStack` を element kind と relationship kind の間に足す。論理モデルと既存のビューは変えない。デプロイモデルを除いた出力は、manifest に `environment` がない assembly の出力とバイト単位で同じ(INV-43)
 - Stage(manifest の入れ子の cloud assembly)ごとに `environment` を1つ置く。IDはStageのconstruct path(マスク後)を `toId` で正規化したもの(CDK Pipelines の `Dev-BLEAEcsAppPipeline/Dev` なら `devBLEAEcsAppPipelineDev`)、タイトルはその最後の部分、metadata の `cdkPath` はStageのconstruct path。Stageの外のスタック(Stageのないアプリのスタック、CDK Pipelines のパイプラインのスタック、CodePipeline の cross-region support stack)は、ID・タイトルとも `default` の `environment` に入れ、`cdkPath` は書かない。`default` を先に、残りをStageのconstruct path順に並べる
 - `region` ノードは、manifest のスタックの `environment`(`aws://<account>/<region>`)がリージョンを書くときだけ作り、そのリージョンのスタックを入れる。IDはリージョン名を `toId` で正規化したもの(`apNortheast1`)、タイトルはリージョン名。`unknown-region`(環境に依存しないスタック)は推測で埋めず、スタックを `environment` の直下に置く。同じStageでリージョンが分かれるスタック(BLEAの `BLEAEcsFrontend` の `us-east-1` など)は別の `region` ノードに入る。リージョンのないスタックを先に、`region` ノードをリージョン名順に置く
 - `cfnStack` のIDとタイトルは論理モデルの module と同じ。metadata に `cdkPath`(Stageを含むスタックのconstruct path)、`stackName`(manifest の `properties.stackName`、なければ artifact ID)、`unknown-account` でなければ `account`(マスクするので `************`)を書く。account をノードにしないのは、マスクした値ではアカウントを区別できず、マスクを外す設定もまだないため
 - `cfnStack` の中には、そのStageのスタック(ネストしたスタック、ProductStack を含む)にある要素ごとに `instanceOf <module>.<要素>` をIDの辞書順に書く。Stageにない要素は置かない。LikeC4 は点区切りの参照で `_` と数字で始まるIDを解決できないので、そのような要素は置かずに警告する(論理モデルには残る)
-- `environment` ごとに `deployment view <ID>` を出し、`title` はそのタイトル、`include` は `environment`・`region`・`cfnStack` のノードを `<ID>`、`<ID>.<region>`、`<ID>.<region>.<cfnStack>` の形で並べた後(1行1ノード、`deployment` ブロックと同じ順)に `<ID>.**` を書く。LikeC4 1.61 は、子が1つだけのデプロイノードを、ビューが名前で含めないと枠として描かない(BLEA の ECS で、スタック1つのリージョンと、要素1つの support stack の枠が消えた)。`environment` から要素までの枠がそろうと、どのStage・リージョン・スタックに何があるかを1枚で読める。関係は論理モデルから LikeC4 が引き継ぐ。Alarm・キーを置く `environment` のビューは、moduleのビューと同じく `exclude * where kind is alarm`・`exclude * where kind is key` で外す(BLEA の ECS で Alarm 9個とその矢印が配置を読みにくくしたため)
+- `environment` ごとに `deployment view <ID>` を出し、`title` はそのタイトル、`include` は `environment`・`region`・`cfnStack` のノードを `<ID>`、`<ID>.<region>`、`<ID>.<region>.<cfnStack>` の形で並べた後(1行1ノード、`deployment` ブロックと同じ順)に `<ID>.**` を書く。LikeC4 1.61 は、子が1つだけのデプロイノードを、ビューが名前で含めないと枠として描かない(BLEA の ECS で、スタック1つのリージョンと、要素1つの support stack の枠が消えた)。`environment` から要素までの枠がそろうと、どのStage・リージョン・スタックに何があるかを1枚で読める。関係は論理モデルから LikeC4 が引き継ぐ。Alarm・キーを置く `environment` のビューは、moduleのビューと同じく `exclude * where kind is alarm`・`exclude * where kind is key` で外す(`instanceOf` には残る)。CDKの内部(kind `internal`、INV-42)は `internals` 以外のビューに出さないので、デプロイモデルにも置かない(BLEA の ECS で Alarm 9個とその矢印が配置を読みにくくしたため)
 - `environment` のIDが別のStageのID、Stageの外のスタックとStageで重なるか、論理モデルのビューの名前(`index`・`alarms`・`encryption`、スタックが2つ以上ならmoduleのID)と重なる場合と、リージョンのないスタックのIDが同じ `environment` の `region` ノードのIDと重なる場合は、生成時に終了コード2で止める。連番は付けない。moduleのIDが `_` と数字で始まるスタックは、点区切りで参照できないのでデプロイビューの `include` に名前を書かない(`<ID>.**` で描かれる)
 - crossRegionReferences は別のスタックを作らない(`Custom::CrossRegionExportWriter`・`Reader` は各スタックの中で隠す)ので、デプロイモデルでも特別に扱わない。CodePipeline の cross-region support stack は普通のスタックとして、manifest のリージョンの `region` ノードに置く
 
@@ -553,15 +572,28 @@ views {
 
 **CLI**
 
-| コマンド                  | 動作                                                       |
-| ------------------------- | ---------------------------------------------------------- |
-| `cdk-likec4 init`         | 設定ファイルと手書きファイルの雛形を作る                   |
-| `cdk-likec4 gen`          | cloud assemblyを読み、`generated/` を書き出す              |
-| `cdk-likec4 watch`        | `cdk.out` の変更を監視して再生成する                       |
-| `cdk-likec4 check`        | 再生成し、コミット済みの生成物と差分があれば失敗する(CI用) |
-| `cdk-likec4 explain <id>` | 要素や関係がそうなった根拠を表示する                       |
+| コマンド                  | 動作                                                       | 段階                   |
+| ------------------------- | ---------------------------------------------------------- | ---------------------- |
+| `cdk-likec4 gen`          | cloud assemblyを読み、`generated/model.c4` を書き出す      | P1(済み)               |
+| `cdk-likec4 check`        | 再生成し、コミット済みの生成物と差分があれば失敗する(CI用) | P1(済み)               |
+| `cdk-likec4 init`         | 設定ファイルと手書きファイルの雛形を作る                   | P2(設定ファイルと同時) |
+| `cdk-likec4 explain <id>` | 要素や関係がそうなった根拠を表示する                       | P2(済み)               |
+| `cdk-likec4 watch`        | `cdk.out` の変更を監視して再生成する                       | P3                     |
 
-共通オプションは `--assembly <dir>`(既定 `cdk.out`)、`--app <command>`(指定時はsynthを実行)、`--out <dir>`、`--emit-ir`。終了コードは 0 = 成功、1 = 差分あり、2 = 入力または設定のエラー。
+**`explain` の引数と出力**
+
+`cdk-likec4 explain <id>` と `cdk-likec4 explain <from> <to>`(`'<from> -> <to>'`、`'<from> -[<kind>]-> <to>'` の1引数も可)。`gen` と同じ生成を行い、判断の根拠をstdoutに出す。何も書き込まない。
+
+- `<id>` は次の順で探す。module のID、`<module>.<要素>`、construct path(`cdkPath`。Stageの中ならStageから始まるpathも)、1つのmoduleにしかない要素のID、リソースのconstruct path(Stageから始まるpathでも、Stageを除いたpathでもよい。その下のリソースすべて)、logicalId(一致するリソースすべて。ネストしたスタックやStageで同じlogicalIdがあれば複数)。要素のIDが2つ以上のmoduleにあるとき、moduleのIDがほかのmoduleの要素のIDと同じときはエラーにする
+- 関係: `model.c4` の関係と同じ kind・via・confidence・evidence を同じ順で出す。evidenceの先頭のlogicalIdが両端のmoduleのテンプレートにあれば、その型・construct path・テンプレートを添える(両端の要素に入ったリソースがあればそれだけを、なければmoduleの中で一致したものすべて)。同じ向きの関係は `model.c4` と同じく1本だけで、優先順で負けた推論は出さない
+- 要素: `cdkPath`、kind を決めた型、アイコン、要素に入ったリソース(logicalId・型・construct path・テンプレート。付属物として畳まれたものは畳まれる前の要素)、出入りする関係(kind・via・confidence)
+- module: `cdkPath` と要素のID
+- リソース: 次のどれか1つ。要素に入った(fold で入った要素と、付属物として畳まれたならその前の要素)、CDKが足すハンドラとして隠した(5章「CDK内部リソースを隠す規則」のどの規則か。construct、ネストしたスタック、使うのが隠したリソースだけ、読み込まれないレイヤー、隠したロールにだけ付くポリシー)、要素のない補助型、NestedStack の `AWS::CloudFormation::Stack`。kind `internal` の要素(INV-42)に入ったリソースは、隠した理由があればそれと、入った要素を出す
+- 一致するものがなければ、IDの末尾(`.` か `/` の後)も比べた編集距離で近い候補を最大5件添えて終了コード2で止まる
+- 出力は決定的で、account IDをマスクする(マスクした `************` のpathでも探せる)。出すのはIRと生成の途中結果が持つ情報だけで、プロパティの参照からの関係のevidenceはリソースの `<logicalId>: <型>` なので、どのプロパティかは出さない
+- 警告は出さない(`gen --verbose` で見る)
+
+共通オプションは `--assembly <dir>`(既定 `cdk.out`)、`--out <dir>`(既定 `architecture/generated`)、`--verbose`(まとめの行が数えた警告を1件ずつ出す)。終了コードは 0 = 成功、1 = 差分あり、2 = 入力または設定のエラー。synthを実行するオプションとIRを書き出すオプションは持たない(2章、4章)。
 
 **設定ファイル** `cdk-likec4.config.ts`
 
@@ -625,7 +657,7 @@ Diagram.relate(handler, Diagram.external("stripe"), "calls");
 
 v1.0まで準備 + 5フェーズ、合計約21週を見込みます。期間は1〜2人が兼業で進める前提の目安で、開始日が未定のため日付は置いていません。
 
-各フェーズは完了条件を満たしてから次へ進みます。最初の公開はP1のv0.1です。
+各フェーズは完了条件を満たしてから次へ進みます。版番号はフェーズに結びつけず、mainに入った変更を0.xのマイナー版でnpmに出します。0.1.0と0.2.0はどちらもP1の途中の版で、P2の内容は入っていません。フェーズと結びつけるのは、P4の完了で出すv1.0だけです。
 
 **準備(約1週)**
 
@@ -639,23 +671,26 @@ v1.0まで準備 + 5フェーズ、合計約21週を見込みます。期間は1
 - 3章・5章・7章の「PoCで確定」とした項目を実物で確かめる
 - 完了条件: サンプル3種(API + Lambda + DynamoDB、ECS Fargate、イベント駆動)がLikeC4で描画できる
 
-**P1 v0.1 MVP(約4週)**
+**P1 MVP(約4週、進行中)**
 
-- `gen` と `check`、決定的な出力、ゴールデンテスト
-- 畳み込みの既定規則すべて。IAM、イベントソース、統合設定、プロパティの参照(表)、セキュリティグループの規則、Canaryの環境変数からの推論。`crossRegionReferences` を含むスタック間参照の解決
-- CDKが足す内部のハンドラ(LogRetention、S3通知、`AwsCustomResource`、`BucketDeployment`、`CustomResourceProvider`)を図から隠し、`custom_resources.Provider` は1つの要素に畳む(5章「CDK内部リソースを隠す規則」「PoCで確定した畳み込みの挙動」)。CustomResource自体は型名の有無によらず隠す(5章「畳み込みの既定規則」の規則3)
-- npm公開とREADME
-- moduleのビューで、要素をconstruct path(BLEAの `EcsApp`・`Datastore`、`Api/LambdaNodejs` など、深さによらない)ごとにLikeC4の `group` の枠にまとめる(7章の出力規則)。枠はビューにだけ書き、要素のIDは変えない(完了)
-- kindを決めたCloudFormationの種別からLikeC4同梱のAWSアイコン(`aws:` で始まるもの)を割り当てて出力する(5章「アイコンの既定対応」)。`diagram:export` はGraphviz経由のSVGでアイコンを描かないため、`diagram:png` でLikeC4のUIを描画して確かめる
+- `gen` と `check`、決定的な出力、ゴールデンテスト(済み)
+- 畳み込みの既定規則すべて(規則1・3・5は済み。規則2・4は実装するか外すかを #95 で決める)
+- IAM、イベントソース、統合設定、プロパティの参照(表)、セキュリティグループの規則、Canaryの環境変数からの推論。`crossRegionReferences` を含むスタック間参照の解決(済み)
+- CDKが足す内部のハンドラ(LogRetention、S3通知、`AwsCustomResource`、`BucketDeployment`、`CustomResourceProvider`)を図から隠し、`custom_resources.Provider` は1つの要素に畳む(5章「CDK内部リソースを隠す規則」「PoCで確定した畳み込みの挙動」)。CustomResource自体は型名の有無によらず隠す(5章「畳み込みの既定規則」の規則3)(済み)
+- 隠したハンドラと、どの要素にも吸収されないカスタムリソースを kind `internal` の要素として、`ServiceToken` の関係とともに確認用の `internals` ビューにだけ描く。ほかのビューは変えない(5章「CDKの内部を描く規則」、7章)(済み)
+- npm公開とREADME(済み)
+- moduleのビューで、要素をconstruct path(BLEAの `EcsApp`・`Datastore`、`Api/LambdaNodejs` など、深さによらない)ごとにLikeC4の `group` の枠にまとめる(7章の出力規則)。枠はビューにだけ書き、要素のIDは変えない(済み)
+- kindを決めたCloudFormationの種別からLikeC4同梱のAWSアイコン(`aws:` で始まるもの)を割り当てて出力する(5章「アイコンの既定対応」)。`diagram:export` はGraphviz経由のSVGでアイコンを描かないため、`diagram:png` でLikeC4のUIを描画して確かめる(済み)
+- 計画になかったがP1で入ったもの(済み): Stageごとのスタックを論理モデルに1つにまとめることとNestedStack(5章「論理要素の同一性」)、付属物と親IDの参照で畳む部品(5章)、`alarms`・`encryption` ビュー(7章)、CodePipelineのデプロイ先とアクションの推論とService CatalogのProductStack(3章・6章)、警告のまとめと `--verbose`(6章)
 - 完了条件: 実案件1件で、生成物を手で直さずに使える図になる
 
-**P2 v0.2(約4週)**
+**P2(約4週)**
 
 - 複数Stageとデプロイモデル(`instanceOf`)。Stage・リージョン・スタックのデプロイノードとStageごとのデプロイビュー(7章「デプロイモデルの形」、完了)
-- スタック間参照の解決、設定ファイル、`explain`
+- 設定ファイルと `init`、`explain`(`explain` は完了。8章「`explain` の引数と出力」)
 - 完了条件: DevとProdの2 Stageを持つアプリで、デプロイビューの配置が正しい
 
-**P3 v0.3(約4週)**
+**P3(約4週)**
 
 - `watch`、ヒントAPI(TypeScript)、`rename`
 - GitHub Action: PRに図の差分を表示する
@@ -663,7 +698,7 @@ v1.0まで準備 + 5フェーズ、合計約21週を見込みます。期間は1
 
 **P4 v1.0(約6週)**
 
-- IRスキーマと設定形式の凍結
+- 設定形式と `model.c4` の形(要素のIDの規則を含む)の凍結
 - ヒントAPIの多言語対応(jsii)、ドキュメントサイト、LikeC4互換表
 - 完了条件: 破壊的変更なしで2リリース続く
 
@@ -677,17 +712,17 @@ v1.0まで準備 + 5フェーズ、合計約21週を見込みます。期間は1
 | construct pathの変更で手書きビューが壊れる | `check` で参照切れを検出する。`rename` で旧IDを維持できる                                        |
 | cloud assemblyの形式変更                   | Loaderを薄い層に隔離する。スキーマバージョンを検査する。toolkit-libの読み込みAPIの利用を検討する |
 | LikeC4 DSLの破壊的変更                     | 対応バージョンの範囲を固定する。週次の互換テストで早期に検知する                                 |
-| synthがCIで遅い・失敗する                  | 既存の `cdk.out` を読むのを既定にする。synthの実行はオプションにする                             |
+| synthがCIで遅い・失敗する                  | synthを実行せず、既存の `cdk.out` だけを読む                                                     |
 | 大規模アプリで図が読めない                 | 既定ビューはStack単位に分ける。`maxDepth` で深さを抑える                                         |
 
 **未決事項**
 
 - [ ] プロジェクト名とnpmスコープ(リポ名は `cdk-likec4`)
 - [ ] ライセンス(MITかApache-2.0か。リポは現在 MIT)
-- [ ] Stackを論理モデルのグループにも使うか、平坦化するか
-- [ ] `extend` で説明文を上書きできるか(LikeC4のドキュメントでは未確認)
-- [ ] DSLテキストを直接出力するか、LikeC4のBuilder APIを経由するか
-- [ ] LikeC4同梱のAWSアイコンとkindの対応表(P1で決める)
+- [x] Stackを論理モデルのグループにも使うか、平坦化するか。使う。スタックごとに `module` を1つ置く(7章の `model.c4` の形)
+- [x] `extend` で説明文を上書きできるか。できない。LikeC4 1.61では `extend` の中の `description` がパースエラーになる(7章「手書きファイルとの境界」)
+- [x] DSLテキストを直接出力するか、LikeC4のBuilder APIを経由するか。テキストを直接出力する(`src/core/emit.ts`。`likec4` は `check` の検証にだけ使う)
+- [x] LikeC4同梱のAWSアイコンとkindの対応表。CloudFormationの種別からアイコンを決める表 `ICON_RULES` にした(5章「アイコンの既定対応」)
 - [x] `DescribeTable`、`GetQueueUrl`、`GetQueueAttributes` のようなメタデータ取得のアクションもreadに数えるか。数えない(6章のIAMアクションの分類)
 - [ ] ECSのサービス(子ID `Service`)を主リソースとして扱う慣例を足すか
 - [x] Mermaidなど他形式のEmitterをどのフェーズで入れるか。入れない。cdk-likec4自身は他形式のEmitterを持たず、LikeC4のCLIで変換する(READMEの「他の形式に変換する」)
@@ -697,5 +732,4 @@ v1.0まで準備 + 5フェーズ、合計約21週を見込みます。期間は1
 - [LikeC4: Deployment Model](https://likec4.dev/dsl/deployment/model/)
 - [LikeC4: Deployment Views](https://likec4.dev/dsl/deployment/views/)
 - [LikeC4: Extend](https://likec4.dev/dsl/extend/)
-- [AWS CDK Toolkit Library: クラウドアセンブリソースの管理](https://docs.aws.amazon.com/ja_jp/cdk/v2/guide/toolkit-library-configure-ca.html)
 - [@aws-cdk/toolkit-lib: tree.d.ts](https://cdn.jsdelivr.net/npm/@aws-cdk/toolkit-lib@1.26.2/lib/api/tree.d.ts)

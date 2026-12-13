@@ -228,7 +228,7 @@ describe("Stage and nested stack invariants", () => {
     );
   });
 
-  it("INV-41: each Stage, and the app outside Stages, is one environment whose cfnStack nodes hold an instanceOf for exactly the elements of that Stage's stack, under a region node exactly when the manifest names the region; the account is masked and the rest of the output is as without environments", () => {
+  it("INV-43: each Stage, and the app outside Stages, is one environment whose cfnStack nodes hold an instanceOf for exactly the elements of that Stage's stack, under a region node exactly when the manifest names the region; the account is masked and the rest of the output is as without environments", () => {
     const ELEMENTS: Readonly<Record<string, readonly string[]>> = {
       fn: ["fn"],
       queue: ["q"],

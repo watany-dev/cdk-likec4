@@ -2,7 +2,7 @@ import fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 import { generate } from "../src/core/index.js";
 import type { Json } from "../src/core/ir.js";
-import { multiStackAssembly } from "./helpers.js";
+import { multiStackAssembly, withoutInternals } from "./helpers.js";
 import type { TestResource } from "./helpers.js";
 
 const WRITES: readonly (readonly [value: Json, byRef: boolean])[] = [
@@ -53,7 +53,9 @@ describe("custom resources named by Ref", () => {
             ({ write: [, byRef], referrer: [, draws] }) => byRef && draws,
           );
           const { model } = generate(multiStackAssembly({ S: { resources } }));
-          const element = /^ {4}c = \w+ 'C' \{\n(?: {6}.*\n)*? {8}cfnTypes '([^']*)'/m.exec(model);
+          const element = /^ {4}c = \w+ 'C' \{\n(?: {6}.*\n)*? {8}cfnTypes '([^']*)'/m.exec(
+            withoutInternals(model),
+          );
           expect(element !== null).toBe(drawn);
           if (element !== null) expect(element[1]?.split(", ")).toContain(type);
         },
