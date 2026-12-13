@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { describe, expect, inject, it } from "vite-plus/test";
 import { loadAssembly } from "../src/cli/load.js";
-import { nearest } from "../src/core/explain.js";
+import { nearest } from "../src/core/nearest.js";
 import { explainAssembly, InputError } from "../src/core/index.js";
 import type { GenerateInput } from "../src/core/index.js";
 import type { Json } from "../src/core/ir.js";

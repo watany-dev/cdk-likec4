@@ -1,6 +1,7 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
-import { emit, HEADER, RESERVED_IDS, toId } from "../src/core/emit.js";
+import { emit, HEADER } from "../src/core/emit.js";
+import { RESERVED_IDS, toId } from "../src/core/naming.js";
 import { InputError } from "../src/core/errors.js";
 import type { Folded } from "../src/core/fold.js";
 import { constructPath } from "../src/core/ir.js";

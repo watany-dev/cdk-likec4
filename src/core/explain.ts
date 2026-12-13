@@ -1,8 +1,8 @@
-import { compare } from "./emit.js";
 import { InputError } from "./errors.js";
 import type { HideReason } from "./internal.js";
 import type { ConstructPath, Edge } from "./ir.js";
 import { maskAccountIds } from "./mask.js";
+import { nearest } from "./nearest.js";
 import type { ElementKind, Icon } from "./registry.js";
 
 export interface ExplainModule {
@@ -73,52 +73,6 @@ const EVIDENCE_ID = /^([A-Za-z0-9]+)[/:]/;
 const USAGE_FIX =
   "Pass an id from model.c4 (<module>.<element>, or the element alone when one module has it), a " +
   "construct path or a logical id; for a relation pass its two ends: explain <from> <to>.";
-
-function caseInsensitiveLevenshtein(a: string, b: string): number {
-  const x = a.toLowerCase();
-  const y = b.toLowerCase();
-  let row = Array.from({ length: y.length + 1 }, (_, j) => j);
-  for (let i = 1; i <= x.length; i++) {
-    const next = [i];
-    for (let j = 1; j <= y.length; j++)
-      next.push(
-        Math.min(
-          (row[j] as number) + 1,
-          (next[j - 1] as number) + 1,
-          (row[j - 1] as number) + (x[i - 1] === y[j - 1] ? 0 : 1),
-        ),
-      );
-    row = next;
-  }
-  return row[y.length] as number;
-}
-
-const tail = (name: string) =>
-  name.slice(Math.max(name.lastIndexOf("."), name.lastIndexOf("/")) + 1);
-
-/**
- * Up to five names nearest to `query`: those that contain it, then by edit distance, comparing
- * the whole names and their tails.
- */
-export function nearest(query: string, names: readonly string[]): string[] {
-  const lower = query.toLowerCase();
-  const limit = Math.max(2, Math.floor(tail(query).length / 3));
-  return [...new Set(names)]
-    .map((name) => {
-      const contains = name.toLowerCase().includes(lower);
-      const score = contains
-        ? 0
-        : Math.min(
-            caseInsensitiveLevenshtein(query, name),
-            caseInsensitiveLevenshtein(tail(query), tail(name)),
-          );
-      return { name, score, contains };
-    })
-    .filter(({ score, contains }) => contains || score <= limit)
-    .sort((a, b) => a.score - b.score || compare(a.name, b.name))
-    .slice(0, 5)
-    .map(({ name }) => name);
-}
 
 function notFound(what: string, candidates: readonly string[]): InputError {
   const near = candidates.length === 0 ? "" : ` Did you mean: ${candidates.join(", ")}?`;

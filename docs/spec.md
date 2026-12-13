@@ -535,7 +535,7 @@ views {
 
 - 葉要素のIDは、スタック相対のconstruct path全体をlowerCamelCaseに正規化したもの(`Artifacts/Bucket` → `artifactsBucket`)。moduleのIDはスタックのconstruct ID(construct pathの最後の部分)から作る
 - 英数字と `_` 以外は単語の区切りとして除く。先頭の大文字の並びは小文字にする(`APIHandler` → `apiHandler`)
-- 先頭が数字のID、またはLikeC4がIDとして受け付けないキーワード(`title`、`view`、`metadata`、`include` など。一覧は `src/core/emit.ts` の `RESERVED_IDS`)には `_` を付ける
+- 先頭が数字のID、またはLikeC4がIDとして受け付けないキーワード(`title`、`view`、`metadata`、`include` など。一覧は `src/core/naming.ts` の `RESERVED_IDS`)には `_` を付ける
 - 正規化後にIDが衝突したらエラーにする。葉要素のIDはmoduleごとに、moduleのIDはスタックどうしで比べる。スタックが2つ以上のとき、moduleのIDが `index` になるスタックも概観ビューの名前と衝突するためエラーにする。連番は付けない(連番は追加順で変わり、IDが不安定になるため)。設定の `rename` で解決する
 - 元のconstruct pathは metadata の `cdkPath` に残す
 - 要素はIDの辞書順、関係は(from, to, kind)の順に並べる。スタックをまたぐ関係は点区切りの参照の(from, to, kind)の順。時刻や絶対パスは出力しない
