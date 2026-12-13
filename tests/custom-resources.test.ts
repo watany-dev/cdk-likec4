@@ -116,6 +116,47 @@ describe("custom resources in use", () => {
     expect(unused.model).not.toContain(element);
   });
 
+  it("follows a Ref that a nested stack's Parameters or Outputs wrap in another function", () => {
+    const join: Json = { "Fn::Join": ["-", [ref("C"), "q"]] };
+    const flat = generate(
+      multiStackAssembly({
+        S: {
+          resources: { C: cluster, N2: { ...nodegroup(join), path: "Inner/Nodegroup/Resource" } },
+        },
+      }),
+    );
+    const throughParameters = generate(
+      multiStackAssembly({
+        S: {
+          resources: { C: cluster },
+          nested: {
+            Inner: {
+              parameters: { Name: join },
+              resources: { N2: { ...nodegroup(ref("Name")), path: "Nodegroup/Resource" } },
+            },
+          },
+        },
+      }),
+    );
+    expect(throughParameters).toEqual(flat);
+    const throughOutputs = generate(
+      multiStackAssembly({
+        S: {
+          resources: { N: nodegroup({ "Fn::GetAtt": [nestedStackId("Inner"), "Outputs.Name"] }) },
+          nested: {
+            Inner: {
+              resources: { C: cluster },
+              outputs: { Name: { Value: { "Fn::Join": ["-", [ref("C"), "q"]] } } },
+            },
+          },
+        },
+      }),
+    );
+    expect(throughOutputs.model).toContain(
+      "    innerClusterResourceResource = resource 'Resource' {",
+    );
+  });
+
   it("leaves an auxiliary resource that is not a custom resource auxiliary, even when named with Ref", () => {
     const { model } = generate(
       multiStackAssembly({

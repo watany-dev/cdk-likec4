@@ -411,6 +411,50 @@ describe("hiding CDK internal handlers", () => {
     );
   });
 
+  it("drops what only a hidden nested stack's handler uses through Parameters, as if the stack were plain", () => {
+    const shared: Record<string, TestResource> = {
+      Layer: { type: "AWS::Lambda::LayerVersion", path: "kubectl/Resource" },
+      HandlerRole: { type: "AWS::IAM::Role", path: "Cluster/HandlerRole/Resource" },
+      HandlerPolicy: policy("Cluster/HandlerRole/DefaultPolicy/Resource", ["HandlerRole"]),
+    };
+    const handlerFn = (layer: Json, role: Json): TestResource => ({
+      type: "AWS::Lambda::Function",
+      path: "Handler/Resource",
+      properties: { Layers: [layer], Role: role },
+    });
+    const flat = generate(
+      multiStackAssembly({
+        S: {
+          resources: {
+            ...shared,
+            Handler: {
+              ...handlerFn({ Ref: "Layer" }, getAtt("HandlerRole")),
+              path: `${EKS_KUBECTL_PROVIDER}/Handler/Resource`,
+            },
+          },
+          fqns: { [EKS_KUBECTL_PROVIDER]: KUBECTL_PROVIDER },
+        },
+      }),
+    );
+    const nested = generate(
+      multiStackAssembly({
+        S: {
+          resources: shared,
+          nested: {
+            [EKS_KUBECTL_PROVIDER]: {
+              fqn: KUBECTL_PROVIDER,
+              parameters: { LayerArn: { Ref: "Layer" }, RoleArn: getAtt("HandlerRole") },
+              resources: { Handler: handlerFn({ Ref: "LayerArn" }, { Ref: "RoleArn" }) },
+            },
+          },
+        },
+      }),
+    );
+    expect(nested).toEqual(flat);
+    expect(nested.model).not.toContain("kubectl");
+    expect(nested.warnings).toEqual([]);
+  });
+
   it("drops a user's reference to a hidden handler without a warning", () => {
     const rule: TestResource = {
       type: "AWS::Events::Rule",
