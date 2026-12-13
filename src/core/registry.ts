@@ -248,7 +248,66 @@ export interface AttachRule {
   readonly outgoing?: readonly string[];
   readonly incoming?: readonly string[];
   readonly drawUsers?: true;
+  readonly foldsOnlyWith?: readonly string[];
 }
+
+export interface PartRule {
+  readonly parentId: string;
+  readonly parents: readonly string[];
+  readonly parts: readonly string[];
+  readonly domainMappings: readonly string[];
+}
+
+export const PART_RULES: readonly PartRule[] = [
+  {
+    parentId: "RestApiId",
+    parents: ["AWS::ApiGateway::RestApi"],
+    parts: [
+      "AWS::ApiGateway::Authorizer",
+      "AWS::ApiGateway::Deployment",
+      "AWS::ApiGateway::DocumentationPart",
+      "AWS::ApiGateway::DocumentationVersion",
+      "AWS::ApiGateway::GatewayResponse",
+      "AWS::ApiGateway::Method",
+      "AWS::ApiGateway::Model",
+      "AWS::ApiGateway::RequestValidator",
+      "AWS::ApiGateway::Resource",
+      "AWS::ApiGateway::Stage",
+    ],
+    domainMappings: ["AWS::ApiGateway::BasePathMapping", "AWS::ApiGateway::BasePathMappingV2"],
+  },
+  {
+    parentId: "ApiId",
+    parents: ["AWS::ApiGatewayV2::Api"],
+    parts: [
+      "AWS::ApiGatewayV2::ApiGatewayManagedOverrides",
+      "AWS::ApiGatewayV2::Authorizer",
+      "AWS::ApiGatewayV2::Deployment",
+      "AWS::ApiGatewayV2::Integration",
+      "AWS::ApiGatewayV2::IntegrationResponse",
+      "AWS::ApiGatewayV2::Model",
+      "AWS::ApiGatewayV2::Route",
+      "AWS::ApiGatewayV2::RouteResponse",
+      "AWS::ApiGatewayV2::Stage",
+    ],
+    domainMappings: ["AWS::ApiGatewayV2::ApiMapping"],
+  },
+  {
+    parentId: "ApiId",
+    parents: ["AWS::AppSync::GraphQLApi", "AWS::AppSync::Api"],
+    parts: [
+      "AWS::AppSync::ApiCache",
+      "AWS::AppSync::ApiKey",
+      "AWS::AppSync::ChannelNamespace",
+      "AWS::AppSync::DataSource",
+      "AWS::AppSync::FunctionConfiguration",
+      "AWS::AppSync::GraphQLSchema",
+      "AWS::AppSync::Resolver",
+      "AWS::AppSync::Type",
+    ],
+    domainMappings: ["AWS::AppSync::DomainNameApiAssociation"],
+  },
+];
 
 export const ATTACH_RULES: readonly AttachRule[] = [
   {
@@ -294,6 +353,14 @@ export const ATTACH_RULES: readonly AttachRule[] = [
     owners: ["AWS::AutoScaling::AutoScalingGroup"],
     outgoing: ["AutoScalingGroupName"],
   },
+  ...PART_RULES.flatMap(({ parentId, parents, parts, domainMappings }) =>
+    parts.map((accessory): AttachRule => ({
+      accessory,
+      owners: parents,
+      outgoing: [parentId],
+      foldsOnlyWith: [...parts, ...domainMappings],
+    })),
+  ),
 ];
 
 /**

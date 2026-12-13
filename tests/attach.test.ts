@@ -1,7 +1,11 @@
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vite-plus/test";
 import type { Json } from "../src/core/ir.js";
 import { generate } from "../src/core/index.js";
-import { assembly, attachOnly } from "./helpers.js";
+import { PART_RULES } from "../src/core/registry.js";
+import { assembly, attachOnly, multiStackAssembly, nestedStackId } from "./helpers.js";
 import type { TestResource } from "./helpers.js";
 import { relations } from "./relations.js";
 
@@ -587,5 +591,355 @@ describe("attach: shared security groups", () => {
     );
     expect(after.elements.map((element) => element.path)).toEqual(["AppSg", "OtherSg"]);
     expect(uses).toEqual([]);
+  });
+});
+
+describe("attach: accessories across a nested stack", () => {
+  const sameAsPlain = (
+    parent: Record<string, TestResource>,
+    nested: Record<string, TestResource>,
+    parameters: Record<string, Json>,
+    outputs: Record<string, Json>,
+    plainNested: Record<string, TestResource>,
+  ) => {
+    const viaNested = generate(
+      multiStackAssembly({
+        S: {
+          resources: parent,
+          nested: {
+            N: {
+              parameters,
+              outputs: Object.fromEntries(
+                Object.entries(outputs).map(([name, value]) => [name, { Value: value }]),
+              ),
+              resources: nested,
+            },
+          },
+        },
+      }),
+    );
+    const plain = generate(assembly({ ...parent, ...plainNested }));
+    expect(viaNested).toEqual(plain);
+    return plain.model;
+  };
+
+  it("folds a subscription in the parent into the topic a nested stack outputs, as without the nested stack", () => {
+    const model = sameAsPlain(
+      {
+        Sub: at("AWS::SNS::Subscription", "Sub/Resource", {
+          TopicArn: { "Fn::GetAtt": [nestedStackId("N"), "Outputs.TopicArn"] },
+        }),
+      },
+      { Topic: at("AWS::SNS::Topic", "Topic/Resource") },
+      {},
+      { TopicArn: ref("Topic") },
+      {
+        Sub: at("AWS::SNS::Subscription", "Sub/Resource", { TopicArn: ref("Topic") }),
+        Topic: at("AWS::SNS::Topic", "N/Topic/Resource"),
+      },
+    );
+    expect(model).not.toContain(" sub = ");
+  });
+
+  it("keeps a security group that a function in a nested stack also uses, as without the nested stack", () => {
+    const fn = (path: string, group: Json) =>
+      at("AWS::Lambda::Function", path, { VpcConfig: { SecurityGroupIds: [group] } });
+    const groupId = { "Fn::GetAtt": ["Sg", "GroupId"] };
+    const model = sameAsPlain(
+      {
+        Sg: at("AWS::EC2::SecurityGroup", "Sg/Resource"),
+        A: fn("A/Resource", groupId),
+      },
+      { B: fn("B/Resource", ref("SgId")) },
+      { SgId: groupId },
+      {},
+      {
+        Sg: at("AWS::EC2::SecurityGroup", "Sg/Resource"),
+        A: fn("A/Resource", groupId),
+        B: fn("N/B/Resource", groupId),
+      },
+    );
+    expect(model).toContain("sg = security");
+  });
+});
+
+describe("attach: parts that name their parent by id", () => {
+  const fn = (path: string) => at("AWS::Lambda::Function", path);
+  const api = (path: string) => at("AWS::ApiGatewayV2::Api", path);
+  const apiId = (id: string) => ({ ApiId: ref(id) });
+
+  it("folds L1 routes, integrations, a stage and a deployment beside the API into it", () => {
+    const result = run({
+      Api: api("Api"),
+      Fn: fn("Handler/Resource"),
+      Integration: at("AWS::ApiGatewayV2::Integration", "Integration", {
+        ...apiId("Api"),
+        IntegrationUri: arn("Fn"),
+      }),
+      Route: at("AWS::ApiGatewayV2::Route", "Route", {
+        ...apiId("Api"),
+        Target: { "Fn::Join": ["", ["integrations/", ref("Integration")]] },
+      }),
+      Deployment: at("AWS::ApiGatewayV2::Deployment", "Deployment", apiId("Api")),
+      Stage: at("AWS::ApiGatewayV2::Stage", "Stage", {
+        ...apiId("Api"),
+        DeploymentId: ref("Deployment"),
+      }),
+    });
+    expect(result.elements.map(({ path, cfnTypes }) => ({ path, cfnTypes }))).toEqual([
+      {
+        path: "Api",
+        cfnTypes: [
+          "AWS::ApiGatewayV2::Api",
+          "AWS::ApiGatewayV2::Deployment",
+          "AWS::ApiGatewayV2::Integration",
+          "AWS::ApiGatewayV2::Route",
+          "AWS::ApiGatewayV2::Stage",
+        ],
+      },
+      { path: "Handler", cfnTypes: ["AWS::Lambda::Function"] },
+    ]);
+  });
+
+  it("keeps the API's route to the function an integration names", () => {
+    const drawn = relations(
+      generate(
+        assembly({
+          Api: api("Api"),
+          Fn: fn("Handler/Resource"),
+          Integration: at("AWS::ApiGatewayV2::Integration", "Integration", {
+            ...apiId("Api"),
+            IntegrationUri: arn("Fn"),
+          }),
+        }),
+      ).model,
+    );
+    expect(drawn.map(({ from, kind, to }) => `${from} -[${kind}]-> ${to}`)).toEqual([
+      "api -[route]-> handler",
+    ]);
+  });
+
+  it("folds REST API and AppSync parts into the parent their id property names", () => {
+    expect(
+      paths({
+        Rest: at("AWS::ApiGateway::RestApi", "Rest/Resource"),
+        Auth: at("AWS::ApiGateway::Authorizer", "Auth", { RestApiId: ref("Rest") }),
+        Gql: at("AWS::AppSync::GraphQLApi", "Gql/Resource"),
+        Resolver: at("AWS::AppSync::Resolver", "Resolver/Resource", {
+          ApiId: { "Fn::GetAtt": ["Gql", "ApiId"] },
+        }),
+        Events: at("AWS::AppSync::Api", "Events/Resource"),
+        Channel: at("AWS::AppSync::ChannelNamespace", "Channel/Resource", {
+          ApiId: { "Fn::GetAtt": ["Events", "ApiId"] },
+        }),
+      }),
+    ).toEqual(["Events", "Gql", "Rest"]);
+  });
+
+  it("keeps a part whose id names no parent of its parent type, or a parent in another service", () => {
+    expect(
+      paths({
+        Rest: at("AWS::ApiGateway::RestApi", "Rest/Resource"),
+        Http: api("Http"),
+        WrongParent: at("AWS::ApiGatewayV2::Route", "WrongParent", { ApiId: ref("Rest") }),
+        OtherKey: at("AWS::ApiGatewayV2::Route", "OtherKey", { RestApiId: ref("Http") }),
+        Imported: at("AWS::ApiGatewayV2::Route", "Imported", { ApiId: "abc123" }),
+      }),
+    ).toEqual(["Http", "Imported", "OtherKey", "Rest", "WrongParent"]);
+  });
+
+  it("keeps a part whose construct also holds a resource that is no part", () => {
+    expect(
+      paths({
+        Api: api("Api"),
+        Route: at("AWS::ApiGatewayV2::Route", "Chat/Resource", apiId("Api")),
+        Fn: fn("Chat/Handler/Resource"),
+        Role: at("AWS::IAM::Role", "Chat/Handler/ServiceRole/Resource"),
+      }),
+    ).toEqual(["Api", "Chat"]);
+    expect(
+      paths({
+        Api: api("Api"),
+        Route: at("AWS::ApiGatewayV2::Route", "Chat/Resource", apiId("Api")),
+        Role: at("AWS::IAM::Role", "Chat/Role/Resource"),
+      }),
+    ).toEqual(["Api"]);
+  });
+
+  it("folds a stage together with the domain mapping CDK puts under the stage's construct", () => {
+    expect(
+      run({
+        Api: api("Api"),
+        Domain: at("AWS::ApiGatewayV2::DomainName", "Domain/Resource"),
+        Stage: at("AWS::ApiGatewayV2::Stage", "Stage/Resource", apiId("Api")),
+        Mapping: at("AWS::ApiGatewayV2::ApiMapping", "Stage/Mapping/Resource", {
+          ...apiId("Api"),
+          DomainName: ref("Domain"),
+          Stage: ref("Stage"),
+        }),
+      }).elements.map(({ path, cfnTypes }) => ({ path, cfnTypes })),
+    ).toEqual([
+      {
+        path: "Api",
+        cfnTypes: [
+          "AWS::ApiGatewayV2::Api",
+          "AWS::ApiGatewayV2::ApiMapping",
+          "AWS::ApiGatewayV2::Stage",
+        ],
+      },
+      { path: "Domain", cfnTypes: ["AWS::ApiGatewayV2::DomainName"] },
+    ]);
+  });
+
+  it("folds parts that reach their parent through a nested stack's parameters or outputs, as in one template", () => {
+    const route = (properties: Record<string, Json>) =>
+      at("AWS::ApiGatewayV2::Route", "Route/Resource", properties);
+    const plain = generate(
+      assembly({
+        Api: api("Api/Resource"),
+        Route: at("AWS::ApiGatewayV2::Route", "Routes/Route/Resource", apiId("Api")),
+      }),
+    );
+    const viaParameter = generate(
+      multiStackAssembly({
+        S: {
+          resources: { Api: api("Api/Resource") },
+          nested: {
+            Routes: {
+              parameters: { ApiIdParam: ref("Api") },
+              resources: { Route: route({ ApiId: ref("ApiIdParam") }) },
+            },
+          },
+        },
+      }),
+    );
+    const viaOutput = generate(
+      multiStackAssembly({
+        S: {
+          resources: {
+            Route: at("AWS::ApiGatewayV2::Route", "Route/Resource", {
+              ApiId: { "Fn::GetAtt": [nestedStackId("Apis"), "Outputs.ApiId"] },
+            }),
+          },
+          nested: {
+            Apis: {
+              outputs: { ApiId: { Value: ref("Api") } },
+              resources: { Api: api("Api/Resource") },
+            },
+          },
+        },
+      }),
+    );
+    expect(viaParameter.model).toContain(
+      "cfnTypes 'AWS::ApiGatewayV2::Api, AWS::ApiGatewayV2::Route'",
+    );
+    expect(viaParameter.model).not.toContain("routesRoute");
+    expect(viaOutput.model).toContain(
+      "cfnTypes 'AWS::ApiGatewayV2::Api, AWS::ApiGatewayV2::Route'",
+    );
+    expect(viaOutput.model).not.toContain(" route = ");
+    expect(plain.model).not.toContain("routesRoute");
+  });
+
+  it("passes a nested stack's parameter on only when its value names exactly one element", () => {
+    const nestedRoute = (value: Json) =>
+      generate(
+        multiStackAssembly({
+          S: {
+            resources: { Api: api("Api/Resource"), Other: api("Other/Resource") },
+            nested: {
+              Routes: {
+                parameters: { ApiIdParam: value },
+                resources: {
+                  Route: at("AWS::ApiGatewayV2::Route", "Route/Resource", {
+                    ApiId: ref("ApiIdParam"),
+                  }),
+                },
+              },
+            },
+          },
+        }),
+      ).model;
+    expect(nestedRoute({ "Fn::Join": [":", [ref("AWS::Region"), ref("Api")]] })).not.toContain(
+      "routesRoute",
+    );
+    expect(nestedRoute({ "Fn::Join": [":", [ref("Api"), ref("Other")]] })).toContain("routesRoute");
+  });
+
+  it("follows an output up through two nested stacks", () => {
+    const { model } = generate(
+      multiStackAssembly({
+        S: {
+          resources: {
+            Route: at("AWS::ApiGatewayV2::Route", "Route/Resource", {
+              ApiId: { "Fn::GetAtt": [nestedStackId("Mid"), "Outputs.ApiId"] },
+            }),
+          },
+          nested: {
+            Mid: {
+              outputs: {
+                ApiId: { Value: { "Fn::GetAtt": [nestedStackId("Leaf"), "Outputs.ApiId"] } },
+              },
+              resources: {},
+              nested: {
+                Leaf: {
+                  outputs: { ApiId: { Value: ref("Api") } },
+                  resources: { Api: api("Api/Resource") },
+                },
+              },
+            },
+          },
+        },
+      }),
+    );
+    expect(model).toContain("cfnTypes 'AWS::ApiGatewayV2::Api, AWS::ApiGatewayV2::Route'");
+  });
+
+  it("keeps types that join two parents or whose parent id is optional", () => {
+    expect(
+      paths({
+        Api: api("Api"),
+        Domain: at("AWS::ApiGatewayV2::DomainName", "Domain/Resource"),
+        Mapping: at("AWS::ApiGatewayV2::ApiMapping", "Mapping/Resource", {
+          ...apiId("Api"),
+          DomainName: ref("Domain"),
+        }),
+        Rest: at("AWS::ApiGateway::RestApi", "Rest/Resource"),
+        BasePath: at("AWS::ApiGateway::BasePathMapping", "BasePath/Resource", {
+          RestApiId: ref("Rest"),
+          DomainName: "example.com",
+        }),
+        Plan: at("AWS::ApiGateway::UsagePlan", "Plan/Resource", {
+          ApiStages: [{ ApiId: ref("Rest"), Stage: "prod" }],
+        }),
+      }),
+    ).toEqual(["Api", "BasePath", "Domain", "Mapping", "Plan", "Rest"]);
+  });
+});
+
+describe("PART_RULES", () => {
+  const cdkL1Source = (module: string) => {
+    const root = dirname(fileURLToPath(import.meta.resolve("aws-cdk-lib/package.json")));
+    return readFileSync(join(root, `aws-${module}/lib/${module}.generated.js`), "utf8");
+  };
+  const cdkL1TypesRequiring = (module: string, property: string) => {
+    const lower = property.charAt(0).toLowerCase() + property.slice(1);
+    return cdkL1Source(module)
+      .split('CFN_RESOURCE_TYPE_NAME="')
+      .slice(1)
+      .filter((part) => part.includes(`requireProperty(props,"${lower}"`))
+      .map((part) => part.slice(0, part.indexOf('"')));
+  };
+
+  it("lists as parts exactly the types of the parent's service whose parent id CloudFormation requires, less domain mappings", () => {
+    for (const { parentId, parents, parts, domainMappings } of PART_RULES) {
+      const modules = new Set(parents.map((type) => (type.split("::")[1] as string).toLowerCase()));
+      const requiring = [...modules].flatMap((module) => cdkL1TypesRequiring(module, parentId));
+      expect(parts.filter((type) => domainMappings.includes(type))).toEqual([]);
+      expect(parts.filter((type) => !requiring.includes(type))).toEqual([]);
+      expect(
+        requiring.filter((type) => !parts.includes(type) && !domainMappings.includes(type)),
+      ).toEqual([]);
+    }
   });
 });

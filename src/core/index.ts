@@ -190,7 +190,12 @@ export function generate(input: GenerateInput): GenerateResult {
     const model = extract(layout, tree, visible);
     const { folded, uses } = attach(
       fold(model),
-      visible.map(({ file, template }) => ({ template, paths: resourcePaths(model, file) })),
+      visible.map(({ file, template, parent }) => ({
+        file,
+        template,
+        paths: resourcePaths(model, file),
+        parent,
+      })),
     );
     return { stack: { layout, templates: visible }, model, folded, uses, hidden: hiddenByFile };
   });
