@@ -683,6 +683,7 @@ describe("generator invariants", () => {
       "canary",
       "dimension",
       "trail",
+      "service",
     ),
     target: fc.option(fc.constantFrom(...REF_TARGETS), { nil: undefined }),
   });
@@ -719,6 +720,7 @@ describe("generator invariants", () => {
               "monitor",
             ],
             trail: ["AWS::CloudTrail::Trail", { S3BucketName: value }, "write"],
+            service: ["AWS::ECS::Service", { Cluster: value }, "hosts"],
             canary: [
               "AWS::Synthetics::Canary",
               { RunConfig: { EnvironmentVariables: { TARGETHOST: value, MODE: "probe" } } },
@@ -732,7 +734,7 @@ describe("generator invariants", () => {
             if (!namesOnlyStackResources.has(shape)) outside++;
             return;
           }
-          const [from, to] = shape === "chat" ? [target, id] : [id, target];
+          const [from, to] = shape === "chat" || shape === "service" ? [target, id] : [id, target];
           const [via, confidence] = shape === "canary" ? ["env", "medium"] : ["ref", "high"];
           expected.set(`${from}->${to}`, { kind, via, confidence, evidence: [`${id}: ${type}`] });
         });
@@ -1018,7 +1020,7 @@ describe("generator invariants", () => {
             expect(relation.source.kind).toMatch(/^(function|ecs|service)$/);
           } else {
             expect([metadata.via, relation.kind].join(" ")).toMatch(
-              /^(event-source trigger|integration route|ref (trigger|uses|write|monitor)|metric publish|security-group connect|service-token invoke)$/,
+              /^(event-source trigger|integration route|ref (trigger|uses|write|monitor|hosts)|metric publish|security-group connect|service-token invoke)$/,
             );
           }
         }

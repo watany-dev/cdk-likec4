@@ -113,6 +113,7 @@ interface Edge {
     | "uses"
     | "monitor"
     | "deploy"
+    | "hosts"
     | "depends";
   via:
     | "iam"
@@ -205,7 +206,7 @@ kind はサービス(`AWS::<サービス>::*`)ごとに1つ決め、サービス
 
 - kindごとの色と形は `src/core/registry.ts` の `KIND_STYLES`、関係のkindごとのラベル・色・線種は同じファイルの `RELATION_STYLES` で決め、`model.c4` の `specification` に書く。要素と関係のブロックにはスタイルを書かない
 - 色はおおむねAWSのカテゴリに合わせる(コンピュートはamber、データベースはblue、ストレージはgreen、連携はsecondary、ネットワークの入口はindigo、キーはslate、Alarmはred、その他はgray、CDKの内部の `internal` はほかのkindに使っていないmuted)。形はdatabaseがstorage、bucketがbucket、queueがqueue、ほかはrectangle
-- 関係のラベルは `technology` で付ける(`reads`、`writes`、`reads/writes`、`invokes`、`routes`、`connects`、`triggers`、`publishes`、`uses`、`monitors`、`deploys`、`depends on`)。データの読み書きと呼び出し・振り分けは実線、イベント(`trigger`・`publish`)、セキュリティグループの許可(`connect`)、Alarmの監視(`monitor`、Alarmと同じred)、パイプラインのデプロイ(`deploy`、indigo)は破線、`uses`・`depends` は点線
+- 関係のラベルは `technology` で付ける(`reads`、`writes`、`reads/writes`、`invokes`、`routes`、`connects`、`triggers`、`publishes`、`uses`、`monitors`、`deploys`、`hosts`、`depends on`)。データの読み書きと呼び出し・振り分けは実線、イベント(`trigger`・`publish`)、セキュリティグループの許可(`connect`)、Alarmの監視(`monitor`、Alarmと同じred)、パイプラインのデプロイ(`deploy`、indigo)は破線、`uses`・`hosts`・`depends` は点線
 
 **PoCで確定した畳み込みの挙動**
 
@@ -387,6 +388,7 @@ API の Route・Integration・Stage のように、親リソースの ID を必�
   - `trigger`(状態の変化を知らせる側 → 受け取る側): `AWS::CloudWatch::Alarm`・`CompositeAlarm` 自身 → `AlarmActions`・`OKActions`・`InsufficientDataActions`。`AWS::RDS::EventSubscription` 自身 → `SnsTopicArn`。`AWS::Chatbot::SlackChannelConfiguration`・`MicrosoftTeamsChannelConfiguration` の `SnsTopicArns` → 自身。`AWS::Config::RemediationConfiguration` の `ConfigRuleName` → 自身(ルールが非準拠を見つけると修復が動く)
   - `monitor`(監視する側 → 監視先): `AWS::CloudWatch::Alarm` 自身 → `Dimensions[].Value`・`Metrics[].MetricStat.Metric.Dimensions[].Value`(メトリクス数式のAlarmは、式が読む各メトリクスのリソース)。Dimensionsの値はリソースを指さないリテラル(API Gatewayの `ApiName` など)が多いため、要素を指さない値(リテラル、疑似パラメータ、要素にならないリソース、解決しないimport)からは関係も警告も作らない。Dimensionsを持たないAlarmは監視先の矢印を持たない
   - `uses`(使う側 → KMSキーやWeb ACL): リソース自身 → CloudTrailの `KMSKeyId`、DynamoDBの `SSESpecification.KMSMasterKeyId`、S3の `BucketEncryption` の `KMSMasterKeyID`、SQS・SNSの `KmsMasterKeyId`、RDSの `KmsKeyId`・`PerformanceInsightsKmsKeyId`(DBInstanceは `PerformanceInsightsKMSKeyId`)、Lambdaの `KmsKeyArn`、Secrets Manager・EFSの `KmsKeyId`、Kinesisの `StreamEncryption.KeyId`、ECRの `EncryptionConfiguration.KmsKey`、Step Functionsの `EncryptionConfiguration.KmsKeyId`、FSxの `KmsKeyId`、Athenaのワークグループの `WorkGroupConfiguration.ResultConfiguration.EncryptionConfiguration.KmsKey`、CloudFrontの `DistributionConfig.WebACLId`・`DistributionConfig.ViewerCertificate.AcmCertificateArn`(ACM証明書)、RDSの `MasterUserSecret.KmsKeyId`、`AWS::ApiGateway::Authorizer` の `ProviderARNs`(Cognitoユーザープール。AuthorizerはAPIの部品なので、使う側はAPI)、RDSの `MasterUsername`・`MasterUserPassword`(CDKが `{{resolve:secretsmanager:...}}` で指すSecret。リテラルのユーザー名や要素を指さない値からは関係も警告も作らない)、`AWS::CodeDeploy::DeploymentGroup` の `LoadBalancerInfo` の `TargetGroupPairInfoList[].TargetGroups[].Name`・`TargetGroupInfoList[].Name`(切り替えるターゲットグループ)。`AWS::WAFv2::WebACLAssociation` の `ResourceArn` → `WebACLArn`。FSxの部品は載っている先を使う側として、`StorageVirtualMachine` 自身 → `FileSystemId`、`Volume` 自身 → `OntapConfiguration.StorageVirtualMachineId`、`S3AccessPointAttachment` 自身 → `OntapConfiguration.VolumeId`・`OpenZFSConfiguration.VolumeId`(ONTAPではS3アクセスポイント → ボリューム → SVM → ファイルシステムの1本の鎖になる。OpenZFSはSVMを持たず、アクセスポイント → ボリュームまで)
+  - `hosts`(載せる側 → 載る側): `AWS::ECS::Service` の `Cluster` → 自身(サービスが動くクラスター)。所属先を指すプロパティだが、矢印は載せる側から向ける。LikeC4 のレイアウトは矢印の向きに段を積むので、ALB などから矢印を受けて下の段にいるサービスから向けると、クラスターだけが新しい段に押し出されて図が広がる。`Cluster` を書かないサービスはアカウントの `default` クラスターで動くので関係を作らず、リテラルのクラスター名はスタック外として警告する。サービスの construct がクラスターの construct の配下にあってクラスターの要素に畳まれるときは、同じ要素の中なので矢印を出さない。サービスに畳まれた `AWS::ApplicationAutoScaling::ScalableTarget` の `ResourceId` もクラスターを指すが、同じ先なので読まない
   - `route`(レコード → 向け先): `AWS::Route53::RecordSet` 自身 → `AliasTarget.DNSName`(CloudFront、ロードバランサ、API Gatewayのドメインなど。リテラルのDNS名はスタック外として警告する)
   - `deploy`(デプロイグループ → デプロイ先): `AWS::CodeDeploy::DeploymentGroup` 自身 → `ECSServices[].ServiceName`・`AutoScalingGroups`。パイプラインからデプロイグループを通るデプロイ先の関係(パイプラインのデプロイ先の推論)とは別に、デプロイグループ自身の関係として出す
   - `write`(ログやメッセージを書く側 → 書き込み先): リソース自身 → CloudTrailの `S3BucketName`、CloudFrontの `DistributionConfig.Logging.Bucket`、`AWS::EC2::FlowLog` の `LogDestination`、S3の `LoggingConfiguration.DestinationBucketName`、ELBv2のロードバランサの `LoadBalancerAttributes` のうちキーが `.s3.bucket` で終わるものの `Value`、`AWS::Config::DeliveryChannel` の `S3BucketName`、Athenaのワークグループの `WorkGroupConfiguration.ResultConfiguration.OutputLocation`(クエリ結果の書き込み先)、SQSの `RedrivePolicy.deadLetterTargetArn`(受け取れなかったメッセージを移すデッドレターキュー)
