@@ -601,17 +601,15 @@ describe("references from #100", () => {
       Db: {
         type: "AWS::RDS::DBInstance",
         path: "Db/Resource",
-        properties: {
-          MasterUsername: resolve("username"),
-          MasterUserPassword: resolve("password"),
-        },
+        properties: { MasterUsername: "admin", MasterUserPassword: resolve("password") },
       },
       Cluster: {
         type: "AWS::RDS::DBCluster",
         path: "Cluster/Resource",
         properties: {
           MasterUsername: resolve("username"),
-          MasterUserPassword: resolve("password"),
+          ManageMasterUserPassword: true,
+          MasterUserSecret: { KmsKeyId: { Ref: "Key" } },
         },
       },
       Managed: {
@@ -625,6 +623,7 @@ describe("references from #100", () => {
       },
     });
     expect(edges).toEqual([
+      ref("uses", "Cluster", "Key", "Cluster: AWS::RDS::DBCluster"),
       ref("uses", "Cluster", "Secret", "Cluster: AWS::RDS::DBCluster"),
       ref("uses", "Db", "Secret", "Db: AWS::RDS::DBInstance"),
       ref("uses", "Managed", "Key", "Managed: AWS::RDS::DBInstance"),
