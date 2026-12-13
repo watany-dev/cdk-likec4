@@ -277,6 +277,39 @@ describe("IAM policy inference", () => {
       ["Web/TaskDef", "Table"],
     ]);
   });
+  it("makes an API integration that assumes the role its principal", () => {
+    const grant = (id: string) =>
+      policy(
+        `${id}/DefaultPolicy/Resource`,
+        [allow("sqs:SendMessage", arn("Queue"))],
+        [{ Ref: id }],
+      );
+    const resources: Record<string, TestResource> = {
+      Queue: { type: "AWS::SQS::Queue", path: "Queue/Resource" },
+      Rest: { type: "AWS::ApiGateway::RestApi", path: "Rest/Resource" },
+      Post: {
+        type: "AWS::ApiGateway::Method",
+        path: "Rest/Default/POST/Resource",
+        properties: { RestApiId: { Ref: "Rest" }, Integration: { Credentials: arn("RestRole") } },
+      },
+      RestRole: role("RestRole/Resource"),
+      RestRolePolicy: grant("RestRole"),
+      Http: { type: "AWS::ApiGatewayV2::Api", path: "Http/Resource" },
+      Send: {
+        type: "AWS::ApiGatewayV2::Integration",
+        path: "Http/Send/Resource",
+        properties: { ApiId: { Ref: "Http" }, CredentialsArn: arn("HttpRole") },
+      },
+      HttpRole: role("HttpRole/Resource"),
+      HttpRolePolicy: grant("HttpRole"),
+    };
+    const { edges, warnings } = infer(resources);
+    expect(edges.map((e) => [e.from, e.to, e.kind])).toEqual([
+      ["Http", "Queue", "write"],
+      ["Rest", "Queue", "write"],
+    ]);
+    expect(warnings).toEqual([]);
+  });
   it("falls back to the element that absorbed the role", () => {
     const resources: Record<string, TestResource> = {
       Job: { type: "AWS::Batch::JobDefinition", path: "Job/Resource" },
