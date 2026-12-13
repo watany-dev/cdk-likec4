@@ -676,6 +676,7 @@ describe("generator invariants", () => {
     type: fc.constantFrom(
       "alarm",
       "queue",
+      "dlq",
       "bucket",
       "chat",
       "ssm",
@@ -704,6 +705,7 @@ describe("generator invariants", () => {
           const shapes = {
             alarm: ["AWS::CloudWatch::Alarm", { AlarmActions: [value] }, "trigger"],
             queue: ["AWS::SQS::Queue", { KmsMasterKeyId: value }, "uses"],
+            dlq: ["AWS::SQS::Queue", { RedrivePolicy: { deadLetterTargetArn: value } }, "write"],
             bucket: [
               "AWS::S3::Bucket",
               { LoggingConfiguration: { DestinationBucketName: value } },
@@ -946,7 +948,7 @@ describe("generator invariants", () => {
           }
           const { model: all, warnings } = generate(input);
           expect(warnings).toEqual(expectedWarnings.sort());
-          // The cross-region reader is CDK's (INV-41); this compares what the other views draw.
+          // The cross-region reader is CDK's (INV-42); this compares what the other views draw.
           const model = withoutInternals(all);
 
           const stackOfModule = new Map<string, string>();
@@ -1162,7 +1164,7 @@ describe("generator invariants", () => {
     );
   });
 
-  describe("INV-41", () => {
+  describe("INV-42", () => {
     const HANDLERS = [
       `LogRetention${"0".repeat(32)}`,
       "Custom::S3AutoDeleteObjectsCustomResourceProvider",
@@ -1192,7 +1194,7 @@ describe("generator invariants", () => {
     });
     type Cases = typeof casesArb extends fc.Arbitrary<infer T> ? T : never;
 
-    /** The resources of one stack, and the internal elements and relations INV-41 expects of it. */
+    /** The resources of one stack, and the internal elements and relations INV-42 expects of it. */
     function stackOf({ handlers, store, policy, customs }: Cases) {
       const resources: Record<string, TestResource> = {
         Bucket: { type: "AWS::S3::Bucket", path: "Bucket/Resource" },
@@ -1295,7 +1297,7 @@ describe("generator invariants", () => {
       );
     }
 
-    it("INV-41: one internal element per construct CDK adds for itself and per outermost free construct of the custom resources no element absorbs, and a ServiceToken relation only with an internal end", () => {
+    it("INV-42: one internal element per construct CDK adds for itself and per outermost free construct of the custom resources no element absorbs, and a ServiceToken relation only with an internal end", () => {
       fc.assert(
         fc.property(casesArb, fc.integer(), (cases, seed) => {
           const { resources, internals, relations: expected } = stackOf(cases);
@@ -1329,7 +1331,7 @@ describe("generator invariants", () => {
       );
     });
 
-    it("INV-41: the internals view draws the internal elements framed by their stack and their ServiceToken relations, and every other view draws what it draws without them", async () => {
+    it("INV-42: the internals view draws the internal elements framed by their stack and their ServiceToken relations, and every other view draws what it draws without them", async () => {
       const numRuns = Math.ceil((fc.readConfigureGlobal().numRuns ?? 100) / 10);
       await fc.assert(
         fc.asyncProperty(

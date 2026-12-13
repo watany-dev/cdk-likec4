@@ -8,7 +8,7 @@ AWS CDK アプリの cloud assembly（`cdk.out`）から [LikeC4](https://likec4
 - **矢印には根拠があります**。リソース間の関係は IAM ポリシー、イベントソース、統合設定、プロパティの参照、セキュリティグループの規則から推論し、根拠（evidence）と確度を metadata に残します。
 - 人が書くのはビューや説明文、外部システムなどだけです。手書きのファイルは生成した要素を ID で参照します。
 
-> **v0.1 は MVP です。** v1.0 までは出力する `model.c4` の形や要素の ID が変わることがあります。
+> **v1.0 までは開発中の版です。** 今はロードマップの P1（MVP）で、v1.0 までは出力する `model.c4` の形や要素の ID が変わることがあります。
 
 ## 導入
 
@@ -36,6 +36,7 @@ npx cdk-likec4 check   # CI 向け。差分か LikeC4 のエラーがあれば�
 
 ```text
 cdk-likec4 <gen|check> [--assembly <dir>] [--out <dir>] [--verbose]
+cdk-likec4 explain <id> [<to>] [--assembly <dir>]
 
   --assembly <dir>  読み込む cloud assembly（既定: cdk.out）
   --out <dir>       model.c4 を置くディレクトリ（既定: architecture/generated）
@@ -79,6 +80,51 @@ cdk-likec4: architecture/views.c4:2: Could not resolve reference to Referenceabl
 Fix: Update the listed lines so the hand-written files reference only ids in architecture/generated/model.c4.
 ```
 
+### `explain`: 矢印や要素が出た根拠を見る
+
+```sh
+cdk-likec4 explain <要素>          # 要素・module・リソース
+cdk-likec4 explain <元> <先>       # 関係。'<元> -> <先>' の 1 引数でもよい
+```
+
+`gen` と同じ生成を行い、その判断の根拠を stdout に出します。何も書き込みません。
+
+関係を指定すると、`model.c4` の関係の metadata と同じ via・確度・根拠を出し、根拠の logicalId を宣言したテンプレートと construct path を添えます。
+
+```text
+$ cdk-likec4 explain site.seedHandler site.seeds
+relation site.seedHandler -[write]-> site.seeds
+  via: iam
+  confidence: high
+  evidence:
+    - SeedHandlerServiceRoleDefaultPolicy1F098B8A: dynamodb:BatchWriteItem, dynamodb:DeleteItem, dynamodb:DescribeTable, dynamodb:PutItem, dynamodb:UpdateItem
+      AWS::IAM::Policy at Site/SeedHandler/ServiceRole/DefaultPolicy/Resource in Site.template.json
+```
+
+要素を指定すると、kind を決めた CloudFormation の種別、要素に入ったリソース（付属物として畳まれたものは、畳まれる前の要素も）、出入りする関係を出します。
+要素にならなかったリソースを construct path か logicalId で指定すると、どの要素に入ったか、なぜ図にないか（CDK が足すハンドラとして隠した、要素のない補助型、NestedStack のリソース）を出します。`internals` ビューだけに描く kind `internal` の要素に入ったリソースは、その要素も出します。construct path を指定すると、その下のリソースをすべて出します。
+
+```text
+$ cdk-likec4 explain Site/DeployWebsite
+element site.deployWebsite
+  cdkPath: Site/DeployWebsite
+  kind: internal, from Custom::CDKBucketDeployment
+  resources (1):
+    DeployWebsiteCustomResourceD116527B Custom::CDKBucketDeployment at Site/DeployWebsite/CustomResource/Default in Site.template.json
+  relations (1):
+    -[invoke]-> site.customCDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C (service-token, high)
+
+$ cdk-likec4 explain Site/DeployWebsite/AwsCliLayer
+resource DeployWebsiteAwsCliLayer17DBC421 (AWS::Lambda::LayerVersion)
+  cdkPath: Site/DeployWebsite/AwsCliLayer/Resource
+  template: Site.template.json
+  hidden: only hidden resources or hidden nested stacks use it: CustomCDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C81C01536 (INV-18)
+```
+
+ID は `model.c4` のビューで使う `<module>.<要素>` のほか、1 つの module にしかなく、module の ID とも重ならない要素なら要素の ID だけでも、`cdkPath` の construct path（Stage の中のスタックなら Stage から始まる path も）でも指定できます。
+どれにも一致しなければ、近い候補を添えて終了コード 2 で止まります。
+根拠として出すのは生成器が持っている情報だけです。プロパティの参照から推論した関係の根拠は、参照を持つリソースの logicalId と型で、どのプロパティかは出ません。
+
 ### 他の形式に変換する
 
 cdk-likec4 が出力するのは `model.c4` だけですが、LikeC4 の CLI を通せば他の形式に変換できます。
@@ -104,11 +150,11 @@ likec4 1.61.1 で確かめたコマンドです。オプションの詳細は [L
 
 ### 終了コード
 
-| コード | 意味                                                                                              |
-| ------ | ------------------------------------------------------------------------------------------------- |
-| 0      | 成功。`check` では生成結果と一致し、LikeC4 のエラーもない                                         |
-| 1      | `check` で、`model.c4` に差分がある・`model.c4` がない・LikeC4 のエラーがある                     |
-| 2      | 入力か引数のエラー。対応していない `cdk.out`、`likec4` を読み込めないなど。原因と直し方を表示する |
+| コード | 意味                                                                                                                                    |
+| ------ | --------------------------------------------------------------------------------------------------------------------------------------- |
+| 0      | 成功。`check` では生成結果と一致し、LikeC4 のエラーもない                                                                               |
+| 1      | `check` で、`model.c4` に差分がある・`model.c4` がない・LikeC4 のエラーがある                                                           |
+| 2      | 入力か引数のエラー。対応していない `cdk.out`、`likec4` を読み込めない、`explain` の ID に一致するものがないなど。原因と直し方を表示する |
 
 警告とエラーは stderr に出し、生成物には含めません。利用者のコードでは消せない警告は、種類ごとに件数だけの 1 行にまとめます。`--verbose` を付けると、まとめた警告も 1 件ずつ出します（生成物は同じ）。
 

@@ -20,7 +20,7 @@ const FQNS = {
   [`LogRetention${HEX}`]: CONSTRUCT,
   [AUTO_DELETE]: CDK_PROVIDER_FQN,
 };
-// Hiding leaves the other views as if the handlers were absent; the internals view draws them (INV-41).
+// Hiding leaves the other views as if the handlers were absent; the internals view draws them (INV-42).
 const generate = (input: GenerateInput) => {
   const result = generateAll(input);
   return { ...result, model: withoutInternals(result.model) };

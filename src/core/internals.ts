@@ -21,6 +21,8 @@ export interface Internals {
   readonly elements: readonly Element[];
   /** Relations of a `ServiceToken`, each with an internal element at one end at least. */
   readonly edges: readonly Edge[];
+  /** Stack-relative path of the internal element of each resource in one, by template file and logical id. */
+  readonly members: ReadonlyMap<string, ReadonlyMap<string, ConstructPath>>;
 }
 
 /**
@@ -44,9 +46,11 @@ export function internals(folded: Folded, templates: readonly InternalsTemplate[
   );
   const typesAt = new Map<string, Set<string>>();
   const holderOf = new Map<string, string>();
+  const members = new Map<string, Map<string, ConstructPath>>();
   const key = (file: string, logicalId: string) => JSON.stringify([file, logicalId]);
   const hold = (file: string, { logicalId, type }: CfnResource, at: string) => {
     holderOf.set(key(file, logicalId), at);
+    members.set(file, (members.get(file) ?? new Map()).set(logicalId, constructPath(at)));
     typesAt.set(at, (typesAt.get(at) ?? new Set()).add(type));
   };
   for (const { file, template, paths, hidden } of templates)
@@ -121,5 +125,6 @@ export function internals(folded: Folded, templates: readonly InternalsTemplate[
         evidence: [...sources].sort(),
       };
     }),
+    members,
   };
 }
