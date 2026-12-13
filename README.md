@@ -35,10 +35,11 @@ npx cdk-likec4 check   # CI 向け。差分か LikeC4 のエラーがあれば�
 ## 使い方
 
 ```text
-cdk-likec4 <gen|check> [--assembly <dir>] [--out <dir>]
+cdk-likec4 <gen|check> [--assembly <dir>] [--out <dir>] [--verbose]
 
   --assembly <dir>  読み込む cloud assembly（既定: cdk.out）
   --out <dir>       model.c4 を置くディレクトリ（既定: architecture/generated）
+  --verbose         まとめの行が数えた警告も 1 件ずつ出す
   -h, --help        使い方を表示
 ```
 
@@ -109,7 +110,7 @@ likec4 1.61.1 で確かめたコマンドです。オプションの詳細は [L
 | 1      | `check` で、`model.c4` に差分がある・`model.c4` がない・LikeC4 のエラーがある                     |
 | 2      | 入力か引数のエラー。対応していない `cdk.out`、`likec4` を読み込めないなど。原因と直し方を表示する |
 
-警告とエラーは stderr に出し、生成物には含めません。
+警告とエラーは stderr に出し、生成物には含めません。利用者のコードでは消せない警告は、種類ごとに件数だけの 1 行にまとめます。`--verbose` を付けると、まとめた警告も 1 件ずつ出します（生成物は同じ）。
 
 ## 生成される図
 
@@ -117,25 +118,26 @@ L2 construct（主リソースを持つ construct）が 1 つの要素になり�
 IAM ロール、ロググループ、`Lambda::Permission` などの補助リソースは単独の要素にせず、それを使う要素に含めます。
 CDK が自分のために足す Lambda（`logRetention`、`addEventNotification`、`AwsCustomResource`、`BucketDeployment`、`autoDeleteObjects` やクロスリージョン参照など aws-cdk-lib 自身の custom resource provider）は図に出しません。自分で `CustomResourceProvider` を作った場合は図に残ります。
 `custom_resources.Provider` は framework の Lambda とステートマシンをまとめた1つの箱になり、そこから自分の onEvent・isComplete ハンドラへ `invokes` の矢印が出ます。
-要素の kind は主リソースの種別から決まります（Lambda → `function`、DynamoDB と RDS のクラスタ・インスタンス → `database`、S3 → `bucket`、SQS → `queue`、SNS・EventBridge のバス → `topic`、API Gateway → `api`、ECS Service → `service`、Step Functions → `workflow`、EventBridge ルール・RDS のイベントサブスクリプション → `rule`、ELB → `loadbalancer`、CloudFront → `cdn`、ECS のクラスタとタスク定義 → `ecs`、ECR → `registry`、KMS キー → `key`、CloudWatch の Alarm → `alarm`、VPC の部品 → `network`、セキュリティグループ・WAF・GuardDuty・Security Hub・Lake Formation → `security`、CloudWatch（Alarm 以外）・CloudWatch Logs・Synthetics・CloudTrail・Config・Chatbot → `management`、FSx・EFS → `filesystem`、Glue・Athena → `analytics`、EC2 インスタンスと Auto Scaling グループ → `instance`、CodePipeline・CodeBuild → `devtools`、その他 → `resource`）。
+要素の kind は主リソースのサービスから決まります（Lambda → `function`、DynamoDB のテーブルと RDS のクラスタ・インスタンス → `database`、S3 のバケット → `bucket`、SQS のキュー → `queue`、SNS・EventBridge のバス → `topic`、API Gateway・AppSync → `api`、ECS Service → `service`、Step Functions → `workflow`、EventBridge（バス以外）・RDS のイベントサブスクリプション → `rule`、ELB → `loadbalancer`、CloudFront → `cdn`、ECS（Service 以外） → `ecs`、ECR → `registry`、KMS キー → `key`、CloudWatch の Alarm → `alarm`、VPC の部品・Route 53 → `network`、セキュリティグループ・WAF・GuardDuty・Security Hub・Lake Formation・Cognito・Secrets Manager・ACM → `security`、CloudWatch（Alarm 以外）・CloudWatch Logs・Synthetics・CloudTrail・Config・Chatbot・Systems Manager・Service Catalog・Backup → `management`、FSx・EFS → `filesystem`、Glue・Athena・OpenSearch Service・Kinesis・Firehose・MSK → `analytics`、EC2 インスタンス・Auto Scaling グループ・EKS・Batch → `instance`、CodePipeline・CodeBuild・CodeCommit・CodeDeploy → `devtools`、その他 → `resource`）。
 要素のタイトルは construct path の最後の部分で、親のパスを説明文に出します。kind ごとに色と形が、関係の kind ごとにラベル（`reads`、`routes` など）・色・線種が付きます。
 
 関係は次の 7 つから推論します。
 
-| 根拠                 | 例                                                                          | 関係の kind                                                                                                                                                             |
-| -------------------- | --------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| IAM ポリシー         | Lambda のロールにテーブルへの `dynamodb:PutItem`                            | `read` / `write` / `readwrite` / `publish` / `invoke` / `uses`                                                                                                          |
-| イベントソース       | EventSourceMapping、S3 通知、SNS サブスクリプション、EventBridge ルール     | `trigger`（イベントを出す側 → 受け取る側）                                                                                                                              |
-| 統合設定             | API Gateway の統合、CloudFront のオリジン、ALB・NLB のターゲットグループ    | `route`（リクエストを振り分ける側 → 振り分け先）                                                                                                                        |
-| プロパティの参照     | Alarm の通知先と監視先、KMS キー、Web ACL、ログの書き込み先 bucket          | `trigger`（Alarm → 通知先）/ `monitor`（Alarm → `Dimensions` が指す監視先）/ `uses`（使う側 → キー）/ `write`（ログを書く側 → bucket、CloudTrail → メトリクスフィルタ） |
-| メトリクスの名前     | メトリクスフィルタが出すメトリクスを Alarm が見る                           | `publish`（メトリクスフィルタ → Alarm、確度 medium）                                                                                                                    |
-| セキュリティグループ | Aurora の SG の ingress の source が ECS サービスの SG                      | `connect`（通信を許された側 → 許した側、確度 medium）                                                                                                                   |
-| デプロイアクション   | CDK Pipelines の Stage のスタックを CloudFormation でデプロイするアクション | `deploy`（Pipeline → デプロイ先のスタック）                                                                                                                             |
+| 根拠                 | 例                                                                                                                                            | 関係の kind                                                                                                                                                             |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| IAM ポリシー         | Lambda のロールにテーブルへの `dynamodb:PutItem`                                                                                              | `read` / `write` / `readwrite` / `publish` / `invoke` / `uses`                                                                                                          |
+| イベントソース       | EventSourceMapping、S3 通知、SNS サブスクリプション、EventBridge ルール                                                                       | `trigger`（イベントを出す側 → 受け取る側）                                                                                                                              |
+| 統合設定             | API Gateway の統合、CloudFront のオリジン、ALB・NLB のターゲットグループ                                                                      | `route`（リクエストを振り分ける側 → 振り分け先）                                                                                                                        |
+| プロパティの参照     | Alarm の通知先と監視先、KMS キー、Web ACL、ログの書き込み先 bucket                                                                            | `trigger`（Alarm → 通知先）/ `monitor`（Alarm → `Dimensions` が指す監視先）/ `uses`（使う側 → キー）/ `write`（ログを書く側 → bucket、CloudTrail → メトリクスフィルタ） |
+| メトリクスの名前     | メトリクスフィルタが出すメトリクスを Alarm が見る                                                                                             | `publish`（メトリクスフィルタ → Alarm、確度 medium）                                                                                                                    |
+| セキュリティグループ | Aurora の SG の ingress の source が ECS サービスの SG                                                                                        | `connect`（通信を許された側 → 許した側、確度 medium）                                                                                                                   |
+| デプロイアクション   | CDK Pipelines の Stage のスタックを CloudFormation でデプロイするアクション、ECS・S3・CodeDeploy のデプロイアクション、CodeBuild のアクション | `deploy`（Pipeline → デプロイ先のスタック・サービス・bucket・Auto Scaling グループ）/ `uses`（Pipeline → CodeBuild）                                                    |
 
 IAM の `Describe*`・`GetQueueUrl`・`GetQueueAttributes` はメタデータの取得なので read に数えません。書き込み用の grant は `write` に、KMS キーだけへの権限は `uses` になります。
 プロパティの参照は、型ごとに「このプロパティは別のリソースを指す」と決めた表に載ったものだけを読みます。SSM パラメータの値のような、表にない `Ref` からは矢印を出しません。
 セキュリティグループは、相手が別の SG のルールだけを読み、CIDR やプレフィックスリストのルールからは矢印を出しません。SG を使う要素が 1 つなら SG はその要素に畳まれているので、矢印は使う要素どうしを結びます。複数の要素が使う SG は畳まれずに盾のアイコンの箱で残り、矢印はその SG の箱に付きます。SG を使う各要素からは、その箱へ `uses` の矢印（確度 high）が出ます。
 Auto Scaling グループの LaunchConfiguration・ScalingPolicy と、1 つのグループだけが使う LaunchTemplate はグループの箱に畳まれます。複数のグループが共有する LaunchTemplate は箱で残り、各グループから `uses` の矢印が出ます。
+API Gateway（REST・HTTP・WebSocket）と AppSync の Route・Integration・Stage・Authorizer・Resolver などの部品は、construct の中でなく横に L1 で並べても、必須の親 ID（`RestApiId`・`ApiId`）が指す API の箱に畳まれます。
 
 ビューはスタックごとの `index` に加えて、次の 2 つを該当する要素があるときだけ出します。どちらの要素と関係もモデルには残るので、手書きのビューから参照できます。
 
@@ -231,8 +233,8 @@ construct の名前を変えると ID も変わり、`check` が手書きファ�
 - 出力は `model.c4` だけです。デプロイモデルはまだないので、どの Stage に何があるかは図に出ません。
 - 同じ両端の関係を Stage ごとに推論すると、Stage の construct path 順で最初の Stage の関係を残します。根拠の logicalId が Stage 名を含む場合（`WorkerSqsEventSourceDevApiJobs...`）、その Stage 名が出ます。
 - 要素には LikeC4 同梱の AWS アイコン（`icon aws:lambda` など）を付けます。セキュリティグループは AWS のアイコンが LikeC4 に同梱されていないため、盾のアイコン（`icon bootstrap:shield-lock`）にします。合うアイコンがない種別には付けません。アイコンは LikeC4 の UI（`likec4 start`）で描かれ、Graphviz の SVG には描かれません。
-- 推論できない関係（IAM の `Resource: "*"`、スタック外の ARN や外部 URL など）は警告して飛ばします。CDK Pipelines（`pipelines.CodePipeline`）が自分で作るロールの警告は、パイプラインごとに件数だけの 1 行にまとめます。環境変数の参照から推論するのは Synthetics Canary の `RunConfig.EnvironmentVariables`（確度 medium）だけです。
-- CodePipeline の CloudFormation デプロイアクションの `TemplatePath` が同じ cloud assembly のスタックのテンプレートを指すとき、Pipeline → そのスタックに `deploys` の矢印を出します（CDK Pipelines の Stage のスタックが、別のアカウントやリージョンでもつながります）。
+- 推論できない関係（IAM の `Resource: "*"`、スタック外の ARN や外部 URL など）は警告して飛ばします。CDK Pipelines（`pipelines.CodePipeline`）が自分で作るロールの警告は、パイプラインごとに件数だけの 1 行にまとめます。Lambda の `ServiceRole` などライブラリの construct が作るロールで、特定のリソースを指さない文（リソースタイプのないアクション `xray:PutTraceSegments` などへの `Resource: "*"`、`key/*` のようにリソース名がワイルドカードの ARN）の警告と、AWS 管理キー（`alias/aws/*`、名前でも ARN でも）を指す参照の警告も、それぞれ件数だけの 1 行にまとめます。利用者が書いたロールとポリシーの警告は今までどおり 1 件ずつ出します。環境変数の参照から推論するのは Synthetics Canary の `RunConfig.EnvironmentVariables`（確度 medium）だけです。
+- CodePipeline の CloudFormation デプロイアクションの `TemplatePath` が同じ cloud assembly のスタックのテンプレートを指すとき、Pipeline → そのスタックに `deploys` の矢印を出します（CDK Pipelines の Stage のスタックが、別のアカウントやリージョンでもつながります）。ECS（`ServiceName`）・S3（`BucketName`）のデプロイアクションはその先へ、CodeDeploy のデプロイアクションはデプロイグループの先の ECS サービスか Auto Scaling グループへ `deploys` を、CodeBuild のアクションはプロジェクトへ `uses` を出します。名前の文字列だけで指す先やタグで選ぶ先には矢印を出しません。パイプラインに畳まれたアーティファクト bucket・キーへの権限は、パイプラインへの逆向きの矢印になるので出しません。
 
 今後の予定は [docs/spec.md のロードマップ](docs/spec.md#10-ロードマップ) にあります。仕様の詳細も同じ文書を参照してください。
 

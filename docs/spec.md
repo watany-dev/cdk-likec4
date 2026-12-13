@@ -59,7 +59,7 @@ construct木のノードが持つ項目は、[toolkit-libの型定義](https://c
 - テンプレートの各リソースは、`Metadata` の `aws:cdk:path` でconstruct木のノードに紐づける
 - `aws:cdk:path` のないリソースは、`tree.json` のノードの `attributes` にある `aws:cdk:cloudformation:logicalId` で探す(`CfnInclude` のリソースや、`cfnOptions.metadata` を置き換えたL1はパスを持たない)。どちらにもなければエラーで停止し、有効化の方法を案内する
 - Stageはネストしたcloud assemblyとして現れる。Stageがないアプリは `default` という1つのStageとして扱う
-- `NestedStack` のテンプレートは、親テンプレートの `AWS::CloudFormation::Stack` の `Metadata` にある `aws:asset:path`(`aws:asset:property` が `TemplateURL`)で探す。ネストしたスタックのリソースは、`tree.json` の `aws-cdk-lib.NestedStack` のノード(`P/X`)の下にあり、そのスタックのリソースは親テンプレートの `P/X.NestedStack/X.NestedStackResource` にある。logicalIdはテンプレートごとの名前空間なので、logicalIdからのパスの探索はテンプレートの範囲(ネストしたスタックの中に入らない部分木)に限る
+- `NestedStack` のテンプレートは、親テンプレートの `AWS::CloudFormation::Stack` の `Metadata` にある `aws:asset:path`(`aws:asset:property` が `TemplateURL`)で探す。ネストしたスタックのリソースは、`tree.json` のネストしたスタックのノード(`P/X`)の下にあり、そのスタックのリソースは親テンプレートの `P/X.NestedStack/X.NestedStackResource` にある。ネストしたスタックのノードは、fqnが `aws-cdk-lib.NestedStack` のノードと、兄弟の `X.NestedStack` の下に `X.NestedStackResource`(`tree.json` の `aws:cdk:cloudformation:type` が `AWS::CloudFormation::Stack`)を持つノード。jsiiのライブラリにある `NestedStack` のサブクラス(aws-eksの `KubectlProvider` など)は、`tree.json` でそのクラスのfqnになるため、後者で見つけるlogicalIdはテンプレートごとの名前空間なので、logicalIdからのパスの探索はテンプレートの範囲(ネストしたスタックの中に入らない部分木)に限る
 - Service Catalog の `ProductStack` のテンプレートは、製品(`AWS::ServiceCatalog::CloudFormationProduct`)の `ProvisioningArtifactParameters[].Info.LoadTemplateFromURL`(文字列か `Fn::Sub`)にある asset hash(`.json` の前の64桁の16進)で探す。スタックのartifactの `dependencies` にある `cdk:asset-manifest` の `properties.file` を読み、`files[hash].source.path`(`packaging` が `file`)をテンプレートとする。そのリソースが `tree.json` の `aws-cdk-lib.aws_servicecatalog.ProductStack` のノードの配下のL1とちょうど一致する(各リソースが配下のconstruct pathにあり、そのノードにlogicalIdがあれば同じで、logicalIdを持つ配下のL1がすべてある)ときだけ、そのProductStackの今のテンプレートとみなす。`ProductStackHistory` の古いスナップショット、`CloudFormationTemplate.fromAsset` のファイル、`fromUrl` のURLはこれに当たらない。logicalIdからのパスの探索はProductStackの中にも入らない
 - 未解決のTokenはテンプレート上で `Ref`、`Fn::GetAtt`、`Fn::ImportValue` などの組み込み関数になっている。これを参照として解析する
 - `manifest.json` のスキーマバージョンを検査し、未対応のバージョンは警告する
@@ -71,7 +71,7 @@ construct木のノードが持つ項目は、[toolkit-libの型定義](https://c
 - `manifest.json` のスタックは `type: aws:cloudformation:stack` のartifactで、`displayName` がスタックのconstruct path、`properties.templateFile` がテンプレートのファイル名。construct木は `type: cdk:tree` のartifactの `properties.file`(既定 `tree.json`)
 - `tree.json` のノードは `id`、`path`(Appは空文字)、子のidをキーにした `children`、`constructInfo.fqn` を持つ。L1のノードは `attributes` に `aws:cdk:cloudformation:type` と `aws:cdk:cloudformation:logicalId` を持つ
 - `*.metadata.json` は `aws:cdk:creationStack` に絶対パスを含むため読まない
-- 現在の実装(P0)は既存の `cdk.out` だけを `node:fs` で読む。ルートの `manifest.json` から、Stage(`cdk:cloud-assembly` の `properties.directoryName` にあるネストしたassembly、入れ子も含む)の `manifest.json`、各スタックのテンプレート、`NestedStack` のテンプレート、Service Catalog の製品が読むテンプレート(製品を持つスタックだけasset manifestを読む)をたどって読み、スタックごとに処理する(§6のスタック間の参照、§7の `model.c4` の形)。Stageごとのスタックは論理モデルで1つにまとめる(§5「論理要素の同一性」)。テンプレートを特定できない `NestedStack`(`aws:asset:path` がない)、パスを特定できないリソース、`tree.json` とテンプレートの不一致、Stageによって種別かアイコンが変わる要素は、原因と直し方を示して終了コード2で止める。manifestのメジャーバージョンが55以外なら警告する。製品のバージョンが読むテンプレートがassemblyのファイルでないか、ProductStackの今のテンプレートでなければ、製品のconstruct pathとバージョン名(なければ位置)を示して、そのリソースを図に描かないことを警告する。`--out` に書き込めない場合も終了コード2で止める。`check` は同じ生成を行い、`--out` の `model.c4` とバイト単位で比べる。違うか存在しなければ最初に違う行番号と `gen` の実行例を示して1、`model.c4` を読めなければ2。一致したら `--out` の親ディレクトリ(§7の `architecture/`)をLikeC4のAPIでワークスペースとして読み、手書きファイルが消えたIDを参照しているなどエラーが1件でもあれば、`<ファイル>:<行>: <メッセージ>` を(ファイル, 行, メッセージ)の順に重複なく示して1、なければ0。各エラーは1行で、複数行のメッセージは空でない最初と最後の行を前後に空白を置いた `...` でつなぎ、メッセージ中のワークスペースの絶対パスは `--out` から作るパスに置き換える。LikeC4自身のコンソール出力は抑える。`likec4`(peerDependency)を読み込めなければ2。どの場合も何も書き込まない。警告とエラーはstderrに出す。12桁のaccount IDは、`model.c4`(ID、タイトル、`description`、`cdkPath`、根拠)と警告・エラーのどれでも `************` にマスクする
+- 現在の実装(P0)は既存の `cdk.out` だけを `node:fs` で読む。ルートの `manifest.json` から、Stage(`cdk:cloud-assembly` の `properties.directoryName` にあるネストしたassembly、入れ子も含む)の `manifest.json`、各スタックのテンプレート、`NestedStack` のテンプレート、Service Catalog の製品が読むテンプレート(製品を持つスタックだけasset manifestを読む)をたどって読み、スタックごとに処理する(§6のスタック間の参照、§7の `model.c4` の形)。Stageごとのスタックは論理モデルで1つにまとめる(§5「論理要素の同一性」)。テンプレートを特定できない `NestedStack`(`aws:asset:path` がない)、パスを特定できないリソース、`tree.json` とテンプレートの不一致、Stageによって種別かアイコンが変わる要素は、原因と直し方を示して終了コード2で止める。manifestのメジャーバージョンが55以外なら警告する。製品のバージョンが読むテンプレートがassemblyのファイルでないか、ProductStackの今のテンプレートでなければ、製品のconstruct pathとバージョン名(なければ位置)を示して、そのリソースを図に描かないことを警告する。`--out` に書き込めない場合も終了コード2で止める。`check` は同じ生成を行い、`--out` の `model.c4` とバイト単位で比べる。違うか存在しなければ最初に違う行番号と `gen` の実行例を示して1、`model.c4` を読めなければ2。一致したら `--out` の親ディレクトリ(§7の `architecture/`)をLikeC4のAPIでワークスペースとして読み、手書きファイルが消えたIDを参照しているなどエラーが1件でもあれば、`<ファイル>:<行>: <メッセージ>` を(ファイル, 行, メッセージ)の順に重複なく示して1、なければ0。各エラーは1行で、複数行のメッセージは空でない最初と最後の行を前後に空白を置いた `...` でつなぎ、メッセージ中のワークスペースの絶対パスは `--out` から作るパスに置き換える。LikeC4自身のコンソール出力は抑える。`likec4`(peerDependency)を読み込めなければ2。どの場合も何も書き込まない。警告とエラーはstderrに出す。`gen` と `check` は `--verbose` を受け付け、まとめの行(§6のCDK Pipelinesと、描く対象のない警告)が数えた警告を、今までの形で1件ずつ並べて出す。まとめの行も残し、全体を文字列順に並べる。`model.c4` は `--verbose` の有無で変わらない。12桁のaccount IDは、`model.c4`(ID、タイトル、`description`、`cdkPath`、根拠)と警告・エラーのどれでも `************` にマスクする
 
 ## 4. 中間モデル(IR)
 
@@ -161,42 +161,45 @@ L2/L3 constructを論理モデルの要素に、StageとStackをデプロイモ�
 
 1. 主リソース(子IDが `Resource` または `Default` のL1)を持つconstructを葉要素にする。その配下のリソースはすべて葉要素に吸収する
 2. 主リソースを持たず、葉要素を2つ以上含むconstructをコンテナ要素にする。1つしか含まない場合は葉要素と統合する
-3. 補助リソース(`AWS::IAM::*`、`AWS::Logs::LogGroup`、`AWS::Lambda::Permission`、`AWS::CDK::Metadata`、`Custom::*`、`AWS::CloudFormation::CustomResource`)は単独では要素にしない。CustomResourceは `resourceType` を付けると `Custom::*`、付けないと `AWS::CloudFormation::CustomResource` になるが、どちらも同じく隠す。`ServiceToken` は推論の根拠にしないので、残すと矢印のない箱になるため。providerのLambdaや `custom_resources.Provider` の要素、利用者のハンドラは残る
+3. 補助リソース(`AWS::IAM::*`、`AWS::Logs::LogGroup`、`AWS::Lambda::Permission`、`AWS::CDK::Metadata`、`Custom::*`、`AWS::CloudFormation::CustomResource`)は単独では要素にしない。CustomResourceは `resourceType` を付けると `Custom::*`、付けないと `AWS::CloudFormation::CustomResource` になるが、どちらも同じく隠す。`ServiceToken` は推論の根拠にしないので、残すと矢印のない箱になるため。providerのLambdaや `custom_resources.Provider` の要素、利用者のハンドラは残る。ただし、補助型でないリソースがプロパティの中で `Ref` で指すカスタムリソースは、補助型でないリソースと同じく要素にする(INV-39)。カスタムリソースの `Ref` は物理IDで、ほかのリソースがそれを名前として使うなら、カスタムリソースは作ったもの(aws-eks v1の `Custom::AWSCDK-EKS-Cluster` が作るEKSクラスタなど)を表すため。`Ref` はネストしたスタックの `Parameters`・`Outputs` を通ってもよく、渡す値が `Fn::Join` などで包んでいてもたどる。`Fn::GetAtt` で属性を読むだけ(`CfnJson` の `Value`、`AwsCustomResource` の応答、`Custom::CrossRegionExportReader` の値など)、指すのが補助型か別のカスタムリソースだけ、別スタックからの `Fn::ImportValue` だけなら隠したまま。kindは `resource`、アイコンは `ICON_RULES` に型があれば付く(`Custom::AWSCDK-EKS-Cluster` はEKS)
 4. 階層が `maxDepth`(既定3)を超えたら、超えた部分を親に畳む
 5. 畳んだリソースに付く関係は、吸収先の要素に付け替える。自分自身への関係は捨てる
 
 **kindの既定対応**(設定で上書き可)
 
-| CloudFormationの種別                                                                                                             | kind           |
-| -------------------------------------------------------------------------------------------------------------------------------- | -------------- |
-| `AWS::Lambda::Function`                                                                                                          | `function`     |
-| `AWS::DynamoDB::Table`、`AWS::RDS::DBCluster`・`DBInstance`・`GlobalCluster`                                                     | `database`     |
-| `AWS::S3::Bucket`                                                                                                                | `bucket`       |
-| `AWS::SQS::Queue`                                                                                                                | `queue`        |
-| `AWS::SNS::Topic`、`AWS::Events::EventBus`                                                                                       | `topic`        |
-| `AWS::ApiGateway::*`、`AWS::ApiGatewayV2::*`                                                                                     | `api`          |
-| `AWS::ECS::Service`                                                                                                              | `service`      |
-| `AWS::StepFunctions::StateMachine`                                                                                               | `workflow`     |
-| `AWS::Events::Rule`、`AWS::RDS::EventSubscription`                                                                               | `rule`         |
-| `AWS::ElasticLoadBalancingV2::LoadBalancer`、`AWS::ElasticLoadBalancing::LoadBalancer`                                           | `loadbalancer` |
-| `AWS::CloudFront::Distribution`                                                                                                  | `cdn`          |
-| `AWS::ECS::Cluster`、`AWS::ECS::TaskDefinition`                                                                                  | `ecs`          |
-| `AWS::ECR::*`                                                                                                                    | `registry`     |
-| `AWS::KMS::Key`                                                                                                                  | `key`          |
-| `AWS::CloudWatch::Alarm`、`CompositeAlarm`                                                                                       | `alarm`        |
-| `AWS::EC2::VPC`・`Subnet`・`NatGateway`・`InternetGateway`・`VPCEndpoint`                                                        | `network`      |
-| `AWS::EC2::SecurityGroup`、`AWS::WAFv2::*`、`AWS::GuardDuty::*`、`AWS::SecurityHub::*`、`AWS::LakeFormation::*`                  | `security`     |
-| `AWS::CloudWatch::*`(Alarm以外)、`AWS::Logs::*`、`AWS::Synthetics::*`、`AWS::CloudTrail::*`、`AWS::Config::*`、`AWS::Chatbot::*` | `management`   |
-| `AWS::FSx::*`、`AWS::EFS::*`                                                                                                     | `filesystem`   |
-| `AWS::Glue::*`、`AWS::Athena::*`                                                                                                 | `analytics`    |
-| `AWS::EC2::Instance`、`AWS::AutoScaling::AutoScalingGroup`                                                                       | `instance`     |
-| `AWS::CodePipeline::*`、`AWS::CodeBuild::*`                                                                                      | `devtools`     |
-| その他(`AWS::RDS::DBSubnetGroup`・`DBProxy` などRDSの付属物を含む)                                                               | `resource`     |
+kind はサービス(`AWS::<サービス>::*`)ごとに1つ決め、サービスの中で kind が分かれるもの(ECS、EventBridge、CloudWatch、EC2、Auto Scaling)と、型を限って付ける kind(データを持つ型の形の `database`・`bucket`・`queue`、ビューを分ける `key`)だけを型ごとに決める。型の行はサービスの行より先に照合する。新しいサービスは表に1行足せばよい。表は `src/core/registry.ts` の `KIND_RULES`。
+
+| CloudFormationの種別                                                                                                                                                                        | kind           |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------- |
+| `AWS::Lambda::*`                                                                                                                                                                            | `function`     |
+| `AWS::DynamoDB::Table`・`GlobalTable`、`AWS::RDS::DBCluster`・`DBInstance`・`GlobalCluster`                                                                                                 | `database`     |
+| `AWS::S3::Bucket`                                                                                                                                                                           | `bucket`       |
+| `AWS::SQS::Queue`                                                                                                                                                                           | `queue`        |
+| `AWS::SNS::*`、`AWS::Events::EventBus`                                                                                                                                                      | `topic`        |
+| `AWS::ApiGateway::*`、`AWS::ApiGatewayV2::*`、`AWS::AppSync::*`                                                                                                                             | `api`          |
+| `AWS::ECS::Service`                                                                                                                                                                         | `service`      |
+| `AWS::StepFunctions::*`                                                                                                                                                                     | `workflow`     |
+| `AWS::Events::*`(EventBus以外)、`AWS::RDS::EventSubscription`                                                                                                                               | `rule`         |
+| `AWS::ElasticLoadBalancing::*`、`AWS::ElasticLoadBalancingV2::*`                                                                                                                            | `loadbalancer` |
+| `AWS::CloudFront::*`                                                                                                                                                                        | `cdn`          |
+| `AWS::ECS::*`(Service以外)                                                                                                                                                                  | `ecs`          |
+| `AWS::ECR::*`                                                                                                                                                                               | `registry`     |
+| `AWS::KMS::Key`                                                                                                                                                                             | `key`          |
+| `AWS::CloudWatch::Alarm`、`CompositeAlarm`                                                                                                                                                  | `alarm`        |
+| `AWS::EC2::VPC`・`Subnet`・`NatGateway`・`InternetGateway`・`VPCEndpoint`、`AWS::Route53::*`                                                                                                | `network`      |
+| `AWS::EC2::SecurityGroup`、`AWS::WAFv2::*`、`AWS::GuardDuty::*`、`AWS::SecurityHub::*`、`AWS::LakeFormation::*`、`AWS::Cognito::*`、`AWS::SecretsManager::*`、`AWS::CertificateManager::*`  | `security`     |
+| `AWS::CloudWatch::*`(Alarm以外)、`AWS::Logs::*`、`AWS::Synthetics::*`、`AWS::CloudTrail::*`、`AWS::Config::*`、`AWS::Chatbot::*`、`AWS::SSM::*`、`AWS::ServiceCatalog::*`、`AWS::Backup::*` | `management`   |
+| `AWS::FSx::*`、`AWS::EFS::*`                                                                                                                                                                | `filesystem`   |
+| `AWS::Glue::*`、`AWS::Athena::*`、`AWS::OpenSearchService::*`、`AWS::Kinesis::*`、`AWS::KinesisFirehose::*`、`AWS::MSK::*`                                                                  | `analytics`    |
+| `AWS::EC2::Instance`、`AWS::AutoScaling::AutoScalingGroup`、`AWS::EKS::*`、`AWS::Batch::*`                                                                                                  | `instance`     |
+| `AWS::CodePipeline::*`、`AWS::CodeBuild::*`、`AWS::CodeCommit::*`、`AWS::CodeDeploy::*`                                                                                                     | `devtools`     |
+| その他(`AWS::RDS::DBSubnetGroup`・`DBProxy`・パラメータグループなどRDSの付属物、S3・SQSのバケット・キュー以外、表にないサービスを含む)                                                      | `resource`     |
 
 - C4の手書きモデルでよく使う `container`・`component`・`system`・`person` はkind名に使わない(手書きの `specification` と同じkindを宣言するとLikeC4が重複エラーにする)
 - `network` 以降の kind は、AWS のサービス分類（ネットワーク、セキュリティ、管理とガバナンス、ストレージ、分析、コンピュート）ごとに、既存の kind と同じ色を使う（`network`・`analytics` は `api`・`loadbalancer` と同じ indigo、`security` は `alarm` と同じ red、`management` は `key` と同じ slate、`filesystem` は `bucket` と同じ green で形は storage、`instance` は `function` と同じ amber、開発者ツールの `devtools` は `workflow` と同じ secondary）。LikeC4 のテーマで見分けられる色は8つで、すべて使っているため。`resource` の灰色は、対応していない種別だけに残す
 - `AWS::EC2::*` は名前空間が広いため、VPCの部品・インスタンス・`SecurityGroup` だけを対応させる(`LaunchTemplate` はアイコン `aws:ec2` を持つが kind は `resource`)。`SecurityGroup` の箱は、付属物の畳み込みで使う要素に入らずに残った SG(共有された SG など)だけで、新しい色は使わず `security` の red にする。Auto Scaling は `AutoScalingGroup` だけで、`LaunchConfiguration`・`ScalingPolicy`・`LaunchTemplate` は付属物としてASGに畳む(「付属物の畳み込み」)
-- RDSは名前空間全体でなく、データを持つ種別だけを `database` にする。`EventSubscription` を `database` にするとRDSのアイコンと合わせてDBが増えたように見えるため `rule` にする
+- RDSは名前空間全体でなく、データを持つ種別だけを `database` にする。`EventSubscription` を `database` にするとRDSのアイコンと合わせてDBが増えたように見えるため `rule` にする。DynamoDB の `Table`・`GlobalTable`、S3 の `Bucket`、SQS の `Queue` も同じ理由で型だけにする(ポリシーやアクセスポイントがテーブル・バケット・キューの形になるのを避ける)。KMS は `Key` だけを `key` にする。`key` の要素は `encryption` ビューに分かれるので、キーに畳まれずに残った `Alias`(読み込んだキーのエイリアスなど)まで `key` にすると、その箱が既定ビューから消えるパラメータグループなどの部品は、kind を付けるより親の要素に畳む方がよいので `resource` に残す
+- アイコンを持つサービスのうち、データを持つ型と部品が同じ名前空間に混ざる ElastiCache・DocumentDB・Neptune・Redshift、合う分類の kind がない Application Auto Scaling・Amazon MQ・SES・SageMaker は、サービスの行を持たず `resource` になる
 
 **kindと関係の見た目**
 
@@ -220,7 +223,8 @@ L2/L3 constructを論理モデルの要素に、StageとStackをデプロイモ�
   - `AWS679f53fac002430cb0da5b7982bd2287`(`AwsCustomResource` のLambda)
   - `Custom::CDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C` で始まり、残りが英数字だけで、fqnが `aws-cdk-lib.aws_lambda.Function` のもの(`BucketDeployment` のシングルトンLambda。続く英数字は `memoryLimit`・`ephemeralStorageSize`・VPCごとの別のシングルトン)。uuidは `BucketDeployment` が固定で渡す値なので、利用者が `lambdaPurpose: "Custom::CDKBucketDeployment"` と別のuuidで作る `SingletonFunction` は隠さない。配備先バケットへの `readwrite` は配備時だけのデータの流れなので出さない
   - IDが `CustomResourceProvider` で終わり、fqnが `aws-cdk-lib.CustomResourceProviderBase` のもの。aws-cdk-libが自分で定義するprovider(`autoDeleteObjects`、VPCの `restrictDefaultSecurityGroup`、クロスリージョン参照、`Trigger`、`CfnJson`、OIDCプロバイダなど)はこのfqnになる。利用者が `CustomResourceProvider.getOrCreateProvider` で作るproviderはfqnが `aws-cdk-lib.CustomResourceProvider` なので隠さない
-- 照合するのはスタックの直下のconstructだけ。同じIDでも、ほかのconstructの下にあれば隠さない
+  - IDが `@aws-cdk--aws-eks.ClusterResourceProvider` でfqnが `aws-cdk-lib.NestedStack` のもの、IDが `@aws-cdk--aws-eks.KubectlProvider` でfqnが `aws-cdk-lib.aws_eks.KubectlProvider` のもの(aws-eks v1の `Cluster` がスタック直下に置く、ハンドラだけのネストしたスタック)。ネストしたスタックそのものが規則に合うので、そのテンプレートのリソース(中にさらにネストしたスタックがあればそのリソースも)をすべて取り除く。親がその `Parameters` に渡すロール・レイヤー・セキュリティグループは、隠したハンドラが使うものとして下の規則で数える(`kubectlLayer` に渡すレイヤーや `KubectlHandlerRole` は、使うのがハンドラだけなら取り除く)
+- 照合するのはスタック(ネストしたスタックを含むテンプレートの根)の直下のconstructだけ。同じIDでも、ほかのconstructの下にあれば隠さない
 - 隠したロールを `Roles` で指すか、`ManagedPolicyArns` で付けられたIAMポリシー(`AWS::IAM::Policy`・`AWS::IAM::ManagedPolicy`)のうち、付いた先がすべて隠したロールのものも取り除く(`addEventNotification` がバケットの下に置く `HandlerPolicy`、`AwsCustomResource` の `CustomResourcePolicy` など)。利用者のロールにも付いたポリシーは残す
 - 利用者が作ったロールでも、`Role`・`RoleArn` で終わるプロパティでそれを使うリソースがすべて隠したリソースなら、そのロールもインラインポリシーごと取り除く(`AwsCustomResource` の `role`、`logRetentionRole`、`notificationsHandlerRole`)
 - `Layers` でLambdaレイヤー(`AWS::Lambda::LayerVersion`)を読み込むリソースがすべて隠したリソースなら、そのレイヤーも取り除く(`BucketDeployment` が自分の下に置く `AwsCliLayer`)。利用者のLambdaも読み込むレイヤーは残す。設定が同じ `BucketDeployment` はハンドラを共有し、ハンドラは最初の1つの `AwsCliLayer` しか読み込まないので、fqnが `BucketDeployment`・`DeployTimeSubstitutedFile` のconstructの直下にある `AwsCliLayer` は、読み込むリソースがなくても取り除く
@@ -251,7 +255,7 @@ construct の木で決めた要素のうち、単独では構成を説明しな�
 - プロパティ名は `Ref`・`Fn::GetAtt`・`Fn::Sub` のすぐ上の名前で見る(`NetworkConfiguration.AwsvpcConfiguration.SecurityGroups` は `SecurityGroups`)。`Fn::Join`・`Fn::If` などは、それを持つプロパティの名前を引き継ぐ。SG ingress・egress の `SourceSecurityGroupId` などは使う側に数えない
 - ECS タスクを実行するターゲットの `EcsParameters`(EventBridge ルールの `Targets[]`、Scheduler のスケジュールの `Target`)では、`TaskDefinitionArn` 以外の参照(`NetworkConfiguration.AwsVpcConfiguration.SecurityGroups` など)はターゲットではなく実行するタスク定義の要素が使う、と数える。タスクの SG はタスクが通信に使うため。`TaskDefinitionArn` が指すタスク定義がちょうど1つでなければ(リテラルの ARN、`Fn::If` で2つを切り替えるなど)ターゲットを持つ要素が使う、と数える。`TaskDefinitionArn` 自身は今までどおりターゲットを持つ要素が使う
 - 使う要素がちょうど1つで、それが所有者になれる型のときだけ畳む。0個か2個以上(SG の共有、サービスとスケジュール実行の両方が使うタスク定義など)なら要素のまま残す。使う要素が付属物で、それ自身も畳まれるなら、畳まれる先をたどった最後の要素に畳む(ASG が自分で作る SG は、使う要素の LaunchConfiguration・LaunchTemplate ごと ASG に入る)。たどる先が輪になる付属物は要素のまま残す。使う要素は畳まれた先の要素に置き換えて数え直し、畳まれる付属物が増えなくなるまで繰り返す(LaunchTemplate とそれを使うインスタンスの両方が指す SG は、使う要素が1つになるのでインスタンスに畳む)
-- 判定はスタックごとに行う。他スタックが `Fn::ImportValue` で使っていても数えない。NestedStack を含むスタックでは、参照はテンプレートの中だけで数える(`Parameters`・`Outputs` を通る参照は使う要素にならない)。Stage ごとのスタックは Stage ごとに畳んでから統合する
+- 判定はスタックごとに行う。他スタックが `Fn::ImportValue` で使っていても数えない。NestedStack を含むスタックでは、`Parameters`・`Outputs` を通る参照を、渡した値がちょうど1つの要素を指すときその要素への参照として数える(NestedStack を普通の construct にした図と同じにするため。INV-22)。Stage ごとのスタックは Stage ごとに畳んでから統合する
 - 畳んだ要素の吸収リソースは所有者の要素に移り、関係もそこに付け替わる。所有者の kind・icon は変えない
 - `ApplicationLoadBalancedFargateService` では、タスク定義とサービスの SG がサービスの要素に入り、タスクロールの IAM 関係はサービスから出る
 - 共有された付属物(規則に `drawUsers` を付けた SG と LaunchTemplate)が要素のまま残るときは、`incoming` のプロパティで指す各要素(使う要素。畳まれていれば畳まれる先の要素)→ 付属物の要素へ、kind `uses`・via `ref`・確度 high の関係を出す(INV-35)。根拠は指したリソースの `<logicalId>: <CloudFormationの型>`(ECS ターゲットの SG なら、使う要素はタスク定義、根拠はターゲットを持つルール)。使う要素が1つで畳まれた付属物からは出さない。同じ向きに SG の規則の `connect` もあれば、確度の高い `uses` を残す。見せ方は使う要素の数や SG の規則の相手の数で切り替えない(SG を消して `connect` を使う要素に張り替える案は、相手と使う要素の掛け算で矢印が増えるため採らない)。要素の ID は畳み込みの前と同じ
@@ -259,9 +263,27 @@ construct の木で決めた要素のうち、単独では構成を説明しな�
   - LaunchTemplate は ASG が自分で作るもの(feature flag `@aws-cdk/aws-autoscaling:generateLaunchTemplateInsteadOfLaunchConfig`)も利用者が作って渡すものも、LaunchConfiguration と同じく起動設定で、単独では構成を説明しないので、使う ASG・インスタンスが1つなら畳む。2つ以上の ASG が共有するものは要素のまま残し、`uses` で結ぶ(矢印がないと、どの ASG の起動設定か図から読めないため)。kind は `resource` のまま
 - `ScheduledFargateTask` では、タスク定義はルールも使うので要素のまま残り、`securityGroups` で渡した SG はタスク定義の要素に入る(SG を渡さないときに CDK が作る SG は、もともとタスク定義の construct の下にあるので同じ要素に入る)。ルールの要素には入らない
 
+**親 ID の参照で畳む部品**
+
+API の Route・Integration・Stage のように、親リソースの ID を必須のプロパティで持つ部品は、construct の入れ子の外で作られても親の要素に畳む。CDK のコードを L1 で並べても L2 の中に作っても、同じ図にするため(issue #77)。規則は `src/core/registry.ts` の `PART_RULES` で、付属物の畳み込みの `outgoing` の規則として同じ仕組みで判定する(INV-40)。
+
+| 親 ID のプロパティ | 親の型                                          | 部品の型                                                                                                                                               |
+| ------------------ | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `RestApiId`        | `AWS::ApiGateway::RestApi`                      | `Authorizer`・`Deployment`・`DocumentationPart`・`DocumentationVersion`・`GatewayResponse`・`Method`・`Model`・`RequestValidator`・`Resource`・`Stage` |
+| `ApiId`            | `AWS::ApiGatewayV2::Api`                        | `ApiGatewayManagedOverrides`・`Authorizer`・`Deployment`・`Integration`・`IntegrationResponse`・`Model`・`Route`・`RouteResponse`・`Stage`             |
+| `ApiId`            | `AWS::AppSync::GraphQLApi`、`AWS::AppSync::Api` | `ApiCache`・`ApiKey`・`ChannelNamespace`・`DataSource`・`FunctionConfiguration`・`GraphQLSchema`・`Resolver`・`Type`                                   |
+
+- 表の部品の型は、親のサービスの型のうち CloudFormation が親 ID のプロパティを必須にしている型から、カスタムドメインへの対応づけ(`domainMappings`)を除いたものに一致する。aws-cdk-lib の L1 が constructor で必須を検査している型を unit test(`attach.test.ts` の `PART_RULES`)で両方向に照合するので、表の足し忘れも余計な型も検出する。部品の名前の文字列や construct ID では判定しない
+- `domainMappings`(`ApiMapping`・`BasePathMapping`・`BasePathMappingV2`・`DomainNameApiAssociation`)はカスタムドメインと API の2つを結ぶので畳まない。ただし CDK はこれを Stage の construct の下に作るので(`WebSocketStage` の `domainMapping` など)、部品の要素がこれを持っていても畳む。リストの中に親 ID を持つ型(`UsagePlan` の `ApiStages`)も畳まない
+- 部品の要素が部品の型・`domainMappings`・補助型のほかのリソース(利用者が同じ construct に置いた Lambda など)を持つときは畳まない。部品と一緒に箱が消えないようにするため
+- 親 ID が他スタックの import やリテラルの ID なら畳まない。NestedStack の `Parameters`・`Outputs` を通る親 ID は、渡した値が指す親への参照として数える(aws-apigateway の README が勧める、Method を NestedStack に分ける構成)。親の型の要素がちょうど1つのときだけ畳む
+- 親の API が、kind を別のリソースが決める要素(利用者の construct が `Resource` という ID の Lambda と API を持つなど)に入っているときは、外に置いた部品は畳まない。中に置いた部品は construct の木で畳まれるので、このときだけ置き場所で図が変わる
+- 畳まれた部品の要素 ID は消え、部品から出ていた関係は親の要素から出る(Integration が指す Lambda への `route` は、もともと API から出ていて変わらない)
+- ALB の TargetGroup は親 ID を持たない(Listener と CodeDeploy の側から指される)ので対象にしない
+
 **アイコンの既定対応**
 
-- kindを決めたリソース(主リソース、なければ要素自身のリソース、Providerなら配下でパス順に最初の補助型でないリソース)のCloudFormation種別から、LikeC4同梱のAWSアイコン(`aws:` で始まるもの)を1つ選び、要素に `icon aws:<名前>` を出力する。`AWS::EC2::SecurityGroup` は LikeC4 に AWS のアイコンが同梱されていないため、同梱の Bootstrap の盾(`bootstrap:shield-lock`)を使う。`aws:` 以外のアイコンはこれだけ。表は `src/core/registry.ts` の `ICON_RULES` で、先に合った規則を使う
+- kindを決めたリソース(主リソース、なければ要素自身のリソース、Providerなら配下でパス順に最初の補助型でないリソース)のCloudFormation種別から、LikeC4同梱のAWSアイコン(`aws:` で始まるもの)を1つ選び、要素に `icon aws:<名前>` を出力する。`AWS::EC2::SecurityGroup` は LikeC4 に AWS のアイコンが同梱されていないため、同梱の Bootstrap の盾(`bootstrap:shield-lock`)を使う。`aws:` 以外のアイコンはこれだけ。表は `src/core/registry.ts` の `ICON_RULES` で、先に合った規則を使う。`KIND_RULES` と同じくサービスの行が中心だが、型の例外が kind と違う(EC2 の `LaunchTemplate` はアイコンだけ、RDS・S3・SQS はアイコンがサービス単位で kind は型単位)ため、2つの表は分けたままにする。アイコンを持つサービスに kind の行がないとテストが失敗する(上の `resource` に残すサービスを除く)
 - 規則はおおむねサービスの名前空間単位(`AWS::Lambda::*` → `aws:lambda`)。`AWS::EC2::*` は名前空間が広いため、`VPC`・`Subnet`・`NatGateway`・`InternetGateway`(`aws:virtual-private-cloud`)、`VPCEndpoint`(`aws:private-link`)、`Instance`・`LaunchTemplate`(`aws:ec2`)だけを対応させる
 - 合うアイコンがない種別(`AWS::Bedrock::*` など)の要素は `icon` 行を出さない。推測でアイコンを当てない
 - 表のアイコンはすべて同梱パッケージ(`@likec4/icons`)にあることをunit testで、LikeC4のパーサが受け付けることをパーステストで確かめる
@@ -306,8 +328,14 @@ construct の木で決めた要素のうち、単独では構成を説明しな�
 - 根拠は `<ポリシーのlogicalId>: <アクション, ...>` の形で、ポリシーごとに1件
 - CDK Pipelines(fqnが `aws-cdk-lib.pipelines.CodePipeline` のconstruct)が自分で作るロールの `DefaultPolicy` の警告は、1件ずつ出さずに CodePipeline ごとに1行 `CDK Pipelines <constructのパス>: IAM warnings on the roles it creates are not listed (<件数>); ...` にまとめる。これらはbootstrapロール、CodeStar接続、別リージョンのreplicationバケット、`Resource "*"` を指し、利用者のコードを変えても消えないため。関係の推論は変えないので図は同じになる
   - 対象のロールは、CodePipelineの下のconstruct pathとfqn(`aws-cdk-lib.aws_iam.Role`)で決める。表は `src/core/registry.ts` の `CDK_PIPELINES_ROLES` で、`Pipeline/Role`(CodePipelineのサービスロール)、`CodeBuildActionRole`、`UpdatePipeline/SelfMutation/Role`、`Assets/FileRole`・`Assets/DockerRole`、`Pipeline/Source/<アクション>/CodePipelineActionRole`(ソース接続などのアクションのロール)。ロール名やARNの文字列では判定しない
-  - まとめるのは、パスが対象のロールの `DefaultPolicy/Resource` で、`Roles` が解決するロールがちょうど1つのポリシーだけ。利用者が `new iam.Policy` で対象のロールに付けたポリシー、利用者のロールにも付いたポリシー、利用者が渡したロール(`CodeBuildStep` の `role` など)、各Stepが作るプロジェクトのロール、利用者が足したステージのアクションのロールの警告は今までどおり1件ずつ出す
+  - まとめるのは、パスが対象のロールの `DefaultPolicy/Resource` で、`Roles` が解決するロールがちょうど1つのポリシーだけ。利用者が `new iam.Policy` で対象のロールに付けたポリシー、利用者のロールにも付いたポリシー、利用者が渡したロール(`CodeBuildStep` の `role` など)、利用者が足したステージのアクションのロールの警告は今までどおり1件ずつ出す。各Stepが作るプロジェクトのロールは次項のライブラリのロールに当たり、特定のリソースを指さない文の警告は次項のまとめの行に入り、それ以外は1件ずつ出す
   - 利用者のコードが対象のロールに足す文(`codeBuildDefaults` などの `rolePolicy`、`addToRolePolicy`、`grant*`、`dockerCredentials`、利用者が渡す artifact バケットなど)は、CDK Pipelinesの文と同じ `DefaultPolicy` に入り、テンプレートからは見分けられない。その警告も件数に入るので、まとめの行でこれらに触れる
+- ライブラリのconstructが作るロールの、特定のリソースを指さない文の警告は、1件ずつ出さずに全体で1行 `IAM warnings on roles that library constructs create are not listed (<件数>); ...` にまとめ、`--verbose` で1件ずつ出す。利用者のコードを変えても消えず、図に欠けているものもないため。関係の推論は変えないので図は同じになる
+  - 「ライブラリのconstructが作るロール」は、fqnが `aws-cdk-lib.aws_iam.Role` のconstructで、その親のconstructのfqnがjsiiのクラス(`aws-cdk-lib.aws_lambda.Function`、`@aws-solutions-constructs/...` など)のもの。親が `constructs.Construct`(利用者の Construct クラスや CodePipeline のステージ・アクションの scope)、App、Stage、Stack、NestedStack、Service Catalog の ProductStack、`aws-cdk-lib.Resource`(利用者が L2 風の construct を書くときの基底クラス)、fqnなしなら利用者のロールとして扱う。ロールとポリシーは、そのテンプレートのリソースを `aws:cdk:path` の construct path で tree.json と突き合わせて決める。対象のポリシーは、そのロールのインラインポリシーと、そのロール(かライブラリのconstruct)の子のポリシー(`DefaultPolicy`)で、`Roles` が解決するロールがすべて対象のロールのもの。利用者が `new iam.Role`・`new iam.Policy`・`new iam.ManagedPolicy` で書いたロールとポリシー、利用者のロールにも付いたポリシーの警告は今までどおり1件ずつ出す。ロール名やlogicalIdの文字列では判定しない
+  - 「特定のリソースを指さない文」は次の2つ。(1) `Resource: "*"` で、アクションがすべて、AWSの Service Authorization Reference でリソースタイプを持たないもの(`xray:PutTraceSegments`、`ecr:GetAuthorizationToken`、`logs:CreateLogDelivery` など。ワイルドカードを含むアクションは当たらない)。(2) 文字列と擬似パラメータ(`AWS::Partition` など)だけで組んだARNで、そのサービスのARN形式のうち一致するすべてで、アカウントの後の最初の変数(`key/${KeyId}` の `KeyId`、`log-group:${LogGroupName}` の `LogGroupName`)にワイルドカード(`*`、`?`)があるもの(`key/*`、`log-group:/aws/lambda/*`)。`arn:aws:s3:::<bucket>/*` はバケットを名指すので当たらない。名前の後ろの修飾で別のリソースを指さないもの、ロググループの `:*`(そのストリーム)と Secrets Manager がシークレット名に付ける6文字の `-??????` は、ワイルドカードとして数えない(`log-group:/aws/lambda/<関数>:*` はそのロググループを名指す)。CloudFormationのパラメータやリソースを参照するARNも当たらない
+  - リソースタイプを持たないアクションの一覧とARN形式は、`npm run iam-actions:update`(`scripts/update-iam-actions.mjs`)が Service Authorization Reference の機械可読版(https://servicereference.us-east-1.amazonaws.com/)から `src/core/iam-actions.ts` に生成する。生成時(`gen`/`check`)にはネットワークを使わない。生成物は手編集しない
+  - 利用者のコードが対象のロールに足す文(`addToRolePolicy`、`CodeBuildStep` の `rolePolicyStatements`、`grant*`)は、ライブラリの文と同じ `DefaultPolicy` に入り、テンプレートからは見分けられない。その警告も件数に入るので、まとめの行でこれらに触れる。また、利用者のクラスがライブラリのconstruct(`lambda.Function` など)を継承して自分の子にロールを作ると、tree.json のfqnが親クラスのものになるため、対象のロールとして扱う
+  - CDK Pipelinesのまとめ(前項)に入る警告は、こちらには数えない
 
 **イベントソースからの推論(P1の実装)**
 
@@ -351,7 +379,7 @@ construct の木で決めた要素のうち、単独では構成を説明しな�
   - `write`(ログを書く側 → 書き込み先): リソース自身 → CloudTrailの `S3BucketName`、CloudFrontの `DistributionConfig.Logging.Bucket`、`AWS::EC2::FlowLog` の `LogDestination`、S3の `LoggingConfiguration.DestinationBucketName`、ELBv2のロードバランサの `LoadBalancerAttributes` のうちキーが `.s3.bucket` で終わるものの `Value`、`AWS::Config::DeliveryChannel` の `S3BucketName`、Athenaのワークグループの `WorkGroupConfiguration.ResultConfiguration.OutputLocation`(クエリ結果の書き込み先)
 - 環境変数の参照は `AWS::Synthetics::Canary` の `RunConfig.EnvironmentVariables` だけを読む(`ENV` の表)。Canaryのスクリプトは見に行く先を環境変数で受け取るため、スタックのリソースを指す変数ごとに Canary → 指す先を via `env`・確度medium・kind `uses` で作る。リテラルと疑似パラメータだけの変数は関係も警告も作らない。警告の主語は `Environment variable`。Lambdaの環境変数は呼び出さない値(テーブル名をログに出すだけなど)も入るため読まない
 - KMSのエイリアスを名前で指す値(`alias/<名前>`、またはエイリアスのARN。リテラルと疑似パラメータだけでできた `Fn::Join`・`Fn::Sub` を含む)は、同じテンプレートに `AliasName` が一致する `AWS::KMS::Alias` があれば、そのAliasへの `Ref` とみなす。CDKは `kms.Alias` をキーとして渡すと、`Ref`・`Fn::GetAtt` を使わずにエイリアスのARNを文字列で書くため。読み替えはテンプレートを読むときに行うので、IAMのポリシーの `Resource` など、ほかの推論にも効く。Aliasは付属物として対象のKeyに畳まれるので、関係はKeyの要素を指す。別のテンプレートのAliasは名前では探さず、今までどおりスタック外として警告する
-- `Fn::ImportValue` の端点はほかの推論と同じ規則でスタックをまたぐ。AWS管理キーのエイリアス(`alias/aws/` で始まるリテラル)はスタックに置けないため、関係も警告も出さない。それ以外のリテラルはスタック外として警告し、警告には `DistributionConfig.WebACLId` のように点区切りのプロパティのパスを出す
+- `Fn::ImportValue` の端点はほかの推論と同じ規則でスタックをまたぐ。AWS管理キー(`alias/aws/` で始まるエイリアスのリテラル、またはそのエイリアスのARN。`arn:${Partition}:kms:...:alias/aws/sns` を擬似パラメータで組んだ `Fn::Join` などを含む)はスタックに置けないため関係を作らず、警告は1件ずつ出さずに全体で1行 `References to AWS managed KMS keys (alias/aws/*) are not listed (<件数>); ...` にまとめ、`--verbose` で1件ずつ出す(イベントソース・統合設定・SG規則の端点でも同じ)。それ以外のリテラルはスタック外として警告し、警告には `DistributionConfig.WebACLId` のように点区切りのプロパティのパスを出す
 - 補助リソース(`AWS::Logs::LogGroup` など)は表に載せない。単独のロググループは要素にならず、起点がないため。ただし `AWS::Logs::MetricFilter` の `LogGroupName` → MetricFilter 自身(`write`)だけは、要素に入らないロググループを、それを同じテンプレートで `CloudWatchLogsLogGroupArn` で指すCloudTrailのTrailの要素がちょうど1つならその要素とみなす(`src/core/infer-metrics.ts` の `LOG_WRITERS`)。ほかの表の行、IAM、イベントソースはこのみなしを使わない。NestedStackの `Parameters` で渡るロググループも、このみなしのうえでほかの参照と同じ規則で解決する。CloudTrail → ロググループ → メトリクスフィルタの流れを、ロググループの箱を足さずに1本の矢印で描くため。書く側が0か2つ以上のロググループや、リテラルの名前のロググループからは関係も警告も作らない
 - メトリクスフィルタとAlarmは参照ではなくメトリクスの名前空間と名前でつながる。MetricFilter の `MetricTransformations[]` の `MetricNamespace`・`MetricName` が、同じスタック(NestedStackを含む)のAlarmの `Namespace`・`MetricName`(メトリクス数式なら `Metrics[].MetricStat.Metric` の同じ2つ)とどちらもリテラルで一致するとき、MetricFilter → Alarm を via `metric`・確度medium・kind `publish` で作る(MetricFilterがメトリクスを出し、Alarmがそれを見る向き)。根拠は両方の `<logicalId>: <CloudFormationの型>`。参照ではないため確度はmediumにし、名前を組み込み関数で作るものや、別のスタックのものは照合しない。`AWS/` で始まる名前空間はAWSが予約しているので、メトリクスフィルタのメトリクスとAWSのメトリクスが一致することはない
 
@@ -365,13 +393,28 @@ construct の木で決めた要素のうち、単独では構成を説明しな�
 - 同じテンプレートのSG以外のリソースを指す値(VPCの `DefaultSecurityGroup` など)は端点にせず、警告もしない。ネストしたスタックのパラメータと出力(`Fn::GetAtt` の `Outputs.<名前>`)、`Fn::ImportValue` は、ほかの推論と同じ規則で解決するが、値がSGを指すときだけ解決する。値がSG以外のリソース(他スタックのVPCの `DefaultSecurityGroup` など)を指すなら解決せず、スタック外の端点として警告する。自分自身を許すルール(両端が同じ要素)は関係にしない
 - 端点の読み方、根拠の形(`<logicalId>: <CloudFormationの型>`)、両端ごとのまとめ方、`Fn::ImportValue` の解決、スタック外の端点の警告(リテラルの `sg-...` など)はイベントソースと同じで、警告の主語は `Security group rule`
 
-**パイプラインのデプロイ先の推論(P1の実装)**
+**パイプラインのデプロイ先とアクションの推論(P1の実装)**
 
 - `AWS::CodePipeline::Pipeline` の `Stages[].Actions[]` のうち、`ActionTypeId` の `Category` が `Deploy`、`Provider` が `CloudFormation` で、`Configuration.TemplatePath` が `<入力アーティファクト>::<ファイル>` の文字列のものを読む。`<ファイル>` が同じ cloud assembly のスタックのテンプレート(ルートからの相対パス、Stage なら `assembly-<Stage>/<テンプレート>`)と一致すれば、Pipeline の要素 → そのスタックの module を via `pipeline`・確度high・kind `deploy` で作る。根拠は `<logicalId>: AWS::CodePipeline::Pipeline TemplatePath <ファイル>`
 - CDK Pipelines は Stage のスタックごとに、合成出力のテンプレートをこの形で指す CloudFormation アクションを作る。スタック名・ロール名・アカウント・リージョンの文字列は見ないので、別のアカウントやリージョンへのデプロイも同じ根拠でつながる
 - 一致するスタックがないファイル(外部のテンプレート、合成出力でない入力)、文字列でない `TemplatePath`、`::` のないパス、パイプラインと同じ論理 module のスタック(パイプライン自身のスタック、Stage の外と中の同じ名前のスタック)のテンプレートからは関係も警告も作らない。LikeC4 は要素からそれを含む module への関係を親子の関係として受け付けないため。`CHANGE_SET_EXECUTE` は `TemplatePath` を持たないので読まない
 - Stage ごとの同じスタックは1つの module なので、Stage ごとのアクションは1本の関係にまとまり、根拠が並ぶ
 - 関係の先は module なので、`index` では Pipeline のスタック → デプロイ先のスタックの矢印になり、Pipeline のスタックのビューではデプロイ先の module が外側に並ぶ
+- CloudFormation 以外のアクションは、`ActionTypeId` の `<Category>/<Provider>` ごとに「`Configuration` のどのキーが先を指すか」の表(`src/core/infer-deploy.ts` の `ACTION_TARGETS`)で読む(INV-37)。値が `Ref`・`Fn::GetAtt`・`Fn::ImportValue` で要素を指すときだけ、Pipeline の要素 → その要素を via `pipeline`・確度high で作る。根拠は `<logicalId>: AWS::CodePipeline::Pipeline <Provider> <キー>`
+
+  | `<Category>/<Provider>`             | 先を指す値                                                                                     | kind     |
+  | ----------------------------------- | ---------------------------------------------------------------------------------------------- | -------- |
+  | `Deploy/ECS`                        | `ServiceName`                                                                                  | `deploy` |
+  | `Deploy/S3`                         | `BucketName`                                                                                   | `deploy` |
+  | `Deploy/CodeDeployToECS`            | `DeploymentGroupName` が指す `AWS::CodeDeploy::DeploymentGroup` の `ECSServices[].ServiceName` | `deploy` |
+  | `Deploy/CodeDeploy`                 | `DeploymentGroupName` が指す `AWS::CodeDeploy::DeploymentGroup` の `AutoScalingGroups`         | `deploy` |
+  | `Build/CodeBuild`、`Test/CodeBuild` | `ProjectName`                                                                                  | `uses`   |
+  - CodeDeploy の2つは、デプロイグループを経由した先(ECS サービス、Auto Scaling グループ)を先にし、根拠に `<logicalId>: AWS::CodeDeploy::DeploymentGroup <パス>` を続ける。パイプラインとデプロイグループの間には IAM の `read` が別に出る。`ClusterName` はサービスの置き場所なので先にしない
+  - 先にしないもの: 名前が文字列だけの値(既存のサービスやグループを名前で指す場合)、`Ec2TagFilters`・`OnPremisesInstanceTagFilters` のタグ(どのインスタンスかは配備時まで決まらない)、Lambda の CodeDeploy(デプロイグループが先を持たず、alias の `UpdatePolicy` が指す)、表にないプロバイダ(Elastic Beanstalk、Service Catalog、AppConfig、StackSets、Lambda の Invoke など)。どれも関係も警告も作らない
+  - CodeBuild の `uses` は、CDK Pipelines のようにアクションのロールを Pipeline の要素が使わない(IAM から Pipeline → CodeBuild が出ない)場合に、パイプラインとビルドをつなぐ。同じ向きに IAM の関係があれば IAM を残す
+  - 同じ向きの関係では、`deploy` はほかのどの推論にも勝つ(S3 のデプロイアクションのロールの書き込み権限の `write` より、`deploy` を残す)
+
+- パイプラインのアーティファクトストア(`ArtifactStore`、クロスリージョンの `ArtifactStores[].ArtifactStore` の `Location` の bucket と `EncryptionKey.Id` のキー)が Pipeline と同じ要素に畳まれているとき、それへの IAM の権限は関係にも警告にもしない(INV-38)。CodeBuild などのアクションがアーティファクトを読み書きする権限が、パイプライン自身へ向かう逆向きの矢印(`CodeBuild -[readwrite]-> Pipeline`)に見えるため。パイプラインとアクションの関係は、上の `uses` と IAM の `uses` で Pipeline → アクションの向きに出る。別の要素のアーティファクトストア(別スタックのクロスリージョン用 bucket)への権限は今までどおり関係にする
 
 **解決と整理の規則**
 
@@ -383,7 +426,7 @@ construct の木で決めた要素のうち、単独では構成を説明しな�
 - 解決しないimportは関係を作らず、スタック外の参照と同じ警告を出す。どのスタックもexportしていない名前、同じ名前のexportが2つ以上(同じスタックの中でも)、`Value` が要素を指さない(リテラルや捨てた補助リソース)か2つ以上の要素を指す場合がこれに当たる。名前を組み込み関数(`Fn::Sub` など)で作るimportはexportと照合しない
 - ポリシーの呼び出す側(ロールを使う要素)は、ポリシーと同じスタックのロールだけで決める。他スタックからimportしたロールに付けたポリシーは、使う要素がないと警告する
 - リージョンをまたぐ参照(`crossRegionReferences`)は、SSMパラメータを引かずにテンプレートだけで解決する。書く側の `Custom::CrossRegionExportWriter` の `WriterProps.exports` の各キー(`/cdk/exports/` で始まるSSMパラメータのパス)を export 名、その値を `Value` とみなし、読む側の `Fn::GetAtt: [<Reader>, <パス>]`(属性名が `/cdk/exports/` で始まるもの)をその名前の `Fn::ImportValue` とみなす。あとは上の import と同じ1つの規則で解決し、解決しないものは同じ警告を出す
-- 同じ両端の関係は1本にまとめ、確度の高い根拠を優先する。向きは区別する。確度が同じなら、イベントソース、統合設定、IAM、プロパティの参照(共有された付属物の `uses` を含む)の順に優先する。(EventBridgeルールがStep Functionsを起動する権限は、起動そのものを表すルールの関係に含める)。セキュリティグループの関係(medium)は、同じ向きにほかの関係がないときだけ残る(ALB → ECSサービスは統合設定の `route` になる)。残った関係と kind・via が同じ関係がほかのテンプレートやStageにあれば、その根拠を足す(SGのegressとingressの組が親とネストしたスタックに分かれる場合や、Stageごとのイベントソース)
+- 同じ両端の関係は1本にまとめ、確度の高い根拠を優先する。向きは区別する。確度が同じなら、パイプラインのデプロイアクション、イベントソース、統合設定、IAM、プロパティの参照(共有された付属物の `uses` を含む)の順に優先する。パイプラインのビルドアクションの `uses` は、同じ向きにほかの関係がないときだけ残る。(EventBridgeルールがStep Functionsを起動する権限は、起動そのものを表すルールの関係に含める)。セキュリティグループの関係(medium)は、同じ向きにほかの関係がないときだけ残る(ALB → ECSサービスは統合設定の `route` になる)。残った関係と kind・via が同じ関係がほかのテンプレートやStageにあれば、その根拠を足す(SGのegressとingressの組が親とネストしたスタックに分かれる場合や、Stageごとのイベントソース)
 - 既定では確度medium以上だけを出力する。`depends` は出力しない
 - SDK経由の実行時呼び出しのうちIAMにも環境変数にも現れないものは検出できない。ヒントで補う
 

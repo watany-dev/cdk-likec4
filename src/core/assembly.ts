@@ -71,6 +71,8 @@ export interface TreeNode {
   readonly fqn?: string;
   /** `attributes["aws:cdk:cloudformation:logicalId"]` of an L1 construct. */
   readonly logicalId?: string;
+  /** `attributes["aws:cdk:cloudformation:type"]` of an L1 construct. */
+  readonly cfnType?: string;
   readonly children: readonly TreeNode[];
 }
 
@@ -360,6 +362,7 @@ function treeNode(value: Json | undefined, where: string): TreeNode {
   const fqn = optionalString(info.fqn);
   const attributes = isJsonObject(node.attributes) ? node.attributes : {};
   const logicalId = optionalString(attributes["aws:cdk:cloudformation:logicalId"]);
+  const cfnType = optionalString(attributes["aws:cdk:cloudformation:type"]);
   const children = Object.entries(
     expectObject(node.children ?? {}, `tree.json children of ${path}`),
   )
@@ -370,6 +373,7 @@ function treeNode(value: Json | undefined, where: string): TreeNode {
     path,
     ...(fqn === undefined ? {} : { fqn }),
     ...(logicalId === undefined ? {} : { logicalId }),
+    ...(cfnType === undefined ? {} : { cfnType }),
     children,
   };
 }

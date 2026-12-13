@@ -252,6 +252,7 @@ describe("property reference inference", () => {
         warnings: [
           `Reference Ap (AWS::FSx::S3AccessPointAttachment): ${engine}.VolumeId is not in this stack; no relation inferred.`,
         ],
+        unlisted: [],
       });
   });
 
@@ -286,16 +287,18 @@ describe("property reference inference", () => {
         },
       ],
       warnings: [],
+      unlisted: [],
     });
     // Literals and pseudo parameters name nothing to point at or to warn about.
     expect(
       infer({ Site: site, Probe: canary({ MODE: "probe", REGION: { Ref: "AWS::Region" } }) }),
-    ).toEqual({ edges: [], warnings: [] });
+    ).toEqual({ edges: [], warnings: [], unlisted: [] });
     expect(infer({ Probe: canary({ HOST: { "Fn::ImportValue": "Missing" } }) })).toEqual({
       edges: [],
       warnings: [
         "Environment variable Probe (AWS::Synthetics::Canary): RunConfig.EnvironmentVariables is not in this stack; no relation inferred.",
       ],
+      unlisted: [],
     });
   });
 
@@ -404,8 +407,8 @@ describe("property reference inference", () => {
     ]);
   });
 
-  it("stays quiet about AWS managed keys, which no stack can hold", () => {
-    const { edges, warnings } = infer({
+  it("sums up references to AWS managed keys, which no stack can hold, by name or ARN", () => {
+    const { edges, warnings, unlisted } = infer({
       Jobs: {
         type: "AWS::SQS::Queue",
         path: "Jobs/Resource",
@@ -416,9 +419,40 @@ describe("property reference inference", () => {
         path: "Feed/Resource",
         properties: { StreamEncryption: { EncryptionType: "KMS", KeyId: "alias/aws/kinesis" } },
       },
+      Topic: {
+        type: "AWS::SNS::Topic",
+        path: "Topic/Resource",
+        properties: {
+          KmsMasterKeyId: {
+            "Fn::Join": [
+              "",
+              ["arn:", { Ref: "AWS::Partition" }, ":kms:us-east-1:123456789012:alias/aws/sns"],
+            ],
+          },
+        },
+      },
     });
     expect(edges).toEqual([]);
     expect(warnings).toEqual([]);
+    expect(unlisted).toEqual([
+      "Reference Feed (AWS::Kinesis::Stream): StreamEncryption.KeyId is not in this stack; no relation inferred.",
+      "Reference Jobs (AWS::SQS::Queue): KmsMasterKeyId is not in this stack; no relation inferred.",
+      "Reference Topic (AWS::SNS::Topic): KmsMasterKeyId is not in this stack; no relation inferred.",
+    ]);
+  });
+
+  it("lists a reference whose values are an AWS managed key and anything else", () => {
+    const { warnings, unlisted } = infer({
+      Jobs: {
+        type: "AWS::Lambda::Function",
+        path: "Jobs/Resource",
+        properties: { KmsKeyArn: ["alias/aws/lambda", "arn:aws:kms:us-east-1:123456789012:key/x"] },
+      },
+    });
+    expect(unlisted).toEqual([]);
+    expect(warnings).toEqual([
+      "Reference Jobs (AWS::Lambda::Function): KmsKeyArn is not in this stack; no relation inferred.",
+    ]);
   });
 
   it("follows an import to the alarm topic that another stack exports", () => {

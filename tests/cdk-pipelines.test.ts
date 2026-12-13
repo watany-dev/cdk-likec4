@@ -93,7 +93,11 @@ function synthPipelineWithUserRolesPoliciesAndActions(): string {
 }
 
 describe("roles that CDK Pipelines creates", () => {
-  const { warnings } = generate(loadAssembly(synthPipelineWithUserRolesPoliciesAndActions()));
+  const { warnings, unlisted } = generate(
+    loadAssembly(synthPipelineWithUserRolesPoliciesAndActions()),
+  );
+  const check =
+    'IAM policy PipelineDevCheckRoleDefaultPolicyEFF280E8: Resource "*" for sts:GetCallerIdentity; no relation inferred.';
 
   it("folds the warnings on them into one line, and lists those on the user's roles, policies and actions", () => {
     const outside = (id: string, arn: string) =>
@@ -103,12 +107,21 @@ describe("roles that CDK Pipelines creates", () => {
     expect(warnings).toEqual([
       `CDK Pipelines Delivery/Pipeline: IAM warnings on the roles it creates are not listed (14); ${REST}`,
       outside("Extra6C4EAC05", "arn:aws:s3:::mine/*"),
-      'IAM policy PipelineDevCheckRoleDefaultPolicyEFF280E8: Resource "*" for sts:GetCallerIdentity; no relation inferred.',
       `IAM policy ${ping}: Resource "*" for lambda:ListFunctions; no relation inferred.`,
       outside(ping, fn),
       outside(ping, `${fn}:*`),
       'IAM policy SynthRoleDefaultPolicyE17FAFBF: Resource "*" for ec2:DescribeRegions; no relation inferred.',
+      expect.stringMatching(
+        /^IAM warnings on roles that library constructs create are not listed \(1\); /,
+      ),
     ]);
+  });
+
+  it("lists the summed-up warnings for --verbose, the step's own role included", () => {
+    // A CodeBuildStep's project creates its role; the statement from rolePolicyStatements joins its DefaultPolicy.
+    expect(unlisted).toContain(check);
+    expect(unlisted).toHaveLength(15);
+    expect(unlisted.filter((warning) => warnings.includes(warning))).toEqual([]);
   });
 });
 

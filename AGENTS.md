@@ -74,7 +74,7 @@ fixtures/<name>/expected/     生成済み期待図 model.c4 (1 fixture = 1 Like
 fixtures/fixtures.ts          fixture 一覧と in-process synth
 fixtures/cdk-app.ts           cdk.json 用の入口 (FIXTURE で選択、既定 artifact-store)
 tests/                        unit + ゴールデン + fast-check PBT
-scripts/                      INV trace、fold の有界全探索、ゴールデン再生成、fixture ごとの LikeC4 validate/DOT、SVG/PNG export、npm pack の smoke test
+scripts/                      IAM アクション表の再生成、INV trace、fold の有界全探索、ゴールデン再生成、fixture ごとの LikeC4 validate/DOT、SVG/PNG export、npm pack の smoke test
 formal/                       別 npm/lock/tsconfig の tla-ts 仕様
 web/                          Vite+ の最小説明ページ
 docs/spec.md                  CLI の仕様とロードマップ
@@ -97,6 +97,7 @@ CLAUDE.md                     Claude Code 用。AGENTS.md の import と pstack 
 | `npm run cli -- gen [--assembly <dir>] [--out <dir>]`   | `cdk-likec4 gen`。既定は `cdk.out` → `architecture/generated/model.c4`                                                                          |
 | `npm run cli -- check [--assembly <dir>] [--out <dir>]` | `cdk-likec4 check`。再生成して `model.c4` と比べ、一致したら `--out` の親を LikeC4 で検証する。差分かエラーがあれば終了コード 1（書き込まない） |
 | `npm run golden:update`                                 | 全 fixture を in-process synth し、CLI で `expected/model.c4` を再生成                                                                          |
+| `npm run iam-actions:update`                            | AWS の Service Authorization Reference から `src/core/iam-actions.ts`（リソースタイプのない IAM アクションと ARN 形式）を再生成。要ネットワーク |
 | `npm run typecheck`                                     | strict tsc、生成器/fixture/test/web/config                                                                                                      |
 | `npm run lint`                                          | `vp lint`、Oxlint + type-aware/typecheck                                                                                                        |
 | `npm run format` / `npm run format:check`               | Oxfmt の書き込み / チェック                                                                                                                     |
@@ -124,7 +125,7 @@ formal だけを独立で回すときは `cd formal && npm ci && npm test`。
 補助型でないリソースがちょうど1つの葉要素に入ること、ID 衝突がエラーになること、関係がすべて根拠と確度を持ち
 IAM の関係は principal → 対象、イベントソースの関係はイベントを出す側 → 受け取る側を向き、受け取る側がポーリングに使うだけの IAM 許可が逆向きの関係にならないこと、統合設定の関係は振り分ける側 → 振り分け先を向くこと、プロパティ参照の関係は表に載ったプロパティからだけ作られること、
 スタックが2つ以上なら要素が自分のスタックの module にだけ入り、import（crossRegionReferences の読む側の属性も、SSM パラメータのパスを名前とする import として）がちょうど1つの export の要素にだけ解決されること、
-スタックごとのビューの `group` の枠が construct path どおりで、枠を除いた出力と要素の ID・箱・矢印が同じになること、Stage ごとのスタックが Stage なしの和集合と同じ図になり、NestedStack が普通の construct と同じ図になる（Parameters・Outputs 経由の参照も直接参照と同じ関係になる）こと、Service Catalog の製品が読む ProductStack の今のテンプレートが普通の construct と同じ図になり、ほかのバージョン（古いスナップショット、URL）がちょうど1件ずつ警告になること、CodePipeline のデプロイアクションの関係がテンプレートを指されたスタックの論理 module にだけ1本ずつ出て、ほかの出力と警告を変えないことを検査します。artifact-store の PBT は、生成した project/stage ごとに synth し、
+スタックごとのビューの `group` の枠が construct path どおりで、枠を除いた出力と要素の ID・箱・矢印が同じになること、Stage ごとのスタックが Stage なしの和集合と同じ図になり、NestedStack が普通の construct と同じ図になる（Parameters・Outputs 経由の参照も直接参照と同じ関係になる）こと、API・AppSync の部品を親の construct の外に置いても中に置いたのと同じ図になること、Service Catalog の製品が読む ProductStack の今のテンプレートが普通の construct と同じ図になり、ほかのバージョン（古いスナップショット、URL）がちょうど1件ずつ警告になること、CodePipeline のデプロイアクションの関係がテンプレートを指されたスタックの論理 module にだけ1本ずつ出て、ほかの出力と警告を変えないことを検査します。artifact-store の PBT は、生成した project/stage ごとに synth し、
 タグ、S3 の保護設定、SSM 名、CloudFormation Ref と生成図の関係を検査します。
 fold の性質（INV-7 と、主リソースを持つ construct を分割しない INV-10、`custom_resources.Provider` を分割しない INV-26）は、5ノードまでの construct ツリーとリソース配置の
 全通り（777,105 通り、Provider の有無で2回）でも `npm run verify:fold` が実際の `extract`/`fold` を通して検査し、fold を壊した変種で反例が出ることも確かめます。

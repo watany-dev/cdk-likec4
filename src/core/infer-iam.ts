@@ -2,6 +2,7 @@ import type { Template } from "./assembly.js";
 import { isJsonObject } from "./ir.js";
 import type { ConstructPath, Edge, EdgeKind, Json } from "./ir.js";
 import { matches } from "./registry.js";
+import { hasNoResourceTypes, isWildcardArn } from "./unspecific.js";
 
 type ActionClass = "read" | "write" | "publish" | "invoke";
 
@@ -159,6 +160,8 @@ interface PolicySource {
   readonly logicalId: string;
   readonly roles: readonly string[];
   readonly document: Json | undefined;
+  /** Whether it is an inline policy of its one role. */
+  readonly inline?: true;
 }
 
 function policySources(
@@ -202,6 +205,7 @@ function policySources(
             logicalId: `${resource.logicalId}/${typeof inline.PolicyName === "string" ? inline.PolicyName : "inline"}`,
             roles: [resource.logicalId],
             document: inline.PolicyDocument,
+            inline: true as const,
           }));
       default:
         return [];
@@ -212,12 +216,24 @@ function policySources(
 export interface InferResult {
   readonly edges: readonly Edge[];
   readonly warnings: readonly string[];
+  /** Warnings about things no stack can hold; for --verbose, summed up in one line otherwise. */
+  readonly unlisted?: readonly string[];
 }
 
 export interface IamResult extends InferResult {
   /** Event-source relations, source → receiver, whose evidence is the grants their pollers use. */
   readonly triggers: readonly Edge[];
   readonly cdkPipelines: readonly (readonly [pipeline: ConstructPath, warning: string])[];
+  /** Warnings on library roles' statements that name no specific resource; listed with --verbose. */
+  readonly library: readonly string[];
+}
+
+/** The roles and policies of a template that a library construct creates, from `libraryIam`. */
+export interface LibraryIam {
+  /** Roles whose construct a library construct (a jsii class such as `lambda.Function`) creates as its child. */
+  readonly roles: ReadonlySet<string>;
+  /** Policies whose construct is the child of such a role (its `DefaultPolicy`) or of a library construct. */
+  readonly policies: ReadonlySet<string>;
 }
 
 export function inferIam(
@@ -225,12 +241,25 @@ export function inferIam(
   absorbedBy: ReadonlyMap<string, ConstructPath>,
   hidden: ReadonlySet<string> = new Set(),
   pipelineByDefaultPolicy: ReadonlyMap<string, ConstructPath | undefined> = new Map(),
+  libraryIam: LibraryIam = { roles: new Set(), policies: new Set() },
 ): IamResult {
   const ids = new Set(template.resources.map((resource) => resource.logicalId));
   const resolve = (value: Json | undefined) =>
     [...new Set(referencedIds(value))].filter((id) => ids.has(id));
+  // A pipeline's artifact store inside the pipeline's own element: actions that read and write it
+  // would draw arrows into the pipeline that runs them, against its `uses` of each action.
+  const artifactStores = new Set(
+    template.resources
+      .filter(({ type }) => type === "AWS::CodePipeline::Pipeline")
+      .flatMap(({ logicalId, properties }) =>
+        [properties.ArtifactStore, properties.ArtifactStores]
+          .flatMap(referencedIds)
+          .filter((id) => absorbedBy.get(id) === absorbedBy.get(logicalId)),
+      ),
+  );
   const warnings: string[] = [];
   const cdkPipelines: (readonly [pipeline: ConstructPath, warning: string])[] = [];
+  const library: string[] = [];
   const grants = new Map<string, Grant>();
 
   const usersByRole = new Map<string, string[]>();
@@ -274,8 +303,15 @@ export function inferIam(
   for (const policy of policySources(template, resolve)) {
     const pipeline =
       policy.roles.length === 1 ? pipelineByDefaultPolicy.get(policy.logicalId) : undefined;
-    const warn = (warning: string) =>
-      pipeline === undefined ? warnings.push(warning) : cdkPipelines.push([pipeline, warning]);
+    const fromLibrary =
+      policy.roles.length > 0 &&
+      policy.roles.every((role) => libraryIam.roles.has(role)) &&
+      (policy.inline === true || libraryIam.policies.has(policy.logicalId));
+    const warn = (warning: string, unspecific = false) => {
+      if (pipeline !== undefined) cdkPipelines.push([pipeline, warning]);
+      else if (unspecific && fromLibrary) library.push(warning);
+      else warnings.push(warning);
+    };
     const principals = [...new Set(policy.roles.flatMap(principalsOf))];
     if (principals.length === 0) {
       warn(
@@ -297,6 +333,7 @@ export function inferIam(
         if (resource === "*") {
           warn(
             `IAM policy ${policy.logicalId}: Resource "*" for ${actions.join(", ")}; no relation inferred.`,
+            actions.every(hasNoResourceTypes),
           );
           continue;
         }
@@ -309,10 +346,11 @@ export function inferIam(
           if (ids.length > 0 && ids.every((id) => hidden.has(id))) continue;
           warn(
             `IAM policy ${policy.logicalId}: resource ${JSON.stringify(resource)} is not in this stack; no relation inferred.`,
+            isWildcardArn(resource),
           );
           continue;
         }
-        for (const id of targets) {
+        for (const id of targets.filter((id) => !artifactStores.has(id))) {
           const to = absorbedBy.get(id);
           if (to === undefined) continue;
           for (const from of principals.filter((principal) => principal !== to)) {
@@ -365,5 +403,5 @@ export function inferIam(
       ([id, actions]) => `${id}: ${[...actions].sort().join(", ")}`,
     ),
   }));
-  return { edges, triggers: triggerEdges, warnings, cdkPipelines };
+  return { edges, triggers: triggerEdges, warnings, cdkPipelines, library };
 }

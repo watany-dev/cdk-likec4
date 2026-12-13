@@ -3,6 +3,7 @@ import { referencedIds } from "./infer-iam.js";
 import type { InferResult } from "./infer-iam.js";
 import { isJsonObject } from "./ir.js";
 import type { ConstructPath, Edge, Json } from "./ir.js";
+import { isAwsManagedKey } from "./unspecific.js";
 
 export interface End {
   /** Property name used in warnings. */
@@ -63,6 +64,7 @@ export function inferFromEnds(
     ),
   ];
   const warnings: string[] = [];
+  const unlisted: string[] = [];
   // Resources arrive sorted by logical id, so evidence is already in order.
   const evidenceByPair = new Map<
     string,
@@ -81,7 +83,7 @@ export function inferFromEnds(
       const missing = sources.length === 0 ? source : targets.length === 0 ? target : undefined;
       if (missing !== undefined) {
         if (missing.quiet) continue;
-        warnings.push(
+        (missing.values.every(isAwsManagedKey) ? unlisted : warnings).push(
           `${relation.warningSubject} ${resource.logicalId} (${resource.type}): ${missing.name} is not in this stack; no relation inferred.`,
         );
         continue;
@@ -104,5 +106,5 @@ export function inferFromEnds(
     confidence: relation.confidence,
     evidence: [...evidence],
   }));
-  return { edges, warnings };
+  return { edges, warnings, unlisted };
 }

@@ -191,10 +191,15 @@ describe("event-source inference", () => {
           properties: { Protocol: protocol, TopicArn: { Ref: "Topic" }, Endpoint: endpoint },
         },
       });
-      expect(infer(subscription("ops@example.com"))).toEqual({ edges: [], warnings: [] });
+      expect(infer(subscription("ops@example.com"))).toEqual({
+        edges: [],
+        warnings: [],
+        unlisted: [],
+      });
       expect(infer(subscription({ "Fn::GetAtt": ["Fn", "Url"] }))).toEqual({
         edges: [trigger("Topic", "Fn", "Sub: AWS::SNS::Subscription")],
         warnings: [],
+        unlisted: [],
       });
     },
   );
