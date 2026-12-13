@@ -167,12 +167,12 @@ L2/L3 constructを論理モデルの要素に、StageとStackをデプロイモ�
 
 **kindの既定対応**(設定で上書き可)
 
-kind はサービス(`AWS::<サービス>::*`)ごとに1つ決め、サービスの中で kind が分かれるもの(ECS、EventBridge、CloudWatch、EC2、Auto Scaling)と、データを持つ型だけに付ける形の kind(`database`・`bucket`・`queue`)だけを型ごとに決める。型の行はサービスの行より先に照合する。新しいサービスは表に1行足せばよい。表は `src/core/registry.ts` の `KIND_RULES`。
+kind はサービス(`AWS::<サービス>::*`)ごとに1つ決め、サービスの中で kind が分かれるもの(ECS、EventBridge、CloudWatch、EC2、Auto Scaling)と、型を限って付ける kind(データを持つ型の形の `database`・`bucket`・`queue`、ビューを分ける `key`)だけを型ごとに決める。型の行はサービスの行より先に照合する。新しいサービスは表に1行足せばよい。表は `src/core/registry.ts` の `KIND_RULES`。
 
 | CloudFormationの種別                                                                                                                                                                        | kind           |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------- |
 | `AWS::Lambda::*`                                                                                                                                                                            | `function`     |
-| `AWS::DynamoDB::*`、`AWS::RDS::DBCluster`・`DBInstance`・`GlobalCluster`                                                                                                                    | `database`     |
+| `AWS::DynamoDB::Table`・`GlobalTable`、`AWS::RDS::DBCluster`・`DBInstance`・`GlobalCluster`                                                                                                 | `database`     |
 | `AWS::S3::Bucket`                                                                                                                                                                           | `bucket`       |
 | `AWS::SQS::Queue`                                                                                                                                                                           | `queue`        |
 | `AWS::SNS::*`、`AWS::Events::EventBus`                                                                                                                                                      | `topic`        |
@@ -184,7 +184,7 @@ kind はサービス(`AWS::<サービス>::*`)ごとに1つ決め、サービス
 | `AWS::CloudFront::*`                                                                                                                                                                        | `cdn`          |
 | `AWS::ECS::*`(Service以外)                                                                                                                                                                  | `ecs`          |
 | `AWS::ECR::*`                                                                                                                                                                               | `registry`     |
-| `AWS::KMS::*`                                                                                                                                                                               | `key`          |
+| `AWS::KMS::Key`                                                                                                                                                                             | `key`          |
 | `AWS::CloudWatch::Alarm`、`CompositeAlarm`                                                                                                                                                  | `alarm`        |
 | `AWS::EC2::VPC`・`Subnet`・`NatGateway`・`InternetGateway`・`VPCEndpoint`、`AWS::Route53::*`                                                                                                | `network`      |
 | `AWS::EC2::SecurityGroup`、`AWS::WAFv2::*`、`AWS::GuardDuty::*`、`AWS::SecurityHub::*`、`AWS::LakeFormation::*`、`AWS::Cognito::*`、`AWS::SecretsManager::*`、`AWS::CertificateManager::*`  | `security`     |
@@ -198,7 +198,7 @@ kind はサービス(`AWS::<サービス>::*`)ごとに1つ決め、サービス
 - C4の手書きモデルでよく使う `container`・`component`・`system`・`person` はkind名に使わない(手書きの `specification` と同じkindを宣言するとLikeC4が重複エラーにする)
 - `network` 以降の kind は、AWS のサービス分類（ネットワーク、セキュリティ、管理とガバナンス、ストレージ、分析、コンピュート）ごとに、既存の kind と同じ色を使う（`network`・`analytics` は `api`・`loadbalancer` と同じ indigo、`security` は `alarm` と同じ red、`management` は `key` と同じ slate、`filesystem` は `bucket` と同じ green で形は storage、`instance` は `function` と同じ amber、開発者ツールの `devtools` は `workflow` と同じ secondary）。LikeC4 のテーマで見分けられる色は8つで、すべて使っているため。`resource` の灰色は、対応していない種別だけに残す
 - `AWS::EC2::*` は名前空間が広いため、VPCの部品・インスタンス・`SecurityGroup` だけを対応させる(`LaunchTemplate` はアイコン `aws:ec2` を持つが kind は `resource`)。`SecurityGroup` の箱は、付属物の畳み込みで使う要素に入らずに残った SG(共有された SG など)だけで、新しい色は使わず `security` の red にする。Auto Scaling は `AutoScalingGroup` だけで、`LaunchConfiguration`・`ScalingPolicy`・`LaunchTemplate` は付属物としてASGに畳む(「付属物の畳み込み」)
-- RDSは名前空間全体でなく、データを持つ種別だけを `database` にする。`EventSubscription` を `database` にするとRDSのアイコンと合わせてDBが増えたように見えるため `rule` にする。S3 の `Bucket`、SQS の `Queue` も同じ理由で型だけにする(アクセスポイントやキューのポリシーがバケット・キューの形になるのを避ける)。パラメータグループなどの部品は、kind を付けるより親の要素に畳む方がよいので `resource` に残す
+- RDSは名前空間全体でなく、データを持つ種別だけを `database` にする。`EventSubscription` を `database` にするとRDSのアイコンと合わせてDBが増えたように見えるため `rule` にする。DynamoDB の `Table`・`GlobalTable`、S3 の `Bucket`、SQS の `Queue` も同じ理由で型だけにする(ポリシーやアクセスポイントがテーブル・バケット・キューの形になるのを避ける)。KMS は `Key` だけを `key` にする。`key` の要素は `encryption` ビューに分かれるので、キーに畳まれずに残った `Alias`(読み込んだキーのエイリアスなど)まで `key` にすると、その箱が既定ビューから消えるパラメータグループなどの部品は、kind を付けるより親の要素に畳む方がよいので `resource` に残す
 - アイコンを持つサービスのうち、データを持つ型と部品が同じ名前空間に混ざる ElastiCache・DocumentDB・Neptune・Redshift、合う分類の kind がない Application Auto Scaling・Amazon MQ・SES・SageMaker は、サービスの行を持たず `resource` になる
 
 **kindと関係の見た目**

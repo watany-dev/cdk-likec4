@@ -27,19 +27,16 @@ export type ElementKind =
 
 type Rule<T> = readonly [pattern: string, value: T];
 
-/**
- * First matching rule wins; `resource` is the fallback. A service (`AWS::<Service>::*`) takes one
- * kind, so a new service needs one row. A type comes first only where its service mixes kinds
- * (ECS, Events, CloudWatch, EC2, Auto Scaling) or where only the type that holds data may take
- * the kind's shape (RDS, S3, SQS).
- */
 export const KIND_RULES: readonly Rule<ElementKind>[] = [
+  ["AWS::DynamoDB::Table", "database"],
+  ["AWS::DynamoDB::GlobalTable", "database"],
   ["AWS::RDS::DBCluster", "database"],
   ["AWS::RDS::DBInstance", "database"],
   ["AWS::RDS::GlobalCluster", "database"],
   ["AWS::RDS::EventSubscription", "rule"],
   ["AWS::S3::Bucket", "bucket"],
   ["AWS::SQS::Queue", "queue"],
+  ["AWS::KMS::Key", "key"],
   ["AWS::ECS::Service", "service"],
   ["AWS::Events::EventBus", "topic"],
   ["AWS::CloudWatch::Alarm", "alarm"],
@@ -53,7 +50,6 @@ export const KIND_RULES: readonly Rule<ElementKind>[] = [
   ["AWS::EC2::Instance", "instance"],
   ["AWS::AutoScaling::AutoScalingGroup", "instance"],
   ["AWS::Lambda::*", "function"],
-  ["AWS::DynamoDB::*", "database"],
   ["AWS::SNS::*", "topic"],
   ["AWS::Events::*", "rule"],
   ["AWS::ApiGateway::*", "api"],
@@ -65,7 +61,6 @@ export const KIND_RULES: readonly Rule<ElementKind>[] = [
   ["AWS::CloudFront::*", "cdn"],
   ["AWS::ECS::*", "ecs"],
   ["AWS::ECR::*", "registry"],
-  ["AWS::KMS::*", "key"],
   ["AWS::Route53::*", "network"],
   ["AWS::WAFv2::*", "security"],
   ["AWS::GuardDuty::*", "security"],

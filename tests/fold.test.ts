@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
-import { ICON_RULES, iconOf, isAuxiliary, kindOf } from "../src/core/registry.js";
+import { ICON_RULES, iconOf, isAuxiliary, KIND_RULES, kindOf } from "../src/core/registry.js";
 import { assembly, foldOnly } from "./helpers.js";
 import type { TestResource } from "./helpers.js";
 
@@ -99,6 +99,10 @@ describe("kind and auxiliary registry", () => {
     ["AWS::KinesisFirehose::DeliveryStream", "analytics"],
     ["AWS::MSK::Cluster", "analytics"],
     ["AWS::Events::Archive", "rule"],
+    ["AWS::DynamoDB::GlobalTable", "database"],
+    ["AWS::DynamoDB::ResourcePolicy", "resource"],
+    ["AWS::KMS::Alias", "resource"],
+    ["AWS::KMS::ReplicaKey", "resource"],
     ["AWS::ECS::CapacityProvider", "ecs"],
     ["AWS::RDS::DBClusterParameterGroup", "resource"],
     ["AWS::S3::AccessPoint", "resource"],
@@ -111,10 +115,19 @@ describe("kind and auxiliary registry", () => {
   ])("%s is %s", (type, kind) => {
     expect(kindOf(type)).toBe(kind);
   });
+  it("reaches every type row before the service row that would shadow it", () => {
+    const typeRows = KIND_RULES.filter(([pattern]) => !pattern.endsWith("*"));
+    expect(typeRows.filter(([type, kind]) => kindOf(type) !== kind)).toEqual([]);
+  });
   it("gives every service with an icon a kind, but those whose parts would look like data", () => {
-    // RDS, S3 and SQS have kinds only for the types that hold data, and Auto Scaling only for the
-    // group, whose launch settings fold into it; the rest have no fitting kind.
-    const typeOnly = ["AWS::RDS::", "AWS::S3::", "AWS::SQS::", "AWS::AutoScaling::"];
+    const kindedByTypeOnly = [
+      "AWS::DynamoDB::",
+      "AWS::RDS::",
+      "AWS::S3::",
+      "AWS::SQS::",
+      "AWS::KMS::",
+      "AWS::AutoScaling::",
+    ];
     const noKind = [
       "AWS::ApplicationAutoScaling::",
       "AWS::ElastiCache::",
@@ -132,7 +145,7 @@ describe("kind and auxiliary registry", () => {
       services.filter(
         (service) =>
           (kindOf(`${service}Example`) === "resource") !==
-          [...typeOnly, ...noKind].includes(service),
+          [...kindedByTypeOnly, ...noKind].includes(service),
       ),
     ).toEqual([]);
   });
