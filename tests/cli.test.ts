@@ -7,10 +7,11 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, inject, it, vi } from "vite-plus/test";
-import { asEsModule } from "../src/cli/load-config.js";
+import { asEsModule, loadConfig } from "../src/cli/load-config.js";
 import { main, USAGE } from "../src/cli/main.js";
 import { assembly, multiStackAssembly } from "./helpers.js";
 
@@ -574,6 +575,14 @@ describe("cdk-likec4 with a config file", () => {
     expect(await main(["gen", "--config", "missing.config.ts"], io, dir)).toBe(2);
     expect(err.at(-1)).toMatch(/^cdk-likec4: error: Cannot load missing\.config\.ts: .*gone\.ts/);
     expect(err.at(-1)).not.toContain(dir);
+    writeConfig(
+      "where.config.ts",
+      "throw new Error(`${import.meta.url} ${new URL(import.meta.url).pathname}`);\n",
+    );
+    expect(await main(["gen", "--config", "where.config.ts"], io, dir)).toBe(2);
+    expect(err.at(-1)).toMatch(
+      /^cdk-likec4: error: Cannot load where\.config\.ts: where\.config\.ts where\.config\.ts\n/,
+    );
     writeConfig("named.config.ts", "export const rename = {};\n");
     expect(await main(["gen", "--config", "named.config.ts"], io, dir)).toBe(2);
     expect(err.at(-1)).toBe(
@@ -637,6 +646,14 @@ describe("cdk-likec4 with a config file", () => {
       ["file:///app/other.ts", context],
       [`${url}x`, context],
     ]);
+  });
+
+  it("leaves Node.js loading the config file as before once it has read it", async () => {
+    writeConfig("package.json", '{ "type": "commonjs" }\n');
+    writeConfig("cdk-likec4.config.ts", 'export default { title: { "s.b": "B" } };\n');
+    expect((await loadConfig(dir, undefined)).title).toEqual(new Map([["s.b", "B"]]));
+    const load = createRequire(join(dir, "index.js"));
+    expect(() => load("./cdk-likec4.config.ts")).toThrow(SyntaxError);
   });
 
   it("explains with the config's ids and titles", async () => {

@@ -333,6 +333,15 @@ describe("explain", () => {
       "other.handler",
     ]);
     expect(nearest("zzzz", ["app.handler"])).toEqual([]);
+    // kaz is one edit from kab and jka two; without kab's last letter both would be one.
+    expect(nearest("kab", ["jka", "kaz"])).toEqual(["kaz", "jka"]);
+    expect(nearest("q", ["q1", "q2", "q3", "q4", "q5", "q6", "q7"])).toEqual([
+      "q1",
+      "q2",
+      "q3",
+      "q4",
+      "q5",
+    ]);
   });
 
   it("explains the fixtures' custom resources and their handlers", () => {

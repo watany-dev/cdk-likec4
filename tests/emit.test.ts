@@ -23,6 +23,7 @@ describe("toId", () => {
     ["MyAPI", "myAPI"],
     ["AB1", "ab1"],
     ["ABc", "aBc"],
+    ["ABC1def", "abc1def"],
     ["1st/Queue", "_1stQueue"],
     ["9", "_9"],
     ["Title", "_title"],
