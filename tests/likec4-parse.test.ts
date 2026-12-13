@@ -148,7 +148,9 @@ describe("emitted model.c4 is accepted by the LikeC4 parser", () => {
       const model = await likec4.computedModel();
       const nodes = new Map(
         [...model.views()].flatMap((view) =>
-          [...view.nodes()].map((node) => [String(node.id), node]),
+          [...view.nodes()]
+            .filter((node) => !node.isGroup())
+            .map((node) => [String(node.id), node]),
         ),
       );
       expect(nodes.size).toBe(kinds.length + 1);

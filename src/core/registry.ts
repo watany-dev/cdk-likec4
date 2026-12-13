@@ -23,6 +23,7 @@ export type ElementKind =
   | "analytics"
   | "instance"
   | "devtools"
+  | "internal"
   | "resource";
 
 type Rule<T> = readonly [pattern: string, value: T];
@@ -133,6 +134,7 @@ export const KIND_STYLES: {
   security: { color: "red", shape: "rectangle" },
   management: { color: "slate", shape: "rectangle" },
   devtools: { color: "secondary", shape: "rectangle" },
+  internal: { color: "muted", shape: "rectangle" },
   resource: { color: "gray", shape: "rectangle" },
 };
 

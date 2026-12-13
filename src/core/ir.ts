@@ -63,6 +63,7 @@ export interface Edge {
     | "ref"
     | "metric"
     | "pipeline"
+    | "service-token"
     | "hint";
   readonly confidence: "high" | "medium" | "low";
   readonly evidence: readonly string[];
