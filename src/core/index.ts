@@ -134,20 +134,26 @@ export function generate(input: GenerateInput): GenerateResult {
   }));
   const stacks = drawn.map(({ layout, templates }) => {
     const roots = scopeTemplates(layout, tree, templates).map(({ root }) => root);
-    // A nested stack that is itself an internal construct, such as aws-eks's providers, hides whole.
-    const internalPrefixes = roots.flatMap((root) =>
+    const internalNestedStacks = roots.flatMap((root) =>
       root.children
         .filter((child) => isInternalConstruct(child.id, child.fqn))
         .map((child) => `${child.path}/`),
     );
+    const hidesAll = templates.map((_, index) =>
+      internalNestedStacks.some((prefix) =>
+        `${(roots[index] as TreeNode).path}/`.startsWith(prefix),
+      ),
+    );
     const hiddenByFile = new Map<string, ReadonlySet<string>>();
     const visible = templates.map((each, index) => {
-      const root = roots[index] as TreeNode;
-      const { template, hidden } = hideInternal(
-        root,
-        each.template,
-        internalPrefixes.some((prefix) => `${root.path}/`.startsWith(prefix)),
-      );
+      const { template, hidden } = hideInternal(roots[index] as TreeNode, each.template, {
+        all: hidesAll[index] === true,
+        hiddenStacks: new Set(
+          templates.flatMap(({ parent }, child) =>
+            parent?.file === each.file && hidesAll[child] === true ? [parent.logicalId] : [],
+          ),
+        ),
+      });
       hiddenByFile.set(each.file, hidden);
       pipelinePolicies.set(
         each.file,

@@ -5,7 +5,6 @@ import type { Json } from "../src/core/ir.js";
 import { multiStackAssembly } from "./helpers.js";
 import type { TestResource } from "./helpers.js";
 
-/** How a referrer writes the custom resource `C` in a property, and whether that names it by `Ref`. */
 const WRITES: readonly (readonly [value: Json, byRef: boolean])[] = [
   [{ Ref: "C" }, true],
   [[{ "Fn::Join": [":", ["x", { Ref: "C" }]] }], true],
@@ -14,7 +13,6 @@ const WRITES: readonly (readonly [value: Json, byRef: boolean])[] = [
   ["C", false],
 ];
 
-/** Referrer types, and whether a `Ref` from one draws the custom resource. */
 const REFERRERS: readonly (readonly [type: string, draws: boolean])[] = [
   ["AWS::EKS::Nodegroup", true],
   ["AWS::SQS::Queue", true],
@@ -24,13 +22,14 @@ const REFERRERS: readonly (readonly [type: string, draws: boolean])[] = [
   ["AWS::CloudFormation::CustomResource", false],
 ];
 
-describe("custom resources in use", () => {
+const UNDER_THE_CUSTOM_RESOURCE = "C/Child#/Resource";
+
+describe("custom resources named by Ref", () => {
   it("INV-37: a custom resource is an element exactly when a resource of a type that is not auxiliary names it with Ref", () => {
     const referrerArb = fc.record({
       write: fc.constantFrom(...WRITES),
       referrer: fc.constantFrom(...REFERRERS),
-      // Below the custom resource's construct, too, where its element absorbs the referrer.
-      at: fc.constantFrom("R#/Resource", "C/Child#/Resource", "Other#/Default"),
+      at: fc.constantFrom("R#/Resource", UNDER_THE_CUSTOM_RESOURCE, "Other#/Default"),
     });
     fc.assert(
       fc.property(

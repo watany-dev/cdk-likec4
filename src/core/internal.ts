@@ -32,12 +32,19 @@ export interface Hidden {
   readonly hidden: ReadonlySet<string>;
 }
 
-/**
- * `stack` is the template's own construct, the stack or the NestedStack, from `scopeTemplates`.
- * `whole` hides every resource of the template but its nested stacks' AWS::CloudFormation::Stack,
- * which hold the way to their templates: the template's nested stack is an internal construct.
- */
-export function hideInternal(stack: TreeNode, template: Template, whole = false): Hidden {
+export interface HideOptions {
+  /** The template's nested stack is itself an internal construct: hide all but its nested stacks. */
+  readonly all?: boolean;
+  /** This template's nested stacks whose templates `all` hides: their Parameters feed only handlers. */
+  readonly hiddenStacks?: ReadonlySet<string>;
+}
+
+/** `stack` is the template's own construct, the stack or the NestedStack, from `scopeTemplates`. */
+export function hideInternal(
+  stack: TreeNode,
+  template: Template,
+  { all = false, hiddenStacks = new Set() }: HideOptions = {},
+): Hidden {
   const internal = stack.children
     .filter((child) => isInternalConstruct(child.id, child.fqn))
     .map((child) => `${child.path}/`);
@@ -52,7 +59,7 @@ export function hideInternal(stack: TreeNode, template: Template, whole = false)
     template.resources
       .filter((resource) => {
         const path = pathOf(resource);
-        if (whole) return !nested.has(resource.logicalId);
+        if (all) return !nested.has(resource.logicalId);
         return path !== undefined && internal.some((prefix) => path.startsWith(prefix));
       })
       .map((resource) => resource.logicalId),
@@ -69,13 +76,16 @@ export function hideInternal(stack: TreeNode, template: Template, whole = false)
   for (const used of template.resources) {
     const property = HIDDEN_WHEN_ONLY_HIDDEN_REFER_THROUGH.get(used.type);
     if (property === undefined) continue;
-    const users = referrers.get(used.logicalId)?.filter(({ key }) => property.test(key)) ?? [];
+    const users =
+      referrers
+        .get(used.logicalId)
+        ?.filter(({ key, logicalId }) => property.test(key) || hiddenStacks.has(logicalId)) ?? [];
     // Deployments with the same settings share one handler, which loads only the first one's layer.
     const path = pathOf(used) ?? "";
     const unusedPartOfDeployment = deploymentLayers.some((prefix) => path.startsWith(prefix));
     if (
       (users.length > 0 || unusedPartOfDeployment) &&
-      users.every((user) => hidden.has(user.logicalId))
+      users.every(({ logicalId }) => hidden.has(logicalId) || hiddenStacks.has(logicalId))
     )
       hidden.add(used.logicalId);
   }

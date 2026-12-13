@@ -32,7 +32,6 @@ interface Resource {
   readonly id: ConstructPath;
   readonly type: string;
   readonly segments: readonly string[];
-  /** Auxiliary by type, except a custom resource in use (`Node.inUse`). */
   readonly auxiliary: boolean;
 }
 
@@ -45,7 +44,7 @@ export function fold(model: Model): Folded {
       id: node.id,
       type: node.cfnType as string,
       segments: node.id.slice(prefix.length).split("/"),
-      auxiliary: node.inUse !== true && isAuxiliary(node.cfnType as string),
+      auxiliary: node.namedByRef !== true && isAuxiliary(node.cfnType as string),
     }));
   const byPath = new Map(resources.map((resource) => [resource.segments.join("/"), resource]));
 

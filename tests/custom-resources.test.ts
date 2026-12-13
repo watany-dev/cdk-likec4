@@ -16,7 +16,7 @@ const nodegroup = (clusterName: Json): TestResource => ({
 });
 const element = "    clusterResourceResource = resource 'Resource' {";
 
-describe("custom resources in use", () => {
+describe("custom resources named by Ref", () => {
   it("draws a custom resource that a resource of another type names with Ref", () => {
     const { model, warnings } = generate(
       multiStackAssembly({ S: { resources: { C: cluster, N: nodegroup(ref("C")) } } }),
@@ -69,8 +69,7 @@ describe("custom resources in use", () => {
         },
       }),
     );
-    // Inner reads the cluster from a parameter; the parent reads it back from Deeper, through Inner.
-    const input: TestStack = {
+    const throughParametersAndOutputs: TestStack = {
       resources: {
         C: cluster,
         N: nodegroup({ "Fn::GetAtt": [nestedStackId("Inner"), "Outputs.Name"] }),
@@ -92,7 +91,7 @@ describe("custom resources in use", () => {
         },
       },
     };
-    expect(generate(multiStackAssembly({ S: input }))).toEqual(flat);
+    expect(generate(multiStackAssembly({ S: throughParametersAndOutputs }))).toEqual(flat);
   });
 
   it("draws one that a nested stack hands back through Outputs alone, and not one passed to a nested stack that leaves it unused", () => {

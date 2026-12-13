@@ -8,73 +8,64 @@ const isCustomResource = (type: string) =>
 
 type Name = { readonly ref: string } | { readonly stack: string; readonly output: string };
 
-/** `value` as a `Ref`, or as the `Fn::GetAtt` of a nested stack's `Outputs.<key>`. */
-function nameOf(value: Json | undefined): Name | undefined {
-  if (!isJsonObject(value)) return undefined;
-  if (typeof value.Ref === "string") return { ref: value.Ref };
-  const [stack, attribute] = Array.isArray(value["Fn::GetAtt"]) ? value["Fn::GetAtt"] : [];
-  return typeof stack === "string" &&
-    typeof attribute === "string" &&
-    attribute.startsWith("Outputs.")
-    ? { stack, output: attribute.slice("Outputs.".length) }
-    : undefined;
-}
-
-/** Every name inside `value`. */
+/** The `Ref`s and the `Fn::GetAtt`s of a nested stack's `Outputs.<key>` inside `value`. */
 function names(value: Json | undefined): Name[] {
-  const name = nameOf(value);
-  if (name !== undefined) return [name];
   if (Array.isArray(value)) return value.flatMap(names);
-  return isJsonObject(value) ? Object.values(value).flatMap(names) : [];
+  if (!isJsonObject(value)) return [];
+  if (typeof value.Ref === "string") return [{ ref: value.Ref }];
+  const [stack, attribute] = Array.isArray(value["Fn::GetAtt"]) ? value["Fn::GetAtt"] : [];
+  if (typeof stack === "string" && typeof attribute === "string")
+    return attribute.startsWith("Outputs.")
+      ? [{ stack, output: attribute.slice("Outputs.".length) }]
+      : [];
+  return Object.values(value).flatMap(names);
 }
 
 /**
  * Logical ids of the custom resources that a resource of a type that is not auxiliary names with
- * `Ref`, by template file. A custom resource's `Ref` is its physical id, so such a resource stands
- * for what it creates, such as an EKS cluster of aws-eks. The `Ref` may reach it through a nested
- * stack's `Parameters` and `Outputs` (INV-22); `Fn::GetAtt` of its attributes does not count.
+ * `Ref`, by template file (INV-37). A custom resource's `Ref` is its physical id, so such a resource
+ * stands for what it creates, such as an EKS cluster of aws-eks.
  */
-export function customResourcesInUse(
+export function customResourcesNamedByRef(
   templates: readonly StackTemplate[],
 ): ReadonlyMap<string, ReadonlySet<string>> {
   const byFile = new Map(templates.map((each) => [each.file, each]));
-  /** The template and the resource that `name`, written in `file`, names. */
   const resolve = (
     file: string,
-    name: Name | undefined,
+    name: Name,
     seen: ReadonlySet<string>,
-  ): readonly [file: string, resource: CfnResource] | undefined => {
+  ): (readonly [file: string, resource: CfnResource])[] => {
     const key = JSON.stringify([file, name]);
-    if (name === undefined || seen.has(key)) return undefined;
+    if (seen.has(key)) return [];
     const next = new Set([...seen, key]);
     const { template, parent } = byFile.get(file) as StackTemplate;
+    const through = (into: string, value: Json | undefined) =>
+      names(value).flatMap((inner) => resolve(into, inner, next));
     if ("ref" in name) {
       const resource = template.resources.find(({ logicalId }) => logicalId === name.ref);
-      if (resource !== undefined) return [file, resource];
-      return parent === undefined
-        ? undefined
-        : resolve(parent.file, nameOf(parent.parameters[name.ref]), next);
+      if (resource !== undefined) return [[file, resource]];
+      return parent === undefined ? [] : through(parent.file, parent.parameters[name.ref]);
     }
     const child = templates.find(
       (each) => each.parent?.file === file && each.parent.logicalId === name.stack,
     );
     const output = child?.template.outputs.find(([key]) => key === name.output);
-    return output === undefined
-      ? undefined
-      : resolve((child as StackTemplate).file, nameOf(output[1]), next);
+    return child === undefined || output === undefined ? [] : through(child.file, output[1]);
   };
-  const inUse = new Map<string, Set<string>>();
+  const namedByRef = new Map<string, Set<string>>();
   for (const { file, template } of templates) {
-    // A nested stack's Parameters count where the nested template uses them.
-    const nested = new Set(template.nestedStacks.map(([logicalId]) => logicalId));
+    const passesParameters = new Set(template.nestedStacks.map(([logicalId]) => logicalId));
     for (const { logicalId, type, properties } of template.resources) {
-      if (isAuxiliary(type) || nested.has(logicalId)) continue;
-      for (const name of names(properties)) {
-        const [targetFile, target] = resolve(file, name, new Set()) ?? [];
-        if (targetFile !== undefined && target !== undefined && isCustomResource(target.type))
-          inUse.set(targetFile, (inUse.get(targetFile) ?? new Set()).add(target.logicalId));
-      }
+      if (isAuxiliary(type) || passesParameters.has(logicalId)) continue;
+      for (const [targetFile, target] of names(properties).flatMap((name) =>
+        resolve(file, name, new Set()),
+      ))
+        if (isCustomResource(target.type))
+          namedByRef.set(
+            targetFile,
+            (namedByRef.get(targetFile) ?? new Set()).add(target.logicalId),
+          );
     }
   }
-  return inUse;
+  return namedByRef;
 }

@@ -100,7 +100,7 @@ describe("Stage and nested stack invariants", () => {
     );
   });
 
-  it("INV-22: a nested stack's resources, a NestedStack subclass's too, fold into its parent's module as if its construct were plain, and references through Parameters and Outputs resolve like direct ones, a custom resource in use included", () => {
+  it("INV-22: a nested stack's resources, a NestedStack subclass's too, fold into its parent's module as if its construct were plain, and references through Parameters and Outputs resolve like direct ones, a custom resource named by Ref included", () => {
     const placesArb = fc.record({
       fn: fc.constantFrom(...PLACES),
       queue: fc.constantFrom(...PLACES),
@@ -194,7 +194,6 @@ describe("Stage and nested stack invariants", () => {
               {
                 ...at(place),
                 nested: nestedBelow(place),
-                // A subclass in a jsii library has its own fqn in tree.json.
                 ...(places.subclass ? { fqn: "lib.SubclassOfNestedStack" } : {}),
               },
             ]),

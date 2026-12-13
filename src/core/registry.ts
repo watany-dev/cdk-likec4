@@ -160,7 +160,6 @@ export const ICON_RULES: readonly Rule<Icon>[] = [
   ["AWS::ECS::*", "aws:elastic-container-service"],
   ["AWS::ECR::*", "aws:elastic-container-registry"],
   ["AWS::EKS::*", "aws:elastic-kubernetes-service"],
-  // The cluster of aws-eks (v1), which a custom resource creates.
   ["Custom::AWSCDK-EKS-Cluster", "aws:elastic-kubernetes-service"],
   ["AWS::StepFunctions::*", "aws:step-functions"],
   ["AWS::CloudFront::*", "aws:cloud-front"],

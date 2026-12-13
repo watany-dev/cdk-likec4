@@ -1,5 +1,5 @@
 import type { StackInput, StackLayout, StackTemplate, Template, TreeNode } from "./assembly.js";
-import { customResourcesInUse } from "./custom-resources.js";
+import { customResourcesNamedByRef } from "./custom-resources.js";
 import { InputError } from "./errors.js";
 import { constructPath } from "./ir.js";
 import type { ConstructPath, Model, Node } from "./ir.js";
@@ -8,7 +8,7 @@ interface Resource {
   readonly file: string;
   readonly logicalId: string;
   readonly type: string;
-  readonly inUse: boolean;
+  readonly namedByRef: boolean;
 }
 
 const PATH_METADATA_FIX =
@@ -242,7 +242,7 @@ export function extract(
   const scoped = scopeTemplates(layout, tree, templates);
   const stack = (scoped[0] as ScopedTemplate).root;
   const resources = new Map<ConstructPath, Resource>();
-  const inUse = customResourcesInUse(templates);
+  const namedByRef = customResourcesNamedByRef(templates);
   templates.forEach(({ file, template }, index) => {
     const { paths } = scoped[index] as ScopedTemplate;
     const nested = new Set(template.nestedStacks.map(([logicalId]) => logicalId));
@@ -260,7 +260,7 @@ export function extract(
         file,
         logicalId,
         type,
-        inUse: inUse.get(file)?.has(logicalId) === true,
+        namedByRef: namedByRef.get(file)?.has(logicalId) === true,
       });
     }
   });
@@ -278,7 +278,7 @@ export function extract(
             cfnType: resource.type,
             logicalId: resource.logicalId,
             templateFile: resource.file,
-            ...(resource.inUse ? { inUse: true as const } : {}),
+            ...(resource.namedByRef ? { namedByRef: true as const } : {}),
           }),
     });
     for (const child of node.children) visit(child, node.path);
