@@ -550,6 +550,28 @@ describe("IAM policy inference", () => {
       "IAM policy Unused: no element in this stack uses its roles; no relation inferred.",
     ]);
   });
+  it("counts only roles' ManagedPolicyArns as attachments, not an IAM user's", () => {
+    // The user sits in the function's construct, so the function's element absorbs it.
+    const { edges, warnings } = infer({
+      Fn: fn("Fn/Resource"),
+      FnRole: role("Fn/ServiceRole/Resource"),
+      Operator: {
+        type: "AWS::IAM::User",
+        path: "Fn/Operator/Resource",
+        properties: { ManagedPolicyArns: [{ Ref: "ForUser" }] },
+      },
+      ForUser: {
+        type: "AWS::IAM::ManagedPolicy",
+        path: "ForUser/Resource",
+        properties: { PolicyDocument: { Statement: [allow("s3:GetObject", arn("Bucket"))] } },
+      },
+      Bucket: { type: "AWS::S3::Bucket", path: "Bucket/Resource" },
+    });
+    expect(edges).toEqual([]);
+    expect(warnings).toEqual([
+      "IAM policy ForUser: no element in this stack uses its roles; no relation inferred.",
+    ]);
+  });
   it("masks account ids in warnings", () => {
     const { warnings } = generate(
       assembly(base([allow("sqs:SendMessage", "arn:aws:sqs:us-east-1:123456789012:ext")])),

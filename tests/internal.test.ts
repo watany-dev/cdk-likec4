@@ -80,6 +80,8 @@ describe("internal construct ids", () => {
     [EKS_KUBECTL_PROVIDER, NESTED_STACK],
     [`${EKS_KUBECTL_PROVIDER}2`, KUBECTL_PROVIDER],
     [`X${EKS_CLUSTER_PROVIDER}`, NESTED_STACK],
+    [`${EKS_CLUSTER_PROVIDER}2`, NESTED_STACK],
+    [`X${EKS_KUBECTL_PROVIDER}`, KUBECTL_PROVIDER],
     ["@aws-cdk--aws-eksXClusterResourceProvider", NESTED_STACK],
   ])("keeps %s (%s)", (id, fqn) => expect(isInternalConstruct(id, fqn)).toBe(false));
 });

@@ -79,6 +79,13 @@ describe("isWildcardArn", () => {
     expect(isWildcardArn("arn:aws:logs:us-east-1:123456789012:log-group:/aws/lambda/fn:*")).toBe(
       false,
     );
+    // A pseudo parameter names one resource too, whole or as part of a name.
+    expect(
+      isWildcardArn({
+        "Fn::Sub":
+          "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${AWS::StackName}:*",
+      }),
+    ).toBe(false);
     // Secrets Manager adds six random characters to a secret's name; `-??????` stands for them.
     expect(
       isWildcardArn("arn:aws:secretsmanager:us-east-1:123456789012:secret:db-password-??????"),
