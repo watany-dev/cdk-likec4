@@ -220,11 +220,13 @@ describe("deployment model", () => {
   });
 
   it("stops on a stack environment that is not aws://<account>/<region>", () => {
-    const run = () => generate(stagedAssembly({ "": { Api: queue("Q/Resource", "aws://x") } }));
-    expect(run).toThrow(InputError);
-    expect(run).toThrow(
-      /^manifest\.json artifact Api environment must have the form aws:\/\/<account>\/<region>\./,
-    );
+    for (const environment of ["aws://x", "xaws://a/b", "aws://a/b/c"]) {
+      const run = () => generate(stagedAssembly({ "": { Api: queue("Q/Resource", environment) } }));
+      expect(run).toThrow(InputError);
+      expect(run).toThrow(
+        /^manifest\.json artifact Api environment must have the form aws:\/\/<account>\/<region>\./,
+      );
+    }
   });
 
   it("stops when a stack without a region has the id of a region node beside it", () => {
@@ -246,4 +248,41 @@ describe("deployment model", () => {
     expect(model).toContain("      instanceOf _1Api.q\n");
     expect(await errorsOf(model)).toEqual([]);
   }, 60000);
+
+  it("puts the stacks without a region before the region nodes, and default before the Stages", () => {
+    const { model } = generate(
+      stagedAssembly({
+        "": { Zeta: queue("Q/Resource", "aws://unknown-account/ap-northeast-1") },
+        A: { Api: queue("Q/Resource", "aws://unknown-account/ap-northeast-1"), Zed: queue() },
+      }),
+    );
+    expect(model.match(/^ {2,6}\w+ = (?:environment|region|cfnStack) /gm)).toEqual([
+      "  default = environment ",
+      "    apNortheast1 = region ",
+      "      zeta = cfnStack ",
+      "  a = environment ",
+      "    zed = cfnStack ",
+      "    apNortheast1 = region ",
+      "      api = cfnStack ",
+    ]);
+  });
+
+  it("places elements in id order and names ids with _ and a digit inside them as any other", () => {
+    const { model, warnings } = generate(
+      stagedAssembly({
+        S: {
+          Data_1: {
+            resources: {
+              Z: { type: "AWS::SQS::Queue", path: "Zed/Resource" },
+              A: { type: "AWS::SQS::Queue", path: "a_1/Resource" },
+            },
+          },
+          Api: queue(),
+        },
+      }),
+    );
+    expect(warnings).toEqual([]);
+    expect(model).toContain("      instanceOf data_1.a_1\n      instanceOf data_1.zed\n");
+    expect(model).toContain("    include\n      s,\n      s.api,\n      s.data_1,\n      s.**\n");
+  });
 });

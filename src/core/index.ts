@@ -264,12 +264,12 @@ export function generate(input: GenerateInput): GenerateResult {
       .filter((edge) => edge.from !== edge.to && !edge.from.startsWith(`${edge.to}/`)),
   );
   const placements = stacks.map(({ stack: { layout }, folded }) => ({
-    ...(layout.stagePath === undefined ? {} : { stagePath: layout.stagePath }),
+    stagePath: layout.stagePath,
     cdkPath: folded.stackPath,
     stackPath: merged.logical.get(folded.stackPath) as ConstructPath,
     stackName: layout.stackName ?? layout.artifactId,
-    ...(layout.account === undefined ? {} : { account: layout.account }),
-    ...(layout.region === undefined ? {} : { region: layout.region }),
+    account: layout.account,
+    region: layout.region,
     elements: folded.elements.map(
       (element) =>
         merged.logical.get(constructPath(`${folded.stackPath}/${element.path}`)) as ConstructPath,

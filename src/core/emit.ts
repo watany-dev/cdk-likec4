@@ -247,17 +247,17 @@ function relationLines(indent: string, relation: Edge & { fromRef: string; toRef
   ];
 }
 
-/** One stack of the cloud assembly as one Stage, or the app outside Stages, deploys it. */
+/** One stack of the cloud assembly as one Stage, or the app outside Stages, deploys it; given in stack path order. */
 export interface Placement {
   /** The innermost Stage around the stack, absent outside Stages. */
-  readonly stagePath?: ConstructPath;
+  readonly stagePath?: ConstructPath | undefined;
   /** The stack's construct path with its Stage. */
   readonly cdkPath: ConstructPath;
   /** The stack path of its module in the logical model. */
   readonly stackPath: ConstructPath;
   readonly stackName: string;
-  readonly account?: string;
-  readonly region?: string;
+  readonly account?: string | undefined;
+  readonly region?: string | undefined;
   /** Construct paths in the logical model of the elements that the stack holds. */
   readonly elements: readonly ConstructPath[];
 }
@@ -556,14 +556,14 @@ function deploymentLines(
   viewNames: ReadonlySet<string>,
 ) {
   const mask = (path: string) => constructPath(maskAccountIds(path));
-  const environments = new Map<string, { stagePath?: ConstructPath; stacks: Placement[] }>();
+  const environments = new Map<
+    string,
+    { stagePath: ConstructPath | undefined; stacks: Placement[] }
+  >();
   for (const placement of placements) {
     const stagePath = placement.stagePath === undefined ? undefined : mask(placement.stagePath);
     const id = stagePath === undefined ? DEFAULT_ENVIRONMENT : toId(stagePath);
-    const environment = environments.get(id) ?? {
-      ...(stagePath === undefined ? {} : { stagePath }),
-      stacks: [],
-    };
+    const environment = environments.get(id) ?? { stagePath, stacks: [] };
     const which = (path: ConstructPath | undefined) =>
       path === undefined ? "stacks outside Stages" : `Stage ${path}`;
     if (environment.stagePath !== stagePath)
@@ -586,10 +586,9 @@ function deploymentLines(
   const regions = new Set<string>();
   const model: string[] = [];
   const views: string[] = [];
-  const sorted = [...environments].sort(
-    ([, a], [, b]) =>
-      Number(a.stagePath !== undefined) - Number(b.stagePath !== undefined) ||
-      compare(a.stagePath ?? "", b.stagePath ?? ""),
+  // `default` (no Stage path) first, then the Stages in construct path order.
+  const sorted = [...environments].sort(([, a], [, b]) =>
+    compare(a.stagePath ?? "", b.stagePath ?? ""),
   );
   for (const [id, { stagePath, stacks }] of sorted) {
     const title = stagePath?.split("/").at(-1) ?? DEFAULT_ENVIRONMENT;
@@ -605,12 +604,14 @@ function deploymentLines(
     );
     // A region node holds the stacks of one resolved region; the rest sit in the environment.
     const byRegion = new Map<string | undefined, Placement[]>();
-    for (const stack of stacks.sort((a, b) => compare(a.stackPath, b.stackPath)))
+    for (const stack of stacks)
       byRegion.set(stack.region, [...(byRegion.get(stack.region) ?? []), stack]);
     for (const [region, inRegion] of [...byRegion].sort(([a], [b]) => compare(a ?? "", b ?? ""))) {
       const indent = region === undefined ? "    " : "      ";
       const clash = (byRegion.get(undefined) ?? []).find(
-        (stack) => region !== undefined && moduleOf.get(mask(stack.stackPath))?.id === toId(region),
+        (stack) =>
+          region !== undefined &&
+          (moduleOf.get(mask(stack.stackPath)) as { id: string }).id === toId(region),
       );
       if (clash !== undefined)
         throw new InputError(
