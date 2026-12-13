@@ -239,8 +239,7 @@ model {
 
 views {
   view index of eventPipeline {
-    include *
-    exclude eventPipeline.* where kind is internal
+    include * where kind is not internal
   }
 
   view internals of eventPipeline {

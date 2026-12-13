@@ -119,6 +119,12 @@ const SPLIT_VIEWS: readonly {
   readonly modules: "kept" | "hidden" | "framed";
   /** Also draw the relations into each element of another kind that has a relation into the kind. */
   readonly feeders: boolean;
+  /**
+   * How a module's view leaves the kind out: `excluded` after its `include *`, or `filtered` by a
+   * `where` on it. LikeC4 places the elements of a view by the relations it included, even ones it
+   * excludes later, so `excluded` moves the others; alarms and keys keep it to draw as they did.
+   */
+  readonly leaves: "excluded" | "filtered";
 }[] = [
   // First, so that no other view draws a relation of CDK's internals, such as one into a feeder.
   {
@@ -128,6 +134,7 @@ const SPLIT_VIEWS: readonly {
     kindAt: ["source", "target"],
     modules: "framed",
     feeders: false,
+    leaves: "filtered",
   },
   {
     kind: "alarm",
@@ -136,6 +143,7 @@ const SPLIT_VIEWS: readonly {
     kindAt: ["source", "target"],
     modules: "kept",
     feeders: true,
+    leaves: "excluded",
   },
   {
     kind: "key",
@@ -144,6 +152,7 @@ const SPLIT_VIEWS: readonly {
     kindAt: ["target", "source"],
     modules: "hidden",
     feeders: false,
+    leaves: "excluded",
   },
 ];
 
@@ -476,15 +485,19 @@ export function emit(
     // The stack becomes a frame too, since LikeC4 draws no frame inside the box of an element.
     const stack = stackFrame(module.title, shown);
     const frames = stack.groups.length === 0 ? [] : groupLines(module.id, stack);
+    const left = splits.filter((split) => split.owners.includes(module));
+    const filtered = left
+      .filter((split) => split.leaves === "filtered")
+      .map(({ kind }) => `kind is not ${kind}`);
     return {
       head: `${name} of ${module.id}`,
       body: [
         ...frames,
-        "include *",
+        filtered.length === 0 ? "include *" : `include * where ${filtered.join(" and ")}`,
         ...(frames.length === 0 ? [] : [`exclude ${module.id}`]),
-        ...splits.flatMap((split) =>
-          split.owners.includes(module) ? [`exclude ${split.ofModule(module)}`] : [],
-        ),
+        ...left
+          .filter((split) => split.leaves === "excluded")
+          .map((split) => `exclude ${split.ofModule(module)}`),
         ...crossModule,
       ],
     };

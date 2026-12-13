@@ -367,7 +367,8 @@ export function withoutInternals(model: string): string {
     else if (/^ {4}\w+ = internal /.test(line)) through = "    }";
     else if (relation?.slice(2).some((ref) => internal.has(qualified(ref))) === true)
       through = `${relation[1]}}`;
-    else if (!/^ +exclude .* kind is internal$/.test(line)) kept.push(line);
+    else if (!/^ +exclude .* kind is internal$/.test(line))
+      kept.push(line.replace(/^( +include \*) where kind is not internal$/, "$1"));
   }
   const used = new Set(kept.flatMap((line) => /-\[(\w+)\]->/.exec(line)?.[1] ?? []));
   const rest: string[] = [];

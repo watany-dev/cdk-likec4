@@ -1329,7 +1329,7 @@ describe("generator invariants", () => {
       );
     });
 
-    it("INV-41: the internals view draws the internal elements framed by their stack and their ServiceToken relations, and no other view draws either", async () => {
+    it("INV-41: the internals view draws the internal elements framed by their stack and their ServiceToken relations, and every other view draws what it draws without them", async () => {
       const numRuns = Math.ceil((fc.readConfigureGlobal().numRuns ?? 100) / 10);
       await fc.assert(
         fc.asyncProperty(
@@ -1355,9 +1355,21 @@ describe("generator invariants", () => {
               ),
             );
             const likec4 = await LikeC4.fromSource(text);
+            const plain = await LikeC4.fromSource(withoutInternals(text));
             try {
               expect(likec4.getErrors()).toEqual([]);
               const model = await likec4.computedModel();
+              // In the order LikeC4 lays them out, which a relation the view excludes can change.
+              const drawing = (view: NonNullable<ReturnType<typeof model.findView>>) => ({
+                nodes: [...view.nodes()].map((node) => `${node.id} in ${node.parent?.id ?? ""}`),
+                edges: [...view.edges()].map((edge) => `${edge.source.id}->${edge.target.id}`),
+              });
+              const before = [...(await plain.computedModel()).views()];
+              expect(
+                [...model.views()].map(({ id }) => id).filter((id) => id !== "internals"),
+              ).toEqual(before.map(({ id }) => id));
+              for (const view of before)
+                expect(drawing(model.findView(view.id) as typeof view)).toEqual(drawing(view));
               const tokens = [...model.relationships()]
                 .filter((relation) => relation.getMetadata().via === "service-token")
                 .map((relation) => [relation.source.id, relation.target.id] as const);
@@ -1386,6 +1398,7 @@ describe("generator invariants", () => {
               expect(drawn(view)).toEqual(tokenText);
             } finally {
               await likec4.dispose();
+              await plain.dispose();
             }
           },
         ),

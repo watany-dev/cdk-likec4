@@ -222,8 +222,7 @@ model {
 
 views {
   view index of site {
-    include *
-    exclude site.* where kind is internal
+    include * where kind is not internal
   }
 
   view internals of site {
