@@ -78,7 +78,7 @@ describe("crossRegionReferences", () => {
     // The canary's own policy grants on `*` and log groups by name; nothing else is unresolved.
     expect(warnings.filter((warning) => !warning.includes("/canaryPolicy:"))).toEqual([
       expect.stringMatching(
-        /^IAM warnings on roles that library constructs create are not listed \(2\)/,
+        /^IAM warnings on statements that name no specific resource are not listed \(2\)/,
       ),
     ]);
     expect(unlisted.every((warning) => warning.includes("/canaryPolicy:"))).toBe(true);

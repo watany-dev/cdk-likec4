@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { BUILD_THE_ARN } from "../src/core/infer-iam.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import fc from "fast-check";
@@ -913,7 +914,7 @@ describe("generator invariants", () => {
             const element = only && EXPORT_VALUES[only.value]?.[1];
             if (only === undefined || element === undefined) {
               expectedWarnings.push(
-                `IAM policy P${g}: resource ${JSON.stringify(resource)} is not in this stack; no relation inferred.`,
+                `IAM policy P${g}: resource ${JSON.stringify(resource)} is not in this stack; no relation inferred. ${BUILD_THE_ARN}`,
               );
               return;
             }

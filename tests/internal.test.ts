@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
+import { BUILD_THE_ARN } from "../src/core/infer-iam.js";
 import { generate, InputError } from "../src/core/index.js";
 import type { GenerateInput } from "../src/core/index.js";
 import type { Json } from "../src/core/ir.js";
@@ -163,7 +164,7 @@ describe("hiding CDK internal handlers", () => {
     );
   });
 
-  it("keeps the policies of a user's role that a user's resource also runs with, or that nothing runs with", () => {
+  it("keeps the policies of a user's role that a user's resource also runs with", () => {
     const shared = asm({ ...user, ...handler("Lr", `LogRetention${HEX}`, getAtt("FnRole")) });
     expect(generate(shared).model).toBe(baseline.model);
     const withPolicy = (resources: Record<string, TestResource>) =>
@@ -176,7 +177,18 @@ describe("hiding CDK internal handlers", () => {
     expect(
       withPolicy({ ...user, ...handler("Lr", `LogRetention${HEX}`, getAtt("FnRole")) }),
     ).toEqual(withPolicy(user));
-    const orphan = { ...user, Orphan: { type: "AWS::IAM::Role", path: "Orphan/Resource" } };
+  });
+
+  it("keeps the policy of a user's role that only a parameter refers to, so it warns", () => {
+    const orphan = {
+      ...user,
+      Orphan: { type: "AWS::IAM::Role", path: "Orphan/Resource" },
+      OrphanArn: {
+        type: "AWS::SSM::Parameter",
+        path: "OrphanArn/Resource",
+        properties: { Value: getAtt("Orphan") },
+      },
+    };
     const orphanPolicy = { OrphanPolicy: policy("Orphan/DefaultPolicy/Resource", ["Orphan"]) };
     expect(
       generate(asm({ ...orphan, ...orphanPolicy, ...handler("Lr", `LogRetention${HEX}`) }))
@@ -508,7 +520,7 @@ describe("hiding CDK internal handlers", () => {
       }),
     );
     expect(both.warnings).toEqual([
-      'IAM policy grant: resource {"Fn::ImportValue":"Lr:Arn"} is not in this stack; no relation inferred.',
+      `IAM policy grant: resource {"Fn::ImportValue":"Lr:Arn"} is not in this stack; no relation inferred. ${BUILD_THE_ARN}`,
     ]);
   });
 
@@ -523,8 +535,7 @@ describe("hiding CDK internal handlers", () => {
         }),
       },
     };
-    const warning =
-      'IAM policy grant: resource {"Fn::ImportValue":"Lr:Arn"} is not in this stack; no relation inferred.';
+    const warning = `IAM policy grant: resource {"Fn::ImportValue":"Lr:Arn"} is not in this stack; no relation inferred. ${BUILD_THE_ARN}`;
     const consumerB = {
       resources: {
         ...user,
@@ -570,7 +581,7 @@ describe("hiding CDK internal handlers", () => {
     const input = asm({ ...user, ...handler("Lr", `LogRetention${HEX}`), Rule: rule, grant });
     expect(generate(input).warnings).toEqual([
       "Event source Rule (AWS::Events::Rule): Targets is not in this stack; no relation inferred.",
-      `IAM policy grant: resource ${JSON.stringify(join)} is not in this stack; no relation inferred.`,
+      `IAM policy grant: resource ${JSON.stringify(join)} is not in this stack; no relation inferred. ${BUILD_THE_ARN}`,
     ]);
   });
 
