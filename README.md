@@ -35,10 +35,11 @@ npx cdk-likec4 check   # CI 向け。差分か LikeC4 のエラーがあれば�
 ## 使い方
 
 ```text
-cdk-likec4 <gen|check> [--assembly <dir>] [--out <dir>]
+cdk-likec4 <gen|check> [--assembly <dir>] [--out <dir>] [--verbose]
 
   --assembly <dir>  読み込む cloud assembly（既定: cdk.out）
   --out <dir>       model.c4 を置くディレクトリ（既定: architecture/generated）
+  --verbose         まとめの行が数えた警告も 1 件ずつ出す
   -h, --help        使い方を表示
 ```
 
@@ -109,7 +110,7 @@ likec4 1.61.1 で確かめたコマンドです。オプションの詳細は [L
 | 1      | `check` で、`model.c4` に差分がある・`model.c4` がない・LikeC4 のエラーがある                     |
 | 2      | 入力か引数のエラー。対応していない `cdk.out`、`likec4` を読み込めないなど。原因と直し方を表示する |
 
-警告とエラーは stderr に出し、生成物には含めません。
+警告とエラーは stderr に出し、生成物には含めません。利用者のコードでは消せない警告は、種類ごとに件数だけの 1 行にまとめます。`--verbose` を付けると、まとめた警告も 1 件ずつ出します（生成物は同じ）。
 
 ## 生成される図
 
@@ -231,7 +232,7 @@ construct の名前を変えると ID も変わり、`check` が手書きファ�
 - 出力は `model.c4` だけです。デプロイモデルはまだないので、どの Stage に何があるかは図に出ません。
 - 同じ両端の関係を Stage ごとに推論すると、Stage の construct path 順で最初の Stage の関係を残します。根拠の logicalId が Stage 名を含む場合（`WorkerSqsEventSourceDevApiJobs...`）、その Stage 名が出ます。
 - 要素には LikeC4 同梱の AWS アイコン（`icon aws:lambda` など）を付けます。セキュリティグループは AWS のアイコンが LikeC4 に同梱されていないため、盾のアイコン（`icon bootstrap:shield-lock`）にします。合うアイコンがない種別には付けません。アイコンは LikeC4 の UI（`likec4 start`）で描かれ、Graphviz の SVG には描かれません。
-- 推論できない関係（IAM の `Resource: "*"`、スタック外の ARN や外部 URL など）は警告して飛ばします。CDK Pipelines（`pipelines.CodePipeline`）が自分で作るロールの警告は、パイプラインごとに件数だけの 1 行にまとめます。環境変数の参照から推論するのは Synthetics Canary の `RunConfig.EnvironmentVariables`（確度 medium）だけです。
+- 推論できない関係（IAM の `Resource: "*"`、スタック外の ARN や外部 URL など）は警告して飛ばします。CDK Pipelines（`pipelines.CodePipeline`）が自分で作るロールの警告は、パイプラインごとに件数だけの 1 行にまとめます。Lambda の `ServiceRole` などライブラリの construct が作るロールで、特定のリソースを指さない文（リソースタイプのないアクション `xray:PutTraceSegments` などへの `Resource: "*"`、`key/*` のようにリソース名がワイルドカードの ARN）の警告と、AWS 管理キー（`alias/aws/*`、名前でも ARN でも）を指す参照の警告も、それぞれ件数だけの 1 行にまとめます。利用者が書いたロールとポリシーの警告は今までどおり 1 件ずつ出します。環境変数の参照から推論するのは Synthetics Canary の `RunConfig.EnvironmentVariables`（確度 medium）だけです。
 - CodePipeline の CloudFormation デプロイアクションの `TemplatePath` が同じ cloud assembly のスタックのテンプレートを指すとき、Pipeline → そのスタックに `deploys` の矢印を出します（CDK Pipelines の Stage のスタックが、別のアカウントやリージョンでもつながります）。ECS（`ServiceName`）・S3（`BucketName`）のデプロイアクションはその先へ、CodeDeploy のデプロイアクションはデプロイグループの先の ECS サービスか Auto Scaling グループへ `deploys` を、CodeBuild のアクションはプロジェクトへ `uses` を出します。名前の文字列だけで指す先やタグで選ぶ先には矢印を出しません。パイプラインに畳まれたアーティファクト bucket・キーへの権限は、パイプラインへの逆向きの矢印になるので出しません。
 
 今後の予定は [docs/spec.md のロードマップ](docs/spec.md#10-ロードマップ) にあります。仕様の詳細も同じ文書を参照してください。

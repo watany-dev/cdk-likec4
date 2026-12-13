@@ -7,13 +7,14 @@ import { validateWorkspace } from "./validate-workspace.js";
 import { writeModel } from "./write.js";
 
 export const USAGE = [
-  "Usage: cdk-likec4 <gen|check> [--assembly <dir>] [--out <dir>]",
+  "Usage: cdk-likec4 <gen|check> [--assembly <dir>] [--out <dir>] [--verbose]",
   "",
   "  gen               write model.c4 from the cloud assembly",
   "  check             exit 1 if model.c4 differs from what gen would write, or if a .c4 file",
   "                    in the parent of --out has LikeC4 errors; writes nothing",
   "  --assembly <dir>  cloud assembly to read (default: cdk.out)",
   "  --out <dir>       directory for model.c4 (default: architecture/generated)",
+  "  --verbose         also list each warning that a summary line counts",
 ].join("\n");
 
 export interface Io {
@@ -92,6 +93,7 @@ export async function main(
       options: {
         assembly: { type: "string", default: "cdk.out" },
         out: { type: "string", default: "architecture/generated" },
+        verbose: { type: "boolean", default: false },
         help: { type: "boolean", short: "h", default: false },
       },
     });
@@ -111,7 +113,10 @@ export async function main(
     );
   try {
     const result = generate(loadAssembly(resolve(cwd, values.assembly), values.assembly));
-    for (const warning of result.warnings) io.stderr(`cdk-likec4: warning: ${warning}`);
+    const warnings = values.verbose
+      ? [...result.warnings, ...result.unlisted].sort()
+      : result.warnings;
+    for (const warning of warnings) io.stderr(`cdk-likec4: warning: ${warning}`);
     const out = resolve(cwd, values.out);
     if (command === "check") return await check(io, result.model, out, values);
     writeModel(out, result.model, values.out);

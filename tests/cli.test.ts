@@ -137,15 +137,16 @@ describe("cdk-likec4 gen", () => {
     expect(err[2]).toMatch(/got "gen extra"/);
     for (const message of err) expect(message.endsWith(USAGE)).toBe(true);
   });
-  it("documents both commands and both options in the usage text", async () => {
+  it("documents both commands and all options in the usage text", async () => {
     expect(USAGE.split("\n")).toEqual([
-      "Usage: cdk-likec4 <gen|check> [--assembly <dir>] [--out <dir>]",
+      "Usage: cdk-likec4 <gen|check> [--assembly <dir>] [--out <dir>] [--verbose]",
       "",
       "  gen               write model.c4 from the cloud assembly",
       "  check             exit 1 if model.c4 differs from what gen would write, or if a .c4 file",
       "                    in the parent of --out has LikeC4 errors; writes nothing",
       "  --assembly <dir>  cloud assembly to read (default: cdk.out)",
       "  --out <dir>       directory for model.c4 (default: architecture/generated)",
+      "  --verbose         also list each warning that a summary line counts",
     ]);
   });
   it("prints usage and exits 0 for --help", async () => {

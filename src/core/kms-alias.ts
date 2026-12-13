@@ -8,24 +8,32 @@ const ALIAS = /^(?:arn:[^:]*:kms:[^:]*:[^:]*:)?(alias\/.+)$/;
 /** Functions whose literals are pieces of one string, never a whole value of their own. */
 const FRAGMENTS = new Set(["Fn::Join", "Fn::Sub"]);
 
-/** The text of a value built only from literals and pseudo parameters, else undefined. */
-function literalText(value: Json): string | undefined {
+/**
+ * The text of a value built only from literals and pseudo parameters, each pseudo parameter as
+ * `pseudo`, else undefined.
+ */
+export function literalText(value: Json, pseudo = "*"): string | undefined {
   if (typeof value === "string") return value;
   if (!isJsonObject(value)) return undefined;
   const entries = Object.entries(value);
   if (entries.length !== 1) return undefined;
   const [[key, inner]] = entries as [[string, Json]];
   if (key === "Ref")
-    return typeof inner === "string" && inner.startsWith("AWS::") ? "*" : undefined;
+    return typeof inner === "string" && inner.startsWith("AWS::") ? pseudo : undefined;
   if (key === "Fn::Sub")
     return typeof inner === "string" && /^(?:[^$]|\$\{AWS::[^}]*\})*$/.test(inner)
-      ? inner.replaceAll(/\$\{AWS::[^}]*\}/g, "*")
+      ? inner.replaceAll(/\$\{AWS::[^}]*\}/g, pseudo)
       : undefined;
   if (key !== "Fn::Join" || !Array.isArray(inner)) return undefined;
   const [separator, parts] = inner;
   if (typeof separator !== "string" || !Array.isArray(parts)) return undefined;
-  const texts = parts.map(literalText);
+  const texts = parts.map((part) => literalText(part, pseudo));
   return texts.every((text) => text !== undefined) ? texts.join(separator) : undefined;
+}
+
+/** The `alias/<name>` that a value names, alone or in a KMS alias ARN, else undefined. */
+export function aliasName(value: Json): string | undefined {
+  return literalText(value)?.match(ALIAS)?.[1];
 }
 
 /**
@@ -40,7 +48,7 @@ export function refAliases(resources: readonly CfnResource[]): CfnResource[] {
       aliases.set(properties.AliasName, logicalId);
   if (aliases.size === 0) return [...resources];
   const visit = (value: Json): Json => {
-    const name = literalText(value)?.match(ALIAS)?.[1];
+    const name = aliasName(value);
     const alias = name === undefined ? undefined : aliases.get(name);
     if (alias !== undefined) return { Ref: alias };
     if (Array.isArray(value)) return value.map(visit);

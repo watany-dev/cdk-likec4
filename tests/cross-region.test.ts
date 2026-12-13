@@ -74,9 +74,14 @@ const crossArrows = (model: string) => model.match(/^ {2}\S+ -\[\w+\]-> \S+ \{$/
 
 describe("crossRegionReferences", () => {
   it("resolves the reader's attributes to the elements the writer in the other region names", () => {
-    const { model, warnings } = generate(loadAssembly(synthCrossRegion()));
+    const { model, warnings, unlisted } = generate(loadAssembly(synthCrossRegion()));
     // The canary's own policy grants on `*` and log groups by name; nothing else is unresolved.
-    expect(warnings.filter((warning) => !warning.includes("/canaryPolicy:"))).toEqual([]);
+    expect(warnings.filter((warning) => !warning.includes("/canaryPolicy:"))).toEqual([
+      expect.stringMatching(
+        /^IAM warnings on roles that library constructs create are not listed \(2\)/,
+      ),
+    ]);
+    expect(unlisted.every((warning) => warning.includes("/canaryPolicy:"))).toBe(true);
     expect(crossArrows(model)).toEqual([
       "  edge.cdn -[route]-> origin.site {",
       "  watch.checksProbe -[uses]-> edge.cdn {",

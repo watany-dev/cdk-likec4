@@ -3,7 +3,7 @@ import { at, inferFromEnds, namesStackResource, quiet, self } from "./infer-ends
 import type { End, Ends } from "./infer-ends.js";
 import type { InferResult } from "./infer-iam.js";
 import { isJsonObject } from "./ir.js";
-import type { ConstructPath, EdgeKind, Json } from "./ir.js";
+import type { ConstructPath, EdgeKind } from "./ir.js";
 
 const alarmActions: Ends = (r) => [
   self(r),
@@ -14,12 +14,9 @@ const alarmDimensions: Ends = (r) => [
   quiet(at(r, "Dimensions.Value", "Metrics.MetricStat.Metric.Dimensions.Value")),
 ];
 const chatChannel: Ends = (r) => [at(r, "SnsTopicArns"), self(r)];
-const isAwsManagedKey = (value: Json) =>
-  typeof value === "string" && value.startsWith("alias/aws/");
-
 const selfTo =
   (path: string): Ends =>
-  (r) => [self(r), { name: path, values: at(r, path).values.filter((v) => !isAwsManagedKey(v)) }];
+  (r) => [self(r), { name: path, values: at(r, path).values }];
 
 /** Access, connection and health check logs; the other attributes are literal settings. */
 const logBuckets = (r: CfnResource): End => ({
@@ -131,5 +128,6 @@ export function inferRefs(
   return {
     edges: results.flatMap((result) => result.edges),
     warnings: results.flatMap((result) => result.warnings),
+    unlisted: results.flatMap((result) => result.unlisted ?? []),
   };
 }

@@ -1,0 +1,349 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { App, Stack } from "aws-cdk-lib";
+import { Construct } from "constructs";
+import {
+  ManagedPolicy,
+  Policy,
+  PolicyDocument,
+  PolicyStatement,
+  Role,
+  ServicePrincipal,
+} from "aws-cdk-lib/aws-iam";
+import { Alias } from "aws-cdk-lib/aws-kms";
+import { Code, Function, Runtime, Tracing } from "aws-cdk-lib/aws-lambda";
+import { Topic } from "aws-cdk-lib/aws-sns";
+import { afterAll, describe, expect, it } from "vite-plus/test";
+import { loadAssembly } from "../src/cli/load.js";
+import { main } from "../src/cli/main.js";
+import { generate } from "../src/core/index.js";
+import { libraryIam } from "../src/core/internal.js";
+import { inferIam } from "../src/core/infer-iam.js";
+import type { Template, TreeNode } from "../src/core/assembly.js";
+import { constructPath } from "../src/core/ir.js";
+import type { Json } from "../src/core/ir.js";
+import { assembly, foldOnly, onlyStack } from "./helpers.js";
+import type { TestResource } from "./helpers.js";
+
+const dirs: string[] = [];
+afterAll(() => {
+  for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+});
+
+const xray = () =>
+  new PolicyStatement({
+    actions: ["xray:PutTraceSegments", "xray:PutTelemetryRecords"],
+    resources: ["*"],
+  });
+const statement = (action: string, resource: string) =>
+  new PolicyStatement({ actions: [action], resources: [resource] });
+const lambda = {
+  runtime: Runtime.NODEJS_22_X,
+  handler: "index.handler",
+  code: Code.fromInline("exports.handler = async () => {};"),
+};
+const env = { account: "123456789012", region: "us-east-1" };
+
+/**
+ * A traced function whose role CDK creates, with statements the user adds to it, next to roles and
+ * policies the user writes with the same unspecific statements, and a topic on an AWS managed key.
+ */
+function synthApp(): string {
+  const outdir = mkdtempSync(join(tmpdir(), "cdk-likec4-library-iam-"));
+  dirs.push(outdir);
+  const app = new App({ outdir, analyticsReporting: false });
+  const stack = new Stack(app, "S", { env });
+  const fn = new Function(stack, "Fn", {
+    ...lambda,
+    tracing: Tracing.ACTIVE,
+  });
+  fn.addToRolePolicy(statement("kms:Decrypt", `arn:aws:kms:us-east-1:${env.account}:key/*`));
+  fn.addToRolePolicy(statement("s3:GetObject", "*"));
+  fn.addToRolePolicy(statement("s3:GetObject", "arn:aws:s3:::other-bucket/*"));
+  const own = new Role(stack, "Own", {
+    assumedBy: new ServicePrincipal("lambda.amazonaws.com"),
+    inlinePolicies: { Inline: new PolicyDocument({ statements: [xray()] }) },
+  });
+  own.addToPolicy(statement("ecr:GetAuthorizationToken", "*"));
+  new Function(stack, "Uses", {
+    ...lambda,
+    role: own,
+  });
+  new Policy(stack, "Extra", {
+    roles: [fn.role as Role],
+    statements: [statement("sts:GetCallerIdentity", "*")],
+  });
+  new ManagedPolicy(stack, "Managed", {
+    roles: [fn.role as Role],
+    statements: [statement("s3:ListAllMyBuckets", "*")],
+  });
+  const scope = new Construct(stack, "Group");
+  const nested = new Role(scope, "Nested", {
+    assumedBy: new ServicePrincipal("lambda.amazonaws.com"),
+  });
+  nested.addToPolicy(statement("logs:CreateLogDelivery", "*"));
+  new Function(scope, "Inner", {
+    ...lambda,
+    role: nested,
+  });
+  new Topic(stack, "Topic", { masterKey: Alias.fromAliasName(stack, "AwsSns", "alias/aws/sns") });
+  app.synth();
+  return outdir;
+}
+
+describe("warnings on roles that library constructs create", () => {
+  const outdir = synthApp();
+  const { warnings, unlisted } = generate(loadAssembly(outdir));
+  const iam = (id: string, rest: string) => `IAM policy ${id}: ${rest}; no relation inferred.`;
+
+  it("sums up the unspecific ones on the library's role, its own statements and the user's", () => {
+    expect(unlisted).toEqual([
+      iam(
+        "FnServiceRoleDefaultPolicyC6A839BF",
+        'Resource "*" for xray:PutTraceSegments, xray:PutTelemetryRecords',
+      ),
+      iam(
+        "FnServiceRoleDefaultPolicyC6A839BF",
+        'resource "arn:aws:kms:us-east-1:************:key/*" is not in this stack',
+      ),
+      "Reference TopicBFC7AF6E (AWS::SNS::Topic): KmsMasterKeyId is not in this stack; no relation inferred.",
+    ]);
+    expect(warnings).toContain(
+      "IAM warnings on roles that library constructs create are not listed (2); their statements " +
+        'name no specific resource (Resource "*" for actions that take no resource, or ARNs with a ' +
+        "wildcard in the resource name). They come from the constructs, and from any such statement " +
+        "your code adds to those roles (addToRolePolicy, rolePolicyStatements, grants). Run with " +
+        "--verbose to list them.",
+    );
+    expect(warnings).toContain(
+      "References to AWS managed KMS keys (alias/aws/*) are not listed (1); those keys are in no " +
+        "stack. Run with --verbose to list them.",
+    );
+  });
+
+  it("lists the user's roles and policies, and what names a resource or takes one", () => {
+    expect(warnings.filter((warning) => warning.startsWith("IAM policy"))).toEqual([
+      iam("Extra6C4EAC05", 'Resource "*" for sts:GetCallerIdentity'),
+      iam("FnServiceRoleDefaultPolicyC6A839BF", 'Resource "*" for s3:GetObject'),
+      iam(
+        "FnServiceRoleDefaultPolicyC6A839BF",
+        'resource "arn:aws:s3:::other-bucket/*" is not in this stack',
+      ),
+      iam("GroupNestedDefaultPolicy0DF8E5E1", 'Resource "*" for logs:CreateLogDelivery'),
+      iam("Managed658ACE2E", 'Resource "*" for s3:ListAllMyBuckets'),
+      iam("Own30425842/Inline", 'Resource "*" for xray:PutTraceSegments, xray:PutTelemetryRecords'),
+      iam("OwnDefaultPolicy498E40D6", 'Resource "*" for ecr:GetAuthorizationToken'),
+    ]);
+  });
+
+  it("prints the summed-up warnings, in order among the rest, only for --verbose", async () => {
+    const run = async (args: readonly string[]) => {
+      const err: string[] = [];
+      const out = join(outdir, "ws", "generated");
+      const code = await main(["gen", "--assembly", outdir, "--out", out, ...args], {
+        stdout: () => {},
+        stderr: (line) => err.push(line),
+      });
+      expect(code).toBe(0);
+      return err.map((line) => line.replace(/^cdk-likec4: warning: /, ""));
+    };
+    expect(await run([])).toEqual(warnings);
+    expect(await run(["--verbose"])).toEqual([...warnings, ...unlisted].sort());
+  });
+});
+
+describe("the same warning text from two stacks", () => {
+  it("is listed once, and not counted in the summary when one stack lists it", () => {
+    const outdir = mkdtempSync(join(tmpdir(), "cdk-likec4-library-iam-twice-"));
+    dirs.push(outdir);
+    const app = new App({ outdir, analyticsReporting: false });
+    const user = new Stack(app, "A", { env });
+    const worker = new Construct(user, "Worker");
+    const role = new Role(worker, "ServiceRole", {
+      assumedBy: new ServicePrincipal("lambda.amazonaws.com"),
+    });
+    role.addToPolicy(xray());
+    new Function(worker, "Fn", { ...lambda, role });
+    new Function(new Stack(app, "B", { env }), "Worker", { ...lambda, tracing: Tracing.ACTIVE });
+    app.synth();
+    const { warnings, unlisted } = generate(loadAssembly(outdir));
+    expect(warnings).toEqual([
+      'IAM policy WorkerServiceRoleDefaultPolicyAE71B5FA: Resource "*" for xray:PutTraceSegments, xray:PutTelemetryRecords; no relation inferred.',
+    ]);
+    expect(unlisted).toEqual([]);
+  });
+});
+
+describe("libraryIam", () => {
+  it("names the roles a library construct creates, their DefaultPolicy, and no user role or policy", () => {
+    const outdir = synthApp();
+    const { tree, template } = onlyStack(loadAssembly(outdir));
+    const stack = tree.children.find((node) => node.id === "S") as TreeNode;
+    const { roles, policies } = libraryIam(stack, template);
+    expect([...roles]).toEqual(["FnServiceRoleB9001A96"]);
+    expect([...policies]).toEqual(["FnServiceRoleDefaultPolicyC6A839BF"]);
+  });
+});
+
+const node = (
+  path: string,
+  fqn?: string,
+  children: TreeNode[] = [],
+  logicalId?: string,
+): TreeNode => ({
+  id: path.slice(path.lastIndexOf("/") + 1),
+  path: constructPath(path),
+  ...(fqn === undefined ? {} : { fqn }),
+  ...(logicalId === undefined ? {} : { logicalId }),
+  children,
+});
+const ROLE = "aws-cdk-lib.aws_iam.Role";
+const POLICY = "aws-cdk-lib.aws_iam.Policy";
+const cfn = (path: string, logicalId: string) => node(`${path}/Resource`, "x.Cfn", [], logicalId);
+const all = (tree: TreeNode): TreeNode[] => [tree, ...tree.children.flatMap(all)];
+const EMPTY = { exports: [], outputs: [], nestedStacks: [], products: [] } as const;
+/** The template of the L1 nodes of a tree, as CDK writes it without path metadata. */
+const templateOf = (tree: TreeNode): Template => ({
+  resources: all(tree)
+    .filter((each) => each.logicalId !== undefined)
+    .map((each) => ({ logicalId: each.logicalId as string, type: "X", properties: {} })),
+  ...EMPTY,
+});
+
+describe("libraryIam on construct trees", () => {
+  const roleWithPolicy = (scope: string, scopeFqn: string | undefined, id: string) =>
+    node(scope, scopeFqn, [
+      node(`${scope}/${id}`, ROLE, [
+        cfn(`${scope}/${id}`, `${id}Role`),
+        node(`${scope}/${id}/DefaultPolicy`, POLICY, [
+          cfn(`${scope}/${id}/DefaultPolicy`, `${id}Policy`),
+        ]),
+      ]),
+    ]);
+
+  it("takes a role and its DefaultPolicy under a library construct, and a policy a library creates itself", () => {
+    const stack = node("S", "aws-cdk-lib.Stack", [
+      roleWithPolicy("S/Fn", "aws-cdk-lib.aws_lambda.Function", "Lib"),
+      node("S/Svc", "some-lib.Service", [
+        node("S/Svc/Own", "aws-cdk-lib.aws_iam.ManagedPolicy", [cfn("S/Svc/Own", "SvcPolicy")]),
+      ]),
+    ]);
+    const { roles, policies } = libraryIam(stack, templateOf(stack));
+    expect([...roles]).toEqual(["LibRole"]);
+    expect([...policies].sort()).toEqual(["LibPolicy", "SvcPolicy"]);
+  });
+
+  it("leaves out roles and policies in an app, stage, stack, nested stack or plain construct", () => {
+    for (const fqn of [
+      "constructs.Construct",
+      "aws-cdk-lib.App",
+      "aws-cdk-lib.Stage",
+      "aws-cdk-lib.Stack",
+      "aws-cdk-lib.NestedStack",
+      "aws-cdk-lib.aws_servicecatalog.ProductStack",
+      "aws-cdk-lib.Resource",
+      undefined,
+    ]) {
+      const stack = node("S", "aws-cdk-lib.Stack", [
+        roleWithPolicy("S/Scope", fqn, "User"),
+        node("S/Scope2", fqn, [node("S/Scope2/P", POLICY, [cfn("S/Scope2/P", "UserPolicy")])]),
+        node("S/Lib", "some-lib.Thing", [
+          node("S/Lib/Other", "some-lib.Policyish", [cfn("S/Lib/Other", "NotAPolicy")]),
+        ]),
+      ]);
+      const { roles, policies } = libraryIam(stack, templateOf(stack));
+      expect([...roles, ...policies]).toEqual([]);
+    }
+  });
+
+  it("reads the template's own resources by their path, not a nested stack's namesakes", () => {
+    const user = roleWithPolicy("S/Worker", "constructs.Construct", "Same");
+    const nested = node("S/Nested", "aws-cdk-lib.NestedStack", [
+      roleWithPolicy("S/Nested/Worker", "aws-cdk-lib.aws_lambda.Function", "Same"),
+    ]);
+    const stack = node("S", "aws-cdk-lib.Stack", [user, nested]);
+    const parent: Template = {
+      resources: [
+        {
+          logicalId: "SameRole",
+          type: "AWS::IAM::Role",
+          path: constructPath("S/Worker/Same/Resource"),
+          properties: {},
+        },
+      ],
+      ...EMPTY,
+    };
+    expect(libraryIam(stack, parent).roles.size).toBe(0);
+    const child: Template = {
+      ...parent,
+      resources: [
+        { ...parent.resources[0]!, path: constructPath("S/Nested/Worker/Same/Resource") },
+      ],
+    };
+    expect([...libraryIam(nested, child).roles]).toEqual(["SameRole"]);
+    // A resource the tree does not hold names no construct.
+    expect(
+      libraryIam(stack, {
+        ...parent,
+        resources: [{ ...parent.resources[0]!, path: constructPath("S/Gone/Resource") }],
+      }).roles.size,
+    ).toBe(0);
+  });
+});
+
+const arn = (id: string): Json => ({ "Fn::GetAtt": [id, "Arn"] });
+const xrayStatement: Json = {
+  Effect: "Allow",
+  Action: ["xray:PutTraceSegments"],
+  Resource: "*",
+};
+
+describe("inferIam with library roles", () => {
+  const resources: Record<string, TestResource> = {
+    Fn: {
+      type: "AWS::Lambda::Function",
+      path: "Fn/Resource",
+      properties: { Role: arn("LibRole") },
+    },
+    LibRole: {
+      type: "AWS::IAM::Role",
+      path: "Fn/ServiceRole/Resource",
+      properties: {
+        Policies: [{ PolicyName: "Own", PolicyDocument: { Statement: [xrayStatement] } }],
+      },
+    },
+    UserRole: { type: "AWS::IAM::Role", path: "UserRole/Resource" },
+    Shared: {
+      type: "AWS::IAM::Policy",
+      path: "Fn/ServiceRole/DefaultPolicy/Resource",
+      properties: {
+        PolicyDocument: { Statement: [xrayStatement] },
+        Roles: [{ Ref: "LibRole" }, { Ref: "UserRole" }],
+      },
+    },
+  };
+  const { template, absorbedBy } = foldOnly(assembly(resources));
+  const library = { roles: new Set(["LibRole"]), policies: new Set(["Shared"]) };
+  const line = (id: string) =>
+    `IAM policy ${id}: Resource "*" for xray:PutTraceSegments; no relation inferred.`;
+
+  it("sums up a library role's inline policy, but not a policy that a user role shares", () => {
+    const result = inferIam(template, absorbedBy, new Set(), new Map(), library);
+    expect(result.library).toEqual([line("LibRole/Own")]);
+    expect(result.warnings).toEqual([line("Shared")]);
+  });
+
+  it("lists a policy on library roles alone that no library construct created", () => {
+    const own = { roles: new Set(["LibRole", "UserRole"]), policies: new Set<string>() };
+    const result = inferIam(template, absorbedBy, new Set(), new Map(), own);
+    expect(result.library).toEqual([line("LibRole/Own")]);
+    expect(result.warnings).toEqual([line("Shared")]);
+  });
+
+  it("lists everything without library roles", () => {
+    const result = inferIam(template, absorbedBy);
+    expect(result.library).toEqual([]);
+    expect(result.warnings).toEqual([line("LibRole/Own"), line("Shared")]);
+  });
+});
