@@ -2013,7 +2013,7 @@ describe("generator invariants", () => {
     rules: fc.array(sgRuleArb, { maxLength: 6 }),
   });
 
-  it("INV-37: parts beside their parent or in a nested stack, naming it by its required id property, draw byte for byte the same as parts inside the parent's construct", () => {
+  it("INV-40: parts beside their parent or in a nested stack, naming it by its required id property, draw byte for byte the same as parts inside the parent's construct", () => {
     const specArb = fc.constantFrom(...PART_RULES).chain((rule) =>
       fc.record({
         rule: fc.constant(rule),

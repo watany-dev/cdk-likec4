@@ -122,15 +122,15 @@ CDK が自分のために足す Lambda（`logRetention`、`addEventNotification`
 
 関係は次の 7 つから推論します。
 
-| 根拠                 | 例                                                                          | 関係の kind                                                                                                                                                             |
-| -------------------- | --------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| IAM ポリシー         | Lambda のロールにテーブルへの `dynamodb:PutItem`                            | `read` / `write` / `readwrite` / `publish` / `invoke` / `uses`                                                                                                          |
-| イベントソース       | EventSourceMapping、S3 通知、SNS サブスクリプション、EventBridge ルール     | `trigger`（イベントを出す側 → 受け取る側）                                                                                                                              |
-| 統合設定             | API Gateway の統合、CloudFront のオリジン、ALB・NLB のターゲットグループ    | `route`（リクエストを振り分ける側 → 振り分け先）                                                                                                                        |
-| プロパティの参照     | Alarm の通知先と監視先、KMS キー、Web ACL、ログの書き込み先 bucket          | `trigger`（Alarm → 通知先）/ `monitor`（Alarm → `Dimensions` が指す監視先）/ `uses`（使う側 → キー）/ `write`（ログを書く側 → bucket、CloudTrail → メトリクスフィルタ） |
-| メトリクスの名前     | メトリクスフィルタが出すメトリクスを Alarm が見る                           | `publish`（メトリクスフィルタ → Alarm、確度 medium）                                                                                                                    |
-| セキュリティグループ | Aurora の SG の ingress の source が ECS サービスの SG                      | `connect`（通信を許された側 → 許した側、確度 medium）                                                                                                                   |
-| デプロイアクション   | CDK Pipelines の Stage のスタックを CloudFormation でデプロイするアクション | `deploy`（Pipeline → デプロイ先のスタック）                                                                                                                             |
+| 根拠                 | 例                                                                                                                                            | 関係の kind                                                                                                                                                             |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| IAM ポリシー         | Lambda のロールにテーブルへの `dynamodb:PutItem`                                                                                              | `read` / `write` / `readwrite` / `publish` / `invoke` / `uses`                                                                                                          |
+| イベントソース       | EventSourceMapping、S3 通知、SNS サブスクリプション、EventBridge ルール                                                                       | `trigger`（イベントを出す側 → 受け取る側）                                                                                                                              |
+| 統合設定             | API Gateway の統合、CloudFront のオリジン、ALB・NLB のターゲットグループ                                                                      | `route`（リクエストを振り分ける側 → 振り分け先）                                                                                                                        |
+| プロパティの参照     | Alarm の通知先と監視先、KMS キー、Web ACL、ログの書き込み先 bucket                                                                            | `trigger`（Alarm → 通知先）/ `monitor`（Alarm → `Dimensions` が指す監視先）/ `uses`（使う側 → キー）/ `write`（ログを書く側 → bucket、CloudTrail → メトリクスフィルタ） |
+| メトリクスの名前     | メトリクスフィルタが出すメトリクスを Alarm が見る                                                                                             | `publish`（メトリクスフィルタ → Alarm、確度 medium）                                                                                                                    |
+| セキュリティグループ | Aurora の SG の ingress の source が ECS サービスの SG                                                                                        | `connect`（通信を許された側 → 許した側、確度 medium）                                                                                                                   |
+| デプロイアクション   | CDK Pipelines の Stage のスタックを CloudFormation でデプロイするアクション、ECS・S3・CodeDeploy のデプロイアクション、CodeBuild のアクション | `deploy`（Pipeline → デプロイ先のスタック・サービス・bucket・Auto Scaling グループ）/ `uses`（Pipeline → CodeBuild）                                                    |
 
 IAM の `Describe*`・`GetQueueUrl`・`GetQueueAttributes` はメタデータの取得なので read に数えません。書き込み用の grant は `write` に、KMS キーだけへの権限は `uses` になります。
 プロパティの参照は、型ごとに「このプロパティは別のリソースを指す」と決めた表に載ったものだけを読みます。SSM パラメータの値のような、表にない `Ref` からは矢印を出しません。
@@ -233,7 +233,7 @@ construct の名前を変えると ID も変わり、`check` が手書きファ�
 - 同じ両端の関係を Stage ごとに推論すると、Stage の construct path 順で最初の Stage の関係を残します。根拠の logicalId が Stage 名を含む場合（`WorkerSqsEventSourceDevApiJobs...`）、その Stage 名が出ます。
 - 要素には LikeC4 同梱の AWS アイコン（`icon aws:lambda` など）を付けます。セキュリティグループは AWS のアイコンが LikeC4 に同梱されていないため、盾のアイコン（`icon bootstrap:shield-lock`）にします。合うアイコンがない種別には付けません。アイコンは LikeC4 の UI（`likec4 start`）で描かれ、Graphviz の SVG には描かれません。
 - 推論できない関係（IAM の `Resource: "*"`、スタック外の ARN や外部 URL など）は警告して飛ばします。CDK Pipelines（`pipelines.CodePipeline`）が自分で作るロールの警告は、パイプラインごとに件数だけの 1 行にまとめます。環境変数の参照から推論するのは Synthetics Canary の `RunConfig.EnvironmentVariables`（確度 medium）だけです。
-- CodePipeline の CloudFormation デプロイアクションの `TemplatePath` が同じ cloud assembly のスタックのテンプレートを指すとき、Pipeline → そのスタックに `deploys` の矢印を出します（CDK Pipelines の Stage のスタックが、別のアカウントやリージョンでもつながります）。
+- CodePipeline の CloudFormation デプロイアクションの `TemplatePath` が同じ cloud assembly のスタックのテンプレートを指すとき、Pipeline → そのスタックに `deploys` の矢印を出します（CDK Pipelines の Stage のスタックが、別のアカウントやリージョンでもつながります）。ECS（`ServiceName`）・S3（`BucketName`）のデプロイアクションはその先へ、CodeDeploy のデプロイアクションはデプロイグループの先の ECS サービスか Auto Scaling グループへ `deploys` を、CodeBuild のアクションはプロジェクトへ `uses` を出します。名前の文字列だけで指す先やタグで選ぶ先には矢印を出しません。パイプラインに畳まれたアーティファクト bucket・キーへの権限は、パイプラインへの逆向きの矢印になるので出しません。
 
 今後の予定は [docs/spec.md のロードマップ](docs/spec.md#10-ロードマップ) にあります。仕様の詳細も同じ文書を参照してください。
 

@@ -133,3 +133,198 @@ describe("deploy relations", () => {
     );
   });
 });
+
+const ACTION_POOL: readonly (readonly [
+  action: Json,
+  arrow?: string,
+  evidence?: readonly string[],
+])[] = [
+  [
+    actionOf("Deploy", "ECS", { ServiceName: { "Fn::GetAtt": ["Svc", "Name"] } }),
+    "deploy svc",
+    ["P: AWS::CodePipeline::Pipeline ECS ServiceName"],
+  ],
+  [
+    actionOf("Deploy", "S3", { BucketName: { Ref: "Site" } }),
+    "deploy site",
+    ["P: AWS::CodePipeline::Pipeline S3 BucketName"],
+  ],
+  [
+    actionOf("Deploy", "CodeDeployToECS", { DeploymentGroupName: { Ref: "G" } }),
+    "deploy svc",
+    [
+      "P: AWS::CodePipeline::Pipeline CodeDeployToECS DeploymentGroupName",
+      "G: AWS::CodeDeploy::DeploymentGroup ECSServices.ServiceName",
+    ],
+  ],
+  [
+    actionOf("Deploy", "CodeDeploy", { DeploymentGroupName: { Ref: "G" } }),
+    "deploy fleet",
+    [
+      "P: AWS::CodePipeline::Pipeline CodeDeploy DeploymentGroupName",
+      "G: AWS::CodeDeploy::DeploymentGroup AutoScalingGroups",
+    ],
+  ],
+  [
+    actionOf("Build", "CodeBuild", { ProjectName: { Ref: "Build" } }),
+    "uses build",
+    ["P: AWS::CodePipeline::Pipeline CodeBuild ProjectName"],
+  ],
+  [actionOf("Deploy", "ECS", { ServiceName: "literal" })],
+  [actionOf("Source", "S3", { S3Bucket: { Ref: "Site" }, BucketName: { Ref: "Site" } })],
+  [actionOf("Deploy", "CodeDeploy", { DeploymentGroupName: { Ref: "Fleet" } })],
+  [actionOf("Invoke", "Lambda", { FunctionName: { Ref: "Q" } })],
+];
+
+function actionOf(category: string, provider: string, configuration: Json): Json {
+  return {
+    Name: `${category}${provider}`,
+    ActionTypeId: { Category: category, Owner: "AWS", Provider: provider, Version: "1" },
+    Configuration: configuration,
+  };
+}
+
+const TARGETS = {
+  Svc: { type: "AWS::ECS::Service", path: "Svc/Resource" },
+  Site: { type: "AWS::S3::Bucket", path: "Site/Resource" },
+  Fleet: { type: "AWS::AutoScaling::AutoScalingGroup", path: "Fleet/Resource" },
+  Build: { type: "AWS::CodeBuild::Project", path: "Build/Resource" },
+  Q: { type: "AWS::SQS::Queue", path: "Q/Resource" },
+  G: {
+    type: "AWS::CodeDeploy::DeploymentGroup",
+    path: "G/Resource",
+    properties: {
+      ECSServices: [{ ClusterName: "c", ServiceName: { "Fn::GetAtt": ["Svc", "Name"] } }],
+      AutoScalingGroups: [{ Ref: "Fleet" }],
+    },
+  },
+};
+
+const pipelineRelations = (text: string) =>
+  [
+    ...text.matchAll(
+      /^ +p -\[(\w+)\]-> (\S+) \{\n +metadata \{\n +via '(\w+)'\n +confidence '(\w+)'\n((?: +evidence '[^']*'\n)+)/gm,
+    ),
+  ].map(([, kind, to, via, confidence, evidence]) => [
+    `${kind} ${to}`,
+    via,
+    confidence,
+    [...(evidence ?? "").matchAll(/evidence '([^']*)'/g)].map((match) => match[1]),
+  ]);
+
+describe("pipeline action relations", () => {
+  it("INV-37: a CodePipeline's ECS, S3, CodeDeploy, CodeDeployToECS and CodeBuild actions give one pipeline → target relation per target their configuration names, and nothing else changes", () => {
+    fc.assert(
+      fc.property(fc.array(fc.nat(ACTION_POOL.length - 1), { maxLength: 8 }), (picks) => {
+        const actions = picks.map((index) => ACTION_POOL[index] as (typeof ACTION_POOL)[number]);
+        const generated = (list: readonly Json[]) =>
+          generate(
+            stagedAssembly({
+              "": {
+                Tools: {
+                  resources: {
+                    P: {
+                      type: "AWS::CodePipeline::Pipeline",
+                      path: "P/Resource",
+                      properties:
+                        list.length === 0 ? {} : { Stages: [{ Name: "S", Actions: [...list] }] },
+                    },
+                    ...TARGETS,
+                  },
+                },
+              },
+            }),
+          );
+        const expected = new Map<string, string[]>();
+        for (const [, arrow, evidence] of actions)
+          if (arrow !== undefined)
+            expected.set(arrow, [
+              ...new Set([...(expected.get(arrow) ?? []), ...(evidence ?? [])]),
+            ]);
+        const withActions = generated(actions.map(([action]) => action));
+        const without = generated([]);
+        expect(pipelineRelations(withActions.model)).toEqual(
+          [...expected]
+            .sort(([a], [b]) =>
+              (a.split(" ")[1] as string) < (b.split(" ")[1] as string) ? -1 : 1,
+            )
+            .map(([arrow, evidence]) => [arrow, "pipeline", "high", evidence]),
+        );
+        const strip = (text: string) =>
+          text
+            .replace(/^ {2}relationship (deploy|uses) \{\n(?: {4}.*\n)+ {2}\}\n/gm, "")
+            .replace(/\n +p -\[\w+\]-> \w+ \{\n(?: +.*\n)+? {4}\}/g, "")
+            .replace(/\n\n( *\}\n)/g, "\n$1");
+        expect(strip(withActions.model)).toBe(strip(without.model));
+        expect(withActions.warnings).toEqual(without.warnings);
+      }),
+    );
+  });
+
+  it("INV-38: IAM grants on the S3 bucket and KMS key of a pipeline's artifact store inside the pipeline's element give no relation and no warning", () => {
+    const STORE = ["Bucket", "Key"];
+    const OTHERS = ["Own", "Gone"];
+    const arn = (id: string): Json => ({ "Fn::GetAtt": [id, "Arn"] });
+    fc.assert(
+      fc.property(
+        fc.array(fc.subarray([...STORE, ...OTHERS], { minLength: 1 }), {
+          minLength: 1,
+          maxLength: 4,
+        }),
+        fc.constantFrom("ArtifactStore", "ArtifactStores"),
+        fc.boolean(),
+        (statements, shape, keyed) => {
+          const location = {
+            Location: { Ref: "Bucket" },
+            ...(keyed ? { EncryptionKey: { Id: arn("Key") } } : {}),
+          };
+          const properties =
+            shape === "ArtifactStore"
+              ? { ArtifactStore: location }
+              : { ArtifactStores: [{ Region: "us-east-1", ArtifactStore: location }] };
+          const store = new Set(keyed ? STORE : ["Bucket"]);
+          const generated = (resourceLists: readonly (readonly string[])[]) =>
+            generate(
+              stagedAssembly({
+                "": {
+                  Tools: {
+                    resources: {
+                      P: { type: "AWS::CodePipeline::Pipeline", path: "P/Resource", properties },
+                      Bucket: { type: "AWS::S3::Bucket", path: "P/ArtifactsBucket/Resource" },
+                      Key: { type: "AWS::KMS::Key", path: "P/ArtifactsKey/Resource" },
+                      Own: { type: "AWS::S3::Bucket", path: "Own/Resource" },
+                      Build: {
+                        type: "AWS::CodeBuild::Project",
+                        path: "Build/Resource",
+                        properties: { ServiceRole: arn("Role") },
+                      },
+                      Role: { type: "AWS::IAM::Role", path: "Build/Role/Resource" },
+                      Policy: {
+                        type: "AWS::IAM::Policy",
+                        path: "Build/Role/DefaultPolicy/Resource",
+                        properties: {
+                          Roles: [{ Ref: "Role" }],
+                          PolicyDocument: {
+                            Statement: resourceLists
+                              .filter((ids) => ids.length > 0)
+                              .map((ids) => ({
+                                Effect: "Allow",
+                                Action: "s3:GetObject",
+                                Resource: ids.map(arn),
+                              })),
+                          },
+                        },
+                      },
+                    },
+                  },
+                },
+              }),
+            );
+          expect(generated(statements)).toEqual(
+            generated(statements.map((ids) => ids.filter((id) => !store.has(id)))),
+          );
+        },
+      ),
+    );
+  });
+});
