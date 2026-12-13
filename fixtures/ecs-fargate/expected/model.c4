@@ -44,6 +44,11 @@ specification {
     color slate
     line dashed
   }
+  relationship hosts {
+    technology 'hosts'
+    color gray
+    line dotted
+  }
   relationship readwrite {
     technology 'reads/writes'
     color blue
@@ -120,6 +125,13 @@ model {
       }
     }
 
+    cluster -[hosts]-> webServiceService {
+      metadata {
+        via 'ref'
+        confidence 'high'
+        evidence 'WebServiceD04B5F3E: AWS::ECS::Service'
+      }
+    }
     webLB -[route]-> webServiceService {
       metadata {
         via 'integration'
