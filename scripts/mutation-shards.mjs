@@ -86,7 +86,8 @@ function main([command, arg]) {
     const { thresholds } = JSON.parse(readFileSync("stryker.config.json", "utf8"));
     const row = (label, { score, undetected }) =>
       `${score.toFixed(2).padStart(6)}  ${String(undetected).padStart(4)}  ${label}`;
-    for (const [name, file] of Object.entries(merged.files)) console.log(row(name, tally(file.mutants)));
+    for (const [name, file] of Object.entries(merged.files))
+      console.log(row(name, tally(file.mutants)));
     const total = tally(Object.values(merged.files).flatMap((file) => file.mutants));
     console.log(
       `${total.score.toFixed(2).padStart(6)}  ${String(total.undetected).padStart(4)}  All files`,
