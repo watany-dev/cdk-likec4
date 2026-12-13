@@ -37,10 +37,17 @@ specification {
       shape rectangle
     }
   }
+  deploymentNode environment
+  deploymentNode cfnStack
   relationship connect {
     technology 'connects'
     color slate
     line dashed
+  }
+  relationship hosts {
+    technology 'hosts'
+    color gray
+    line dotted
   }
   relationship readwrite {
     technology 'reads/writes'
@@ -118,6 +125,13 @@ model {
       }
     }
 
+    cluster -[hosts]-> webServiceService {
+      metadata {
+        via 'ref'
+        confidence 'high'
+        evidence 'WebServiceD04B5F3E: AWS::ECS::Service'
+      }
+    }
     webLB -[route]-> webServiceService {
       metadata {
         via 'integration'
@@ -142,6 +156,26 @@ model {
   }
 }
 
+deployment {
+  default = environment 'default' {
+    #generated
+
+    webService = cfnStack 'WebService' {
+      #generated
+      metadata {
+        cdkPath 'WebService'
+        stackName 'WebService'
+      }
+      instanceOf webService.cluster
+      instanceOf webService.database
+      instanceOf webService.uploads
+      instanceOf webService.vpc
+      instanceOf webService.webLB
+      instanceOf webService.webServiceService
+    }
+  }
+}
+
 views {
   view index of webService {
     group 'WebService' {
@@ -158,5 +192,13 @@ views {
     }
     include *
     exclude webService
+  }
+
+  deployment view default {
+    title 'default'
+    include
+      default,
+      default.webService,
+      default.**
   }
 }

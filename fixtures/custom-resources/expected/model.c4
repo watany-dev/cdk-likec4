@@ -25,6 +25,8 @@ specification {
     }
   }
   element module
+  deploymentNode environment
+  deploymentNode cfnStack
   relationship invoke {
     technology 'invokes'
     color sky
@@ -220,6 +222,26 @@ model {
   }
 }
 
+deployment {
+  default = environment 'default' {
+    #generated
+
+    site = cfnStack 'Site' {
+      #generated
+      metadata {
+        cdkPath 'Site'
+        stackName 'Site'
+      }
+      instanceOf site.legacyProvider
+      instanceOf site.seedHandler
+      instanceOf site.seedProvider
+      instanceOf site.seedStatus
+      instanceOf site.seeds
+      instanceOf site.website
+    }
+  }
+}
+
 views {
   view index of site {
     include * where kind is not internal
@@ -232,5 +254,13 @@ views {
       include site.* -> * where source.kind is internal
       include * -> site.* where target.kind is internal
     }
+  }
+
+  deployment view default {
+    title 'default'
+    include
+      default,
+      default.site,
+      default.**
   }
 }

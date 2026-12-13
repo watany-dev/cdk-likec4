@@ -31,6 +31,8 @@ specification {
       shape rectangle
     }
   }
+  deploymentNode environment
+  deploymentNode cfnStack
   relationship connect {
     technology 'connects'
     color slate
@@ -191,8 +193,40 @@ model {
   }
 }
 
+deployment {
+  default = environment 'default' {
+    #generated
+
+    ec2Web = cfnStack 'Ec2Web' {
+      #generated
+      metadata {
+        cdkPath 'Ec2Web'
+        stackName 'Ec2Web'
+      }
+      instanceOf ec2Web.alb
+      instanceOf ec2Web.appSg
+      instanceOf ec2Web.batchAASG
+      instanceOf ec2Web.batchBASG
+      instanceOf ec2Web.batchTemplate
+      instanceOf ec2Web.vpc
+      instanceOf ec2Web.web0
+      instanceOf ec2Web.web1
+      instanceOf ec2Web.webAsgASG
+      instanceOf ec2Web.workerAsgASG
+    }
+  }
+}
+
 views {
   view index of ec2Web {
     include *
+  }
+
+  deployment view default {
+    title 'default'
+    include
+      default,
+      default.ec2Web,
+      default.**
   }
 }
