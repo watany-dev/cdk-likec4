@@ -394,4 +394,106 @@ describe("references by name", () => {
     expect(named.model).toBe(byRef.model);
     expect(named.warnings).toEqual(byRef.warnings);
   });
+
+  it("matches each part of an ARN against where the resource is", () => {
+    const bucketIn = (environment: string, arn: string) =>
+      relations(
+        run({
+          A: { environment, resources: policy(arn, "s3:GetObject") },
+          B: {
+            environment,
+            resources: {
+              Logs: {
+                type: "AWS::S3::Bucket",
+                path: "Logs/Resource",
+                properties: { BucketName: "audit-logs" },
+              },
+            },
+          },
+        }).model,
+      ).length;
+    expect(bucketIn(HERE, "arn:aws:s3:::audit-logs")).toBe(1);
+    expect(bucketIn(HERE, "arn:aws:s3:ap-northeast-1::audit-logs")).toBe(0);
+    expect(bucketIn(HERE, "arn:aws:s3::123456789012:audit-logs")).toBe(0);
+    expect(bucketIn("aws://123456789012/cn-north-1", "arn:aws-cn:s3:::audit-logs")).toBe(1);
+    expect(bucketIn("aws://123456789012/cn-north-1", "arn:aws:s3:::audit-logs")).toBe(0);
+    expect(bucketIn("aws://123456789012/us-gov-west-1", "arn:aws-us-gov:s3:::audit-logs")).toBe(1);
+    expect(bucketIn("aws://123456789012/us-gov-west-1", "arn:aws-cn:s3:::audit-logs")).toBe(0);
+    expect(bucketIn("aws://123456789012/xcn-1", "arn:aws:s3:::audit-logs")).toBe(1);
+    const repoIn = (arn: string, environment = HERE, name: Json = "app/web") =>
+      relations(run({ S: { environment, resources: { ...repo(name), ...policy(arn) } } }).model)
+        .length;
+    expect(repoIn("arn:aws:ecr:ap-northeast-1:123456789012:repository/app/web")).toBe(1);
+    expect(repoIn("arn:aws:ecr::123456789012:repository/app/web")).toBe(0);
+    expect(repoIn("arn:aws:ecr:ap-northeast-1::repository/app/web")).toBe(0);
+    expect(repoIn("arn:aws:ecr:us-east-1:123456789012:repository/app/web")).toBe(0);
+    expect(repoIn("arn:aws:ecr:ap-northeast-1:123456789012:repository/1", HERE, 1)).toBe(0);
+    expect(
+      repoIn(
+        "arn:aws:ecr:ap-northeast-1:123456789012:repository/app/web",
+        "aws://unknown-account/unknown-region",
+      ),
+    ).toBe(0);
+  });
+
+  it("counts a Glue database only in its stack's own catalog", () => {
+    const dbIn = (catalog: Json | undefined, environment = HERE) =>
+      relations(
+        run({
+          S: {
+            environment,
+            resources: {
+              Db: {
+                type: "AWS::Glue::Database",
+                path: "Db/Resource",
+                properties: {
+                  ...(catalog === undefined ? {} : { CatalogId: catalog }),
+                  DatabaseInput: { Name: "sales" },
+                },
+              },
+              ...policy(
+                {
+                  "Fn::Sub":
+                    "arn:${AWS::Partition}:glue:${AWS::Region}:${AWS::AccountId}:database/sales",
+                },
+                "glue:GetTable",
+              ),
+            },
+          },
+        }).model,
+      ).length;
+    expect(dbIn({ Ref: "AWS::AccountId" }, "aws://unknown-account/unknown-region")).toBe(1);
+    expect(dbIn("123456789012")).toBe(1);
+    expect(dbIn(undefined, "aws://unknown-account/unknown-region")).toBe(0);
+    expect(dbIn({ Ref: "Catalog" })).toBe(0);
+    expect(dbIn({ "Fn::ImportValue": "AWS::AccountId" })).toBe(0);
+  });
+
+  it("keeps high confidence when one value of an end names the element by Ref and another by ARN", () => {
+    const { model } = run({
+      S: {
+        environment: HERE,
+        resources: {
+          Logs: {
+            type: "AWS::S3::Bucket",
+            path: "Logs/Resource",
+            properties: { BucketName: "audit-logs" },
+          },
+          Alarm: {
+            type: "AWS::CloudWatch::Alarm",
+            path: "Alarm/Resource",
+            properties: {
+              Dimensions: [
+                { Name: "BucketName", Value: { Ref: "Logs" } },
+                { Name: "Other", Value: "arn:aws:s3:::audit-logs" },
+              ],
+            },
+          },
+        },
+      },
+    });
+    expect(relations(model)).toEqual([
+      expect.objectContaining({ from: "alarm", to: "logs", confidence: "high" }),
+    ]);
+  });
 });
