@@ -1,4 +1,5 @@
 import type { StackInput, StackLayout, StackTemplate, Template, TreeNode } from "./assembly.js";
+import { customResourcesNamedByRef } from "./custom-resources.js";
 import { InputError } from "./errors.js";
 import { constructPath } from "./ir.js";
 import type { ConstructPath, Model, Node } from "./ir.js";
@@ -7,6 +8,7 @@ interface Resource {
   readonly file: string;
   readonly logicalId: string;
   readonly type: string;
+  readonly namedByRef: boolean;
 }
 
 const PATH_METADATA_FIX =
@@ -26,17 +28,36 @@ const ASSET_METADATA_FIX =
 const RESYNTH_TOGETHER =
   "Re-run `cdk synth` so that the templates and tree.json come from the same synthesis.";
 
+const NESTED_STACK_RESOURCE_TYPE = "AWS::CloudFormation::Stack";
+
+/**
+ * True for the construct `P/X` of a nested stack. NestedStack puts its AWS::CloudFormation::Stack
+ * at `P/X.NestedStack/X.NestedStackResource`, which holds for every subclass, too: tree.json gives
+ * a subclass in a jsii library its own fqn, such as aws-eks's KubectlProvider.
+ */
+function isNestedStack(node: TreeNode, parent: TreeNode): boolean {
+  if (node.fqn === NESTED_STACK_FQN) return true;
+  const holder = parent.children.find((sibling) => sibling.id === `${node.id}.NestedStack`);
+  return (
+    holder?.children.some(
+      (child) =>
+        child.id === `${node.id}.NestedStackResource` &&
+        child.cfnType === NESTED_STACK_RESOURCE_TYPE,
+    ) === true
+  );
+}
+
 /**
  * True for a construct that starts another template's resources: a nested stack, a child Stack or
  * a Service Catalog ProductStack.
  */
-function startsStack(node: TreeNode): boolean {
-  return [NESTED_STACK_FQN, STACK_FQN, PRODUCT_STACK_FQN].includes(node.fqn as string);
+function startsStack(node: TreeNode, parent: TreeNode): boolean {
+  return isNestedStack(node, parent) || [STACK_FQN, PRODUCT_STACK_FQN].includes(node.fqn as string);
 }
 
 /** `root` and the nodes below it, without entering a construct that starts another template. */
 function scope(root: TreeNode): TreeNode[] {
-  return [root, ...root.children.filter((child) => !startsStack(child)).flatMap(scope)];
+  return [root, ...root.children.filter((child) => !startsStack(child, root)).flatMap(scope)];
 }
 
 function findNode(root: TreeNode, path: ConstructPath): TreeNode | undefined {
@@ -47,12 +68,12 @@ function findNode(root: TreeNode, path: ConstructPath): TreeNode | undefined {
   return child === undefined ? undefined : findNode(child, path);
 }
 
-/** The NestedStack construct `P/X` of the AWS::CloudFormation::Stack at `P/X.NestedStack/X.NestedStackResource`. */
+/** The nested stack's construct `P/X` of the AWS::CloudFormation::Stack at `P/X.NestedStack/X.NestedStackResource`. */
 function nestedStackOf(tree: TreeNode, resourcePath: ConstructPath): TreeNode | undefined {
   const match = /^(.*)\/([^/]+)\.NestedStack\/\2\.NestedStackResource$/.exec(resourcePath);
-  const node =
-    match === null ? undefined : findNode(tree, constructPath(`${match[1]}/${match[2]}`));
-  return node?.fqn === NESTED_STACK_FQN ? node : undefined;
+  const parent = match === null ? undefined : findNode(tree, constructPath(match[1] as string));
+  const node = parent?.children.find((child) => child.id === match?.[2]);
+  return node !== undefined && isNestedStack(node, parent as TreeNode) ? node : undefined;
 }
 
 export interface ScopedTemplate {
@@ -125,10 +146,8 @@ export function scopeTemplates(
   const nestedBelow = (node: TreeNode): TreeNode[] =>
     node.children
       .filter((child) => child.fqn !== STACK_FQN)
-      .flatMap((child) => [child, ...nestedBelow(child)]);
-  const unread = nestedBelow(stack).find(
-    (node) => node.fqn === NESTED_STACK_FQN && !stackRoots.has(node.path),
-  );
+      .flatMap((child) => [...(isNestedStack(child, node) ? [child] : []), ...nestedBelow(child)]);
+  const unread = nestedBelow(stack).find((node) => !stackRoots.has(node.path));
   if (unread !== undefined)
     throw new InputError(
       `Stack ${layout.stackPath} contains the nested stack ${unread.path}, ` +
@@ -223,6 +242,7 @@ export function extract(
   const scoped = scopeTemplates(layout, tree, templates);
   const stack = (scoped[0] as ScopedTemplate).root;
   const resources = new Map<ConstructPath, Resource>();
+  const namedByRef = customResourcesNamedByRef(templates);
   templates.forEach(({ file, template }, index) => {
     const { paths } = scoped[index] as ScopedTemplate;
     const nested = new Set(template.nestedStacks.map(([logicalId]) => logicalId));
@@ -236,7 +256,12 @@ export function extract(
             `share aws:cdk:path ${path}.`,
           "Give each resource its own construct; the generator maps resources by construct path.",
         );
-      resources.set(path, { file, logicalId, type });
+      resources.set(path, {
+        file,
+        logicalId,
+        type,
+        namedByRef: namedByRef.get(file)?.has(logicalId) === true,
+      });
     }
   });
   const nodes: Node[] = [];
@@ -249,7 +274,12 @@ export function extract(
       ...(node.fqn === undefined ? {} : { fqn: node.fqn }),
       ...(resource === undefined
         ? {}
-        : { cfnType: resource.type, logicalId: resource.logicalId, templateFile: resource.file }),
+        : {
+            cfnType: resource.type,
+            logicalId: resource.logicalId,
+            templateFile: resource.file,
+            ...(resource.namedByRef ? { namedByRef: true as const } : {}),
+          }),
     });
     for (const child of node.children) visit(child, node.path);
   };

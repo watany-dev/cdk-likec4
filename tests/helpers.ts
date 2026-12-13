@@ -50,13 +50,18 @@ export type TestVersion = { readonly name?: string } & (
 export interface TestNestedStack extends TestStack {
   /** `Parameters` of the parent's AWS::CloudFormation::Stack. */
   readonly parameters?: { readonly [key: string]: Json };
+  /** `constructInfo.fqn` of the nested stack's construct, `aws-cdk-lib.NestedStack` by default. */
+  readonly fqn?: string;
 }
 
 interface MutableNode {
   id: string;
   path: string;
   constructInfo?: { fqn: string };
-  attributes?: { "aws:cdk:cloudformation:logicalId": string };
+  attributes?: {
+    "aws:cdk:cloudformation:logicalId"?: string;
+    "aws:cdk:cloudformation:type"?: string;
+  };
   children: Record<string, MutableNode>;
 }
 
@@ -121,13 +126,15 @@ function addStack(
   const stem = file.slice(directory.length).replace(/\.json$/, "");
   const nestedResources = Object.entries(nested).map(([path, inner]) => {
     const node = nodeAt(root, path);
-    node.constructInfo = { fqn: "aws-cdk-lib.NestedStack" };
+    node.constructInfo = { fqn: inner.fqn ?? "aws-cdk-lib.NestedStack" };
     const nestedFile = `${directory}${stem}.${path.replaceAll("/", "")}.nested.json`;
     addStack(files, node, nestedFile, inner, assets);
     const cut = path.lastIndexOf("/");
     const id = path.slice(cut + 1);
     const resourcePath = `${path.slice(0, cut + 1)}${id}.NestedStack/${id}.NestedStackResource`;
-    nodeAt(root, resourcePath);
+    nodeAt(root, resourcePath).attributes = {
+      "aws:cdk:cloudformation:type": "AWS::CloudFormation::Stack",
+    };
     return [
       nestedStackId(path),
       {

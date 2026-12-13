@@ -4,7 +4,7 @@ import { InputError } from "../src/core/errors.js";
 import { generate } from "../src/core/index.js";
 import type { Json } from "../src/core/ir.js";
 import { multiStackAssembly, nestedStackId, stagedAssembly } from "./helpers.js";
-import type { TestStack } from "./helpers.js";
+import type { TestNestedStack, TestStack } from "./helpers.js";
 
 const queue = (path = "Q/Resource"): TestStack["resources"] => ({
   Q: { type: "AWS::SQS::Queue", path },
@@ -139,7 +139,7 @@ describe("nested stacks", () => {
         /^Parameters, Outputs or exports reference each other in a cycle\.\nFix: /,
       );
   });
-  const nested = (overrides: Partial<TestStack> = {}): TestStack => ({
+  const nested = (overrides: Partial<TestNestedStack> = {}): TestStack => ({
     resources: {},
     nested: { Inner: { resources: queue(), ...overrides } },
   });
@@ -149,6 +149,47 @@ describe("nested stacks", () => {
       "    innerQ = queue 'Q' {\n      #generated\n      description 'Inner'\n",
     );
     expect(model).not.toContain("AWS::CloudFormation::Stack");
+  });
+  it("reads a NestedStack subclass, which tree.json gives its own fqn, like a NestedStack", () => {
+    const subclass = nested({ fqn: "aws-cdk-lib.aws_eks.KubectlProvider" });
+    expect(generate(multiStackAssembly({ S: subclass }))).toEqual(
+      generate(multiStackAssembly({ S: nested() })),
+    );
+  });
+  it("draws a custom_resources.Provider in a NestedStack subclass as in its parent's template", () => {
+    const PROVIDER = "aws-cdk-lib.custom_resources.Provider";
+    const provider = (prefix: string): TestStack["resources"] => ({
+      OnEvent: { type: "AWS::Lambda::Function", path: `${prefix}Handler/Resource` },
+      Framework: {
+        type: "AWS::Lambda::Function",
+        path: `${prefix}Provider/framework-onEvent/Resource`,
+      },
+    });
+    const seed = (serviceToken: Json): TestStack["resources"] => ({
+      Seed: {
+        type: "Custom::Seed",
+        path: "Seed/Default",
+        properties: { ServiceToken: serviceToken },
+      },
+    });
+    const inNested: TestStack = {
+      resources: seed({ "Fn::GetAtt": [nestedStackId("Inner"), "Outputs.Token"] }),
+      nested: {
+        Inner: {
+          fqn: "lib.ProviderStack",
+          resources: provider(""),
+          fqns: { Provider: PROVIDER },
+          outputs: { Token: { Value: { "Fn::GetAtt": ["Framework", "Arn"] } } },
+        },
+      },
+    };
+    const flat: TestStack = {
+      resources: { ...seed({ "Fn::GetAtt": ["Framework", "Arn"] }), ...provider("Inner/") },
+      fqns: { "Inner/Provider": PROVIDER },
+    };
+    const result = generate(multiStackAssembly({ S: inNested }));
+    expect(result).toEqual(generate(multiStackAssembly({ S: flat })));
+    expect(result.model).toContain("        cdkPath 'S/Inner/Provider'");
   });
   it("folds an accessory into its owner within each template, even where logical ids repeat", () => {
     const topic = (prefix: string): TestStack["resources"] => ({
@@ -239,6 +280,30 @@ describe("nested stacks", () => {
     };
     expect(() => generate(input)).toThrow(
       /^S\.template\.json resource InnerNestedStackResource names the nested template S\.template\.Inner\.nested\.json, but tree\.json has no NestedStack construct for it\.\nFix: /,
+    );
+  });
+  it("stops on a NestedStack subclass whose template no stack names", () => {
+    const input = multiStackAssembly({ S: { resources: queue() } });
+    const tree = input.files["tree.json"] as unknown as {
+      tree: { children: { S: { children: Record<string, Json> } } };
+    };
+    const holder = (type: string): Json => ({
+      id: "Inner.NestedStack",
+      path: "S/Inner.NestedStack",
+      children: {
+        "Inner.NestedStackResource": {
+          id: "Inner.NestedStackResource",
+          path: "S/Inner.NestedStack/Inner.NestedStackResource",
+          attributes: { "aws:cdk:cloudformation:type": type },
+        },
+      },
+    });
+    tree.tree.children.S.children.Inner = { id: "Inner", path: "S/Inner", children: {} };
+    tree.tree.children.S.children["Inner.NestedStack"] = holder("AWS::SQS::Queue");
+    expect(() => generate(input)).not.toThrow();
+    tree.tree.children.S.children["Inner.NestedStack"] = holder("AWS::CloudFormation::Stack");
+    expect(() => generate(input)).toThrow(
+      /^Stack S contains the nested stack S\/Inner, but no template names its template file in aws:asset:path metadata\.\nFix: /,
     );
   });
   it("stops on a nested resource outside its nested stack", () => {
