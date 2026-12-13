@@ -3,6 +3,7 @@ import { referencedIds } from "./infer-iam.js";
 import type { InferResult } from "./infer-iam.js";
 import { isJsonObject } from "./ir.js";
 import type { ConstructPath, Edge, Json } from "./ir.js";
+import type { NameLookup } from "./names.js";
 import { isAwsManagedKey } from "./unspecific.js";
 
 export interface End {
@@ -51,24 +52,38 @@ export function inferFromEnds(
   template: Template,
   absorbedBy: ReadonlyMap<string, ConstructPath>,
   hidden: ReadonlySet<string>,
+  named: NameLookup = () => undefined,
 ): InferResult {
   const isHidden = (value: Json) => {
     const ids = referencedIds(value);
     return ids.length > 0 && ids.every((id) => hidden.has(id));
   };
-  const elementsOf = (end: End): ConstructPath[] => [
-    ...new Set(
-      referencedIds(end.values)
+  /** Each element an end names, with the evidence of the names that alone name it. */
+  const elementsOf = (end: End): Map<ConstructPath, string[]> => {
+    const elements = new Map<ConstructPath, string[]>();
+    for (const value of end.values) {
+      const byRef = referencedIds(value)
         .map((id) => absorbedBy.get(id))
-        .filter((element) => element !== undefined),
-    ),
-  ];
+        .filter((element) => element !== undefined);
+      for (const element of byRef) elements.set(element, []);
+      const byName = byRef.length === 0 ? named(value, true) : undefined;
+      if (byName !== undefined && elements.get(byName.element)?.length !== 0)
+        elements.set(byName.element, [...(elements.get(byName.element) ?? []), byName.evidence]);
+    }
+    return elements;
+  };
   const warnings: string[] = [];
   const unlisted: string[] = [];
   // Resources arrive sorted by logical id, so evidence is already in order.
   const evidenceByPair = new Map<
     string,
-    { from: ConstructPath; to: ConstructPath; evidence: Set<string> }
+    {
+      from: ConstructPath;
+      to: ConstructPath;
+      evidence: Set<string>;
+      names: Set<string>;
+      byRef: boolean;
+    }
   >();
 
   for (const resource of template.resources)
@@ -80,7 +95,7 @@ export function inferFromEnds(
       if (source.values.length === 0 || target.values.length === 0) continue;
       const sources = elementsOf(source);
       const targets = elementsOf(target);
-      const missing = sources.length === 0 ? source : targets.length === 0 ? target : undefined;
+      const missing = sources.size === 0 ? source : targets.size === 0 ? target : undefined;
       if (missing !== undefined) {
         if (missing.quiet) continue;
         (missing.values.every(isAwsManagedKey) ? unlisted : warnings).push(
@@ -88,23 +103,32 @@ export function inferFromEnds(
         );
         continue;
       }
-      for (const from of sources) {
-        for (const to of targets.filter((target) => target !== from)) {
+      for (const [from, fromNames] of sources) {
+        for (const [to, toNames] of [...targets].filter(([target]) => target !== from)) {
           const key = JSON.stringify([from, to]);
-          const pair = evidenceByPair.get(key) ?? { from, to, evidence: new Set<string>() };
+          const pair = evidenceByPair.get(key) ?? {
+            from,
+            to,
+            evidence: new Set<string>(),
+            names: new Set<string>(),
+            byRef: false,
+          };
           pair.evidence.add(`${resource.logicalId}: ${resource.type}`);
+          const names = [...fromNames, ...toNames];
+          for (const name of names) pair.names.add(name);
+          if (names.length === 0) pair.byRef = true;
           evidenceByPair.set(key, pair);
         }
       }
     }
 
-  const edges = [...evidenceByPair.values()].map(({ from, to, evidence }): Edge => ({
+  const edges = [...evidenceByPair.values()].map(({ from, to, evidence, names, byRef }): Edge => ({
     from,
     to,
     kind: relation.kind,
     via: relation.via,
-    confidence: relation.confidence,
-    evidence: [...evidence],
+    confidence: byRef ? relation.confidence : "medium",
+    evidence: [...evidence, ...[...names].sort()],
   }));
   return { edges, warnings, unlisted };
 }

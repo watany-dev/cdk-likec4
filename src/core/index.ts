@@ -19,6 +19,8 @@ import { constructPath } from "./ir.js";
 import type { ConstructPath, Edge } from "./ir.js";
 import { InputError } from "./errors.js";
 import { maskAccountIds } from "./mask.js";
+import { nameLookup } from "./names.js";
+import type { Place } from "./names.js";
 import { isInternalConstruct } from "./registry.js";
 
 export { missingFiles, parseJson } from "./assembly.js";
@@ -46,13 +48,16 @@ export interface GenerateResult {
   readonly unlisted: readonly string[];
 }
 
+const RANK: Readonly<Record<Edge["confidence"], number>> = { high: 0, medium: 1, low: 2 };
+
 /**
- * Edges in priority order; the first edge of each direction wins, and later edges of the same kind
- * and `via` add their evidence to it.
+ * Edges in priority order; of each direction the first edge of the highest confidence wins, and
+ * later edges of the same kind and `via` add their evidence to it.
  */
 function onePerDirection(edges: readonly Edge[]): Edge[] {
   const taken = new Map<string, Edge>();
-  for (const edge of edges) {
+  const ranked = [...edges].sort((a, b) => RANK[a.confidence] - RANK[b.confidence]);
+  for (const edge of ranked) {
     const key = JSON.stringify([edge.from, edge.to]);
     const kept = taken.get(key);
     if (kept === undefined) taken.set(key, edge);
@@ -228,8 +233,27 @@ export function generate(input: GenerateInput): GenerateResult {
   // For one direction, deploy actions win over event sources, event sources over integrations,
   // integrations over IAM, IAM over property references, those over security group rules, and
   // those over the builds a pipeline runs.
-  const iam = resolved.map(({ file, template, absorbedBy, hidden }) =>
-    inferIam(template, absorbedBy, hidden, pipelinePolicies.get(file), libraries.get(file)),
+  // A Service Catalog product's resources deploy wherever the product is provisioned.
+  const places = stacks.flatMap(({ stack: { layout, templates } }) =>
+    templates.map(({ product }): Place =>
+      product === undefined
+        ? { stack: layout.stackPath, account: layout.account, region: layout.region }
+        : { stack: product },
+    ),
+  );
+  const lookup = nameLookup(
+    resolved.map((each, index) => ({ ...each, ...(places[index] as Place) })),
+  );
+  const named = places.map(lookup);
+  const iam = resolved.map(({ file, template, absorbedBy, hidden }, index) =>
+    inferIam(
+      template,
+      absorbedBy,
+      hidden,
+      pipelinePolicies.get(file),
+      libraries.get(file),
+      named[index],
+    ),
   );
   const actions = resolved.map(({ template, absorbedBy }) =>
     inferPipelineActions(template, absorbedBy, stackOfTemplate),
@@ -245,7 +269,9 @@ export function generate(input: GenerateInput): GenerateResult {
       inferIntegrations(template, absorbedBy, hidden),
     ),
     ...iam,
-    ...resolved.map(({ template, absorbedBy, hidden }) => inferRefs(template, absorbedBy, hidden)),
+    ...resolved.map(({ template, absorbedBy, hidden }, index) =>
+      inferRefs(template, absorbedBy, hidden, named[index]),
+    ),
     ...stacks.map(({ uses }) => ({ edges: uses, warnings: [] })),
     ...byStack.map(inferMetrics),
     ...groups.map(({ template, absorbedBy, hidden }) => inferNetwork(template, absorbedBy, hidden)),

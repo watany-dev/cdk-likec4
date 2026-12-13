@@ -1,6 +1,7 @@
 import type { Template } from "./assembly.js";
 import { isJsonObject } from "./ir.js";
 import type { ConstructPath, Edge, EdgeKind, Json, JsonObject } from "./ir.js";
+import type { NameLookup } from "./names.js";
 import { matches } from "./registry.js";
 import { hasNoResourceTypes, isWildcardArn } from "./unspecific.js";
 
@@ -74,6 +75,10 @@ interface Grant {
   readonly from: ConstructPath;
   readonly to: ConstructPath;
   readonly actionsByPolicy: Map<string, Set<string>>;
+  /** Evidence of each resource that a statement names only by its name (INV-41). */
+  readonly names: Set<string>;
+  /** Whether a statement names the target by `Ref`, `Fn::GetAtt` or an import. */
+  byRef: boolean;
 }
 
 export const PRINCIPAL_PROPERTY = /Role(Arn)?$/;
@@ -242,12 +247,17 @@ export interface LibraryIam {
   readonly policies: ReadonlySet<string>;
 }
 
+function newGrant(from: ConstructPath, to: ConstructPath): Grant {
+  return { from, to, actionsByPolicy: new Map(), names: new Set(), byRef: false };
+}
+
 export function inferIam(
   template: Template,
   absorbedBy: ReadonlyMap<string, ConstructPath>,
   hidden: ReadonlySet<string> = new Set(),
   pipelineByDefaultPolicy: ReadonlyMap<string, ConstructPath | undefined> = new Map(),
   libraryIam: LibraryIam = { roles: new Set(), policies: new Set() },
+  named: NameLookup = () => undefined,
 ): IamResult {
   const ids = new Set(template.resources.map((resource) => resource.logicalId));
   const resolve = (value: Json | undefined) =>
@@ -351,7 +361,8 @@ export function inferIam(
         const targets = [...new Set(referencedIds(resource))].filter(
           (id) => ids.has(id) || absorbedBy.has(id),
         );
-        if (targets.length === 0) {
+        const byName = targets.length === 0 ? named(resource, false) : undefined;
+        if (targets.length === 0 && byName === undefined) {
           const ids = referencedIds(resource);
           if (ids.length > 0 && ids.every((id) => hidden.has(id))) continue;
           warn(
@@ -360,6 +371,14 @@ export function inferIam(
           );
           continue;
         }
+        if (byName !== undefined)
+          for (const from of principals.filter((principal) => principal !== byName.element)) {
+            const key = JSON.stringify([from, byName.element]);
+            const grant = grants.get(key) ?? newGrant(from, byName.element);
+            add(grant, policy.logicalId, actions);
+            grant.names.add(byName.evidence);
+            grants.set(key, grant);
+          }
         for (const id of targets.filter((id) => !artifactStores.has(id))) {
           const to = absorbedBy.get(id);
           if (to === undefined) continue;
@@ -371,18 +390,15 @@ export function inferIam(
             const rest = actions.filter((action) => !polled.includes(action));
             if (polled.length > 0) {
               const key = JSON.stringify([to, from]);
-              const trigger = triggers.get(key) ?? {
-                from: to,
-                to: from,
-                actionsByPolicy: new Map(),
-              };
+              const trigger = triggers.get(key) ?? newGrant(to, from);
               add(trigger, policy.logicalId, polled);
               triggers.set(key, trigger);
             }
             if (rest.length === 0) continue;
             const key = JSON.stringify([from, to]);
-            const grant = grants.get(key) ?? { from, to, actionsByPolicy: new Map() };
+            const grant = grants.get(key) ?? newGrant(from, to);
             add(grant, policy.logicalId, rest);
+            grant.byRef = true;
             grants.set(key, grant);
           }
         }
@@ -390,15 +406,18 @@ export function inferIam(
     }
   }
 
-  const edges = [...grants.values()].map(({ from, to, actionsByPolicy }): Edge => {
+  const edges = [...grants.values()].map(({ from, to, actionsByPolicy, names, byRef }): Edge => {
     const policies = [...actionsByPolicy].sort(([a], [b]) => (a < b ? -1 : 1));
     return {
       from,
       to,
       kind: kindFor(policies.flatMap(([, actions]) => [...actions])),
       via: "iam",
-      confidence: "high",
-      evidence: policies.map(([id, actions]) => `${id}: ${[...actions].sort().join(", ")}`),
+      confidence: byRef ? "high" : "medium",
+      evidence: [
+        ...policies.map(([id, actions]) => `${id}: ${[...actions].sort().join(", ")}`),
+        ...[...names].sort(),
+      ],
     };
   });
   edges.sort((a, b) => (a.from < b.from || (a.from === b.from && a.to < b.to) ? -1 : 1));

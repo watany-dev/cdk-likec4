@@ -1,0 +1,161 @@
+import fc from "fast-check";
+import { describe, expect, it } from "vitest";
+import { generate } from "../src/core/index.js";
+import type { Json } from "../src/core/ir.js";
+import { multiStackAssembly } from "./helpers.js";
+import type { TestResource, TestStack } from "./helpers.js";
+
+const HERE = { account: "123456789012", region: "ap-northeast-1" };
+const PLACES = [HERE, { account: "123456789012", region: "us-east-1" }, undefined] as const;
+
+const fieldArb = (literals: readonly string[]) =>
+  fc.oneof(fc.constant(undefined), fc.constantFrom(...literals));
+
+const caseArb = fc.record({
+  /** Repositories with the name in the referring stack A and in stack B. */
+  inA: fc.nat({ max: 2 }),
+  inB: fc.nat({ max: 2 }),
+  placeB: fc.nat({ max: PLACES.length - 1 }),
+  /** The ARN's region and account: undefined is the pseudo parameter. */
+  region: fieldArb(["ap-northeast-1", "us-east-1"]),
+  account: fieldArb(["123456789012", "210987654321"]),
+  sub: fc.boolean(),
+  /** Whether the other repositories hold the name, or the referred name differs from all. */
+  shared: fc.boolean(),
+});
+
+const NAME = "app/web";
+
+function arn(region: string | undefined, account: string | undefined, sub: boolean): Json {
+  if (sub)
+    return {
+      "Fn::Sub": `arn:\${AWS::Partition}:ecr:${region ?? "${AWS::Region}"}:${account ?? "${AWS::AccountId}"}:repository/${NAME}`,
+    };
+  return {
+    "Fn::Join": [
+      "",
+      [
+        "arn:",
+        { Ref: "AWS::Partition" },
+        ":ecr:",
+        region ?? { Ref: "AWS::Region" },
+        ":",
+        account ?? { Ref: "AWS::AccountId" },
+        `:repository/${NAME}`,
+      ],
+    ],
+  };
+}
+
+const repos = (count: number, name: string): Record<string, TestResource> =>
+  Object.fromEntries(
+    Array.from({ length: count }, (_, k) => [
+      `Repo${k}`,
+      {
+        type: "AWS::ECR::Repository",
+        path: `Repo${k}/Resource`,
+        properties: { RepositoryName: name },
+      },
+    ]),
+  );
+
+const environment = (place: (typeof PLACES)[number]) =>
+  place === undefined ? {} : { environment: `aws://${place.account}/${place.region}` };
+
+function stacks(c: CaseValue, resource: Json, name: string): Record<string, TestStack> {
+  return {
+    A: {
+      ...environment(HERE),
+      resources: {
+        ...repos(c.inA, name),
+        Fn: {
+          type: "AWS::Lambda::Function",
+          path: "Fn/Resource",
+          properties: { Role: { "Fn::GetAtt": ["Role", "Arn"] } },
+        },
+        Role: { type: "AWS::IAM::Role", path: "Fn/Role/Resource" },
+        Policy: {
+          type: "AWS::IAM::Policy",
+          path: "Fn/Role/Policy/Resource",
+          properties: {
+            Roles: [{ Ref: "Role" }],
+            PolicyDocument: {
+              Statement: [{ Effect: "Allow", Action: "ecr:BatchGetImage", Resource: resource }],
+            },
+          },
+        },
+      },
+    },
+    B: { ...environment(PLACES[c.placeB]), resources: repos(c.inB, name) },
+  };
+}
+
+type CaseValue = {
+  inA: number;
+  inB: number;
+  placeB: number;
+  region: string | undefined;
+  account: string | undefined;
+  sub: boolean;
+  shared: boolean;
+};
+
+/** The repositories the ARN names where they are deployed, computed apart from the generator. */
+function eligible(c: CaseValue): string[] {
+  const inA = Array.from({ length: c.inA }, (_, k) => `a.repo${k}`).filter(
+    () =>
+      (c.region === undefined || c.region === HERE.region) &&
+      (c.account === undefined || c.account === HERE.account),
+  );
+  const place = PLACES[c.placeB];
+  const inB = Array.from({ length: c.inB }, (_, k) => `b.repo${k}`).filter(
+    () =>
+      place !== undefined &&
+      (c.region ?? HERE.region) === place.region &&
+      (c.account ?? HERE.account) === place.account,
+  );
+  return [...inA, ...inB];
+}
+
+const relationsTo = (model: string) =>
+  [...model.matchAll(/^\s+(\S+) -\[\w+\]-> (\S+) \{$/gm)].map(([, from, to]) => `${from} -> ${to}`);
+
+describe("references by name", () => {
+  it("INV-41: an IAM resource ARN of literals and pseudo parameters that names a repository resolves to it exactly when one repository of the assembly has that name where the ARN points, with confidence medium and the name as evidence; otherwise the output is as if no resource had that name", () => {
+    fc.assert(
+      fc.property(caseArb, (c: CaseValue) => {
+        const value = arn(c.region, c.account, c.sub);
+        const named = generate(multiStackAssembly(stacks(c, value, c.shared ? NAME : "other")));
+        const found = c.shared ? eligible(c) : [];
+        if (found.length === 1) {
+          const [target] = found as [string];
+          const from = target.startsWith("a.") ? "fn" : "a.fn";
+          const to = target.startsWith("a.") ? target.slice(2) : target;
+          expect(relationsTo(named.model)).toEqual([`${from} -> ${to}`]);
+          expect(named.model).toContain("confidence 'medium'");
+          expect(named.model).toMatch(
+            /evidence 'Repo\d: AWS::ECR::Repository RepositoryName app\/web'/,
+          );
+          expect(named.warnings.filter((w) => w.includes("not in this stack"))).toEqual([]);
+          if (target.startsWith("a.")) {
+            const ref = generate(
+              multiStackAssembly(
+                stacks(c, { "Fn::GetAtt": [`Repo${target.slice(-1)}`, "Arn"] }, NAME),
+              ),
+            );
+            expect(
+              named.model
+                .replace("confidence 'medium'", "confidence 'high'")
+                .replace(/\n\s+evidence 'Repo\d: AWS::ECR::Repository[^\n]*/, ""),
+            ).toBe(ref.model);
+          }
+        } else {
+          const unnamed = generate(multiStackAssembly(stacks(c, value, "other")));
+          expect(named.model).toBe(unnamed.model);
+          expect(named.warnings).toEqual(unnamed.warnings);
+          expect(relationsTo(named.model)).toEqual([]);
+        }
+      }),
+    );
+  });
+});

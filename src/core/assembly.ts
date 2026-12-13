@@ -18,6 +18,10 @@ export interface StackLayout {
   readonly templateFile: string;
   /** `properties.stackName` of the artifact, which CDK writes when it differs from the artifact id. */
   readonly stackName?: string;
+  /** The account of the artifact's `environment`, absent when it is not known at synth time. */
+  readonly account?: string;
+  /** The region of the artifact's `environment`, absent when it is not known at synth time. */
+  readonly region?: string;
 }
 
 export interface StackTemplate {
@@ -238,6 +242,10 @@ function walk(get: (file: string) => Json | undefined): Assembly | undefined {
       if (artifact.type === "aws:cloudformation:stack") {
         const properties = expectObject(artifact.properties, `${what} properties`);
         const stackName = optionalString(properties.stackName);
+        const [, account, region] =
+          /^aws:\/\/(?:unknown-account|([^/]+))\/(?:unknown-region|(.+))$/.exec(
+            optionalString(artifact.environment) ?? "",
+          ) ?? [];
         layouts.push({
           layout: {
             artifactId: id,
@@ -248,6 +256,8 @@ function walk(get: (file: string) => Json | undefined): Assembly | undefined {
               relativeFile(properties.templateFile, `${what} properties.templateFile`),
             ),
             ...(stackName === undefined ? {} : { stackName }),
+            ...(account === undefined ? {} : { account }),
+            ...(region === undefined ? {} : { region }),
           },
           manifest: file,
           assetManifests: listed.filter(

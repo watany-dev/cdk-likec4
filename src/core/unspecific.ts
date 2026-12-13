@@ -48,7 +48,7 @@ const MORE_FORMATS: ReadonlyMap<string, readonly string[]> = new Map([
  * `<bucket>/*` names its bucket, and `log-group:<name>:*` its log group.
  */
 export function isWildcardArn(value: Json): boolean {
-  const text = literalText(value, PSEUDO);
+  const text = literalText(value, () => PSEUDO);
   const parts = text?.split(":") ?? [];
   if (parts.length < 6 || parts[0] !== "arn") return false;
   formats ??= new Map(

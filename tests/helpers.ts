@@ -29,6 +29,8 @@ export interface TestStack {
   readonly products?: Record<string, TestProduct>;
   /** `properties.stackName` of the stack's artifact. */
   readonly stackName?: string;
+  /** `environment` of the stack's artifact, such as `aws://123456789012/us-east-1`. */
+  readonly environment?: string;
 }
 
 export interface TestProduct {
@@ -217,6 +219,7 @@ export function stagedAssembly(stages: Record<string, Record<string, TestStack>>
           const artifact = {
             type: "aws:cloudformation:stack",
             displayName: root.path,
+            ...(each.environment === undefined ? {} : { environment: each.environment }),
             properties: {
               templateFile: `${stack}.template.json`,
               ...(each.stackName === undefined ? {} : { stackName: each.stackName }),
