@@ -20,8 +20,8 @@ import { main } from "../src/cli/main.js";
 import { generate } from "../src/core/index.js";
 import { libraryIam } from "../src/core/internal.js";
 import { inferIam } from "../src/core/infer-iam.js";
-import { parseTree } from "../src/core/assembly.js";
-import type { TreeNode } from "../src/core/assembly.js";
+import { parseTree, readAssembly } from "../src/core/assembly.js";
+import type { Template, TreeNode } from "../src/core/assembly.js";
 import { constructPath } from "../src/core/ir.js";
 import type { Json } from "../src/core/ir.js";
 import { assembly, foldOnly } from "./helpers.js";
@@ -153,12 +153,45 @@ describe("warnings on roles that library constructs create", () => {
   });
 });
 
+const loadedTemplate = (outdir: string): Template =>
+  readAssembly(loadAssembly(outdir).files).stacks[0]!.templates[0]!.template;
+
+describe("the same warning text from two stacks", () => {
+  it("is listed once, and not counted in the summary when one stack lists it", () => {
+    const outdir = mkdtempSync(join(tmpdir(), "cdk-likec4-library-iam-twice-"));
+    dirs.push(outdir);
+    const app = new App({ outdir, analyticsReporting: false });
+    const user = new Stack(app, "A", { env });
+    const worker = new Construct(user, "Worker");
+    const role = new Role(worker, "ServiceRole", {
+      assumedBy: new ServicePrincipal("lambda.amazonaws.com"),
+    });
+    role.addToPolicy(xray());
+    new Function(worker, "Fn", {
+      ...lambda,
+      code: Code.fromInline("exports.handler = async () => {};"),
+      role,
+    });
+    new Function(new Stack(app, "B", { env }), "Worker", {
+      ...lambda,
+      code: Code.fromInline("exports.handler = async () => {};"),
+      tracing: Tracing.ACTIVE,
+    });
+    app.synth();
+    const { warnings, unlisted } = generate(loadAssembly(outdir));
+    expect(warnings).toEqual([
+      'IAM policy WorkerServiceRoleDefaultPolicyAE71B5FA: Resource "*" for xray:PutTraceSegments, xray:PutTelemetryRecords; no relation inferred.',
+    ]);
+    expect(unlisted).toEqual([]);
+  });
+});
+
 describe("libraryIam", () => {
   it("names the roles a library construct creates, their DefaultPolicy, and no user role or policy", () => {
     const outdir = synthApp();
     const tree = parseTree(loadAssembly(outdir).files["tree.json"] as never);
     const stack = tree.children.find((node) => node.id === "S");
-    const { roles, policies } = libraryIam(stack as never);
+    const { roles, policies } = libraryIam(stack as never, loadedTemplate(outdir));
     expect([...roles]).toEqual(["FnServiceRoleB9001A96"]);
     expect([...policies]).toEqual(["FnServiceRoleDefaultPolicyC6A839BF"]);
   });
@@ -179,6 +212,17 @@ const node = (
 const ROLE = "aws-cdk-lib.aws_iam.Role";
 const POLICY = "aws-cdk-lib.aws_iam.Policy";
 const cfn = (path: string, logicalId: string) => node(`${path}/Resource`, "x.Cfn", [], logicalId);
+const all = (tree: TreeNode): TreeNode[] => [tree, ...tree.children.flatMap(all)];
+/** The template of the L1 nodes of a tree, as CDK writes it without path metadata. */
+const templateOf = (tree: TreeNode): Template => ({
+  resources: all(tree)
+    .filter((each) => each.logicalId !== undefined)
+    .map((each) => ({ logicalId: each.logicalId as string, type: "X", properties: {} })),
+  exports: [],
+  outputs: [],
+  nestedStacks: [],
+  products: [],
+});
 
 describe("libraryIam on construct trees", () => {
   const roleWithPolicy = (scope: string, scopeFqn: string | undefined, id: string) =>
@@ -198,7 +242,7 @@ describe("libraryIam on construct trees", () => {
         node("S/Svc/Own", "aws-cdk-lib.aws_iam.ManagedPolicy", [cfn("S/Svc/Own", "SvcPolicy")]),
       ]),
     ]);
-    const { roles, policies } = libraryIam(stack);
+    const { roles, policies } = libraryIam(stack, templateOf(stack));
     expect([...roles]).toEqual(["LibRole"]);
     expect([...policies].sort()).toEqual(["LibPolicy", "SvcPolicy"]);
   });
@@ -210,6 +254,8 @@ describe("libraryIam on construct trees", () => {
       "aws-cdk-lib.Stage",
       "aws-cdk-lib.Stack",
       "aws-cdk-lib.NestedStack",
+      "aws-cdk-lib.aws_servicecatalog.ProductStack",
+      "aws-cdk-lib.Resource",
       undefined,
     ]) {
       const stack = node("S", "aws-cdk-lib.Stack", [
@@ -219,9 +265,46 @@ describe("libraryIam on construct trees", () => {
           node("S/Lib/Other", "some-lib.Policyish", [cfn("S/Lib/Other", "NotAPolicy")]),
         ]),
       ]);
-      const { roles, policies } = libraryIam(stack);
+      const { roles, policies } = libraryIam(stack, templateOf(stack));
       expect([...roles, ...policies]).toEqual([]);
     }
+  });
+
+  it("reads the template's own resources by their path, not a nested stack's namesakes", () => {
+    const user = roleWithPolicy("S/Worker", "constructs.Construct", "Same");
+    const nested = node("S/Nested", "aws-cdk-lib.NestedStack", [
+      roleWithPolicy("S/Nested/Worker", "aws-cdk-lib.aws_lambda.Function", "Same"),
+    ]);
+    const stack = node("S", "aws-cdk-lib.Stack", [user, nested]);
+    const parent: Template = {
+      resources: [
+        {
+          logicalId: "SameRole",
+          type: "AWS::IAM::Role",
+          path: constructPath("S/Worker/Same/Resource"),
+          properties: {},
+        },
+      ],
+      exports: [],
+      outputs: [],
+      nestedStacks: [],
+      products: [],
+    };
+    expect(libraryIam(stack, parent).roles.size).toBe(0);
+    const child: Template = {
+      ...parent,
+      resources: [
+        { ...parent.resources[0]!, path: constructPath("S/Nested/Worker/Same/Resource") },
+      ],
+    };
+    expect([...libraryIam(nested, child).roles]).toEqual(["SameRole"]);
+    // A resource the tree does not hold names no construct.
+    expect(
+      libraryIam(stack, {
+        ...parent,
+        resources: [{ ...parent.resources[0]!, path: constructPath("S/Gone/Resource") }],
+      }).roles.size,
+    ).toBe(0);
   });
 });
 

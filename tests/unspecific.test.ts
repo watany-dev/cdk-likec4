@@ -60,6 +60,10 @@ describe("isWildcardArn", () => {
       true,
     );
     expect(isWildcardArn("arn:aws:s3:::*")).toBe(true);
+    expect(isWildcardArn("arn:aws:logs:us-east-1:123456789012:log-group:/aws/codebuild/*:*")).toBe(
+      true,
+    );
+    expect(isWildcardArn("arn:aws:secretsmanager:us-east-1:123456789012:secret:db-*")).toBe(true);
   });
 
   it("is false for a named resource, even with a wildcard below it", () => {
@@ -69,6 +73,14 @@ describe("isWildcardArn", () => {
     expect(isWildcardArn("arn:aws:logs:us-east-1:123456789012:log-group:app:log-stream:*")).toBe(
       false,
     );
+    // `:*` after a log group name grants its streams; the name itself is specific.
+    expect(isWildcardArn("arn:aws:logs:us-east-1:123456789012:log-group:/aws/lambda/fn:*")).toBe(
+      false,
+    );
+    // Secrets Manager adds six random characters to a secret's name; `-??????` stands for them.
+    expect(
+      isWildcardArn("arn:aws:secretsmanager:us-east-1:123456789012:secret:db-password-??????"),
+    ).toBe(false);
   });
 
   it("is false for anything but an ARN of text and pseudo parameters", () => {

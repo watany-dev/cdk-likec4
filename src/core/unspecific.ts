@@ -51,9 +51,20 @@ function literalText(value: Json | undefined): string | undefined {
 }
 
 /**
+ * Suffixes of a resource name that name no other resource: `:*` after a log group (its streams,
+ * which the ARN formats do not list), and the six random characters Secrets Manager adds to a
+ * secret's name.
+ */
+const QUALIFIERS: ReadonlyMap<string, RegExp> = new Map([
+  ["logs", /:\*$/],
+  ["secretsmanager", /-\?{6}$/],
+]);
+
+/**
  * Whether the value is an ARN, built only from text and pseudo parameters, whose resource name has a
  * wildcard: under every ARN format of its service that it matches, the first variable after the
- * account (`key/*`, `log-group:/aws/lambda/*`) holds `*` or `?`. `<bucket>/*` names its bucket.
+ * account (`key/*`, `log-group:/aws/lambda/*`) holds `*` or `?`, apart from `QUALIFIERS`.
+ * `<bucket>/*` names its bucket, and `log-group:<name>:*` its log group.
  */
 export function isWildcardArn(value: Json): boolean {
   const text = literalText(value);
@@ -65,11 +76,13 @@ export function isWildcardArn(value: Json): boolean {
       return [service, each.map(formatRegExp)];
     }),
   );
+  const service = parts[2] as string;
   const resource = parts.slice(5).join(":");
-  const names = (formats.get(parts[2] as string) ?? [])
+  const qualifier = QUALIFIERS.get(service);
+  const names = (formats.get(service) ?? [])
     .map((format) => format.exec(resource))
     .filter((match) => match !== null)
-    .map((match) => match[1] ?? "");
+    .map((match) => (match[1] ?? "").replace(qualifier ?? /$^/, ""));
   return names.length > 0 && names.every((name) => /[*?]/.test(name));
 }
 

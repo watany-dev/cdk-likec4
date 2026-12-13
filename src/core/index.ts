@@ -129,13 +129,13 @@ function cdkPipelinesSummary(
   );
 }
 
+/** `iam` and `keys` are distinct and masked. */
 function unlistedSummary(iam: readonly string[], keys: readonly string[]): string[] {
-  const count = (warnings: readonly string[]) => new Set(warnings.map(maskAccountIds)).size;
   return [
     ...(iam.length === 0
       ? []
       : [
-          `IAM warnings on roles that library constructs create are not listed (${count(iam)}); ` +
+          `IAM warnings on roles that library constructs create are not listed (${iam.length}); ` +
             'their statements name no specific resource (Resource "*" for actions that take no ' +
             "resource, or ARNs with a wildcard in the resource name). They come from the constructs, " +
             "and from any such statement your code adds to those roles (addToRolePolicy, " +
@@ -144,7 +144,7 @@ function unlistedSummary(iam: readonly string[], keys: readonly string[]): strin
     ...(keys.length === 0
       ? []
       : [
-          `References to AWS managed KMS keys (alias/aws/*) are not listed (${count(keys)}); ` +
+          `References to AWS managed KMS keys (alias/aws/*) are not listed (${keys.length}); ` +
             "those keys are in no stack. Run with --verbose to list them.",
         ]),
   ];
@@ -170,7 +170,7 @@ export function generate(input: GenerateInput): GenerateResult {
         each.file,
         pipelineByDefaultPolicy(roots[index] as TreeNode, each.template),
       );
-      libraries.set(each.file, libraryIam(roots[index] as TreeNode));
+      libraries.set(each.file, libraryIam(roots[index] as TreeNode, each.template));
       return { ...each, template };
     });
     const model = extract(layout, tree, visible);
@@ -242,20 +242,27 @@ export function generate(input: GenerateInput): GenerateResult {
     .filter((result) => !iam.some((each) => each === result))
     .flatMap((result) => result.unlisted ?? []);
   const distinct = (list: readonly string[]) => [...new Set(list.map(maskAccountIds))].sort();
-  const shown = distinct([
+  const listed = distinct([
     ...warnings,
     ...drawn.flatMap((stack) => stack.warnings),
     ...results.flatMap((result) => result.warnings),
-    ...cdkPipelinesSummary(iam.flatMap((result) => result.cdkPipelines)),
-    ...unlistedSummary(unlistedIam, unlistedKeys),
+  ]);
+  // A text that one stack lists is not summed up from another, so the counts match --verbose.
+  const unlisted = (list: readonly string[]) =>
+    distinct(list).filter((warning) => !listed.includes(warning));
+  const pipelines = iam.flatMap((result) => result.cdkPipelines);
+  const shown = distinct([
+    ...listed,
+    ...cdkPipelinesSummary(pipelines),
+    ...unlistedSummary(unlisted(unlistedIam), unlisted(unlistedKeys)),
   ]);
   return {
     model: emit(merged.stacks, onePerDirection(edges)),
     warnings: shown,
-    unlisted: distinct([
-      ...iam.flatMap((result) => result.cdkPipelines.map(([, warning]) => warning)),
+    unlisted: unlisted([
+      ...pipelines.map(([, warning]) => warning),
       ...unlistedIam,
       ...unlistedKeys,
-    ]).filter((warning) => !shown.includes(warning)),
+    ]),
   };
 }

@@ -19,7 +19,8 @@ const formats = new Map();
 for (let i = 0; i < services.length; i += 16) {
   const batch = await Promise.all(services.slice(i, i + 16).map(({ url }) => json(url)));
   for (const service of batch) {
-    const actions = service.Actions.filter((action) => (action.Resources ?? []).length === 0)
+    const actions = (service.Actions ?? [])
+      .filter((action) => (action.Resources ?? []).length === 0)
       .map((action) => action.Name)
       .sort(byName);
     if (actions.length > 0) lines.push(`${service.Name}:${actions.join(" ")}`);
