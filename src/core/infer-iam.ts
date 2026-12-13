@@ -75,7 +75,7 @@ interface Grant {
   readonly from: ConstructPath;
   readonly to: ConstructPath;
   readonly actionsByPolicy: Map<string, Set<string>>;
-  /** Evidence of each resource that a statement names only by its name (INV-41). */
+  /** Evidence of each resource that a statement names only by its name (INV-42). */
   readonly names: Set<string>;
   /** Whether a statement names the target by `Ref`, `Fn::GetAtt` or an import. */
   byRef: boolean;

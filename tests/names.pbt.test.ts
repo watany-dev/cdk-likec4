@@ -121,7 +121,7 @@ const relationsTo = (model: string) =>
   [...model.matchAll(/^\s+(\S+) -\[\w+\]-> (\S+) \{$/gm)].map(([, from, to]) => `${from} -> ${to}`);
 
 describe("references by name", () => {
-  it("INV-41: an IAM resource ARN of literals and pseudo parameters that names a repository resolves to it exactly when one repository of the assembly has that name where the ARN points, with confidence medium and the name as evidence; otherwise the output is as if no resource had that name", () => {
+  it("INV-42: an IAM resource ARN of literals and pseudo parameters that names a repository resolves to it exactly when one repository of the assembly has that name where the ARN points, with confidence medium and the name as evidence; otherwise the output is as if no resource had that name", () => {
     fc.assert(
       fc.property(caseArb, (c: CaseValue) => {
         const value = arn(c.region, c.account, c.sub);
