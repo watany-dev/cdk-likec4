@@ -351,6 +351,74 @@ describe("emit", () => {
       ].join("\n"),
     );
   });
+  it("leaves CDK internals out of every other view and gives them a view of their own, framed by the stack", () => {
+    const text = emit(
+      [
+        folded([
+          ["Fn", "function"],
+          ["Errors", "alarm"],
+          ["Key", "key"],
+          ["Seed", "internal"],
+          ["LogRetention", "internal"],
+        ]),
+      ],
+      [
+        edge("Stack/Fn", "Stack/Key", "uses", ["P: kms:Decrypt"]),
+        {
+          ...edge("Stack/Seed", "Stack/Fn", "invoke", ["Seed: Custom::Seed"]),
+          via: "service-token",
+        },
+        {
+          ...edge("Stack/Fn", "Stack/LogRetention", "invoke", ["R: Custom::LogRetention"]),
+          via: "service-token",
+        },
+      ],
+    );
+    expect(declarations(text)).toContain("element internal");
+    expect(text).toContain("        via 'service-token'\n");
+    expect(text.slice(text.indexOf("views {"))).toBe(
+      [
+        "views {",
+        "  view index of stack {",
+        "    include *",
+        "    exclude stack.* where kind is internal",
+        "    exclude stack.* where kind is alarm",
+        "    exclude stack.* where kind is key",
+        "  }",
+        "",
+        "  view internals of stack {",
+        "    title 'Internals'",
+        "    group 'Stack' {",
+        "      include stack.* where kind is internal",
+        "      include stack.* -> * where source.kind is internal",
+        "      include * -> stack.* where target.kind is internal",
+        "    }",
+        "  }",
+        "",
+        "  view alarms of stack {",
+        "    title 'Alarms'",
+        "    include stack.* where kind is alarm",
+        "    include stack.* -> * where source.kind is alarm",
+        "    include * -> stack.* where target.kind is alarm",
+        "    exclude * -> * where source.kind is internal",
+        "    exclude * -> * where target.kind is internal",
+        "  }",
+        "",
+        "  view encryption of stack {",
+        "    title 'Encryption'",
+        "    include stack.* where kind is key",
+        "    include * -> stack.* where target.kind is key",
+        "    include stack.* -> * where source.kind is key",
+        "    exclude * -> * where source.kind is internal",
+        "    exclude * -> * where target.kind is internal",
+        "    exclude * -> * where source.kind is alarm",
+        "    exclude * -> * where target.kind is alarm",
+        "  }",
+        "}",
+        "",
+      ].join("\n"),
+    );
+  });
   describe("frames in the default view", () => {
     const indexView = (text: string) => {
       const start = text.indexOf("  view index of");
@@ -723,7 +791,7 @@ describe("emit", () => {
       );
       expect(run("Api", "Team/Api")).toThrow(/^Stacks Api and Team\/Api both normalize/);
     });
-    it.each(["Index", "Alarms", "Encryption"])(
+    it.each(["Index", "Alarms", "Encryption", "Internals"])(
       "stops on a stack whose module id names a view of several stacks (%s)",
       (stack) => {
         const id = stack.toLowerCase();
@@ -908,6 +976,74 @@ describe("emit", () => {
           "    include * -> ops.* where target.kind is key",
           "    include ops.* -> * where source.kind is key",
           "    exclude * where kind is module",
+          "  }",
+          "}",
+          "",
+        ].join("\n"),
+      );
+    });
+    it("gathers the CDK internals of several stacks into one view, with a frame titled by each stack", () => {
+      const model = emit(
+        [
+          folded([["Fn", "function"]], "Api"),
+          folded(
+            [
+              ["Table", "database"],
+              ["AutoDelete", "internal"],
+            ],
+            "Data",
+          ),
+          folded([["Seed", "internal"]], "Ops"),
+        ],
+        [
+          edge("Api/Fn", "Data/Table", "write", ["P: dynamodb:PutItem"]),
+          {
+            ...edge("Data/Table", "Data/AutoDelete", "invoke", ["A: Custom::AutoDelete"]),
+            via: "service-token",
+          },
+        ],
+      );
+      expect(model.slice(model.indexOf("views {"))).toBe(
+        [
+          "views {",
+          "  view index {",
+          "    include *",
+          "    exclude * -> * where source.kind is internal",
+          "    exclude * -> * where target.kind is internal",
+          "  }",
+          "",
+          "  view api of api {",
+          "    include *",
+          "    exclude * -> * where source.kind is internal",
+          "    exclude * -> * where target.kind is internal",
+          "  }",
+          "",
+          "  view data of data {",
+          "    include *",
+          "    exclude data.* where kind is internal",
+          "    exclude * -> * where source.kind is internal",
+          "    exclude * -> * where target.kind is internal",
+          "  }",
+          "",
+          "  view ops of ops {",
+          "    include *",
+          "    exclude ops.* where kind is internal",
+          "    exclude * -> * where source.kind is internal",
+          "    exclude * -> * where target.kind is internal",
+          "  }",
+          "",
+          "  view internals {",
+          "    title 'Internals'",
+          "    group 'Data' {",
+          "      include data.* where kind is internal",
+          "      include data.* -> * where source.kind is internal",
+          "      include * -> data.* where target.kind is internal",
+          "    }",
+          "    group 'Ops' {",
+          "      include ops.* where kind is internal",
+          "      include ops.* -> * where source.kind is internal",
+          "      include * -> ops.* where target.kind is internal",
+          "    }",
           "  }",
           "}",
           "",
