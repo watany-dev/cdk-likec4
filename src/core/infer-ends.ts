@@ -39,6 +39,10 @@ export const at = (resource: CfnResource, path: string, ...more: readonly string
   values: [path, ...more].flatMap((each) => dig(resource.properties, each.split("."))),
 });
 
+type Naming =
+  | { readonly byRef: true }
+  | { readonly byRef: false; readonly nameEvidence: readonly string[] };
+
 export interface Relation {
   readonly kind: Edge["kind"];
   readonly via: Edge["via"];
@@ -58,17 +62,20 @@ export function inferFromEnds(
     const ids = referencedIds(value);
     return ids.length > 0 && ids.every((id) => hidden.has(id));
   };
-  /** Each element an end names, with the evidence of the names that alone name it. */
-  const elementsOf = (end: End): Map<ConstructPath, string[]> => {
-    const elements = new Map<ConstructPath, string[]>();
+  const elementsOf = (end: End): Map<ConstructPath, Naming> => {
+    const elements = new Map<ConstructPath, Naming>();
     for (const value of end.values) {
       const byRef = referencedIds(value)
         .map((id) => absorbedBy.get(id))
         .filter((element) => element !== undefined);
-      for (const element of byRef) elements.set(element, []);
-      const byName = byRef.length === 0 ? named(value, true) : undefined;
-      if (byName !== undefined && elements.get(byName.element)?.length !== 0)
-        elements.set(byName.element, [...(elements.get(byName.element) ?? []), byName.evidence]);
+      for (const element of byRef) elements.set(element, { byRef: true });
+      const byName = byRef.length === 0 ? named(value) : undefined;
+      const naming = byName === undefined ? undefined : elements.get(byName.element);
+      if (byName !== undefined && naming?.byRef !== true)
+        elements.set(byName.element, {
+          byRef: false,
+          nameEvidence: [...(naming?.nameEvidence ?? []), byName.evidence],
+        });
     }
     return elements;
   };
@@ -81,7 +88,7 @@ export function inferFromEnds(
       from: ConstructPath;
       to: ConstructPath;
       evidence: Set<string>;
-      names: Set<string>;
+      nameEvidence: Set<string>;
       byRef: boolean;
     }
   >();
@@ -103,32 +110,34 @@ export function inferFromEnds(
         );
         continue;
       }
-      for (const [from, fromNames] of sources) {
-        for (const [to, toNames] of [...targets].filter(([target]) => target !== from)) {
+      for (const [from, fromNaming] of sources) {
+        for (const [to, toNaming] of [...targets].filter(([target]) => target !== from)) {
           const key = JSON.stringify([from, to]);
           const pair = evidenceByPair.get(key) ?? {
             from,
             to,
             evidence: new Set<string>(),
-            names: new Set<string>(),
+            nameEvidence: new Set<string>(),
             byRef: false,
           };
           pair.evidence.add(`${resource.logicalId}: ${resource.type}`);
-          const names = [...fromNames, ...toNames];
-          for (const name of names) pair.names.add(name);
-          if (names.length === 0) pair.byRef = true;
+          for (const naming of [fromNaming, toNaming])
+            if (!naming.byRef) for (const each of naming.nameEvidence) pair.nameEvidence.add(each);
+          if (fromNaming.byRef && toNaming.byRef) pair.byRef = true;
           evidenceByPair.set(key, pair);
         }
       }
     }
 
-  const edges = [...evidenceByPair.values()].map(({ from, to, evidence, names, byRef }): Edge => ({
-    from,
-    to,
-    kind: relation.kind,
-    via: relation.via,
-    confidence: byRef ? relation.confidence : "medium",
-    evidence: [...evidence, ...[...names].sort()],
-  }));
+  const edges = [...evidenceByPair.values()].map(
+    ({ from, to, evidence, nameEvidence, byRef }): Edge => ({
+      from,
+      to,
+      kind: relation.kind,
+      via: relation.via,
+      confidence: byRef ? relation.confidence : "medium",
+      evidence: [...evidence, ...[...nameEvidence].sort()],
+    }),
+  );
   return { edges, warnings, unlisted };
 }

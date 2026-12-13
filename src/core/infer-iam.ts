@@ -75,9 +75,7 @@ interface Grant {
   readonly from: ConstructPath;
   readonly to: ConstructPath;
   readonly actionsByPolicy: Map<string, Set<string>>;
-  /** Evidence of each resource that a statement names only by its name (INV-42). */
-  readonly names: Set<string>;
-  /** Whether a statement names the target by `Ref`, `Fn::GetAtt` or an import. */
+  readonly nameEvidence: Set<string>;
   byRef: boolean;
 }
 
@@ -248,7 +246,7 @@ export interface LibraryIam {
 }
 
 function newGrant(from: ConstructPath, to: ConstructPath): Grant {
-  return { from, to, actionsByPolicy: new Map(), names: new Set(), byRef: false };
+  return { from, to, actionsByPolicy: new Map(), nameEvidence: new Set(), byRef: false };
 }
 
 export function inferIam(
@@ -361,7 +359,7 @@ export function inferIam(
         const targets = [...new Set(referencedIds(resource))].filter(
           (id) => ids.has(id) || absorbedBy.has(id),
         );
-        const byName = targets.length === 0 ? named(resource, false) : undefined;
+        const byName = targets.length === 0 ? named(resource) : undefined;
         if (targets.length === 0 && byName === undefined) {
           const ids = referencedIds(resource);
           if (ids.length > 0 && ids.every((id) => hidden.has(id))) continue;
@@ -376,7 +374,7 @@ export function inferIam(
             const key = JSON.stringify([from, byName.element]);
             const grant = grants.get(key) ?? newGrant(from, byName.element);
             add(grant, policy.logicalId, actions);
-            grant.names.add(byName.evidence);
+            grant.nameEvidence.add(byName.evidence);
             grants.set(key, grant);
           }
         for (const id of targets.filter((id) => !artifactStores.has(id))) {
@@ -406,20 +404,22 @@ export function inferIam(
     }
   }
 
-  const edges = [...grants.values()].map(({ from, to, actionsByPolicy, names, byRef }): Edge => {
-    const policies = [...actionsByPolicy].sort(([a], [b]) => (a < b ? -1 : 1));
-    return {
-      from,
-      to,
-      kind: kindFor(policies.flatMap(([, actions]) => [...actions])),
-      via: "iam",
-      confidence: byRef ? "high" : "medium",
-      evidence: [
-        ...policies.map(([id, actions]) => `${id}: ${[...actions].sort().join(", ")}`),
-        ...[...names].sort(),
-      ],
-    };
-  });
+  const edges = [...grants.values()].map(
+    ({ from, to, actionsByPolicy, nameEvidence, byRef }): Edge => {
+      const policies = [...actionsByPolicy].sort(([a], [b]) => (a < b ? -1 : 1));
+      return {
+        from,
+        to,
+        kind: kindFor(policies.flatMap(([, actions]) => [...actions])),
+        via: "iam",
+        confidence: byRef ? "high" : "medium",
+        evidence: [
+          ...policies.map(([id, actions]) => `${id}: ${[...actions].sort().join(", ")}`),
+          ...[...nameEvidence].sort(),
+        ],
+      };
+    },
+  );
   edges.sort((a, b) => (a.from < b.from || (a.from === b.from && a.to < b.to) ? -1 : 1));
   // Each joins the event source relation of its mapping, which sorts the evidence.
   const triggerEdges = [...triggers.values()].map(({ from, to, actionsByPolicy }): Edge => ({

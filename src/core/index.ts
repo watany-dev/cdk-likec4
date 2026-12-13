@@ -53,14 +53,17 @@ export interface GenerateResult {
 }
 
 const RANK: Readonly<Record<Edge["confidence"], number>> = { high: 0, medium: 1, low: 2 };
+const rank = (edge: Edge) =>
+  edge.via === "pipeline" && edge.kind === "uses" ? 3 : RANK[edge.confidence];
 
 /**
- * Edges in priority order; of each direction the first edge of the highest confidence wins, and
- * later edges of the same kind and `via` add their evidence to it.
+ * Edges in priority order. Of each direction the first edge of the highest confidence wins, a
+ * pipeline's build `uses` only when nothing else is left, and later edges of the same kind and
+ * `via` add their evidence to it.
  */
 function onePerDirection(edges: readonly Edge[]): Edge[] {
   const taken = new Map<string, Edge>();
-  const ranked = [...edges].sort((a, b) => RANK[a.confidence] - RANK[b.confidence]);
+  const ranked = [...edges].sort((a, b) => rank(a) - rank(b));
   for (const edge of ranked) {
     const key = JSON.stringify([edge.from, edge.to]);
     const kept = taken.get(key);
@@ -278,8 +281,8 @@ function build(input: GenerateInput): {
   const places = stacks.flatMap(({ stack: { layout, templates } }) =>
     templates.map(({ product }): Place =>
       product === undefined
-        ? { stack: layout.stackPath, account: layout.account, region: layout.region }
-        : { stack: product },
+        ? { deployGroup: layout.stackPath, account: layout.account, region: layout.region }
+        : { deployGroup: product },
     ),
   );
   const lookup = nameLookup(

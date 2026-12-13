@@ -29,7 +29,6 @@ export interface TestStack {
   readonly products?: Record<string, TestProduct>;
   /** `properties.stackName` of the stack's artifact. */
   readonly stackName?: string;
-  /** `environment` of the stack's artifact, such as `aws://123456789012/us-east-1`. */
   readonly environment?: string;
 }
 

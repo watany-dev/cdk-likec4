@@ -59,7 +59,6 @@ describe("CDK Pipelines", () => {
     const { model } = generate(loadAssembly(synthPipeline()));
     expect(arrows(model)).toEqual([
       "  tools.pipelinePipeline -[deploy]-> api {",
-      // The pipeline's role names the support stack's replication bucket by its name (INV-42).
       "  tools.pipelinePipeline -[readwrite]-> crossRegionStackUsEast1.defaultCrossRegionCodePipelineReplicationBucket {",
       "  tools.pipelinePipeline -[deploy]-> edge {",
     ]);

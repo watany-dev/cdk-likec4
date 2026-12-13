@@ -164,7 +164,6 @@ describe("references by name", () => {
     expect(resolved(repoArn(), HERE)).toBe(true);
     expect(resolved(repoArn("app/web", { Ref: "AWS::Region" }), HERE)).toBe(true);
     expect(resolved(repoArn("app/web", "us-east-1"), EAST)).toBe(true);
-    // Another region, another account, or a stack whose environment is not known.
     expect(resolved(repoArn("app/web", { Ref: "AWS::Region" }), EAST)).toBe(false);
     expect(resolved(repoArn(), EAST)).toBe(false);
     expect(resolved(repoArn("app/web", "ap-northeast-1", "210987654321"), HERE)).toBe(false);
@@ -223,11 +222,9 @@ describe("references by name", () => {
         S: { environment: HERE, resources: { ...repo(), ...policy(repoArn("app/web/x")) } },
       }),
     ).toBe(true);
-    // A name alone is not an IAM resource.
     expect(
       unresolved({ S: { environment: HERE, resources: { ...repo(), ...policy("app/web") } } }),
     ).toBe(true);
-    // The ARN of another service.
     expect(
       unresolved({
         S: {
@@ -241,7 +238,7 @@ describe("references by name", () => {
     ).toBe(true);
   });
 
-  it("resolves a property reference that names a bucket by its name alone", () => {
+  it("resolves a property reference that names a bucket by its ARN", () => {
     const { model, warnings } = run({
       S: {
         environment: HERE,
@@ -251,24 +248,49 @@ describe("references by name", () => {
             path: "Logs/Resource",
             properties: { BucketName: "audit-logs" },
           },
-          Trail: {
-            type: "AWS::CloudTrail::Trail",
-            path: "Trail/Resource",
-            properties: { S3BucketName: "audit-logs", IsLogging: true },
+          Flow: {
+            type: "AWS::EC2::FlowLog",
+            path: "Flow/Resource",
+            properties: { LogDestinationType: "s3", LogDestination: "arn:aws:s3:::audit-logs/vpc" },
           },
         },
       },
     });
     expect(relations(model)).toEqual([
       {
-        from: "trail",
+        from: "flow",
         kind: "write",
         to: "logs",
         confidence: "medium",
-        evidence: ["Trail: AWS::CloudTrail::Trail", "Logs: AWS::S3::Bucket BucketName audit-logs"],
+        evidence: ["Flow: AWS::EC2::FlowLog", "Logs: AWS::S3::Bucket BucketName audit-logs"],
       },
     ]);
     expect(notInStack(warnings)).toEqual([]);
+  });
+
+  it("does not resolve a name alone, which says nothing of the type it names", () => {
+    const { model, warnings } = run({
+      S: {
+        environment: HERE,
+        resources: {
+          ...repo("audit-logs"),
+          Trail: {
+            type: "AWS::CloudTrail::Trail",
+            path: "Trail/Resource",
+            properties: { S3BucketName: "audit-logs", IsLogging: true },
+          },
+          Alarm: {
+            type: "AWS::CloudWatch::Alarm",
+            path: "Alarm/Resource",
+            properties: { Dimensions: [{ Name: "QueueName", Value: "audit-logs" }] },
+          },
+        },
+      },
+    });
+    expect(relations(model)).toEqual([]);
+    expect(notInStack(warnings)).toEqual([
+      "Reference Trail (AWS::CloudTrail::Trail): S3BucketName is not in this stack; no relation inferred.",
+    ]);
   });
 
   it("keeps the Ref-based relation over a name-only one in the same direction", () => {

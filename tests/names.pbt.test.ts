@@ -12,15 +12,12 @@ const fieldArb = (literals: readonly string[]) =>
   fc.oneof(fc.constant(undefined), fc.constantFrom(...literals));
 
 const caseArb = fc.record({
-  /** Repositories with the name in the referring stack A and in stack B. */
   inA: fc.nat({ max: 2 }),
   inB: fc.nat({ max: 2 }),
   placeB: fc.nat({ max: PLACES.length - 1 }),
-  /** The ARN's region and account: undefined is the pseudo parameter. */
   region: fieldArb(["ap-northeast-1", "us-east-1"]),
   account: fieldArb(["123456789012", "210987654321"]),
   sub: fc.boolean(),
-  /** Whether the other repositories hold the name, or the referred name differs from all. */
   shared: fc.boolean(),
 });
 
@@ -100,7 +97,6 @@ type CaseValue = {
   shared: boolean;
 };
 
-/** The repositories the ARN names where they are deployed, computed apart from the generator. */
 function eligible(c: CaseValue): string[] {
   const inA = Array.from({ length: c.inA }, (_, k) => `a.repo${k}`).filter(
     () =>
