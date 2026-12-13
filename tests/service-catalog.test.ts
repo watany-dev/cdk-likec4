@@ -16,7 +16,7 @@ import { afterAll, describe, expect, it } from "vite-plus/test";
 import { loadAssembly } from "../src/cli/load.js";
 import { missingFiles } from "../src/core/assembly.js";
 import { InputError } from "../src/core/errors.js";
-import { generate } from "../src/core/index.js";
+import { explainAssembly, generate } from "../src/core/index.js";
 import type { Json } from "../src/core/ir.js";
 import { multiStackAssembly } from "./helpers.js";
 import type { TestProduct, TestStack } from "./helpers.js";
@@ -53,6 +53,63 @@ describe("Service Catalog products", () => {
     expect(result.model).toContain("        cdkPath 'S/Baseline/Bucket'\n");
     expect(result.model).toContain("        cdkPath 'S/Baseline/Topic'\n");
     expect(result.model).toContain("        cdkPath 'S/Product'\n");
+  });
+
+  it("draws the product depending on each portfolio it is in, and deploying the ProductStack it loads, with no box for the association", () => {
+    const result = generate(
+      multiStackAssembly({
+        S: {
+          resources: {
+            Portfolio: { type: "AWS::ServiceCatalog::Portfolio", path: "Portfolio/Resource" },
+            Link: {
+              type: "AWS::ServiceCatalog::PortfolioProductAssociation",
+              path: "Link",
+              properties: { PortfolioId: { Ref: "Portfolio" }, ProductId: { Ref: "Product" } },
+            },
+          },
+          productStacks: { Baseline: baseline },
+          products: product([{ name: "v1", productStack: "Baseline" }]),
+        },
+      }),
+    );
+    expect(result.warnings).toEqual([]);
+    expect(result.model).not.toContain("cdkPath 'S/Link'");
+    expect(result.model.match(/^ {4}\S+ -\[\w+\]-> .*$/gm)).toEqual([
+      "    product -[deploy]-> baseline {",
+      "    product -[depends]-> portfolio {",
+    ]);
+    expect(result.model).toContain(
+      "evidence 'Product: AWS::ServiceCatalog::CloudFormationProduct LoadTemplateFromURL S.template.Baseline.product.template.json'",
+    );
+    expect(result.model).toContain(
+      "evidence 'Link: AWS::ServiceCatalog::PortfolioProductAssociation'",
+    );
+    expect(result.model).toContain(
+      "    baseline = module 'Baseline' {\n      #generated\n      metadata {\n        cdkPath 'S/Baseline'\n      }\n\n      bucket = bucket 'Bucket' {",
+    );
+  });
+
+  it("explains a ProductStack's element as a module of the elements below it, and the product's deploy relation", () => {
+    const input = multiStackAssembly({
+      S: {
+        resources: {},
+        productStacks: { Baseline: baseline },
+        products: product([{ name: "v1", productStack: "Baseline" }]),
+      },
+    });
+    expect(explainAssembly(input, ["s.baseline"])).toEqual([
+      "module s.baseline",
+      "  cdkPath: S/Baseline",
+      "  elements (2):",
+      "    s.baseline.bucket",
+      "    s.baseline.topic",
+    ]);
+    expect(explainAssembly(input, ["product", "s.baseline"]).slice(0, 4)).toEqual([
+      "relation s.product -[deploy]-> s.baseline",
+      "  via: product",
+      "  confidence: high",
+      "  evidence:",
+    ]);
   });
 
   it("reads a template that several products and versions load once, and draws it once", () => {
@@ -185,7 +242,8 @@ describe("Service Catalog products", () => {
     );
     expect(result.warnings).toEqual([]);
     expect(result.model).toContain("cdkPath 'S/Baseline/Logs'");
-    expect(result.model).not.toContain("-[");
+    // The current template's bucket logs nowhere: only the product's deploy relation is drawn.
+    expect(result.model.match(/-\[\w+\]->.*/g)).toEqual(["-[deploy]-> baseline {"]);
   });
 
   it("does not warn for a version whose template has the current resources of a ProductStack", () => {

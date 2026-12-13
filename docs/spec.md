@@ -124,6 +124,7 @@ interface Edge {
     | "ref"
     | "metric"
     | "pipeline"
+    | "product"
     | "hint";
   confidence: "high" | "medium" | "low";
   evidence: string[]; // 根拠にしたlogicalIdやポリシー文
@@ -156,13 +157,13 @@ L2/L3 constructを論理モデルの要素に、StageとStackをデプロイモ�
 - 同じ論理要素の `cfnTypes` はStageの和集合。kindかアイコンがStageによって変わる場合はエラーで止める。`cdkPath` もStageを除いたパスにする
 - 同じ両端の関係がStageごとにあれば、Stageのconstruct path順で最初のものを残す。両端がStageを除くと同じ要素になる関係は出さない
 - `NestedStack` は親スタックの中のconstructとして扱い、そのリソースは親スタックの `module` に入る。ネストしたスタック自身の `AWS::CloudFormation::Stack` は要素にしない
-- Service Catalog の `ProductStack` も、製品がその今のテンプレートを読むなら、製品を持つスタックの中のconstructとして扱い、そのリソースはそのスタックの `module` に入る。製品と `ProductStack` はそれぞれ要素や枠になる。テンプレートはService Catalogが後で別の場所にデプロイするので、その `Outputs` の `Export` はexportとして数えない
+- Service Catalog の `ProductStack` も、製品がその今のテンプレートを読むなら、製品を持つスタックの中のconstructとして扱い、そのリソースはそのスタックの `module` に入る。ただし `ProductStack` ごとに kind `module` の要素(以下、製品テンプレートの箱)を1つ置き、その配下の要素はその箱の中に入れる(7章)。製品からその箱へ `deploy` の関係を引き(6章「Service Catalog の製品とテンプレート」)、製品が配る中身を矢印1本で示すため。テンプレートはService Catalogが後で別の場所にデプロイするので、その `Outputs` の `Export` はexportとして数えない
 
 **畳み込みの既定規則**
 
 1. 主リソース(子IDが `Resource` または `Default` のL1)を持つconstructを葉要素にする。その配下のリソースはすべて葉要素に吸収する
 2. 主リソースを持たず、葉要素を2つ以上含むconstructをコンテナ要素にする。1つしか含まない場合は葉要素と統合する
-3. 補助リソース(`AWS::IAM::*`、`AWS::Logs::LogGroup`、`AWS::Lambda::Permission`、`AWS::CDK::Metadata`、`Custom::*`、`AWS::CloudFormation::CustomResource`)は単独では要素にしない。CustomResourceは `resourceType` を付けると `Custom::*`、付けないと `AWS::CloudFormation::CustomResource` になるが、どちらも同じく隠す。`ServiceToken` は既定のビューでは推論の根拠にしないので、残すと矢印のない箱になるため。どの要素にも吸収されないものは、`internals` ビューにだけkind `internal` の要素として描く(下の「CDKの内部を描く規則」)。providerのLambdaや `custom_resources.Provider` の要素、利用者のハンドラは残る。ただし、補助型でないリソースがプロパティの中で `Ref` で指すカスタムリソースは、補助型でないリソースと同じく要素にする(INV-39)。カスタムリソースの `Ref` は物理IDで、ほかのリソースがそれを名前として使うなら、カスタムリソースは作ったもの(aws-eks v1の `Custom::AWSCDK-EKS-Cluster` が作るEKSクラスタなど)を表すため。`Ref` はネストしたスタックの `Parameters`・`Outputs` を通ってもよく、渡す値が `Fn::Join` などで包んでいてもたどる。`Fn::GetAtt` で属性を読むだけ(`CfnJson` の `Value`、`AwsCustomResource` の応答、`Custom::CrossRegionExportReader` の値など)、指すのが補助型か別のカスタムリソースだけ、別スタックからの `Fn::ImportValue` だけなら隠したまま。kindは `resource`、アイコンは `ICON_RULES` に型があれば付く(`Custom::AWSCDK-EKS-Cluster` はEKS)
+3. 補助リソース(`AWS::IAM::*`、`AWS::Logs::LogGroup`、`AWS::Lambda::Permission`、`AWS::CDK::Metadata`、`Custom::*`、`AWS::CloudFormation::CustomResource`、Service Catalog の関連付け `AWS::ServiceCatalog::PortfolioProductAssociation`・`PortfolioPrincipalAssociation`・`TagOptionAssociation`)は単独では要素にしない。CustomResourceは `resourceType` を付けると `Custom::*`、付けないと `AWS::CloudFormation::CustomResource` になるが、どちらも同じく隠す。`ServiceToken` は既定のビューでは推論の根拠にしないので、残すと矢印のない箱になるため。どの要素にも吸収されないものは、`internals` ビューにだけkind `internal` の要素として描く(下の「CDKの内部を描く規則」)。providerのLambdaや `custom_resources.Provider` の要素、利用者のハンドラは残る。ただし、補助型でないリソースがプロパティの中で `Ref` で指すカスタムリソースは、補助型でないリソースと同じく要素にする(INV-39)。カスタムリソースの `Ref` は物理IDで、ほかのリソースがそれを名前として使うなら、カスタムリソースは作ったもの(aws-eks v1の `Custom::AWSCDK-EKS-Cluster` が作るEKSクラスタなど)を表すため。`Ref` はネストしたスタックの `Parameters`・`Outputs` を通ってもよく、渡す値が `Fn::Join` などで包んでいてもたどる。`Fn::GetAtt` で属性を読むだけ(`CfnJson` の `Value`、`AwsCustomResource` の応答、`Custom::CrossRegionExportReader` の値など)、指すのが補助型か別のカスタムリソースだけ、別スタックからの `Fn::ImportValue` だけなら隠したまま。kindは `resource`、アイコンは `ICON_RULES` に型があれば付く(`Custom::AWSCDK-EKS-Cluster` はEKS)
 4. 階層が `maxDepth`(既定3)を超えたら、超えた部分を親に畳む
 5. 畳んだリソースに付く関係は、吸収先の要素に付け替える。自分自身への関係は捨てる
 
@@ -389,6 +390,7 @@ API の Route・Integration・Stage のように、親リソースの ID を必�
   - `monitor`(監視する側 → 監視先): `AWS::CloudWatch::Alarm` 自身 → `Dimensions[].Value`・`Metrics[].MetricStat.Metric.Dimensions[].Value`(メトリクス数式のAlarmは、式が読む各メトリクスのリソース)。Dimensionsの値はリソースを指さないリテラル(API Gatewayの `ApiName` など)が多いため、要素を指さない値(リテラル、疑似パラメータ、要素にならないリソース、解決しないimport)からは関係も警告も作らない。Dimensionsを持たないAlarmは監視先の矢印を持たない
   - `uses`(使う側 → KMSキーやWeb ACL): リソース自身 → CloudTrailの `KMSKeyId`、DynamoDBの `SSESpecification.KMSMasterKeyId`、S3の `BucketEncryption` の `KMSMasterKeyID`、SQS・SNSの `KmsMasterKeyId`、RDSの `KmsKeyId`・`PerformanceInsightsKmsKeyId`(DBInstanceは `PerformanceInsightsKMSKeyId`)、Lambdaの `KmsKeyArn`、Secrets Manager・EFSの `KmsKeyId`、Kinesisの `StreamEncryption.KeyId`、ECRの `EncryptionConfiguration.KmsKey`、Step Functionsの `EncryptionConfiguration.KmsKeyId`、FSxの `KmsKeyId`、Athenaのワークグループの `WorkGroupConfiguration.ResultConfiguration.EncryptionConfiguration.KmsKey`、CloudFrontの `DistributionConfig.WebACLId`・`DistributionConfig.ViewerCertificate.AcmCertificateArn`(ACM証明書)、RDSの `MasterUserSecret.KmsKeyId`、`AWS::ApiGateway::Authorizer` の `ProviderARNs`(Cognitoユーザープール。AuthorizerはAPIの部品なので、使う側はAPI)、RDSの `MasterUsername`・`MasterUserPassword`(CDKが `{{resolve:secretsmanager:...}}` で指すSecret。リテラルのユーザー名や要素を指さない値からは関係も警告も作らない)、`AWS::CodeDeploy::DeploymentGroup` の `LoadBalancerInfo` の `TargetGroupPairInfoList[].TargetGroups[].Name`・`TargetGroupInfoList[].Name`(切り替えるターゲットグループ)。`AWS::WAFv2::WebACLAssociation` の `ResourceArn` → `WebACLArn`。FSxの部品は載っている先を使う側として、`StorageVirtualMachine` 自身 → `FileSystemId`、`Volume` 自身 → `OntapConfiguration.StorageVirtualMachineId`、`S3AccessPointAttachment` 自身 → `OntapConfiguration.VolumeId`・`OpenZFSConfiguration.VolumeId`(ONTAPではS3アクセスポイント → ボリューム → SVM → ファイルシステムの1本の鎖になる。OpenZFSはSVMを持たず、アクセスポイント → ボリュームまで)
   - `hosts`(載せる側 → 載る側): `AWS::ECS::Service` の `Cluster` → 自身(サービスが動くクラスター)。所属先を指すプロパティだが、矢印は載せる側から向ける。LikeC4 のレイアウトは矢印の向きに段を積むので、ALB などから矢印を受けて下の段にいるサービスから向けると、クラスターだけが新しい段に押し出されて図が広がる。`Cluster` を書かないサービスはアカウントの `default` クラスターで動くので関係を作らず、リテラルのクラスター名はスタック外として警告する。サービスの construct がクラスターの construct の配下にあってクラスターの要素に畳まれるときは、同じ要素の中なので矢印を出さない。サービスに畳まれた `AWS::ApplicationAutoScaling::ScalableTarget` の `ResourceId` もクラスターを指すが、同じ先なので読まない
+  - `depends`(製品 → ポートフォリオ): `AWS::ServiceCatalog::PortfolioProductAssociation` の `ProductId` → `PortfolioId`。関連付けは補助型なので、両端とも関連付けのプロパティから読む(CDK の `portfolio.addProduct` ではポートフォリオの construct の下にでき、ポートフォリオに畳まれる)。ポートフォリオが製品を含む関係だが、矢印は製品から向ける。製品は製品テンプレートの箱へも `deploy` を引くので、ポートフォリオ → 製品 → 箱と段を3つ積むより、製品の下にポートフォリオと箱を並べるほうが段が1つ浅い(BLEA の gov-base-ct via-service-catalog で、`index` の高さが 1622 → 1321px)
   - `route`(レコード → 向け先): `AWS::Route53::RecordSet` 自身 → `AliasTarget.DNSName`(CloudFront、ロードバランサ、API Gatewayのドメインなど。リテラルのDNS名はスタック外として警告する)
   - `deploy`(デプロイグループ → デプロイ先): `AWS::CodeDeploy::DeploymentGroup` 自身 → `ECSServices[].ServiceName`・`AutoScalingGroups`。パイプラインからデプロイグループを通るデプロイ先の関係(パイプラインのデプロイ先の推論)とは別に、デプロイグループ自身の関係として出す
   - `write`(ログやメッセージを書く側 → 書き込み先): リソース自身 → CloudTrailの `S3BucketName`、CloudFrontの `DistributionConfig.Logging.Bucket`、`AWS::EC2::FlowLog` の `LogDestination`、S3の `LoggingConfiguration.DestinationBucketName`、ELBv2のロードバランサの `LoadBalancerAttributes` のうちキーが `.s3.bucket` で終わるものの `Value`、`AWS::Config::DeliveryChannel` の `S3BucketName`、Athenaのワークグループの `WorkGroupConfiguration.ResultConfiguration.OutputLocation`(クエリ結果の書き込み先)、SQSの `RedrivePolicy.deadLetterTargetArn`(受け取れなかったメッセージを移すデッドレターキュー)
@@ -413,6 +415,12 @@ API の Route・Integration・Stage のように、親リソースの ID を必�
 - SGの端点は、そのSGを吸収した要素。SGを使う要素が1つならSGはその要素に畳まれている(付属物の畳み込み)ので、矢印は使う要素どうしを結ぶ。複数の要素が使うSGや、どの要素も使わないSGは畳まれずに自分の要素として残り、矢印はそのSGの要素に付く。使う要素の1つを選んだり、全員に矢印を広げたりはしない。残った SG の要素には、使う要素からそれぞれ `uses` の矢印が付く(「付属物の畳み込み」)。ただし、construct ツリーの畳み込みですでに要素に入ったSG(Lambdaが自分で作ったSGなど)は、ほかの要素が使い回してもその要素を指す。EventBridgeルールやSchedulerのECSタスクのターゲットが使うSGは、実行するタスク定義の要素に畳まれるので、矢印はルールではなくタスク定義の要素に付く
 - 同じテンプレートのSG以外のリソースを指す値(VPCの `DefaultSecurityGroup` など)は端点にせず、警告もしない。ネストしたスタックのパラメータと出力(`Fn::GetAtt` の `Outputs.<名前>`)、`Fn::ImportValue` は、ほかの推論と同じ規則で解決するが、値がSGを指すときだけ解決する。値がSG以外のリソース(他スタックのVPCの `DefaultSecurityGroup` など)を指すなら解決せず、スタック外の端点として警告する。自分自身を許すルール(両端が同じ要素)は関係にしない
 - 端点の読み方、根拠の形(`<logicalId>: <CloudFormationの型>`)、両端ごとのまとめ方、`Fn::ImportValue` の解決、スタック外の端点の警告(リテラルの `sg-...` など)はイベントソースと同じで、警告の主語は `Security group rule`
+
+**Service Catalog の製品とテンプレート(P1の実装)**
+
+- 製品(`AWS::ServiceCatalog::CloudFormationProduct`)のバージョンが読むテンプレートを3章の規則で `ProductStack` の今のテンプレートとして描いたとき、製品の要素 → その `ProductStack` の製品テンプレートの箱を via `product`・確度high・kind `deploy` で作る。根拠は `<logicalId>: AWS::ServiceCatalog::CloudFormationProduct LoadTemplateFromURL <ファイル>`。同じテンプレートを読むバージョンが複数あっても1本にまとめる
+- テンプレートを特定できないバージョン(3章の警告が出るもの)からは関係を作らない
+- 中身の要素それぞれへ矢印を引かないのは、BLEA では製品の中身が17要素あり、矢印が17本増えて `index` の幅が 6106 → 6969px に広がるため。箱にすると幅は 4326px に縮む
 
 **パイプラインのデプロイ先とアクションの推論(P1の実装)**
 
@@ -447,7 +455,7 @@ API の Route・Integration・Stage のように、親リソースの ID を必�
 - 解決しないimportは関係を作らず、スタック外の参照と同じ警告を出す。どのスタックもexportしていない名前、同じ名前のexportが2つ以上(同じスタックの中でも)、`Value` が要素を指さない(リテラルや捨てた補助リソース)か2つ以上の要素を指す場合がこれに当たる。名前を組み込み関数(`Fn::Sub` など)で作るimportはexportと照合しない
 - ポリシーの呼び出す側(ロールを使う要素)は、ポリシーと同じスタックのロールだけで決める。他スタックからimportしたロールに付けたポリシーは、使う要素がないと警告する
 - リージョンをまたぐ参照(`crossRegionReferences`)は、SSMパラメータを引かずにテンプレートだけで解決する。書く側の `Custom::CrossRegionExportWriter` の `WriterProps.exports` の各キー(`/cdk/exports/` で始まるSSMパラメータのパス)を export 名、その値を `Value` とみなし、読む側の `Fn::GetAtt: [<Reader>, <パス>]`(属性名が `/cdk/exports/` で始まるもの)をその名前の `Fn::ImportValue` とみなす。あとは上の import と同じ1つの規則で解決し、解決しないものは同じ警告を出す
-- 同じ両端の関係は1本にまとめ、確度の高い根拠を優先する。向きは区別する。確度が同じなら、パイプラインのデプロイアクション、イベントソース、統合設定、IAM、プロパティの参照(共有された付属物の `uses` を含む)の順に優先する。パイプラインのビルドアクションの `uses` は、同じ向きにほかの関係がないときだけ残る。(EventBridgeルールがStep Functionsを起動する権限は、起動そのものを表すルールの関係に含める)。セキュリティグループの関係(medium)は、同じ向きにほかの関係がないときだけ残る(ALB → ECSサービスは統合設定の `route` になる)。残った関係と kind・via が同じ関係がほかのテンプレートやStageにあれば、その根拠を足す(SGのegressとingressの組が親とネストしたスタックに分かれる場合や、Stageごとのイベントソース)
+- 同じ両端の関係は1本にまとめ、確度の高い根拠を優先する。向きは区別する。確度が同じなら、パイプラインのデプロイアクションと Service Catalog の製品のテンプレート、イベントソース、統合設定、IAM、プロパティの参照(共有された付属物の `uses` を含む)の順に優先する。パイプラインのビルドアクションの `uses` は、同じ向きにほかの関係がないときだけ残る。(EventBridgeルールがStep Functionsを起動する権限は、起動そのものを表すルールの関係に含める)。セキュリティグループの関係(medium)は、同じ向きにほかの関係がないときだけ残る(ALB → ECSサービスは統合設定の `route` になる)。残った関係と kind・via が同じ関係がほかのテンプレートやStageにあれば、その根拠を足す(SGのegressとingressの組が親とネストしたスタックに分かれる場合や、Stageごとのイベントソース)
 - 既定では確度medium以上だけを出力する。`depends` は出力しない
 - SDK経由の実行時呼び出しのうちIAMにも環境変数にも現れないものは検出できない。ヒントで補う
 
@@ -535,6 +543,9 @@ views {
   - 枠が1つでもあれば、スタック自身も `group '<スタック名>'` の枠にし、スタック直下の要素と、1つだけで枠にならない要素(BLEAのserverless-apiの `Datastore/Table` など)をその中に直接置く。LikeC4は要素の箱の中に `group` を描かないため、moduleの箱をビューから `exclude <module>` で外し、同じタイトルの枠で置き換える。スタック直下の要素を「その他」の枠に入れないのは、名前のない枠が意味を持たないため
   - 枠が1つもできないビュー(すべての要素がスタック直下にある、constructごとに1つずつ、すべてが1つのconstructの下に枠を分けずに並ぶなど)は今までどおり `include *` だけで、moduleの箱を描く
   - 枠の `include` は要素のIDの辞書順、枠はconstructの名前の辞書順に並べ、1要素1行で書く。`alarms`・`encryption`、スタックが2つ以上のときの `index` には枠を作らない(`internals` はmoduleごとの枠だけを作る)
+- `ProductStack`(5章)ごとに、`module` の直下に kind `module` の製品テンプレートの箱を置き、配下の要素はその中に書く。箱のIDは `ProductStack` のスタック相対のconstruct pathから、中の要素のIDは `ProductStack` からの相対パスから作る(`baselineProduct = module 'BaselineProduct'` の中の `detectionAlarmTopic`。`<module>.<箱>.<要素>` で参照する)。箱のタイトルは `ProductStack` のconstruct ID、`description` は親のパス(あれば)、metadataは `cdkPath` だけ。中の要素のタイトルと `description` は箱がないときと同じ。要素と箱は module の中でIDの辞書順に並べる。module の中の関係は `<箱>.<要素>` で書く
+  - 枠と違ってIDが変わるが、製品から中身への矢印を1本にするには、矢印の先になる要素が要るため。手書きファイルが中身を参照していれば、`check` がIDの変化を検出する
+  - LikeC4 は要素の箱の中に `group` を描かないので、箱の中の要素は枠に分けない(construct path は `description` に残る)。moduleのビューは箱を1つの要素として枠に入れ、`include *` の後に `include <module>.<箱>.*` を足して中身を描く(kind `internal` を外す `where` も同じく付ける)。`alarms`・`encryption`・`internals` のビュー、moduleのビューの `exclude` は、`<module>.*` の行ごとに `<module>.<箱>.*` の行を続ける
 - `module.child` のような点区切りの参照は、`_` と数字で始まるID(`_1abc`)を解決できない。手書きファイルからそのような要素を参照する場合はconstructの名前を変える。スタックをまたぐ関係の端点がそのようなIDになる場合は、生成時に原因と直し方を示して終了コード2で止める
 - 環境変数の値、account ID、時刻、絶対パスは出力しない。construct IDやARNに含まれる12桁の数字はaccount IDとみなしてマスクする
 

@@ -2,13 +2,13 @@ import { manifestWarnings, parseTree, readAssembly } from "./assembly.js";
 import type { AssemblyFiles, StackLayout, TreeNode } from "./assembly.js";
 import { attach } from "./attach.js";
 import { resolveStacks } from "./cross-stack.js";
-import { compare, elementIdOf, emit, moduleIdOf } from "./emit.js";
+import { compare, elementIdIn, elementIdOf, emit, moduleIdOf } from "./emit.js";
 import { explain } from "./explain.js";
 import type { ExplainIndex, ExplainResource, Fate } from "./explain.js";
 import { extract, resourcePaths, scopeTemplates, withProducts } from "./extract.js";
 import { fold } from "./fold.js";
 import type { Element, Folded } from "./fold.js";
-import { inferPipelineActions } from "./infer-deploy.js";
+import { inferPipelineActions, inferProductTemplates } from "./infer-deploy.js";
 import { inferEvents } from "./infer-events.js";
 import { inferIam } from "./infer-iam.js";
 import type { InferResult, LibraryIam } from "./infer-iam.js";
@@ -75,13 +75,21 @@ function onePerDirection(edges: readonly Edge[]): Edge[] {
  * the union over the Stages. Returns the merged stacks by stack path, and each element's logical
  * construct path by its full one.
  */
-function mergeStages(stacks: readonly { layout: StackLayout; folded: Folded }[]) {
+function mergeStages(
+  stacks: readonly {
+    layout: StackLayout;
+    folded: Folded;
+    /** Full construct paths of the ProductStacks whose templates are drawn. */
+    containers: readonly ConstructPath[];
+  }[],
+) {
   const merged = new Map<ConstructPath, Map<ConstructPath, Element>>();
+  const containers = new Map<ConstructPath, Set<ConstructPath>>();
   // A Stage's stack name holds the Stage name, which the logical model leaves out (INV-21).
   const stackNames = new Map<ConstructPath, string>();
   const firstFullPath = new Map<ConstructPath, string>();
   const logical = new Map<ConstructPath, ConstructPath>();
-  for (const { layout, folded } of stacks) {
+  for (const { layout, folded, containers: drawn } of stacks) {
     const { stagePath, stackName } = layout;
     const stackPath = constructPath(
       stagePath === undefined ? folded.stackPath : folded.stackPath.slice(stagePath.length + 1),
@@ -90,6 +98,13 @@ function mergeStages(stacks: readonly { layout: StackLayout; folded: Folded }[])
     logical.set(folded.stackPath, stackPath);
     const elements = merged.get(stackPath) ?? new Map();
     merged.set(stackPath, elements);
+    const inStack = containers.get(stackPath) ?? new Set();
+    containers.set(stackPath, inStack);
+    for (const full of drawn) {
+      const relative = constructPath(full.slice(folded.stackPath.length + 1));
+      inStack.add(relative);
+      logical.set(full, constructPath(`${stackPath}/${relative}`));
+    }
     for (const element of folded.elements) {
       const full = `${folded.stackPath}/${element.path}`;
       const other = elements.get(element.path);
@@ -115,6 +130,7 @@ function mergeStages(stacks: readonly { layout: StackLayout; folded: Folded }[])
         stackPath,
         stackName: stackNames.get(stackPath),
         elements: [...elements.values()].sort((a, b) => (a.path < b.path ? -1 : 1)),
+        containers: [...(containers.get(stackPath) as Set<ConstructPath>)].sort(compare),
       })),
     logical,
   };
@@ -285,8 +301,22 @@ function build(input: GenerateInput): {
   const actions = resolved.map(({ template, absorbedBy }) =>
     inferPipelineActions(template, absorbedBy, stackOfTemplate),
   );
+  let offset = 0;
+  const productTemplates = drawn.flatMap(({ templates }, index) => {
+    const files = resolved.slice(offset, (offset += templates.length));
+    return inferProductTemplates(
+      (assembly.stacks[index] as (typeof assembly.stacks)[number]).products,
+      new Map(
+        templates.flatMap(({ file, product }) => (product === undefined ? [] : [[file, product]])),
+      ),
+      (file, logicalId) => files.find((each) => each.file === file)?.absorbedBy.get(logicalId),
+    );
+  });
   const results: InferResult[] = [
-    { edges: actions.flat().filter(({ kind }) => kind === "deploy"), warnings: [] },
+    {
+      edges: [...actions.flat().filter(({ kind }) => kind === "deploy"), ...productTemplates],
+      warnings: [],
+    },
     ...resolved.map(({ template, absorbedBy, hidden }) =>
       inferEvents(template, absorbedBy, hidden),
     ),
@@ -305,9 +335,12 @@ function build(input: GenerateInput): {
   ];
   // Only the model gets CDK's internals; inference above sees none of them.
   const merged = mergeStages(
-    stacks.map(({ stack, folded, internals: inside }) => ({
+    stacks.map(({ stack, folded, internals: inside }, index) => ({
       layout: stack.layout,
       folded: { ...folded, elements: [...folded.elements, ...inside.elements] },
+      containers: (drawn[index] as (typeof drawn)[number]).templates.flatMap(({ product }) =>
+        product === undefined ? [] : [product],
+      ),
     })),
   );
   const edges = results.flatMap((result) =>
@@ -415,16 +448,23 @@ function build(input: GenerateInput): {
       },
     );
     return {
-      modules: merged.stacks.map(({ stackPath }) => ({
-        id: moduleIdOf(stackPath),
-        path: stackPath,
-        fullPaths: fullPaths.get(stackPath) ?? [],
-      })),
-      elements: merged.stacks.flatMap(({ stackPath, elements }) =>
+      modules: merged.stacks.flatMap(({ stackPath, containers }) => [
+        { id: moduleIdOf(stackPath), path: stackPath, fullPaths: fullPaths.get(stackPath) ?? [] },
+        ...containers.map((container) => {
+          const path = constructPath(`${stackPath}/${container}`);
+          return {
+            id: `${moduleIdOf(stackPath)}.${elementIdOf(container)}`,
+            path,
+            fullPaths: fullPaths.get(path) ?? [],
+            of: stackPath,
+          };
+        }),
+      ]),
+      elements: merged.stacks.flatMap(({ stackPath, elements, containers }) =>
         elements.map((element) => {
           const path = constructPath(`${stackPath}/${element.path}`);
           return {
-            id: `${moduleIdOf(stackPath)}.${elementIdOf(element.path)}`,
+            id: `${moduleIdOf(stackPath)}.${elementIdIn(element.path, containers)}`,
             path,
             fullPaths: fullPaths.get(path) ?? [],
             module: stackPath,

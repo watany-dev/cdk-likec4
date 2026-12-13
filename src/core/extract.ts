@@ -204,7 +204,10 @@ export function withProducts(
   ].sort(([a], [b]) => (a < b ? -1 : 1));
   const owners = new Map<string, TreeNode>();
   for (const [file, template] of loaded) {
-    const owner = productStacks.find((node) => isCurrentTemplate(node, template));
+    // Empty ProductStacks all match an empty template: each takes one, so each gets its element.
+    const matching = productStacks.filter((node) => isCurrentTemplate(node, template));
+    const taken = new Set(owners.values());
+    const owner = matching.find((node) => !taken.has(node)) ?? matching[0];
     if (owner !== undefined) owners.set(file, owner);
   }
   const drawn = new Map<ConstructPath, StackTemplate>();

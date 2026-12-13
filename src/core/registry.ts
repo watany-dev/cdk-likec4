@@ -240,6 +240,9 @@ export const AUXILIARY_TYPES: readonly string[] = [
   "AWS::CDK::Metadata",
   "Custom::*",
   "AWS::CloudFormation::CustomResource",
+  "AWS::ServiceCatalog::PortfolioPrincipalAssociation",
+  "AWS::ServiceCatalog::PortfolioProductAssociation",
+  "AWS::ServiceCatalog::TagOptionAssociation",
 ];
 
 /** The fqn tree.json gives every provider aws-cdk-lib defines for itself; a user's is `CustomResourceProvider`. */

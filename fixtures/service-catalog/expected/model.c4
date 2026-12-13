@@ -27,6 +27,16 @@ specification {
   }
   deploymentNode environment
   deploymentNode cfnStack
+  relationship depends {
+    technology 'depends on'
+    color muted
+    line dotted
+  }
+  relationship deploy {
+    technology 'deploys'
+    color indigo
+    line dashed
+  }
   relationship publish {
     technology 'publishes'
     color secondary
@@ -47,33 +57,40 @@ model {
       cdkPath 'Catalog'
     }
 
-    baselineAlerts = topic 'Alerts' {
+    baseline = module 'Baseline' {
       #generated
-      description 'Baseline'
-      icon aws:simple-notification-service
       metadata {
-        cdkPath 'Catalog/Baseline/Alerts'
-        cfnTypes 'AWS::SNS::Topic'
+        cdkPath 'Catalog/Baseline'
       }
-    }
 
-    baselineReporter = function 'Reporter' {
-      #generated
-      description 'Baseline'
-      icon aws:lambda
-      metadata {
-        cdkPath 'Catalog/Baseline/Reporter'
-        cfnTypes 'AWS::IAM::Policy, AWS::IAM::Role, AWS::Lambda::Function'
+      alerts = topic 'Alerts' {
+        #generated
+        description 'Baseline'
+        icon aws:simple-notification-service
+        metadata {
+          cdkPath 'Catalog/Baseline/Alerts'
+          cfnTypes 'AWS::SNS::Topic'
+        }
       }
-    }
 
-    baselineReports = bucket 'Reports' {
-      #generated
-      description 'Baseline'
-      icon aws:simple-storage-service
-      metadata {
-        cdkPath 'Catalog/Baseline/Reports'
-        cfnTypes 'AWS::S3::Bucket'
+      reporter = function 'Reporter' {
+        #generated
+        description 'Baseline'
+        icon aws:lambda
+        metadata {
+          cdkPath 'Catalog/Baseline/Reporter'
+          cfnTypes 'AWS::IAM::Policy, AWS::IAM::Role, AWS::Lambda::Function'
+        }
+      }
+
+      reports = bucket 'Reports' {
+        #generated
+        description 'Baseline'
+        icon aws:simple-storage-service
+        metadata {
+          cdkPath 'Catalog/Baseline/Reports'
+          cfnTypes 'AWS::S3::Bucket'
+        }
       }
     }
 
@@ -95,18 +112,32 @@ model {
       }
     }
 
-    baselineReporter -[publish]-> baselineAlerts {
+    baseline.reporter -[publish]-> baseline.alerts {
       metadata {
         via 'iam'
         confidence 'high'
         evidence 'ReporterServiceRoleDefaultPolicy768D488A: sns:Publish'
       }
     }
-    baselineReporter -[write]-> baselineReports {
+    baseline.reporter -[write]-> baseline.reports {
       metadata {
         via 'iam'
         confidence 'high'
         evidence 'ReporterServiceRoleDefaultPolicy768D488A: s3:Abort*, s3:DeleteObject*, s3:PutObject, s3:PutObjectLegalHold, s3:PutObjectRetention, s3:PutObjectTagging, s3:PutObjectVersionTagging'
+      }
+    }
+    product -[deploy]-> baseline {
+      metadata {
+        via 'product'
+        confidence 'high'
+        evidence 'Product896941B4: AWS::ServiceCatalog::CloudFormationProduct LoadTemplateFromURL CatalogBaseline66DA507C.product.template.json'
+      }
+    }
+    product -[depends]-> portfolio {
+      metadata {
+        via 'ref'
+        confidence 'high'
+        evidence 'PortfolioPortfolioProductAssociationb8d4822f621bC038C28D: AWS::ServiceCatalog::PortfolioProductAssociation'
       }
     }
   }
@@ -122,9 +153,9 @@ deployment {
         cdkPath 'Catalog'
         stackName 'Catalog'
       }
-      instanceOf catalog.baselineAlerts
-      instanceOf catalog.baselineReporter
-      instanceOf catalog.baselineReports
+      instanceOf catalog.baseline.alerts
+      instanceOf catalog.baseline.reporter
+      instanceOf catalog.baseline.reports
       instanceOf catalog.portfolio
       instanceOf catalog.product
     }
@@ -133,19 +164,8 @@ deployment {
 
 views {
   view index of catalog {
-    group 'Catalog' {
-      include
-        catalog.portfolio,
-        catalog.product
-      group 'Baseline' {
-        include
-          catalog.baselineAlerts,
-          catalog.baselineReporter,
-          catalog.baselineReports
-      }
-    }
     include *
-    exclude catalog
+    include catalog.baseline.*
   }
 
   deployment view default {

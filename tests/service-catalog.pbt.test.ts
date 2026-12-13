@@ -1,6 +1,7 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
-import { generate } from "../src/core/index.js";
+import { toId } from "../src/core/emit.js";
+import { explainIndexOf, generate } from "../src/core/index.js";
 import type { Json } from "../src/core/ir.js";
 import { multiStackAssembly } from "./helpers.js";
 import type { TestResource, TestStack, TestVersion } from "./helpers.js";
@@ -40,7 +41,7 @@ const PRODUCT_STACKS = ["Baseline", "Ops"] as const;
 const prefix = (place: Place) => (place === "" ? "" : `${place}/`);
 
 describe("Service Catalog product invariants", () => {
-  it("INV-33: a ProductStack's current template folds into the module of the stack that holds the product as if its construct were plain, and each other version warns once and adds nothing", () => {
+  it("INV-33: a ProductStack's current template draws in a module element of its own inside the module of the stack that holds the product, as if its construct were plain, with one deploy relation from the product; each other version warns once and adds nothing", () => {
     const placesArb = fc.record(
       Object.fromEntries(Object.keys(UNITS).map((unit) => [unit, fc.constantFrom(...PLACES)])),
     ) as fc.Arbitrary<Record<string, Place>>;
@@ -99,8 +100,47 @@ describe("Service Catalog product invariants", () => {
             ),
             products: { Product: { path: "Product/Resource", versions: [] } },
           };
-          const result = generate(multiStackAssembly({ S: withProducts }));
-          expect(result.model).toBe(generate(multiStackAssembly({ S: plain })).model);
+          const input = multiStackAssembly({ S: withProducts });
+          const result = generate(input);
+          const drawn = explainIndexOf(input);
+          const baseline = explainIndexOf(multiStackAssembly({ S: plain }));
+          // The same elements and relations as the plain construct's, apart from the ids that the
+          // ProductStack's element puts its own id in front of, and the product's deploy relations.
+          // Each element in a ProductStack is `<module>.<ProductStack>.<path below it>`.
+          const idOf = (path: string) => {
+            const relative = path.slice("S/".length);
+            const place = PRODUCT_STACKS.find((each) => relative.startsWith(`${each}/`));
+            return place === undefined
+              ? `s.${toId(relative)}`
+              : `s.${toId(place)}.${toId(relative.slice(place.length + 1))}`;
+          };
+          expect(drawn.elements.map(({ id }) => id)).toEqual(
+            drawn.elements.map(({ path }) => idOf(path)),
+          );
+          const withoutIds = (index: typeof drawn) =>
+            index.elements.map(({ id: _id, ...rest }) => rest);
+          expect(withoutIds(drawn)).toEqual(withoutIds(baseline));
+          expect(drawn.relations).toEqual([
+            ...PRODUCT_STACKS.map((place) => ({
+              from: "S/Product",
+              to: `S/${place}`,
+              kind: "deploy",
+              via: "product",
+              confidence: "high",
+              evidence: [
+                `Product: AWS::ServiceCatalog::CloudFormationProduct LoadTemplateFromURL S.template.${place}.product.template.json`,
+              ],
+            })),
+            ...baseline.relations,
+          ]);
+          expect(drawn.modules.filter(({ of }) => of !== undefined)).toEqual(
+            PRODUCT_STACKS.map((place) => ({
+              id: `s.${toId(place)}`,
+              path: `S/${place}`,
+              fullPaths: [`S/${place}`],
+              of: "S",
+            })),
+          );
           const notDrawn = "its resources are not in the diagram.";
           expect(result.warnings).toEqual([
             ...Array.from(

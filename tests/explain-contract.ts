@@ -18,21 +18,32 @@ interface WrittenRelation {
 
 function parseModelC4(model: string): {
   readonly cdkPathById: ReadonlyMap<string, string>;
+  /** Elements of kind `module` inside a module, which hold elements of their own. */
+  readonly containers: ReadonlyMap<string, string>;
   readonly relations: readonly WrittenRelation[];
 } {
   const lines = model.slice(0, model.indexOf("\nviews {")).split("\n");
   const cdkPathById = new Map<string, string>();
+  const containers = new Map<string, string>();
   const relations: WrittenRelation[] = [];
   let module = "";
+  let container = "";
   let element: string | undefined;
   for (const [i, line] of lines.entries()) {
     const moduleHead = /^ {2}(\S+) = module /.exec(line);
     if (moduleHead !== null) module = moduleHead[1] as string;
+    const containerHead = /^ {4}(\S+) = module '/.exec(line);
     const elementHead = /^ {4}(\S+) = \S+ '/.exec(line);
-    if (elementHead !== null) element = `${module}.${elementHead[1] as string}`;
-    const path = /^ {8}cdkPath ('.*')$/.exec(line);
-    if (path !== null && element !== undefined)
-      cdkPathById.set(element, unquote(path[1] as string));
+    const innerHead = /^ {6}(\S+) = \S+ '/.exec(line);
+    if (containerHead !== null) {
+      container = `${module}.${containerHead[1] as string}`;
+      element = undefined;
+    } else if (elementHead !== null) element = `${module}.${elementHead[1] as string}`;
+    else if (innerHead !== null) element = `${container}.${innerHead[1] as string}`;
+    const path = /^ +cdkPath ('.*')$/.exec(line);
+    if (path !== null && line.startsWith("        "))
+      if (element === undefined) containers.set(container, unquote(path[1] as string));
+      else cdkPathById.set(element, unquote(path[1] as string));
     const relation = /^( +)(\S+) -\[(\w+)\]-> (\S+) \{$/.exec(line);
     if (relation === null) continue;
     const inner = (relation[1] as string).length === 4;
@@ -53,13 +64,13 @@ function parseModelC4(model: string): {
       evidence: values("evidence"),
     });
   }
-  return { cdkPathById, relations };
+  return { cdkPathById, containers, relations };
 }
 
 export function explainViolations(input: GenerateInput): string[] {
   const problems: string[] = [];
   const { model } = generate(input);
-  const { cdkPathById, relations } = parseModelC4(logicalPart(model));
+  const { cdkPathById, containers, relations } = parseModelC4(logicalPart(model));
   const index = explainIndexOf(input);
   if (index.elements.length !== cdkPathById.size)
     problems.push(`index has ${index.elements.length} elements, model.c4 ${cdkPathById.size}`);
@@ -68,6 +79,11 @@ export function explainViolations(input: GenerateInput): string[] {
   for (const [id, path] of cdkPathById) {
     const lines = explainAssembly(input, [id]);
     if (lines[0] !== `element ${id}` || lines[1] !== `  cdkPath: ${path}`)
+      problems.push(`explain ${id} starts ${JSON.stringify(lines.slice(0, 2))}`);
+  }
+  for (const [id, path] of containers) {
+    const lines = explainAssembly(input, [id]);
+    if (lines[0] !== `module ${id}` || lines[1] !== `  cdkPath: ${path}`)
       problems.push(`explain ${id} starts ${JSON.stringify(lines.slice(0, 2))}`);
   }
   for (const relation of relations) {
