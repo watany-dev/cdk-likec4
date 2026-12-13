@@ -334,6 +334,13 @@ describe("inferIam with library roles", () => {
     expect(result.warnings).toEqual([line("Shared")]);
   });
 
+  it("lists a policy on library roles alone that no library construct created", () => {
+    const own = { roles: new Set(["LibRole", "UserRole"]), policies: new Set<string>() };
+    const result = inferIam(template, absorbedBy, new Set(), new Map(), own);
+    expect(result.library).toEqual([line("LibRole/Own")]);
+    expect(result.warnings).toEqual([line("Shared")]);
+  });
+
   it("lists everything without library roles", () => {
     const result = inferIam(template, absorbedBy);
     expect(result.library).toEqual([]);

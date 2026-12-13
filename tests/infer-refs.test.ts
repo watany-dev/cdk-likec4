@@ -441,6 +441,20 @@ describe("property reference inference", () => {
     ]);
   });
 
+  it("lists a reference whose values are an AWS managed key and anything else", () => {
+    const { warnings, unlisted } = infer({
+      Jobs: {
+        type: "AWS::Lambda::Function",
+        path: "Jobs/Resource",
+        properties: { KmsKeyArn: ["alias/aws/lambda", "arn:aws:kms:us-east-1:123456789012:key/x"] },
+      },
+    });
+    expect(unlisted).toEqual([]);
+    expect(warnings).toEqual([
+      "Reference Jobs (AWS::Lambda::Function): KmsKeyArn is not in this stack; no relation inferred.",
+    ]);
+  });
+
   it("follows an import to the alarm topic that another stack exports", () => {
     const { model, warnings } = generate(
       multiStackAssembly({
