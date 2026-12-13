@@ -122,25 +122,47 @@ const SPLIT_VIEWS: readonly {
   readonly view: string;
   readonly title: string;
   readonly kindAt: readonly ("target" | "source")[];
-  readonly hidesModules: boolean;
+  /**
+   * The module boxes of the view: `kept` where LikeC4 draws them, `hidden`, or `framed`, a frame
+   * titled by each module around what the view takes from it.
+   */
+  readonly modules: "kept" | "hidden" | "framed";
   /** Also draw the relations into each element of another kind that has a relation into the kind. */
   readonly feeders: boolean;
+  /**
+   * How a module's view leaves the kind out: `excluded` after its `include *`, or `filtered` by a
+   * `where` on it. LikeC4 places the elements of a view by the relations it included, even ones it
+   * excludes later, so `excluded` moves the others; alarms and keys keep it to draw as they did.
+   */
+  readonly leaves: "excluded" | "filtered";
 }[] = [
+  // First, so that no other view draws a relation of CDK's internals, such as one into a feeder.
+  {
+    kind: "internal",
+    view: "internals",
+    title: "Internals",
+    kindAt: ["source", "target"],
+    modules: "framed",
+    feeders: false,
+    leaves: "filtered",
+  },
   {
     kind: "alarm",
     view: "alarms",
     title: "Alarms",
     kindAt: ["source", "target"],
-    hidesModules: false,
+    modules: "kept",
     feeders: true,
+    leaves: "excluded",
   },
   {
     kind: "key",
     view: "encryption",
     title: "Encryption",
     kindAt: ["target", "source"],
-    hidesModules: true,
+    modules: "hidden",
     feeders: false,
+    leaves: "excluded",
   },
 ];
 
@@ -418,7 +440,13 @@ export function emit(
   if (between.length > 0) lines.push("");
   for (const relation of between) lines.push(...relationLines("  ", relation));
   lines.push("}", "", "views {");
-  const splits = SPLIT_VIEWS.map((split) => {
+  const splits = SPLIT_VIEWS.map((split, index) => {
+    const unclaimed = relations.filter(
+      (relation) =>
+        !SPLIT_VIEWS.slice(0, index).some(({ kind, kindAt }) =>
+          kindAt.some((end) => relation[end].kind === kind),
+        ),
+    );
     const owners = modules.filter((module) =>
       module.elements.some((element) => element.kind === split.kind),
     );
@@ -436,7 +464,7 @@ export function emit(
     const feeding = split.feeders
       ? [
           ...new Set(
-            relations
+            unclaimed
               .filter(({ target }) => feeders.has(target))
               .map(({ source, target }) => ({
                 to: dotted(target, `the ${split.view} view`),
@@ -467,15 +495,19 @@ export function emit(
     // The stack becomes a frame too, since LikeC4 draws no frame inside the box of an element.
     const stack = stackFrame(module.title, shown);
     const frames = stack.groups.length === 0 ? [] : groupLines(module.id, stack);
+    const left = splits.filter((split) => split.owners.includes(module));
+    const filtered = left
+      .filter((split) => split.leaves === "filtered")
+      .map(({ kind }) => `kind is not ${kind}`);
     return {
       head: `${name} of ${module.id}`,
       body: [
         ...frames,
-        "include *",
+        filtered.length === 0 ? "include *" : `include * where ${filtered.join(" and ")}`,
         ...(frames.length === 0 ? [] : [`exclude ${module.id}`]),
-        ...splits.flatMap((split) =>
-          split.owners.includes(module) ? [`exclude ${split.ofModule(module)}`] : [],
-        ),
+        ...left
+          .filter((split) => split.leaves === "excluded")
+          .map((split) => `exclude ${split.ofModule(module)}`),
         ...crossModule,
       ],
     };
@@ -496,18 +528,28 @@ export function emit(
               head: several ? split.view : `${split.view} of ${(owners[0] as { id: string }).id}`,
               body: [
                 `title '${split.title}'`,
-                ...owners.flatMap((module) => [
-                  `include ${split.ofModule(module)}`,
-                  ...split.kindAt.map((end) =>
-                    end === "source"
-                      ? `include ${module.id}.* -> * where source.kind is ${split.kind}`
-                      : `include * -> ${module.id}.* where target.kind is ${split.kind}`,
-                  ),
-                ]),
+                ...owners.flatMap((module) => {
+                  const includes = [
+                    `include ${split.ofModule(module)}`,
+                    ...split.kindAt.map((end) =>
+                      end === "source"
+                        ? `include ${module.id}.* -> * where source.kind is ${split.kind}`
+                        : `include * -> ${module.id}.* where target.kind is ${split.kind}`,
+                    ),
+                  ];
+                  return split.modules === "framed"
+                    ? [
+                        `group ${quote(module.title)} {`,
+                        ...includes.map((line) => `  ${line}`),
+                        "}",
+                      ]
+                    : includes;
+                }),
                 ...split.feeding,
                 ...splits.slice(0, index).flatMap((earlier) => earlier.claimed),
-                // LikeC4 adds the module boxes of a relation between modules that two includes match.
-                ...(several && split.hidesModules ? ["exclude * where kind is module"] : []),
+                // LikeC4 adds the module boxes of a relation between modules that two includes match,
+                // and of a module with two elements in a view that takes elements from another module.
+                ...(several && split.modules !== "kept" ? ["exclude * where kind is module"] : []),
               ],
             },
           ],

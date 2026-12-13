@@ -39,6 +39,8 @@ export type Fate =
       readonly attachedFrom?: { readonly path: ConstructPath; readonly type: string };
     }
   | { readonly drawn: "hidden"; readonly reason: HideReason }
+  /** In an element of kind `internal`, which only the internals view draws; hidden when `reason` is set. */
+  | { readonly drawn: "internal"; readonly element: ConstructPath; readonly reason?: HideReason }
   /** An auxiliary type with no element among the constructs above it. */
   | { readonly drawn: "auxiliary" }
   /** A nested stack's AWS::CloudFormation::Stack: the resources of its template stand for it. */
@@ -228,7 +230,8 @@ export function explain(index: ExplainIndex, args: readonly string[]): string[] 
 
   const explainElement = (element: ExplainElement): string[] => {
     const resources = index.resources.filter(
-      ({ fate }) => fate.drawn === "element" && fate.element === element.path,
+      ({ fate }) =>
+        (fate.drawn === "element" || fate.drawn === "internal") && fate.element === element.path,
     );
     const out = index.relations.filter((edge) => edge.from === element.path);
     const into = index.relations.filter((edge) => edge.to === element.path);
@@ -275,6 +278,13 @@ export function explain(index: ExplainIndex, args: readonly string[]): string[] 
         ];
       case "hidden":
         return [`  hidden: ${hiddenText(fate.reason)}`];
+      case "internal": {
+        const element = elementByPath.get(fate.element) as ExplainElement;
+        return [
+          ...(fate.reason === undefined ? [] : [`  hidden: ${hiddenText(fate.reason)}`]),
+          `  drawn in: ${element.id}, an internal element that only the internals view draws (INV-42)`,
+        ];
+      }
     }
   };
 
