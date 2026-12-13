@@ -2,7 +2,9 @@ import { manifestWarnings, parseTree, readAssembly } from "./assembly.js";
 import type { AssemblyFiles, StackLayout, TreeNode } from "./assembly.js";
 import { attach } from "./attach.js";
 import { resolveStacks } from "./cross-stack.js";
-import { compare, emit } from "./emit.js";
+import { compare, elementIdOf, emit, moduleIdOf } from "./emit.js";
+import { explain } from "./explain.js";
+import type { ExplainIndex, ExplainResource, Fate } from "./explain.js";
 import { extract, resourcePaths, scopeTemplates, withProducts } from "./extract.js";
 import { fold } from "./fold.js";
 import type { Element, Folded } from "./fold.js";
@@ -15,6 +17,8 @@ import { inferNetwork } from "./infer-network.js";
 import { creditLogGroupsToSoleWriter, inferMetrics } from "./infer-metrics.js";
 import { inferRefs } from "./infer-refs.js";
 import { hideInternal, libraryIam, pipelineByDefaultPolicy } from "./internal.js";
+import type { Hidden } from "./internal.js";
+import { internals } from "./internals.js";
 import { constructPath } from "./ir.js";
 import type { ConstructPath, Edge } from "./ir.js";
 import { InputError } from "./errors.js";
@@ -27,6 +31,7 @@ export { firstDifferentLine } from "./diff.js";
 export { compare } from "./emit.js";
 export { InputError } from "./errors.js";
 export { maskAccountIds } from "./mask.js";
+export type { ExplainIndex } from "./explain.js";
 export { oneLine } from "./one-line.js";
 
 export interface GenerateInput {
@@ -149,6 +154,25 @@ function unlistedSummary(unspecific: number, keys: number): string[] {
 }
 
 export function generate(input: GenerateInput): GenerateResult {
+  return build(input).result;
+}
+
+/**
+ * The lines that `cdk-likec4 explain` prints for `args`: one element, module or resource query, or
+ * the two ends of a relation. Throws `InputError` with near candidates when nothing matches.
+ */
+export function explainAssembly(input: GenerateInput, args: readonly string[]): string[] {
+  return explain(explainIndexOf(input), args);
+}
+
+export function explainIndexOf(input: GenerateInput): ExplainIndex {
+  return build(input).index();
+}
+
+function build(input: GenerateInput): {
+  readonly result: GenerateResult;
+  readonly index: () => ExplainIndex;
+} {
   const assembly = readAssembly(input.files);
   const warnings = assembly.manifests.flatMap(manifestWarnings);
   const tree = parseTree(assembly.tree);
@@ -159,7 +183,8 @@ export function generate(input: GenerateInput): GenerateResult {
     ...withProducts(tree, stack),
   }));
   const stacks = drawn.map(({ layout, templates }) => {
-    const roots = scopeTemplates(layout, tree, templates).map(({ root }) => root);
+    const scoped = scopeTemplates(layout, tree, templates);
+    const roots = scoped.map(({ root }) => root);
     const internalNestedStacks = roots.flatMap((root) =>
       root.children
         .filter((child) => isInternalConstruct(child.id, child.fqn))
@@ -171,8 +196,9 @@ export function generate(input: GenerateInput): GenerateResult {
       ),
     );
     const hiddenByFile = new Map<string, ReadonlySet<string>>();
+    const reasonsByFile = new Map<string, Hidden["reasons"]>();
     const visible = templates.map((each, index) => {
-      const { template, hidden } = hideInternal(roots[index] as TreeNode, each.template, {
+      const { template, reasons } = hideInternal(roots[index] as TreeNode, each.template, {
         all: hidesAll[index] === true,
         hiddenStacks: new Set(
           templates.flatMap(({ parent }, child) =>
@@ -180,7 +206,8 @@ export function generate(input: GenerateInput): GenerateResult {
           ),
         ),
       });
-      hiddenByFile.set(each.file, hidden);
+      hiddenByFile.set(each.file, new Set(reasons.keys()));
+      reasonsByFile.set(each.file, reasons);
       pipelinePolicies.set(
         each.file,
         pipelineByDefaultPolicy(roots[index] as TreeNode, each.template),
@@ -189,8 +216,9 @@ export function generate(input: GenerateInput): GenerateResult {
       return { ...each, template };
     });
     const model = extract(layout, tree, visible);
+    const prefolded = fold(model);
     const { folded, uses } = attach(
-      fold(model),
+      prefolded,
       visible.map(({ file, template, parent }) => ({
         file,
         template,
@@ -198,7 +226,30 @@ export function generate(input: GenerateInput): GenerateResult {
         parent,
       })),
     );
-    return { stack: { layout, templates: visible }, model, folded, uses, hidden: hiddenByFile };
+    const inside = internals(
+      folded,
+      templates.map((each, index) => ({
+        ...each,
+        ...(scoped[index] as (typeof scoped)[number]),
+        hidden: hiddenByFile.get(each.file) as ReadonlySet<string>,
+      })),
+    );
+    return {
+      stack: { layout, templates: visible },
+      model,
+      folded,
+      uses,
+      hidden: hiddenByFile,
+      internals: inside,
+      explained: {
+        originals: templates.map((each, index) => ({
+          ...each,
+          paths: (scoped[index] as (typeof scoped)[number]).paths,
+        })),
+        reasons: reasonsByFile,
+        prefolded,
+      },
+    };
   });
   const resolve = resolveStacks(stacks);
   const resolved = resolve();
@@ -251,8 +302,15 @@ export function generate(input: GenerateInput): GenerateResult {
     ...byStack.map(inferMetrics),
     ...groups.map(({ template, absorbedBy, hidden }) => inferNetwork(template, absorbedBy, hidden)),
     { edges: actions.flat().filter(({ kind }) => kind !== "deploy"), warnings: [] },
+    { edges: stacks.flatMap((each) => each.internals.edges), warnings: [] },
   ];
-  const merged = mergeStages(stacks.map(({ stack, folded }) => ({ layout: stack.layout, folded })));
+  // Only the model gets CDK's internals; inference above sees none of them.
+  const merged = mergeStages(
+    stacks.map(({ stack, folded, internals: inside }) => ({
+      layout: stack.layout,
+      folded: { ...folded, elements: [...folded.elements, ...inside.elements] },
+    })),
+  );
   const edges = results.flatMap((result) =>
     result.edges
       .map((edge) => ({
@@ -264,6 +322,21 @@ export function generate(input: GenerateInput): GenerateResult {
       // which LikeC4 rejects; a Stage's stack and its top-level namesake are one module.
       .filter((edge) => edge.from !== edge.to && !edge.from.startsWith(`${edge.to}/`)),
   );
+  // CDK's internals stay out of the deployment model, as out of every view but `internals`.
+  const placements = stacks.map(({ stack: { layout }, folded }) => ({
+    stagePath: layout.stagePath,
+    cdkPath: folded.stackPath,
+    stackPath: merged.logical.get(folded.stackPath) as ConstructPath,
+    stackName: layout.stackName ?? layout.artifactId,
+    account: layout.account,
+    region: layout.region,
+    elements: folded.elements.map(
+      (element) =>
+        merged.logical.get(constructPath(`${folded.stackPath}/${element.path}`)) as ConstructPath,
+    ),
+  }));
+  const relations = onePerDirection(edges);
+  const model = emit(merged.stacks, relations, placements);
   const unspecific = iam.flatMap((result) => result.unspecificWarnings);
   const keys = results.flatMap((result) => result.unlisted ?? []);
   const distinct = (list: readonly string[]) => [...new Set(list.map(maskAccountIds))].sort();
@@ -271,6 +344,7 @@ export function generate(input: GenerateInput): GenerateResult {
     ...warnings,
     ...drawn.flatMap((stack) => stack.warnings),
     ...results.flatMap((result) => result.warnings),
+    ...model.warnings,
   ]);
   // A text that one stack lists is not summed up from another, so the counts match --verbose.
   const isListed = new Set(listed);
@@ -279,8 +353,101 @@ export function generate(input: GenerateInput): GenerateResult {
   const pipelines = iam.flatMap((result) => result.cdkPipelines);
   const unspecificUnlisted = unlisted(unspecific);
   const keysUnlisted = unlisted(keys);
-  return {
-    model: emit(merged.stacks, onePerDirection(edges)),
+  const index = (): ExplainIndex => {
+    const fullPaths = new Map<ConstructPath, ConstructPath[]>();
+    for (const [full, logical] of merged.logical)
+      fullPaths.set(logical, [...(fullPaths.get(logical) ?? []), full].sort(compare));
+    const logicalOf = (full: string) => merged.logical.get(constructPath(full)) as ConstructPath;
+    const resources = stacks.flatMap(
+      ({ stack, model, folded, explained, internals: inside }): ExplainResource[] => {
+        const { stackPath } = stack.layout;
+        const module = logicalOf(stackPath);
+        return explained.originals.flatMap(({ file, template, paths: declared }) => {
+          const paths = resourcePaths(model, file);
+          const nested = new Map(template.nestedStacks);
+          const reasons = explained.reasons.get(file) as Hidden["reasons"];
+          return template.resources.map((resource): ExplainResource => {
+            const hidden = reasons.get(resource.logicalId);
+            const full = declared.get(resource.logicalId) as ConstructPath;
+            const path = paths.get(resource.logicalId);
+            const element = path === undefined ? undefined : folded.absorbedBy.get(path);
+            const foldedInto =
+              path === undefined ? undefined : explained.prefolded.absorbedBy.get(path);
+            const nestedFile = nested.get(resource.logicalId);
+            const internal = inside.members.get(file)?.get(resource.logicalId);
+            const fate: Fate =
+              internal !== undefined
+                ? {
+                    drawn: "internal",
+                    element: logicalOf(`${stackPath}/${internal}`),
+                    ...(hidden === undefined ? {} : { reason: hidden }),
+                  }
+                : hidden !== undefined
+                  ? { drawn: "hidden", reason: hidden }
+                  : nestedFile !== undefined
+                    ? { drawn: "nested-stack", file: nestedFile }
+                    : element === undefined
+                      ? { drawn: "auxiliary" }
+                      : {
+                          drawn: "element",
+                          element: logicalOf(`${stackPath}/${element}`),
+                          ...(foldedInto === element || foldedInto === undefined
+                            ? {}
+                            : {
+                                attachedFrom: {
+                                  path: constructPath(`${module}/${foldedInto}`),
+                                  type: explained.prefolded.elements.find(
+                                    (each) => each.path === foldedInto,
+                                  )?.primaryType as string,
+                                },
+                              }),
+                        };
+            return {
+              module,
+              file,
+              logicalId: resource.logicalId,
+              type: resource.type,
+              path: full,
+              logicalPath: constructPath(`${module}${full.slice(stackPath.length)}`),
+              fate,
+            };
+          });
+        });
+      },
+    );
+    return {
+      modules: merged.stacks.map(({ stackPath }) => ({
+        id: moduleIdOf(stackPath),
+        path: stackPath,
+        fullPaths: fullPaths.get(stackPath) ?? [],
+      })),
+      elements: merged.stacks.flatMap(({ stackPath, elements }) =>
+        elements.map((element) => {
+          const path = constructPath(`${stackPath}/${element.path}`);
+          return {
+            id: `${moduleIdOf(stackPath)}.${elementIdOf(element.path)}`,
+            path,
+            fullPaths: fullPaths.get(path) ?? [],
+            module: stackPath,
+            kind: element.kind,
+            primaryType: element.primaryType,
+            icon: element.icon,
+            cfnTypes: element.cfnTypes,
+          };
+        }),
+      ),
+      relations,
+      resources: resources.sort(
+        (a, b) =>
+          compare(a.module, b.module) ||
+          compare(a.path, b.path) ||
+          compare(a.file, b.file) ||
+          compare(a.logicalId, b.logicalId),
+      ),
+    };
+  };
+  const result = {
+    model: model.text,
     warnings: distinct([
       ...listed,
       ...cdkPipelinesSummary(pipelines),
@@ -292,4 +459,5 @@ export function generate(input: GenerateInput): GenerateResult {
       ...keysUnlisted,
     ]),
   };
+  return { result, index };
 }

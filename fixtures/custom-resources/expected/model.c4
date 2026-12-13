@@ -18,7 +18,15 @@ specification {
       shape rectangle
     }
   }
+  element internal {
+    style {
+      color muted
+      shape rectangle
+    }
+  }
   element module
+  deploymentNode environment
+  deploymentNode cfnStack
   relationship invoke {
     technology 'invokes'
     color sky
@@ -39,12 +47,70 @@ model {
       cdkPath 'Site'
     }
 
+    customCDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C = internal 'Custom::CDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C' {
+      #generated
+      icon aws:lambda
+      metadata {
+        cdkPath 'Site/Custom::CDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C'
+        cfnTypes 'AWS::IAM::Policy, AWS::IAM::Role, AWS::Lambda::Function'
+      }
+    }
+
+    customCDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C512MiB = internal 'Custom::CDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C512MiB' {
+      #generated
+      icon aws:lambda
+      metadata {
+        cdkPath 'Site/Custom::CDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C512MiB'
+        cfnTypes 'AWS::IAM::Policy, AWS::IAM::Role, AWS::Lambda::Function'
+      }
+    }
+
+    deployAssets = internal 'DeployAssets' {
+      #generated
+      metadata {
+        cdkPath 'Site/DeployAssets'
+        cfnTypes 'Custom::CDKBucketDeployment'
+      }
+    }
+
+    deployDocs = internal 'DeployDocs' {
+      #generated
+      metadata {
+        cdkPath 'Site/DeployDocs'
+        cfnTypes 'Custom::CDKBucketDeployment'
+      }
+    }
+
+    deployWebsite = internal 'DeployWebsite' {
+      #generated
+      metadata {
+        cdkPath 'Site/DeployWebsite'
+        cfnTypes 'Custom::CDKBucketDeployment'
+      }
+    }
+
+    legacy = internal 'Legacy' {
+      #generated
+      metadata {
+        cdkPath 'Site/Legacy'
+        cfnTypes 'AWS::CloudFormation::CustomResource'
+      }
+    }
+
     legacyProvider = function 'LegacyProvider' {
       #generated
       icon aws:lambda
       metadata {
         cdkPath 'Site/LegacyProvider'
         cfnTypes 'AWS::IAM::Role, AWS::Lambda::Function'
+      }
+    }
+
+    seed = internal 'Seed' {
+      #generated
+      metadata {
+        cdkPath 'Site/Seed'
+        cfnTypes 'AWS::CloudFormation::CustomResource'
       }
     }
 
@@ -93,6 +159,41 @@ model {
       }
     }
 
+    deployAssets -[invoke]-> customCDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C512MiB {
+      metadata {
+        via 'service-token'
+        confidence 'high'
+        evidence 'DeployAssetsCustomResource512MiBF665AB52: Custom::CDKBucketDeployment'
+      }
+    }
+    deployDocs -[invoke]-> customCDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C {
+      metadata {
+        via 'service-token'
+        confidence 'high'
+        evidence 'DeployDocsCustomResourceED24FA89: Custom::CDKBucketDeployment'
+      }
+    }
+    deployWebsite -[invoke]-> customCDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C {
+      metadata {
+        via 'service-token'
+        confidence 'high'
+        evidence 'DeployWebsiteCustomResourceD116527B: Custom::CDKBucketDeployment'
+      }
+    }
+    legacy -[invoke]-> legacyProvider {
+      metadata {
+        via 'service-token'
+        confidence 'high'
+        evidence 'Legacy: AWS::CloudFormation::CustomResource'
+      }
+    }
+    seed -[invoke]-> seedProvider {
+      metadata {
+        via 'service-token'
+        confidence 'high'
+        evidence 'Seed: AWS::CloudFormation::CustomResource'
+      }
+    }
     seedHandler -[write]-> seeds {
       metadata {
         via 'iam'
@@ -121,8 +222,45 @@ model {
   }
 }
 
+deployment {
+  default = environment 'default' {
+    #generated
+
+    site = cfnStack 'Site' {
+      #generated
+      metadata {
+        cdkPath 'Site'
+        stackName 'Site'
+      }
+      instanceOf site.legacyProvider
+      instanceOf site.seedHandler
+      instanceOf site.seedProvider
+      instanceOf site.seedStatus
+      instanceOf site.seeds
+      instanceOf site.website
+    }
+  }
+}
+
 views {
   view index of site {
-    include *
+    include * where kind is not internal
+  }
+
+  view internals of site {
+    title 'Internals'
+    group 'Site' {
+      include site.* where kind is internal
+      include site.* -> * where source.kind is internal
+      include * -> site.* where target.kind is internal
+    }
+  }
+
+  deployment view default {
+    title 'default'
+    include
+      default,
+      default.site,
+      default.**
   }
 }

@@ -45,6 +45,7 @@ export type EdgeKind =
   | "uses"
   | "monitor"
   | "deploy"
+  | "hosts"
   | "depends";
 
 export interface Edge {
@@ -62,6 +63,7 @@ export interface Edge {
     | "ref"
     | "metric"
     | "pipeline"
+    | "service-token"
     | "hint";
   readonly confidence: "high" | "medium" | "low";
   readonly evidence: readonly string[];

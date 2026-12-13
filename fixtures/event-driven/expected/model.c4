@@ -18,6 +18,12 @@ specification {
       shape rectangle
     }
   }
+  element internal {
+    style {
+      color muted
+      shape rectangle
+    }
+  }
   element module
   element queue {
     style {
@@ -36,6 +42,13 @@ specification {
       color secondary
       shape rectangle
     }
+  }
+  deploymentNode environment
+  deploymentNode cfnStack
+  relationship invoke {
+    technology 'invokes'
+    color sky
+    line solid
   }
   relationship publish {
     technology 'publishes'
@@ -77,6 +90,24 @@ model {
       metadata {
         cdkPath 'EventPipeline/AuditQueue'
         cfnTypes 'AWS::SNS::Subscription, AWS::SQS::Queue, AWS::SQS::QueuePolicy'
+      }
+    }
+
+    bucketNotificationsHandler050a0587b7544547bf325f094a3db834 = internal 'BucketNotificationsHandler050a0587b7544547bf325f094a3db834' {
+      #generated
+      icon aws:lambda
+      metadata {
+        cdkPath 'EventPipeline/BucketNotificationsHandler050a0587b7544547bf325f094a3db834'
+        cfnTypes 'AWS::IAM::Role, AWS::Lambda::Function'
+      }
+    }
+
+    customS3AutoDeleteObjectsCustomResourceProvider = internal 'Custom::S3AutoDeleteObjectsCustomResourceProvider' {
+      #generated
+      icon aws:lambda
+      metadata {
+        cdkPath 'EventPipeline/Custom::S3AutoDeleteObjectsCustomResourceProvider'
+        cfnTypes 'AWS::IAM::Role, AWS::Lambda::Function'
       }
     }
 
@@ -141,6 +172,20 @@ model {
         evidence 'ArchiveNotificationsDABEB081: Custom::S3BucketNotifications'
       }
     }
+    archive -[invoke]-> bucketNotificationsHandler050a0587b7544547bf325f094a3db834 {
+      metadata {
+        via 'service-token'
+        confidence 'high'
+        evidence 'ArchiveNotificationsDABEB081: Custom::S3BucketNotifications'
+      }
+    }
+    archive -[invoke]-> customS3AutoDeleteObjectsCustomResourceProvider {
+      metadata {
+        via 'service-token'
+        confidence 'high'
+        evidence 'ArchiveAutoDeleteObjectsCustomResource5EDF907C: Custom::S3AutoDeleteObjects'
+      }
+    }
     jobs -[trigger]-> worker {
       metadata {
         via 'event-source'
@@ -194,8 +239,47 @@ model {
   }
 }
 
+deployment {
+  default = environment 'default' {
+    #generated
+
+    eventPipeline = cfnStack 'EventPipeline' {
+      #generated
+      metadata {
+        cdkPath 'EventPipeline'
+        stackName 'EventPipeline'
+      }
+      instanceOf eventPipeline.archive
+      instanceOf eventPipeline.auditQueue
+      instanceOf eventPipeline.jobs
+      instanceOf eventPipeline.nightly
+      instanceOf eventPipeline.notifications
+      instanceOf eventPipeline.producer
+      instanceOf eventPipeline.results
+      instanceOf eventPipeline.worker
+    }
+  }
+}
+
 views {
   view index of eventPipeline {
-    include *
+    include * where kind is not internal
+  }
+
+  view internals of eventPipeline {
+    title 'Internals'
+    group 'EventPipeline' {
+      include eventPipeline.* where kind is internal
+      include eventPipeline.* -> * where source.kind is internal
+      include * -> eventPipeline.* where target.kind is internal
+    }
+  }
+
+  deployment view default {
+    title 'default'
+    include
+      default,
+      default.eventPipeline,
+      default.**
   }
 }

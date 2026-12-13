@@ -3,7 +3,7 @@ import { BUILD_THE_ARN } from "../src/core/infer-iam.js";
 import { InputError } from "../src/core/errors.js";
 import { generate } from "../src/core/index.js";
 import type { Json } from "../src/core/ir.js";
-import { multiStackAssembly } from "./helpers.js";
+import { multiStackAssembly, logicalPart } from "./helpers.js";
 import type { TestResource, TestStack } from "./helpers.js";
 
 const arn = (id: string): Json => ({ "Fn::GetAtt": [id, "Arn"] });
@@ -59,7 +59,7 @@ describe("generate with several stacks", () => {
       "  api = module 'Api' {",
       "  data = module 'Data' {",
     ]);
-    expect(model).toContain(
+    expect(logicalPart(model)).toContain(
       "views {\n  view index {\n    include *\n  }\n\n  view api of api {\n    include *\n  }\n\n" +
         "  view data of data {\n    include *\n  }\n}\n",
     );

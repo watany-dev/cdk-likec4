@@ -1,9 +1,9 @@
 import { readFileSync } from "node:fs";
+import { emitText } from "./helpers.js";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { LikeC4 } from "likec4";
 import { describe, expect, it } from "vite-plus/test";
-import { emit } from "../src/core/emit.js";
 import type { Folded } from "../src/core/fold.js";
 import { constructPath } from "../src/core/ir.js";
 import type { EdgeKind } from "../src/core/ir.js";
@@ -56,7 +56,7 @@ describe("emitted model.c4 is accepted by the LikeC4 parser", () => {
       confidence: "high" as const,
       evidence: [`P${index}: s3:GetObject`],
     }));
-    expect(await errorsOf(emit([folded], edges))).toEqual([]);
+    expect(await errorsOf(emitText([folded], edges))).toEqual([]);
   }, 120000);
 
   it("for module names that are LikeC4 keywords", async () => {
@@ -74,7 +74,7 @@ describe("emitted model.c4 is accepted by the LikeC4 parser", () => {
         ],
         absorbedBy: new Map(),
       };
-      expect(await errorsOf(emit([folded], []))).toEqual([]);
+      expect(await errorsOf(emitText([folded], []))).toEqual([]);
     }
   }, 60000);
 
@@ -102,7 +102,7 @@ describe("emitted model.c4 is accepted by the LikeC4 parser", () => {
       ],
       absorbedBy: new Map(),
     };
-    const text = emit(
+    const text = emitText(
       [folded],
       [
         {
@@ -141,14 +141,16 @@ describe("emitted model.c4 is accepted by the LikeC4 parser", () => {
       confidence: "high" as const,
       evidence: ["P: s3:GetObject"],
     }));
-    const text = emit([folded], edges);
+    const text = emitText([folded], edges);
     expect(await errorsOf(text)).toEqual([]);
     const likec4 = await LikeC4.fromSource(text);
     try {
       const model = await likec4.computedModel();
       const nodes = new Map(
         [...model.views()].flatMap((view) =>
-          [...view.nodes()].map((node) => [String(node.id), node]),
+          [...view.nodes()]
+            .filter((node) => !node.isGroup())
+            .map((node) => [String(node.id), node]),
         ),
       );
       expect(nodes.size).toBe(kinds.length + 1);
@@ -194,8 +196,8 @@ describe("emitted model.c4 is accepted by the LikeC4 parser", () => {
       })),
       absorbedBy: new Map(),
     });
-    expect(await errorsOf(emit([folded(icons)], []))).toEqual([]);
-    expect(await errorsOf(emit([folded(["aws:not-a-real-icon"])], []))).toEqual([
+    expect(await errorsOf(emitText([folded(icons)], []))).toEqual([]);
+    expect(await errorsOf(emitText([folded(["aws:not-a-real-icon"])], []))).toEqual([
       expect.stringMatching(/not-a-real-icon/),
     ]);
   }, 60000);
@@ -220,7 +222,7 @@ describe("emitted model.c4 is accepted by the LikeC4 parser", () => {
       confidence: "high" as const,
       evidence: ["P: s3:GetObject"],
     });
-    const text = emit(
+    const text = emitText(
       [
         stack("Api", "Data", "Handler", "View"),
         stack("Data", "Orders", "Task_1"),

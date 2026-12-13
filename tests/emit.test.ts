@@ -1,6 +1,7 @@
 import fc from "fast-check";
+import { emitText } from "./helpers.js";
 import { describe, expect, it } from "vite-plus/test";
-import { emit, HEADER, RESERVED_IDS, toId } from "../src/core/emit.js";
+import { HEADER, RESERVED_IDS, toId } from "../src/core/emit.js";
 import { InputError } from "../src/core/errors.js";
 import type { Folded } from "../src/core/fold.js";
 import { constructPath } from "../src/core/ir.js";
@@ -68,7 +69,7 @@ const edge = (from: string, to: string, kind: Edge["kind"], evidence: string[]):
 describe("emit", () => {
   it("writes a module with sorted elements, used kinds, and no relationships when there are none", () => {
     expect(
-      emit(
+      emitText(
         [
           folded(
             [
@@ -136,7 +137,7 @@ describe("emit", () => {
     );
   });
   it("writes relationships sorted by (from, to, kind) with via, confidence and every evidence", () => {
-    const text = emit(
+    const text = emitText(
       [
         folded([
           ["B", "function"],
@@ -218,7 +219,7 @@ describe("emit", () => {
       ["Fn", "function"],
       ["Other", "resource"],
     ]);
-    const text = emit(
+    const text = emitText(
       [
         {
           ...base,
@@ -241,7 +242,7 @@ describe("emit", () => {
     expect(text.match(/icon /g)).toHaveLength(1);
   });
   it("leaves alarms out of the index view and gives them a view of their own", () => {
-    const text = emit(
+    const text = emitText(
       [
         folded([
           ["Fn", "function"],
@@ -271,7 +272,7 @@ describe("emit", () => {
     );
   });
   it("draws in the alarms view the relations into what feeds an alarm, one line per feeder and source module", () => {
-    const text = emit(
+    const text = emitText(
       [
         folded([
           ["Aa", "function"],
@@ -310,8 +311,58 @@ describe("emit", () => {
       ].join("\n"),
     );
   });
+  it("names no feeder in the alarms view for a relation that only an earlier view claims", () => {
+    const text = emitText(
+      [
+        folded([
+          ["Fn", "function"],
+          ["Root", "alarm"],
+          ["Seed", "internal"],
+        ]),
+      ],
+      [
+        edge("Stack/Fn", "Stack/Root", "publish", ["A: AWS::CloudWatch::Alarm"]),
+        {
+          ...edge("Stack/Seed", "Stack/Fn", "invoke", ["Seed: Custom::Seed"]),
+          via: "service-token",
+        },
+      ],
+    );
+    expect(text.slice(text.indexOf("  view alarms"))).toBe(
+      [
+        "  view alarms of stack {",
+        "    title 'Alarms'",
+        "    include stack.* where kind is alarm",
+        "    include stack.* -> * where source.kind is alarm",
+        "    include * -> stack.* where target.kind is alarm",
+        "    exclude * -> * where source.kind is internal",
+        "    exclude * -> * where target.kind is internal",
+        "  }",
+        "}",
+        "",
+      ].join("\n"),
+    );
+  });
+  it("names a feeder in the alarms view for a relation that only a later view claims", () => {
+    const text = emitText(
+      [
+        folded([
+          ["Filter", "management"],
+          ["Root", "alarm"],
+          ["Key", "key"],
+        ]),
+      ],
+      [
+        edge("Stack/Filter", "Stack/Root", "publish", ["A: AWS::CloudWatch::Alarm"]),
+        edge("Stack/Key", "Stack/Filter", "uses", ["F: AWS::Logs::MetricFilter"]),
+      ],
+    );
+    expect(text).toContain(
+      "    include * -> stack.* where target.kind is alarm\n    include stack.* -> stack.filter\n",
+    );
+  });
   it("leaves KMS keys out of the index view and gives them and the relations into them a view of their own", () => {
-    const text = emit(
+    const text = emitText(
       [
         folded([
           ["Fn", "function"],
@@ -351,13 +402,80 @@ describe("emit", () => {
       ].join("\n"),
     );
   });
+  it("leaves CDK internals out of every other view and gives them a view of their own, framed by the stack", () => {
+    const text = emitText(
+      [
+        folded([
+          ["Fn", "function"],
+          ["Errors", "alarm"],
+          ["Key", "key"],
+          ["Seed", "internal"],
+          ["LogRetention", "internal"],
+        ]),
+      ],
+      [
+        edge("Stack/Fn", "Stack/Key", "uses", ["P: kms:Decrypt"]),
+        {
+          ...edge("Stack/Seed", "Stack/Fn", "invoke", ["Seed: Custom::Seed"]),
+          via: "service-token",
+        },
+        {
+          ...edge("Stack/Fn", "Stack/LogRetention", "invoke", ["R: Custom::LogRetention"]),
+          via: "service-token",
+        },
+      ],
+    );
+    expect(declarations(text)).toContain("element internal");
+    expect(text).toContain("        via 'service-token'\n");
+    expect(text.slice(text.indexOf("views {"))).toBe(
+      [
+        "views {",
+        "  view index of stack {",
+        "    include * where kind is not internal",
+        "    exclude stack.* where kind is alarm",
+        "    exclude stack.* where kind is key",
+        "  }",
+        "",
+        "  view internals of stack {",
+        "    title 'Internals'",
+        "    group 'Stack' {",
+        "      include stack.* where kind is internal",
+        "      include stack.* -> * where source.kind is internal",
+        "      include * -> stack.* where target.kind is internal",
+        "    }",
+        "  }",
+        "",
+        "  view alarms of stack {",
+        "    title 'Alarms'",
+        "    include stack.* where kind is alarm",
+        "    include stack.* -> * where source.kind is alarm",
+        "    include * -> stack.* where target.kind is alarm",
+        "    exclude * -> * where source.kind is internal",
+        "    exclude * -> * where target.kind is internal",
+        "  }",
+        "",
+        "  view encryption of stack {",
+        "    title 'Encryption'",
+        "    include stack.* where kind is key",
+        "    include * -> stack.* where target.kind is key",
+        "    include stack.* -> * where source.kind is key",
+        "    exclude * -> * where source.kind is internal",
+        "    exclude * -> * where target.kind is internal",
+        "    exclude * -> * where source.kind is alarm",
+        "    exclude * -> * where target.kind is alarm",
+        "  }",
+        "}",
+        "",
+      ].join("\n"),
+    );
+  });
   describe("frames in the default view", () => {
     const indexView = (text: string) => {
       const start = text.indexOf("  view index of");
       return text.slice(start, text.indexOf("\n  }\n", start) + 5);
     };
     it("frames each construct that holds two or more shown elements, inside a frame for the stack", () => {
-      const text = emit(
+      const text = emitText(
         [
           folded([
             ["Api/Node/Get", "function"],
@@ -412,7 +530,7 @@ describe("emit", () => {
       );
     });
     it("orders frames by construct name in code unit order, not by element id", () => {
-      const text = emit(
+      const text = emitText(
         [
           folded([
             ["B/X", "function"],
@@ -427,7 +545,7 @@ describe("emit", () => {
       expect(text.indexOf("group 'B'")).toBeLessThan(text.indexOf("group 'a'"));
     });
     it("draws no frame when every shown element sits at the stack root or alone under its construct", () => {
-      const text = emit(
+      const text = emitText(
         [
           folded([
             ["A/Fn", "function"],
@@ -452,7 +570,7 @@ describe("emit", () => {
       );
     });
     it("lets a frame give way to the stack's frame or to its only frame when they hold the same elements", () => {
-      const text = emit(
+      const text = emitText(
         [
           folded([
             ["Web/Lib/Deep/C", "function"],
@@ -487,7 +605,7 @@ describe("emit", () => {
     });
   });
   it("quotes backslashes and single quotes, and takes the module id from the last stack path segment", () => {
-    const text = emit([folded([["It's\\x", "resource"]], "Stage/My-Stack")], []);
+    const text = emitText([folded([["It's\\x", "resource"]], "Stage/My-Stack")], []);
     expect(text).toContain("  myStack = module 'My-Stack' {");
     expect(text).toContain("      cdkPath 'Stage/My-Stack'");
     expect(text).toContain("    itSX = resource 'It\\'s\\\\x' {");
@@ -514,7 +632,7 @@ describe("emit", () => {
     ];
     fc.assert(
       fc.property(fc.array(fc.constantFrom(...pieces)), (chosen) => {
-        const text = emit(
+        const text = emitText(
           [
             folded([
               ["A", "function"],
@@ -530,7 +648,7 @@ describe("emit", () => {
     );
   });
   it("masks account ids in ids, titles, descriptions, paths and evidence", () => {
-    const text = emit(
+    const text = emitText(
       [
         folded(
           [
@@ -555,7 +673,7 @@ describe("emit", () => {
     expect(text).toContain("        evidence 'P: arn:aws:s3:::logs-************'");
   });
   it("uses LF only, ends with one newline, and has no timestamps", () => {
-    const text = emit([folded([["A", "resource"]])], []);
+    const text = emitText([folded([["A", "resource"]])], []);
     expect(text).not.toContain("\r");
     expect(text.endsWith("}\n")).toBe(true);
     expect(text.endsWith("\n\n")).toBe(false);
@@ -563,7 +681,7 @@ describe("emit", () => {
   });
   it("stops on ids that collide after normalization instead of numbering them", () => {
     const run = () =>
-      emit(
+      emitText(
         [
           folded([
             ["My-Bucket", "bucket"],
@@ -589,7 +707,7 @@ describe("emit", () => {
     const data = folded([["Orders", "database"]], "Data");
 
     it("writes one module per stack, cross-module relations after the modules, and a view per module", () => {
-      const text = emit(
+      const text = emitText(
         [api, data],
         [
           edge("Api/Handler", "Data/Orders", "write", ["P: dynamodb:PutItem"]),
@@ -680,11 +798,11 @@ describe("emit", () => {
       );
     });
     it("writes no cross-module section when every relation stays inside its module", () => {
-      const text = emit([api, data], []);
+      const text = emitText([api, data], []);
       expect(text).toContain("    }\n  }\n}\n\nviews {\n  view index {\n");
     });
     it("sorts cross-module relations by (from, to, kind) of their dotted references", () => {
-      const text = emit(
+      const text = emitText(
         [api, data],
         [
           edge("Data/Orders", "Api/Handler", "trigger", ["E: AWS::Lambda::EventSourceMapping"]),
@@ -707,7 +825,7 @@ describe("emit", () => {
       ]);
     });
     it("checks leaf ids per module, so two stacks may hold the same construct path", () => {
-      const text = emit(
+      const text = emitText(
         [folded([["Handler", "function"]], "A"), folded([["Handler", "function"]], "B")],
         [edge("A/Handler", "B/Handler", "invoke", ["P: lambda:InvokeFunction"])],
       );
@@ -716,30 +834,30 @@ describe("emit", () => {
     });
     it("stops on stacks whose module ids collide instead of numbering them", () => {
       const run = (first: string, second: string) => () =>
-        emit([folded([["A", "resource"]], first), folded([["B", "resource"]], second)], []);
+        emitText([folded([["A", "resource"]], first), folded([["B", "resource"]], second)], []);
       expect(run("My-Api", "MyApi")).toThrow(InputError);
       expect(run("My-Api", "MyApi")).toThrow(
         /^Stacks My-Api and MyApi both normalize to the LikeC4 module id myApi\.\nFix: Rename one of the stacks/,
       );
       expect(run("Api", "Team/Api")).toThrow(/^Stacks Api and Team\/Api both normalize/);
     });
-    it.each(["Index", "Alarms", "Encryption"])(
+    it.each(["Index", "Alarms", "Encryption", "Internals"])(
       "stops on a stack whose module id names a view of several stacks (%s)",
       (stack) => {
         const id = stack.toLowerCase();
         const run = () =>
-          emit([folded([["A", "resource"]], "Data"), folded([["B", "resource"]], stack)], []);
+          emitText([folded([["A", "resource"]], "Data"), folded([["B", "resource"]], stack)], []);
         expect(run).toThrow(InputError);
         expect(run).toThrow(
           new RegExp(`^Stack ${stack} has the LikeC4 module id ${id}, .*\\nFix: Rename the stack`),
         );
-        expect(emit([folded([["B", "resource"]], stack)], [])).toContain(
+        expect(emitText([folded([["B", "resource"]], stack)], [])).toContain(
           `  view index of ${id} {\n`,
         );
       },
     );
     it("gathers the alarms of several stacks into one view", () => {
-      const model = emit(
+      const model = emitText(
         [
           folded(
             [
@@ -790,7 +908,7 @@ describe("emit", () => {
       );
     });
     it("draws the relations into an alarm's feeder from each module they start in, without the module boxes", () => {
-      const model = emit(
+      const model = emitText(
         [
           folded([["Trail", "management"]], "Audit"),
           folded(
@@ -824,7 +942,7 @@ describe("emit", () => {
       );
     });
     it("leaves out of the alarms view what flows into a stack that has a relation into an alarm", () => {
-      const model = emit(
+      const model = emitText(
         [folded([["Alarm", "alarm"]], "Ops"), folded([["Fn", "function"]], "Api")],
         [
           edge("Api", "Ops/Alarm", "depends", ["S: AWS::CloudFormation::Stack"]),
@@ -835,7 +953,7 @@ describe("emit", () => {
     });
     it("rejects an alarm's feeder whose id the alarms view cannot reference", () => {
       const run = () =>
-        emit(
+        emitText(
           [
             folded([
               ["Trail", "management"],
@@ -853,7 +971,7 @@ describe("emit", () => {
       );
     });
     it("gathers the KMS keys of several stacks and the relations into them into one view", () => {
-      const model = emit(
+      const model = emitText(
         [
           folded([["Fn", "function"]], "Api"),
           folded(
@@ -914,6 +1032,73 @@ describe("emit", () => {
         ].join("\n"),
       );
     });
+    it("gathers the CDK internals of several stacks into one view, with a frame titled by each stack", () => {
+      const model = emitText(
+        [
+          folded([["Fn", "function"]], "Api"),
+          folded(
+            [
+              ["Table", "database"],
+              ["AutoDelete", "internal"],
+            ],
+            "Data",
+          ),
+          folded([["Seed", "internal"]], "Ops"),
+        ],
+        [
+          edge("Api/Fn", "Data/Table", "write", ["P: dynamodb:PutItem"]),
+          {
+            ...edge("Data/Table", "Data/AutoDelete", "invoke", ["A: Custom::AutoDelete"]),
+            via: "service-token",
+          },
+        ],
+      );
+      expect(model.slice(model.indexOf("views {"))).toBe(
+        [
+          "views {",
+          "  view index {",
+          "    include *",
+          "    exclude * -> * where source.kind is internal",
+          "    exclude * -> * where target.kind is internal",
+          "  }",
+          "",
+          "  view api of api {",
+          "    include *",
+          "    exclude * -> * where source.kind is internal",
+          "    exclude * -> * where target.kind is internal",
+          "  }",
+          "",
+          "  view data of data {",
+          "    include * where kind is not internal",
+          "    exclude * -> * where source.kind is internal",
+          "    exclude * -> * where target.kind is internal",
+          "  }",
+          "",
+          "  view ops of ops {",
+          "    include * where kind is not internal",
+          "    exclude * -> * where source.kind is internal",
+          "    exclude * -> * where target.kind is internal",
+          "  }",
+          "",
+          "  view internals {",
+          "    title 'Internals'",
+          "    group 'Data' {",
+          "      include data.* where kind is internal",
+          "      include data.* -> * where source.kind is internal",
+          "      include * -> data.* where target.kind is internal",
+          "    }",
+          "    group 'Ops' {",
+          "      include ops.* where kind is internal",
+          "      include ops.* -> * where source.kind is internal",
+          "      include * -> ops.* where target.kind is internal",
+          "    }",
+          "    exclude * where kind is module",
+          "  }",
+          "}",
+          "",
+        ].join("\n"),
+      );
+    });
     it("stops on a cross-module relation to an id that LikeC4 cannot resolve after a dot", () => {
       const stacks = [
         folded([["Fn", "function"]], "Api"),
@@ -926,7 +1111,7 @@ describe("emit", () => {
         ),
       ];
       const run = (from: string, to: string) => () =>
-        emit(stacks, [edge(from, to, "write", ["P: sqs:SendMessage"])]);
+        emitText(stacks, [edge(from, to, "write", ["P: sqs:SendMessage"])]);
       expect(run("Api/Fn", "Data/1st")).toThrow(InputError);
       expect(run("Api/Fn", "Data/1st")).toThrow(
         /^Construct Data\/1st has the LikeC4 id _1st, which a relation from another stack cannot reference\.\nFix: Rename the construct so that its stack-relative path starts with a letter; LikeC4 does not resolve an id that starts with _ and a digit after a dot\.$/,
@@ -934,14 +1119,14 @@ describe("emit", () => {
       expect(run("Data/2nd", "Api/Fn")).toThrow(/^Construct Data\/2nd has the LikeC4 id _2nd/);
       expect(run("Data/2nd", "Data/1st")()).toContain("    _2nd -[write]-> _1st {");
       expect(
-        emit(
+        emitText(
           [folded([["Fn", "function"]], "Api"), folded([["Task_1", "queue"]], "Data")],
           [edge("Api/Fn", "Data/Task_1", "write", ["P: sqs:SendMessage"])],
         ),
       ).toContain("  api.fn -[write]-> data.task_1 {");
     });
     it("masks account ids in module ids and cross-module references", () => {
-      const text = emit(
+      const text = emitText(
         [
           folded([["Fn", "function"]], "Prod-123456789012"),
           folded([["Logs-123456789012", "bucket"]], "Data"),

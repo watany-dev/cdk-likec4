@@ -27,9 +27,22 @@ function resourcePathOf(stack: TreeNode): (resource: CfnResource) => ConstructPa
   return (resource) => resource.path ?? treePaths.get(resource.logicalId);
 }
 
+/** Why `hideInternal` hid a resource. */
+export type HideReason =
+  /** Below a child of the stack that `INTERNAL_CONSTRUCT_RULES` names. */
+  | { readonly rule: "internal-construct"; readonly construct: ConstructPath }
+  /** In the template of a nested stack that is itself an internal construct. */
+  | { readonly rule: "internal-stack"; readonly stack: ConstructPath }
+  /** A role, layer or security group that only hidden resources (or hidden nested stacks) name. */
+  | { readonly rule: "used-only-by-hidden"; readonly users: readonly string[] }
+  /** An `AwsCliLayer` of a BucketDeployment whose shared handler loads another deployment's layer. */
+  | { readonly rule: "unloaded-deployment-layer" }
+  /** An IAM policy that is attached only to hidden roles. */
+  | { readonly rule: "attached-only-to-hidden"; readonly roles: readonly string[] };
+
 export interface Hidden {
   readonly template: Template;
-  readonly hidden: ReadonlySet<string>;
+  readonly reasons: ReadonlyMap<string, HideReason>;
 }
 
 export interface HideOptions {
@@ -55,15 +68,24 @@ export function hideInternal(
     .filter((node) => node.fqn !== undefined && BUCKET_DEPLOYMENT_FQNS.includes(node.fqn))
     .flatMap((node) => node.children.filter((child) => child.fqn === AWS_CLI_LAYER_FQN))
     .map((layer) => `${layer.path}/`);
-  const hidden = new Set(
-    template.resources
-      .filter((resource) => {
-        const path = pathOf(resource);
-        if (all) return !nested.has(resource.logicalId);
-        return path !== undefined && internal.some((prefix) => path.startsWith(prefix));
-      })
-      .map((resource) => resource.logicalId),
-  );
+  const hidden = new Map<string, HideReason>();
+  const hideByFirstReason = (resource: CfnResource, reason: HideReason) => {
+    if (!hidden.has(resource.logicalId)) hidden.set(resource.logicalId, reason);
+  };
+  for (const resource of template.resources) {
+    const path = pathOf(resource);
+    if (all) {
+      if (!nested.has(resource.logicalId))
+        hideByFirstReason(resource, { rule: "internal-stack", stack: stack.path });
+      continue;
+    }
+    const construct = internal.find((prefix) => path?.startsWith(prefix) === true);
+    if (construct !== undefined)
+      hideByFirstReason(resource, {
+        rule: "internal-construct",
+        construct: constructPath(construct.slice(0, -1)),
+      });
+  }
 
   const referrers = new Map<string, { readonly key: string; readonly logicalId: string }[]>();
   for (const { logicalId, properties } of template.resources)
@@ -87,26 +109,40 @@ export function hideInternal(
       (users.length > 0 || unusedPartOfDeployment) &&
       users.every(({ logicalId }) => hidden.has(logicalId) || hiddenStacks.has(logicalId))
     )
-      hidden.add(used.logicalId);
+      hideByFirstReason(
+        used,
+        users.length === 0
+          ? { rule: "unloaded-deployment-layer" }
+          : {
+              rule: "used-only-by-hidden",
+              users: [...new Set(users.map(({ logicalId }) => logicalId))].sort(),
+            },
+      );
   }
-  const attachedOnlyToHidden = (resource: CfnResource) => {
-    if (!POLICY_TYPES.includes(resource.type)) return false;
+  const rolesOfPolicy = (resource: CfnResource) => {
+    if (!POLICY_TYPES.includes(resource.type)) return [];
     const roles = [
       ...referencedIds(resource.properties.Roles),
       ...(referrers.get(resource.logicalId) ?? [])
         .filter(({ key }) => key === "ManagedPolicyArns")
         .map(({ logicalId }) => logicalId),
     ];
-    return roles.length > 0 && roles.every((role) => hidden.has(role));
+    return roles.length > 0 && roles.every((role) => hidden.has(role)) ? roles : [];
   };
-  for (const resource of template.resources)
-    if (attachedOnlyToHidden(resource)) hidden.add(resource.logicalId);
+  for (const resource of template.resources) {
+    const roles = rolesOfPolicy(resource);
+    if (roles.length > 0)
+      hideByFirstReason(resource, {
+        rule: "attached-only-to-hidden",
+        roles: [...new Set(roles)].sort(),
+      });
+  }
   return {
     template: {
       ...template,
       resources: template.resources.filter((resource) => !hidden.has(resource.logicalId)),
     },
-    hidden,
+    reasons: hidden,
   };
 }
 
