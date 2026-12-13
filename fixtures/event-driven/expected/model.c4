@@ -37,6 +37,8 @@ specification {
       shape rectangle
     }
   }
+  deploymentNode environment
+  deploymentNode cfnStack
   relationship publish {
     technology 'publishes'
     color secondary
@@ -194,8 +196,38 @@ model {
   }
 }
 
+deployment {
+  default = environment 'default' {
+    #generated
+
+    eventPipeline = cfnStack 'EventPipeline' {
+      #generated
+      metadata {
+        cdkPath 'EventPipeline'
+        stackName 'EventPipeline'
+      }
+      instanceOf eventPipeline.archive
+      instanceOf eventPipeline.auditQueue
+      instanceOf eventPipeline.jobs
+      instanceOf eventPipeline.nightly
+      instanceOf eventPipeline.notifications
+      instanceOf eventPipeline.producer
+      instanceOf eventPipeline.results
+      instanceOf eventPipeline.worker
+    }
+  }
+}
+
 views {
   view index of eventPipeline {
     include *
+  }
+
+  deployment view default {
+    title 'default'
+    include
+      default,
+      default.eventPipeline,
+      default.**
   }
 }

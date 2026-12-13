@@ -247,9 +247,34 @@ function relationLines(indent: string, relation: Edge & { fromRef: string; toRef
   ];
 }
 
+/** One stack of the cloud assembly as one Stage, or the app outside Stages, deploys it. */
+export interface Placement {
+  /** The innermost Stage around the stack, absent outside Stages. */
+  readonly stagePath?: ConstructPath;
+  /** The stack's construct path with its Stage. */
+  readonly cdkPath: ConstructPath;
+  /** The stack path of its module in the logical model. */
+  readonly stackPath: ConstructPath;
+  readonly stackName: string;
+  readonly account?: string;
+  readonly region?: string;
+  /** Construct paths in the logical model of the elements that the stack holds. */
+  readonly elements: readonly ConstructPath[];
+}
+
+/** The environment of the stacks outside Stages. */
+const DEFAULT_ENVIRONMENT = "default";
+
+export interface Emitted {
+  readonly text: string;
+  readonly warnings: readonly string[];
+}
+
 /**
  * One module per stack, in the given order (stack path order). Edges name full construct paths;
  * relations inside a module use short ids, relations between modules follow the modules.
+ * Placements give one environment per Stage, and `default` for stacks outside Stages, each with a
+ * deployment view.
  */
 export function emit(
   unmaskedStacks: readonly (Pick<Folded, "stackPath" | "elements"> & {
@@ -257,7 +282,8 @@ export function emit(
     readonly stackName?: string | undefined;
   })[],
   unmaskedEdges: readonly Edge[],
-): string {
+  placements: readonly Placement[] = [],
+): Emitted {
   const mask = (path: string) => constructPath(maskAccountIds(path));
   const several = unmaskedStacks.length > 1;
   const stackOfModule = new Map<string, ConstructPath>();
@@ -364,10 +390,17 @@ export function emit(
       "  }",
     ];
   };
+  const deployment = deploymentLines(
+    placements,
+    new Map(modules.map((module) => [module.stackPath, module])),
+    ends,
+    new Set([...SEVERAL_STACK_VIEWS, ...(several ? modules.map(({ id }) => id) : [])]),
+  );
   const lines = [
     HEADER,
     "specification {",
     ...kinds.flatMap((kind) => (kind === "module" ? ["  element module"] : elementKind(kind))),
+    ...deployment.kinds,
     ...relationKinds.flatMap(relationshipKind),
     "  tag generated",
     "}",
@@ -407,7 +440,8 @@ export function emit(
   const between = relations.filter((relation) => relation.module === undefined);
   if (between.length > 0) lines.push("");
   for (const relation of between) lines.push(...relationLines("  ", relation));
-  lines.push("}", "", "views {");
+  lines.push("}", "");
+  lines.push(...deployment.model, "views {");
   const splits = SPLIT_VIEWS.map((split) => {
     const owners = modules.filter((module) =>
       module.elements.some((element) => element.kind === split.kind),
@@ -507,6 +541,143 @@ export function emit(
     if (index > 0) lines.push("");
     lines.push(`  view ${head} {`, ...body.map((line) => `    ${line}`), "  }");
   });
-  lines.push("}", "");
-  return lines.join("\n");
+  lines.push(...deployment.views, "}", "");
+  return { text: lines.join("\n"), warnings: deployment.warnings };
+}
+
+/**
+ * The `deployment` block and one deployment view per environment: a Stage is a node of kind
+ * `environment`, each of its stacks a node of kind `cfnStack` with an `instanceOf` per element.
+ */
+function deploymentLines(
+  placements: readonly Placement[],
+  moduleOf: ReadonlyMap<ConstructPath, { readonly id: string; readonly title: string }>,
+  ends: ReadonlyMap<ConstructPath, End>,
+  viewNames: ReadonlySet<string>,
+) {
+  const mask = (path: string) => constructPath(maskAccountIds(path));
+  const environments = new Map<string, { stagePath?: ConstructPath; stacks: Placement[] }>();
+  for (const placement of placements) {
+    const stagePath = placement.stagePath === undefined ? undefined : mask(placement.stagePath);
+    const id = stagePath === undefined ? DEFAULT_ENVIRONMENT : toId(stagePath);
+    const environment = environments.get(id) ?? {
+      ...(stagePath === undefined ? {} : { stagePath }),
+      stacks: [],
+    };
+    const which = (path: ConstructPath | undefined) =>
+      path === undefined ? "stacks outside Stages" : `Stage ${path}`;
+    if (environment.stagePath !== stagePath)
+      throw new InputError(
+        `Both ${which(environment.stagePath)} and ${which(stagePath)} have the LikeC4 deployment node id ${id}.`,
+        "Rename the Stage; ids are never numbered because numbering would change with Stage order.",
+      );
+    if (viewNames.has(id))
+      throw new InputError(
+        `${stagePath === undefined ? "The stacks outside Stages have" : `Stage ${stagePath} has`} ` +
+          `the LikeC4 deployment node id ${id}, which names a view of the logical model.`,
+        stagePath === undefined
+          ? `Rename the stack whose module id is ${id}.`
+          : "Rename the Stage.",
+      );
+    environment.stacks.push(placement);
+    environments.set(id, environment);
+  }
+  const warnings = new Set<string>();
+  const regions = new Set<string>();
+  const model: string[] = [];
+  const views: string[] = [];
+  const sorted = [...environments].sort(
+    ([, a], [, b]) =>
+      Number(a.stagePath !== undefined) - Number(b.stagePath !== undefined) ||
+      compare(a.stagePath ?? "", b.stagePath ?? ""),
+  );
+  for (const [id, { stagePath, stacks }] of sorted) {
+    const title = stagePath?.split("/").at(-1) ?? DEFAULT_ENVIRONMENT;
+    const placed = new Set<ElementKind>();
+    const nodes = [id];
+    model.push(
+      "",
+      `  ${id} = environment ${quote(title)} {`,
+      "    #generated",
+      ...(stagePath === undefined
+        ? []
+        : ["    metadata {", `      cdkPath ${quote(stagePath)}`, "    }"]),
+    );
+    // A region node holds the stacks of one resolved region; the rest sit in the environment.
+    const byRegion = new Map<string | undefined, Placement[]>();
+    for (const stack of stacks.sort((a, b) => compare(a.stackPath, b.stackPath)))
+      byRegion.set(stack.region, [...(byRegion.get(stack.region) ?? []), stack]);
+    for (const [region, inRegion] of [...byRegion].sort(([a], [b]) => compare(a ?? "", b ?? ""))) {
+      const indent = region === undefined ? "    " : "      ";
+      if (region !== undefined) {
+        regions.add(region);
+        nodes.push(`${id}.${toId(region)}`);
+        model.push("", `    ${toId(region)} = region ${quote(region)} {`, "      #generated");
+      }
+      for (const stack of inRegion) {
+        const module = moduleOf.get(mask(stack.stackPath)) as { id: string; title: string };
+        nodes.push(`${id}.${region === undefined ? "" : `${toId(region)}.`}${module.id}`);
+        const instances = stack.elements
+          .map((path) => ends.get(mask(path)) as End & { id: string })
+          .filter((end) => {
+            placed.add(end.kind as ElementKind);
+            if (!/^_[0-9]/.test(end.id)) return true;
+            warnings.add(
+              `Construct ${end.path} has the LikeC4 id ${end.id}, which instanceOf cannot reference, ` +
+                "so the deployment model leaves it out. Rename the construct so that its " +
+                "stack-relative path starts with a letter.",
+            );
+            return false;
+          })
+          .map((end) => `${end.module}.${end.id}`)
+          .sort(compare);
+        model.push(
+          "",
+          ...[
+            `${module.id} = cfnStack ${quote(module.title)} {`,
+            "  #generated",
+            "  metadata {",
+            `    cdkPath ${quote(mask(stack.cdkPath))}`,
+            `    stackName ${quote(maskAccountIds(stack.stackName))}`,
+            ...(stack.account === undefined
+              ? []
+              : [`    account ${quote(maskAccountIds(stack.account))}`]),
+            "  }",
+            ...instances.map((instance) => `  instanceOf ${instance}`),
+            "}",
+          ].map((line) => indent + line),
+        );
+      }
+      if (region !== undefined) model.push("    }");
+    }
+    model.push("  }");
+    views.push(
+      "",
+      `  deployment view ${id} {`,
+      `    title ${quote(title)}`,
+      // LikeC4 leaves out a node with only one child unless the view names it.
+      "    include",
+      ...[...nodes, `${id}.**`].map(
+        (node, index, all) => `      ${node}${index < all.length - 1 ? "," : ""}`,
+      ),
+      // Alarms and keys keep their own views, as in the views of the logical model.
+      ...SPLIT_VIEWS.filter(({ kind }) => placed.has(kind)).map(
+        ({ kind }) => `    exclude * where kind is ${kind}`,
+      ),
+      "  }",
+    );
+  }
+  return {
+    model: model.length === 0 ? [] : ["deployment {", ...model.slice(1), "}", ""],
+    views,
+    kinds:
+      environments.size === 0
+        ? []
+        : [
+            "  deploymentNode environment",
+            ...(regions.size === 0 ? [] : ["  deploymentNode region"]),
+            "  deploymentNode cfnStack",
+          ],
+    warnings: [...warnings],
+  };
 }

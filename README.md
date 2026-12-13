@@ -217,6 +217,29 @@ views {
 Stage を含む `cdk.out` は、Stage を除いた construct path でスタックと要素をまとめます。`Dev/Api/Handler` と `Prod/Api/Handler` は、どちらも `api` module の要素 `handler`（`cdkPath 'Api/Handler'`）になります。
 一部の Stage にしかない construct も載せます。Stage によって同じ construct の種別が変わる場合は終了コード 2 で止まります。
 
+どの Stage のどのスタックに何があるかは、LikeC4 のデプロイモデル（`deployment`）に出します。
+Stage ごとに `environment` のノードを 1 つ作り（ID は Stage の construct path、タイトルはその最後の部分）、その中にスタックごとの `cfnStack` のノードを置き、その Stage のスタックにある要素を `instanceOf` で並べます。
+Stage の外のスタック（Stage のないアプリのスタックや、CDK Pipelines のパイプラインのスタック）は `default` の `environment` に入れます。
+manifest がスタックのリージョンを書いていれば、`cfnStack` をそのリージョンの `region` ノードの下に置きます。環境に依存しないスタック（`unknown-region`）はリージョンを推測せず、`environment` の直下に置きます。
+account は `cfnStack` の metadata に `************` とマスクして書き、manifest が `unknown-account` なら書きません。
+`environment` ごとに `deployment view <ID>` を出します。LikeC4 は子が1つだけのノードの枠を描かないので、ビューは `environment`・`region`・`cfnStack` のノードをすべて名前で `include` します。Alarm とキーは、スタックごとのビューと同じくデプロイビューからも外します。
+
+```text
+deployment {
+  prod = environment 'Prod' {
+    apNortheast1 = region 'ap-northeast-1' {
+      api = cfnStack 'Api' {
+        metadata {
+          cdkPath 'Prod/Api'
+          stackName 'Prod-Api'
+        }
+        instanceOf api.handler
+      }
+    }
+  }
+}
+```
+
 `NestedStack` のリソースは親スタックの `module` に入れます。親が `Parameters` で渡す値と、親が `Fn::GetAtt` で読む `Outputs` をたどるので、親子や兄弟のネストしたスタックをまたぐ関係（`jobs -[trigger]-> workersWorker`）も出ます。
 
 Service Catalog の製品（`CloudFormationProduct`）のテンプレートが `ProductStack` なら、そのリソースも製品を持つスタックの `module` に、`ProductStack` の名前の枠で入れます。
@@ -230,7 +253,8 @@ construct の名前を変えると ID も変わり、`check` が手書きファ�
 ## 今の制限
 
 - `aws:cdk:path` metadata が必要です。`NestedStack` があれば、テンプレートの場所を示す `aws:asset:path` metadata も必要です。`cdk synth` はどちらも既定で付けます。コード内で `new App()` から synth する場合は context `aws:cdk:enable-path-metadata: true` と `aws:cdk:enable-asset-metadata: true` を渡してください。
-- 出力は `model.c4` だけです。デプロイモデルはまだないので、どの Stage に何があるかは図に出ません。
+- 出力は `model.c4` の 1 ファイルです。デプロイモデルもその中に書きます。
+- `instanceOf` は `_` と数字で始まる ID（`_1abc`）を参照できないので、そのような要素はデプロイモデルに置かず、警告します。Stage の ID が既定のビューの名前（`index`・`alarms`・`encryption`、スタックが 2 つ以上なら module の ID）や別の Stage の ID と重なると、終了コード 2 で止まります。
 - 同じ両端の関係を Stage ごとに推論すると、Stage の construct path 順で最初の Stage の関係を残します。根拠の logicalId が Stage 名を含む場合（`WorkerSqsEventSourceDevApiJobs...`）、その Stage 名が出ます。
 - 要素には LikeC4 同梱の AWS アイコン（`icon aws:lambda` など）を付けます。セキュリティグループは AWS のアイコンが LikeC4 に同梱されていないため、盾のアイコン（`icon bootstrap:shield-lock`）にします。合うアイコンがない種別には付けません。アイコンは LikeC4 の UI（`likec4 start`）で描かれ、Graphviz の SVG には描かれません。
 - 推論できない関係（IAM の `Resource: "*"`、スタック外の ARN や外部 URL など）は警告して飛ばします。CDK Pipelines（`pipelines.CodePipeline`）が自分で作るロールの警告は、パイプラインごとに件数だけの 1 行にまとめます。Lambda の `ServiceRole` などライブラリの construct が作るロールで、特定のリソースを指さない文（リソースタイプのないアクション `xray:PutTraceSegments` などへの `Resource: "*"`、`key/*` のようにリソース名がワイルドカードの ARN）の警告と、AWS 管理キー（`alias/aws/*`、名前でも ARN でも）を指す参照の警告も、それぞれ件数だけの 1 行にまとめます。利用者が書いたロールとポリシーの警告は今までどおり 1 件ずつ出します。環境変数の参照から推論するのは Synthetics Canary の `RunConfig.EnvironmentVariables`（確度 medium）だけです。

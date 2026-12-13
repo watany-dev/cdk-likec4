@@ -2,7 +2,7 @@ import fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 import { generate } from "../src/core/index.js";
 import type { Json } from "../src/core/ir.js";
-import { multiStackAssembly, nestedStackId, stagedAssembly } from "./helpers.js";
+import { multiStackAssembly, nestedStackId, stagedAssembly, logicalPart } from "./helpers.js";
 import type { TestNestedStack, TestResource, TestStack } from "./helpers.js";
 
 const arn = (id: string): Json => ({ "Fn::GetAtt": [id, "Arn"] });
@@ -93,8 +93,12 @@ describe("Stage and nested stack invariants", () => {
             ),
           );
           const result = generate(staged);
-          expect(result).toEqual(generate(union));
-          for (const stage of stages) expect(result.model).not.toContain(`'${stage}/`);
+          const plain = generate(union);
+          expect({ ...result, model: logicalPart(result.model) }).toEqual({
+            ...plain,
+            model: logicalPart(plain.model),
+          });
+          for (const stage of stages) expect(logicalPart(result.model)).not.toContain(`'${stage}/`);
         },
       ),
     );
@@ -220,6 +224,145 @@ describe("Stage and nested stack invariants", () => {
         expect(result.model).toContain("-[trigger]->");
         expect(result.model).toContain("-[read]->");
         expect(result.model).toContain("cfnTypes 'Custom::Thing'");
+      }),
+    );
+  });
+
+  it("INV-41: each Stage, and the app outside Stages, is one environment whose cfnStack nodes hold an instanceOf for exactly the elements of that Stage's stack, under a region node exactly when the manifest names the region; the account is masked and the rest of the output is as without environments", () => {
+    const ELEMENTS: Readonly<Record<string, readonly string[]>> = {
+      fn: ["fn"],
+      queue: ["q"],
+      alarm: ["a"],
+      writer: ["w", "wt"],
+    };
+    const stackArb = fc.record({
+      units: fc.subarray(UNIT_NAMES),
+      account: fc.constantFrom(undefined, "111111111111", "222222222222"),
+      region: fc.constantFrom(undefined, "us-east-1", "ap-northeast-1"),
+    });
+    const appArb = fc.dictionary(
+      fc.constantFrom("", "Dev", "Prod"),
+      fc.dictionary(fc.constantFrom(...STACKS), stackArb, { minKeys: 1 }),
+      { minKeys: 1 },
+    );
+    fc.assert(
+      fc.property(appArb, (app) => {
+        const build = (withEnvironment: boolean) =>
+          stagedAssembly(
+            Object.fromEntries(
+              Object.entries(app).map(([stage, stacks]) => [
+                stage,
+                Object.fromEntries(
+                  Object.entries(stacks).map(([stack, { units, account, region }]) => [
+                    stack,
+                    {
+                      resources: resourcesOf(units),
+                      ...(withEnvironment
+                        ? {
+                            environment: `aws://${account ?? "unknown-account"}/${region ?? "unknown-region"}`,
+                          }
+                        : {}),
+                    },
+                  ]),
+                ),
+              ]),
+            ),
+          );
+        const { model } = generate(build(true));
+        expect(model).not.toMatch(/[0-9]{12}/);
+        expect(logicalPart(model)).toBe(logicalPart(generate(build(false)).model));
+        type Placed = [
+          region: string | undefined,
+          account: string | undefined,
+          instances: string[],
+        ];
+        // environment id → stack id → its placement
+        const found = new Map<
+          string,
+          Map<string, [string | undefined, string | undefined, string[]]>
+        >();
+        let environment = "";
+        let region: string | undefined;
+        let stack: Placed = [undefined, undefined, []];
+        const block = /^deployment \{\n([\s\S]*?)^\}\n/m.exec(model)?.[1] ?? "";
+        for (const line of block.split("\n")) {
+          const opened = /^ {2}(\w+) = environment '[^']*' \{$/.exec(line)?.[1];
+          if (opened !== undefined) {
+            environment = opened;
+            found.set(opened, new Map());
+            region = undefined;
+          }
+          const inRegion = /^ {4}\w+ = region '([^']*)' \{$/.exec(line)?.[1];
+          if (inRegion !== undefined) region = inRegion;
+          if (line === "    }") region = undefined;
+          const cfnStack = /^( +)(\w+) = cfnStack '[^']*' \{$/.exec(line);
+          if (cfnStack !== null) {
+            expect(cfnStack[1]).toBe(region === undefined ? "    " : "      ");
+            stack = [region, undefined, []];
+            found.get(environment)?.set(cfnStack[2] as string, stack);
+          }
+          const account = /^ +account '([^']*)'$/.exec(line)?.[1];
+          if (account !== undefined) stack[1] = account;
+          const instance = /^ +instanceOf (\S+)$/.exec(line)?.[1];
+          if (instance !== undefined) stack[2].push(instance);
+        }
+        const expected = new Map(
+          Object.entries(app).map(([stage, stacks]) => [
+            stage === "" ? "default" : stage.toLowerCase(),
+            new Map(
+              Object.entries(stacks).map(([name, { units, account, region: named }]) => {
+                const id = name.toLowerCase();
+                return [
+                  id,
+                  <Placed>[
+                    named,
+                    account === undefined ? undefined : "************",
+                    units
+                      .flatMap((unit) => (ELEMENTS[unit] as string[]).map((e) => `${id}.${e}`))
+                      .sort(),
+                  ],
+                ];
+              }),
+            ),
+          ]),
+        );
+        expect(found).toEqual(expected);
+        for (const [id, stacks] of expected) {
+          const alarm = [...stacks.values()].some(([, , instances]) =>
+            instances.some((instance) => instance.endsWith(".a")),
+          );
+          const view = new RegExp(
+            `^ {2}deployment view ${id} \\{\\n((?: {4}.*\\n)*) {2}\\}$`,
+            "m",
+          ).exec(model)?.[1];
+          expect(view?.includes("    exclude * where kind is alarm\n")).toBe(alarm);
+          const regionId = (region: string) =>
+            region.replace(/-(\w)/g, (_, c: string) => c.toUpperCase());
+          const regions = [
+            ...new Set([...stacks.values()].flatMap(([region]) => region ?? [])),
+          ].sort();
+          const named = [
+            id,
+            ...[...stacks]
+              .filter(([, [inRegion]]) => inRegion === undefined)
+              .map(([stackId]) => `${id}.${stackId}`)
+              .sort(),
+            ...regions.flatMap((region) => [
+              `${id}.${regionId(region)}`,
+              ...[...stacks]
+                .filter(([, [inRegion]]) => inRegion === region)
+                .map(([stackId]) => `${id}.${regionId(region)}.${stackId}`)
+                .sort(),
+            ]),
+            `${id}.**`,
+          ];
+          expect(
+            view?.startsWith(
+              `    title '${id === "default" ? "default" : id.charAt(0).toUpperCase() + id.slice(1)}'\n    include\n${named.map((node, index) => `      ${node}${index < named.length - 1 ? "," : ""}\n`).join("")}`,
+            ),
+          ).toBe(true);
+        }
+        expect(model.match(/^ {2}deployment view /gm)).toHaveLength(expected.size);
       }),
     );
   });

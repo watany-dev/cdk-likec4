@@ -6,7 +6,7 @@ import { LikeC4 } from "likec4";
 import { describe, expect, inject, it } from "vite-plus/test";
 import { FIXTURE_NAMES } from "../fixtures/fixtures.js";
 import { loadAssembly } from "../src/cli/load.js";
-import { emit, RESERVED_IDS, toId } from "../src/core/emit.js";
+import { RESERVED_IDS, toId } from "../src/core/emit.js";
 import { InputError } from "../src/core/errors.js";
 import { inferEvents } from "../src/core/infer-events.js";
 import { inferIntegrations } from "../src/core/infer-integrations.js";
@@ -28,7 +28,15 @@ import type { AttachRule } from "../src/core/registry.js";
 import type { Json } from "../src/core/ir.js";
 import { foldPlaced, foldViolations } from "./fold-contract.js";
 import type { PlacedResource, Violation } from "./fold-contract.js";
-import { assembly, attachOnly, foldOnly, multiStackAssembly, stagedAssembly } from "./helpers.js";
+import {
+  assembly,
+  attachOnly,
+  foldOnly,
+  multiStackAssembly,
+  stagedAssembly,
+  emitText,
+  logicalPart,
+} from "./helpers.js";
 import { relations } from "./relations.js";
 import type { TestResource, TestStack } from "./helpers.js";
 
@@ -146,7 +154,7 @@ describe("generator invariants", () => {
     fc.assert(
       fc.property(resourcesArb, providersArb, (list, providers) => {
         const folded = foldPlaced(list, undefined, providers);
-        const text = emit([folded], []);
+        const text = emitText([folded], []);
         for (const element of folded.elements) {
           const below = list
             .filter((r) => !isAuxiliary(r.type) && r.path.startsWith(`${element.path}/`))
@@ -198,9 +206,9 @@ describe("generator invariants", () => {
           expect(RESERVED_IDS.has(id)).toBe(false);
           expect(toId(other)).toBe(id);
           if (other === slash)
-            expect(emit([elements([slash])], [])).toContain(` ${id} = resource `);
-          else expect(() => emit([elements([slash, other])], [])).toThrow(InputError);
-          expect(() => emit([elements([slash, `${slash}/Extra`])], [])).not.toThrow();
+            expect(emitText([elements([slash])], [])).toContain(` ${id} = resource `);
+          else expect(() => emitText([elements([slash, other])], [])).toThrow(InputError);
+          expect(() => emitText([elements([slash, `${slash}/Extra`])], [])).not.toThrow();
         },
       ),
     );
@@ -308,7 +316,7 @@ describe("generator invariants", () => {
           from: constructPath(`S/${edge.from}`),
           to: constructPath(`S/${edge.to}`),
         }));
-        const text = emit([folded], qualified);
+        const text = emitText([folded], qualified);
         const blocks = text.split(/\n(?=    \S+ -\[)/).slice(1);
         expect(blocks).toHaveLength(edges.length);
         for (const block of blocks) {
@@ -944,7 +952,7 @@ describe("generator invariants", () => {
           const elementsOf = new Map<string, string[]>();
           const arrows = new Set<string>();
           let current = "";
-          for (const line of model.split("\n")) {
+          for (const line of logicalPart(model).split("\n")) {
             const module = /^ {2}(\S+) = module '([^']*)' \{$/.exec(line);
             if (module !== null) {
               current = module[2] as string;
@@ -1361,7 +1369,7 @@ describe("generator invariants", () => {
         const listed = candidates.filter(
           ({ from, to }) => from !== to && byName.has(from) && byName.has(to),
         );
-        const text = emit(
+        const text = emitText(
           stacks.map((stack) => ({
             stackPath: constructPath(stack),
             elements: elements
@@ -2349,7 +2357,7 @@ describe("generator invariants", () => {
           let restored = model;
           for (const [masked, title] of titles)
             if (title !== masked) restored = restored.replaceAll(`'${title}'`, `'${masked}'`);
-          expect(restored).toBe(plain);
+          expect(logicalPart(restored)).toBe(logicalPart(plain));
         },
       ),
     );

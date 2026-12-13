@@ -1,3 +1,4 @@
+import { emit } from "../src/core/emit.js";
 import { createHash } from "node:crypto";
 import { parseTree, readAssembly } from "../src/core/assembly.js";
 import type { StackLayout, StackTemplate, Template, TreeNode } from "../src/core/assembly.js";
@@ -29,6 +30,8 @@ export interface TestStack {
   readonly products?: Record<string, TestProduct>;
   /** `properties.stackName` of the stack's artifact. */
   readonly stackName?: string;
+  /** The artifact's `environment`, such as `aws://unknown-account/us-east-1`. */
+  readonly environment?: string;
 }
 
 export interface TestProduct {
@@ -217,6 +220,7 @@ export function stagedAssembly(stages: Record<string, Record<string, TestStack>>
           const artifact = {
             type: "aws:cloudformation:stack",
             displayName: root.path,
+            ...(each.environment === undefined ? {} : { environment: each.environment }),
             properties: {
               templateFile: `${stack}.template.json`,
               ...(each.stackName === undefined ? {} : { stackName: each.stackName }),
@@ -337,4 +341,17 @@ export function attachOnly(input: GenerateInput): {
     before: { ...before, absorbedBy: byLogicalId(model, before, file) },
     after: { ...after, absorbedBy: byLogicalId(model, after, file) },
   };
+}
+
+/** The text that `emit` writes, for tests that read no warnings. */
+export function emitText(...args: Parameters<typeof emit>): string {
+  return emit(...args).text;
+}
+
+/** The output without the deployment model: its node kinds, its `deployment` block and its deployment views. */
+export function logicalPart(model: string): string {
+  return model
+    .replace(/^ {2}deploymentNode \w+\n/gm, "")
+    .replace(/^deployment \{\n[\s\S]*?^\}\n\n/m, "")
+    .replace(/\n\n {2}deployment view \w+ \{\n(?: {4}[^\n]*\n)* {2}\}/g, "");
 }

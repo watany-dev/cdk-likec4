@@ -263,6 +263,19 @@ export function generate(input: GenerateInput): GenerateResult {
       // which LikeC4 rejects; a Stage's stack and its top-level namesake are one module.
       .filter((edge) => edge.from !== edge.to && !edge.from.startsWith(`${edge.to}/`)),
   );
+  const placements = stacks.map(({ stack: { layout }, folded }) => ({
+    ...(layout.stagePath === undefined ? {} : { stagePath: layout.stagePath }),
+    cdkPath: folded.stackPath,
+    stackPath: merged.logical.get(folded.stackPath) as ConstructPath,
+    stackName: layout.stackName ?? layout.artifactId,
+    ...(layout.account === undefined ? {} : { account: layout.account }),
+    ...(layout.region === undefined ? {} : { region: layout.region }),
+    elements: folded.elements.map(
+      (element) =>
+        merged.logical.get(constructPath(`${folded.stackPath}/${element.path}`)) as ConstructPath,
+    ),
+  }));
+  const model = emit(merged.stacks, onePerDirection(edges), placements);
   const library = iam.flatMap((result) => result.library);
   const keys = results.flatMap((result) => result.unlisted ?? []);
   const distinct = (list: readonly string[]) => [...new Set(list.map(maskAccountIds))].sort();
@@ -270,6 +283,7 @@ export function generate(input: GenerateInput): GenerateResult {
     ...warnings,
     ...drawn.flatMap((stack) => stack.warnings),
     ...results.flatMap((result) => result.warnings),
+    ...model.warnings,
   ]);
   // A text that one stack lists is not summed up from another, so the counts match --verbose.
   const isListed = new Set(listed);
@@ -279,7 +293,7 @@ export function generate(input: GenerateInput): GenerateResult {
   const libraryUnlisted = unlisted(library);
   const keysUnlisted = unlisted(keys);
   return {
-    model: emit(merged.stacks, onePerDirection(edges)),
+    model: model.text,
     warnings: distinct([
       ...listed,
       ...cdkPipelinesSummary(pipelines),

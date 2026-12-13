@@ -3,7 +3,7 @@ import { missingFiles } from "../src/core/assembly.js";
 import { InputError } from "../src/core/errors.js";
 import { generate } from "../src/core/index.js";
 import type { Json } from "../src/core/ir.js";
-import { multiStackAssembly, nestedStackId, stagedAssembly } from "./helpers.js";
+import { multiStackAssembly, nestedStackId, stagedAssembly, logicalPart } from "./helpers.js";
 import type { TestNestedStack, TestStack } from "./helpers.js";
 
 const queue = (path = "Q/Resource"): TestStack["resources"] => ({
@@ -25,8 +25,8 @@ describe("Stages", () => {
     expect(model).toContain("  api = module 'Api' {");
     expect(model).toContain("        cdkPath 'Api/Q'");
     expect(model).toContain("        cdkPath 'Api/T'");
-    expect(model).not.toContain("Dev");
-    expect(model).not.toContain("Prod");
+    expect(logicalPart(model)).not.toContain("Dev");
+    expect(logicalPart(model)).not.toContain("Prod");
   });
   it("stops when Stages make one logical element different kinds", () => {
     const run = () =>
