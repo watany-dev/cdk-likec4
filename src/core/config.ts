@@ -1,7 +1,7 @@
 import { InputError } from "./errors.js";
 import type { Edge } from "./ir.js";
 import { RESERVED_IDS } from "./naming.js";
-import { nearest } from "./nearest.js";
+import { keyLines } from "./nearest.js";
 
 export type Confidence = Edge["confidence"];
 
@@ -66,14 +66,6 @@ function isPlainObject(value: unknown): value is Readonly<Record<string, unknown
   if (typeof value !== "object" || value === null) return false;
   const prototype: unknown = Object.getPrototypeOf(value);
   return prototype === Object.prototype || prototype === null;
-}
-
-/** One line per key, sorted, each with up to five of `names` near it. */
-export function keyLines(prefix: string, keys: readonly string[], names: readonly string[]) {
-  return [...keys].sort().map((key) => {
-    const near = nearest(key, names);
-    return `  ${prefix}${JSON.stringify(key)}${near.length === 0 ? "" : ` (did you mean: ${near.join(", ")}?)`}`;
-  });
 }
 
 function unknownKeys(

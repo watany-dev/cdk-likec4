@@ -1,10 +1,12 @@
 import { compare } from "./compare.js";
+import { DEFAULT_CONFIG } from "./config.js";
 import { InputError } from "./errors.js";
 import type { Folded } from "./fold.js";
 import { constructPath } from "./ir.js";
 import type { ConstructPath, Edge, EdgeKind } from "./ir.js";
 import { maskAccountIds } from "./mask.js";
-import { elementIdOf, moduleIdOf } from "./naming.js";
+import { CONTROL_CHARACTERS, names } from "./naming.js";
+import type { Name, Names } from "./naming.js";
 import { KIND_STYLES, RELATION_STYLES } from "./registry.js";
 import type { ElementKind } from "./registry.js";
 
@@ -130,8 +132,7 @@ const SEVERAL_STACK_VIEWS: readonly string[] = ["index", ...SPLIT_VIEWS.map(({ v
 
 function quote(value: string): string {
   const escaped = value
-    // oxlint-disable-next-line no-control-regex -- control characters are what this replaces
-    .replace(/[\u0000-\u001f\u007f]/g, " ")
+    .replace(CONTROL_CHARACTERS, " ")
     .replaceAll("\\", "\\\\")
     .replaceAll("'", "\\'");
   return `'${escaped}'`;
@@ -170,8 +171,9 @@ function relationLines(indent: string, relation: Edge & { fromRef: string; toRef
 }
 
 /**
- * One module per stack, in the given order (stack path order). Edges name full construct paths;
- * relations inside a module use short ids, relations between modules follow the modules.
+ * One module per stack, in the given order (stack path order), named by `named`. Edges name full
+ * construct paths; relations inside a module use short ids, relations between modules follow the
+ * modules.
  */
 export function emit(
   unmaskedStacks: readonly (Pick<Folded, "stackPath" | "elements"> & {
@@ -179,6 +181,7 @@ export function emit(
     readonly stackName?: string | undefined;
   })[],
   unmaskedEdges: readonly Edge[],
+  named: Names = names(unmaskedStacks, DEFAULT_CONFIG),
 ): string {
   const mask = (path: string) => constructPath(maskAccountIds(path));
   const several = unmaskedStacks.length > 1;
@@ -187,37 +190,44 @@ export function emit(
   const modules = unmaskedStacks.map((unmasked) => {
     const stackPath = mask(unmasked.stackPath);
     const constructId = stackPath.split("/").at(-1) as string;
-    const moduleId = moduleIdOf(unmasked.stackPath);
+    const name = named.modules.get(unmasked.stackPath) as Name;
+    const moduleId = name.id;
     const { stackName } = unmasked;
     // A masked account ID means nothing to a reader; the stack name says what the stack is.
     const title =
-      constructId !== unmasked.stackPath.split("/").at(-1) &&
+      name.title ??
+      (constructId !== unmasked.stackPath.split("/").at(-1) &&
       stackName !== undefined &&
       maskAccountIds(stackName) === stackName
         ? stackName
-        : constructId;
+        : constructId);
     const other = stackOfModule.get(moduleId);
     if (other !== undefined)
       throw new InputError(
         `Stacks ${other} and ${stackPath} both normalize to the LikeC4 module id ${moduleId}.`,
-        "Rename one of the stacks; ids are never numbered because numbering would change with stack order.",
+        "Rename one of the stacks, or give one another module id with rename in " +
+          "cdk-likec4.config.ts; ids are never numbered because numbering would change with stack order.",
       );
     if (several && SEVERAL_STACK_VIEWS.includes(moduleId))
       throw new InputError(
         `Stack ${stackPath} has the LikeC4 module id ${moduleId}, which names a view of several stacks.`,
-        "Rename the stack.",
+        "Rename the stack, or give it another module id with rename in cdk-likec4.config.ts.",
       );
     stackOfModule.set(moduleId, stackPath);
     ends.set(stackPath, { module: moduleId, path: stackPath });
     const ids = new Map<string, ConstructPath>();
     const elements = unmasked.elements.map((element) => {
       const path = mask(element.path);
-      const id = elementIdOf(element.path);
+      const elementName = named.elements.get(
+        constructPath(`${unmasked.stackPath}/${element.path}`),
+      ) as Name;
+      const { id } = elementName;
       const clash = ids.get(id);
       if (clash !== undefined)
         throw new InputError(
           `Constructs ${stackPath}/${clash} and ${stackPath}/${path} both normalize to the LikeC4 id ${id}.`,
-          "Rename one of the constructs; ids are never numbered because numbering would change with construct order.",
+          "Rename one of the constructs, or give one another id with rename in " +
+            "cdk-likec4.config.ts; ids are never numbered because numbering would change with construct order.",
         );
       ids.set(id, path);
       const cdkPath = constructPath(`${stackPath}/${path}`);
@@ -226,6 +236,8 @@ export function emit(
         id,
         kind: element.kind,
         icon: element.icon,
+        title: elementName.title,
+        description: elementName.description,
         path,
         cdkPath,
         cfnTypes: element.cfnTypes.map(maskAccountIds),
@@ -234,6 +246,7 @@ export function emit(
     return {
       id: moduleId,
       title,
+      description: name.description,
       stackPath,
       elements: elements.sort((a, b) => compare(a.id, b.id)),
     };
@@ -301,6 +314,7 @@ export function emit(
     lines.push(
       `  ${module.id} = module ${quote(module.title)} {`,
       "    #generated",
+      ...(module.description === undefined ? [] : [`    description ${quote(module.description)}`]),
       "    metadata {",
       `      cdkPath ${quote(module.stackPath)}`,
       "    }",
@@ -308,11 +322,13 @@ export function emit(
     for (const element of module.elements) {
       const segments = element.path.split("/");
       const title = segments.pop() as string;
+      const description =
+        element.description ?? (segments.length === 0 ? undefined : segments.join("/"));
       lines.push(
         "",
-        `    ${element.id} = ${element.kind} ${quote(title)} {`,
+        `    ${element.id} = ${element.kind} ${quote(element.title ?? title)} {`,
         "      #generated",
-        ...(segments.length === 0 ? [] : [`      description ${quote(segments.join("/"))}`]),
+        ...(description === undefined ? [] : [`      description ${quote(description)}`]),
         ...(element.icon === undefined ? [] : [`      icon ${element.icon}`]),
         "      metadata {",
         `        cdkPath ${quote(element.cdkPath)}`,

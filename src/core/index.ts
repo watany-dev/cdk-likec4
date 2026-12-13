@@ -3,6 +3,8 @@ import type { AssemblyFiles, StackLayout, TreeNode } from "./assembly.js";
 import { attach } from "./attach.js";
 import { resolveStacks } from "./cross-stack.js";
 import { compare } from "./compare.js";
+import { DEFAULT_CONFIG } from "./config.js";
+import type { Config } from "./config.js";
 import { emit } from "./emit.js";
 import { explain } from "./explain.js";
 import type { ExplainIndex, ExplainResource, Fate } from "./explain.js";
@@ -24,11 +26,14 @@ import { constructPath } from "./ir.js";
 import type { ConstructPath, Edge } from "./ir.js";
 import { InputError } from "./errors.js";
 import { maskAccountIds } from "./mask.js";
-import { elementIdOf, moduleIdOf } from "./naming.js";
+import { names } from "./naming.js";
+import type { Name } from "./naming.js";
 import { isInternalConstruct } from "./registry.js";
 
 export { missingFiles, parseJson } from "./assembly.js";
 export type { AssemblyFiles } from "./assembly.js";
+export { DEFAULT_CONFIG, parseConfig } from "./config.js";
+export type { Config } from "./config.js";
 export { firstDifferentLine } from "./diff.js";
 export { compare } from "./compare.js";
 export { InputError } from "./errors.js";
@@ -154,23 +159,33 @@ function unlistedSummary(library: number, keys: number): string[] {
   return lines;
 }
 
-export function generate(input: GenerateInput): GenerateResult {
-  return build(input).result;
+export function generate(input: GenerateInput, config: Config = DEFAULT_CONFIG): GenerateResult {
+  return build(input, config).result;
 }
 
 /**
  * The lines that `cdk-likec4 explain` prints for `args`: one element, module or resource query, or
  * the two ends of a relation. Throws `InputError` with near candidates when nothing matches.
  */
-export function explainAssembly(input: GenerateInput, args: readonly string[]): string[] {
-  return explain(explainIndexOf(input), args);
+export function explainAssembly(
+  input: GenerateInput,
+  args: readonly string[],
+  config: Config = DEFAULT_CONFIG,
+): string[] {
+  return explain(explainIndexOf(input, config), args);
 }
 
-export function explainIndexOf(input: GenerateInput): ExplainIndex {
-  return build(input).index();
+export function explainIndexOf(
+  input: GenerateInput,
+  config: Config = DEFAULT_CONFIG,
+): ExplainIndex {
+  return build(input, config).index();
 }
 
-function build(input: GenerateInput): {
+function build(
+  input: GenerateInput,
+  config: Config,
+): {
   readonly result: GenerateResult;
   readonly index: () => ExplainIndex;
 } {
@@ -338,6 +353,7 @@ function build(input: GenerateInput): {
   const pipelines = iam.flatMap((result) => result.cdkPipelines);
   const libraryUnlisted = unlisted(library);
   const keysUnlisted = unlisted(keys);
+  const named = names(merged.stacks, config);
   const relations = onePerDirection(edges);
   const index = (): ExplainIndex => {
     const fullPaths = new Map<ConstructPath, ConstructPath[]>();
@@ -402,16 +418,24 @@ function build(input: GenerateInput): {
       },
     );
     return {
-      modules: merged.stacks.map(({ stackPath }) => ({
-        id: moduleIdOf(stackPath),
-        path: stackPath,
-        fullPaths: fullPaths.get(stackPath) ?? [],
-      })),
+      modules: merged.stacks.map(({ stackPath }) => {
+        const { id, title, description } = named.modules.get(stackPath) as Name;
+        return {
+          id,
+          title,
+          description,
+          path: stackPath,
+          fullPaths: fullPaths.get(stackPath) ?? [],
+        };
+      }),
       elements: merged.stacks.flatMap(({ stackPath, elements }) =>
         elements.map((element) => {
           const path = constructPath(`${stackPath}/${element.path}`);
+          const { id, title, description } = named.elements.get(path) as Name;
           return {
-            id: `${moduleIdOf(stackPath)}.${elementIdOf(element.path)}`,
+            id: `${(named.modules.get(stackPath) as Name).id}.${id}`,
+            title,
+            description,
             path,
             fullPaths: fullPaths.get(path) ?? [],
             module: stackPath,
@@ -433,7 +457,7 @@ function build(input: GenerateInput): {
     };
   };
   const result = {
-    model: emit(merged.stacks, relations),
+    model: emit(merged.stacks, relations, named),
     warnings: distinct([
       ...listed,
       ...cdkPipelinesSummary(pipelines),

@@ -8,6 +8,10 @@ import type { ElementKind, Icon } from "./registry.js";
 export interface ExplainModule {
   /** LikeC4 id, as in model.c4. */
   readonly id: string;
+  /** The config's title, as in model.c4; `undefined` when the config sets none. */
+  readonly title: string | undefined;
+  /** The config's description, as in model.c4; `undefined` when the config sets none. */
+  readonly description: string | undefined;
   /** Logical stack path: a Stage's stacks of the same path are one module. */
   readonly path: ConstructPath;
   /** The stack path in each Stage that has the module; the logical path outside Stages. */
@@ -17,6 +21,10 @@ export interface ExplainModule {
 export interface ExplainElement {
   /** `<module>.<element>`, as a view of model.c4 names it. */
   readonly id: string;
+  /** The config's title, as in model.c4; `undefined` when the config sets none. */
+  readonly title: string | undefined;
+  /** The config's description, as in model.c4; `undefined` when the config sets none. */
+  readonly description: string | undefined;
   /** Logical construct path, the `cdkPath` of model.c4. */
   readonly path: ConstructPath;
   /** The construct path in each Stage that has the element; the logical path outside Stages. */
@@ -172,11 +180,18 @@ export function explain(index: ExplainIndex, args: readonly string[]): string[] 
     ];
   };
 
+  /** The config's title and description, when it sets them. */
+  const configured = ({ title, description }: ExplainModule | ExplainElement) => [
+    ...(title === undefined ? [] : [`  title: ${title}`]),
+    ...(description === undefined ? [] : [`  description: ${description}`]),
+  ];
+
   const explainModule = (module: ExplainModule): string[] => {
     const elements = index.elements.filter((element) => element.module === module.path);
     return [
       `module ${module.id}`,
       `  cdkPath: ${module.path}`,
+      ...configured(module),
       `  elements (${elements.length}):`,
       ...elements.map((element) => `    ${element.id}`),
     ];
@@ -196,6 +211,7 @@ export function explain(index: ExplainIndex, args: readonly string[]): string[] 
     return [
       `element ${element.id}`,
       `  cdkPath: ${element.path}`,
+      ...configured(element),
       `  kind: ${element.kind}, from ${element.primaryType}`,
       ...(element.icon === undefined ? [] : [`  icon: ${element.icon}`]),
       `  resources (${resources.length}):`,

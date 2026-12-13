@@ -45,3 +45,11 @@ export function nearest(query: string, names: readonly string[]): string[] {
     .slice(0, 5)
     .map(({ name }) => name);
 }
+
+/** One line per key, sorted, each with up to five of `names` near it. */
+export function keyLines(prefix: string, keys: readonly string[], names: readonly string[]) {
+  return [...keys].sort().map((key) => {
+    const near = nearest(key, names);
+    return `  ${prefix}${JSON.stringify(key)}${near.length === 0 ? "" : ` (did you mean: ${near.join(", ")}?)`}`;
+  });
+}
