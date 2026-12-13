@@ -118,7 +118,7 @@ L2 construct（主リソースを持つ construct）が 1 つの要素になり�
 IAM ロール、ロググループ、`Lambda::Permission` などの補助リソースは単独の要素にせず、それを使う要素に含めます。
 CDK が自分のために足す Lambda（`logRetention`、`addEventNotification`、`AwsCustomResource`、`BucketDeployment`、`autoDeleteObjects` やクロスリージョン参照など aws-cdk-lib 自身の custom resource provider）は図に出しません。自分で `CustomResourceProvider` を作った場合は図に残ります。
 `custom_resources.Provider` は framework の Lambda とステートマシンをまとめた1つの箱になり、そこから自分の onEvent・isComplete ハンドラへ `invokes` の矢印が出ます。
-要素の kind は主リソースのサービスから決まります（Lambda → `function`、DynamoDB のテーブルと RDS のクラスタ・インスタンス → `database`、S3 のバケット → `bucket`、SQS のキュー → `queue`、SNS・EventBridge のバス → `topic`、API Gateway・AppSync → `api`、ECS Service → `service`、Step Functions → `workflow`、EventBridge（バス以外）・RDS のイベントサブスクリプション → `rule`、ELB → `loadbalancer`、CloudFront → `cdn`、ECS（Service 以外） → `ecs`、ECR → `registry`、KMS キー → `key`、CloudWatch の Alarm → `alarm`、VPC の部品・Route 53 → `network`、セキュリティグループ・WAF・GuardDuty・Security Hub・Lake Formation・Cognito・Secrets Manager・ACM → `security`、CloudWatch（Alarm 以外）・CloudWatch Logs・Synthetics・CloudTrail・Config・Chatbot・Systems Manager・Service Catalog・Backup → `management`、FSx・EFS → `filesystem`、Glue・Athena・OpenSearch Service・Kinesis・Firehose・MSK → `analytics`、EC2 インスタンス・Auto Scaling グループ・EKS・Batch → `instance`、CodePipeline・CodeBuild・CodeCommit・CodeDeploy → `devtools`、その他 → `resource`）。
+要素の kind は主リソースのサービスから決まります（Lambda → `function`、DynamoDB のテーブルと RDS のクラスタ・インスタンス → `database`、S3 のバケット → `bucket`、SQS のキュー → `queue`、SNS・EventBridge のバス → `topic`、API Gateway・AppSync → `api`、ECS Service → `service`、Step Functions → `workflow`、EventBridge（バス以外）・RDS のイベントサブスクリプション → `rule`、ELB → `loadbalancer`、CloudFront → `cdn`、ECS（Service 以外） → `ecs`、ECR → `registry`、KMS キー → `key`、CloudWatch の Alarm → `alarm`、VPC の部品・Route 53 → `network`、セキュリティグループ・WAF・GuardDuty・Security Hub・Lake Formation・Cognito・Secrets Manager・ACM → `security`、CloudWatch（Alarm 以外）・CloudWatch Logs・Synthetics・CloudTrail・Config・Chatbot・Systems Manager・Service Catalog・Backup → `management`、FSx・EFS → `filesystem`、Glue・Athena・OpenSearch Service・Kinesis・Firehose・MSK → `analytics`、EC2 インスタンス・Auto Scaling グループ・EKS・Batch → `instance`、CodePipeline・CodeBuild・CodeCommit・CodeDeploy → `devtools`、CDK が足すハンドラとどの箱にも入らない CustomResource → `internal`、その他 → `resource`）。
 要素のタイトルは construct path の最後の部分で、親のパスを説明文に出します。kind ごとに色と形が、関係の kind ごとにラベル（`reads`、`routes` など）・色・線種が付きます。
 
 関係は次の 7 つから推論します。
@@ -139,17 +139,18 @@ IAM の `Describe*`・`GetQueueUrl`・`GetQueueAttributes` はメタデータの
 Auto Scaling グループの LaunchConfiguration・ScalingPolicy と、1 つのグループだけが使う LaunchTemplate はグループの箱に畳まれます。複数のグループが共有する LaunchTemplate は箱で残り、各グループから `uses` の矢印が出ます。
 API Gateway（REST・HTTP・WebSocket）と AppSync の Route・Integration・Stage・Authorizer・Resolver などの部品は、construct の中でなく横に L1 で並べても、必須の親 ID（`RestApiId`・`ApiId`）が指す API の箱に畳まれます。
 
-ビューはスタックごとの `index` に加えて、次の 2 つを該当する要素があるときだけ出します。どちらの要素と関係もモデルには残るので、手書きのビューから参照できます。
+ビューはスタックごとの `index` に加えて、次の 3 つを該当する要素があるときだけ出します。どの要素と関係もモデルには残るので、手書きのビューから参照できます。
 
-| ビュー       | 中身                                                                                                       | `index` から外す理由                                           |
-| ------------ | ---------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
-| `alarms`     | CloudWatch の Alarm と、その通知先（SNS トピックなど）・監視先・メトリクスを出すメトリクスフィルタとの関係 | Alarm は監視するリソースの数だけ増える                         |
-| `encryption` | KMS キーと、キーへの関係（`uses`）とその使う側                                                             | 暗号鍵への依存は二次的な情報で、使う側の数だけ点線が増えるため |
+| ビュー       | 中身                                                                                                                                                                                                                                 | `index` から外す理由                                           |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------- |
+| `internals`  | CDK が足すハンドラ（バケットの自動削除、`BucketDeployment`、クロスリージョン参照など）と、どの箱にも入らない CustomResource（kind `internal`）、`ServiceToken` が指すハンドラへの関係（via `service-token`）。スタックごとの枠で囲む | デプロイ時だけ動くもので、主経路を読むときには要らない         |
+| `alarms`     | CloudWatch の Alarm と、その通知先（SNS トピックなど）・監視先・メトリクスを出すメトリクスフィルタとの関係                                                                                                                           | Alarm は監視するリソースの数だけ増える                         |
+| `encryption` | KMS キーと、キーへの関係（`uses`）とその使う側                                                                                                                                                                                       | 暗号鍵への依存は二次的な情報で、使う側の数だけ点線が増えるため |
 
 スタックごとのビューでは、要素を construct ごとに LikeC4 の `group` の枠にまとめます。BLEA の ECS アプリなら `EcsApp`・`Datastore`・`Monitoring`・`Networking` の 4 つの枠に、サーバーレス API なら同じ名前の Lambda が `Api` の中の `LambdaNodejs` と `LambdaPython` の枠に分かれます。
 枠はビューにだけ書くので、要素の ID は変わらず、手書きのビューや関係はそのまま使えます。要素が 1 つしかない construct には枠を作らず、スタック直下の要素はスタックの枠に直接置きます。枠が 1 つもできないスタックは、今までどおり module の箱で描きます。
 
-KMS キーの箱は、キーへの関係を `index` から外すと矢印のない孤立した箱になるので、箱ごと `index` から外します。Alarm からキーへの関係は `alarms` にだけ描きます。手書きのビューには `index`・`alarms`・`encryption` の名前を使えません。
+KMS キーの箱は、キーへの関係を `index` から外すと矢印のない孤立した箱になるので、箱ごと `index` から外します。Alarm からキーへの関係は `alarms` にだけ描きます。手書きのビューには `index`・`internals`・`alarms`・`encryption` の名前を使えません。
 
 出力の例（API Gateway + Lambda + DynamoDB、抜粋）:
 
@@ -212,7 +213,7 @@ views {
 ```
 
 スタックが 2 つ以上なら、スタックごとの `module` に加えて、`Fn::ImportValue` と相手スタックの export を名前で照合した、スタックをまたぐ関係（`api.handler -[readwrite]-> data.orders`）も出します。
-ビューは全体の `view index` とスタックごとの `view <module> of <module>` になり、`alarms` と `encryption` は全スタックの分を 1 つにまとめます。照合できない import（同じ名前の export が複数ある、export が assembly にないなど）は警告して飛ばします。
+ビューは全体の `view index` とスタックごとの `view <module> of <module>` になり、`internals`・`alarms`・`encryption` は全スタックの分を 1 つにまとめます。照合できない import（同じ名前の export が複数ある、export が assembly にないなど）は警告して飛ばします。
 
 Stage を含む `cdk.out` は、Stage を除いた construct path でスタックと要素をまとめます。`Dev/Api/Handler` と `Prod/Api/Handler` は、どちらも `api` module の要素 `handler`（`cdkPath 'Api/Handler'`）になります。
 一部の Stage にしかない construct も載せます。Stage によって同じ construct の種別が変わる場合は終了コード 2 で止まります。

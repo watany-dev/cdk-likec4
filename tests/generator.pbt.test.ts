@@ -28,7 +28,14 @@ import type { AttachRule } from "../src/core/registry.js";
 import type { Json } from "../src/core/ir.js";
 import { foldPlaced, foldViolations } from "./fold-contract.js";
 import type { PlacedResource, Violation } from "./fold-contract.js";
-import { assembly, attachOnly, foldOnly, multiStackAssembly, stagedAssembly } from "./helpers.js";
+import {
+  assembly,
+  attachOnly,
+  foldOnly,
+  multiStackAssembly,
+  stagedAssembly,
+  withoutInternals,
+} from "./helpers.js";
 import { relations } from "./relations.js";
 import type { TestResource, TestStack } from "./helpers.js";
 
@@ -937,8 +944,10 @@ describe("generator invariants", () => {
             );
             return;
           }
-          const { model, warnings } = generate(input);
+          const { model: all, warnings } = generate(input);
           expect(warnings).toEqual(expectedWarnings.sort());
+          // The cross-region reader is CDK's (INV-41); this compares what the other views draw.
+          const model = withoutInternals(all);
 
           const stackOfModule = new Map<string, string>();
           const elementsOf = new Map<string, string[]>();
@@ -1007,7 +1016,7 @@ describe("generator invariants", () => {
             expect(relation.source.kind).toMatch(/^(function|ecs|service)$/);
           } else {
             expect([metadata.via, relation.kind].join(" ")).toMatch(
-              /^(event-source trigger|integration route|ref (trigger|uses|write|monitor)|metric publish|security-group connect)$/,
+              /^(event-source trigger|integration route|ref (trigger|uses|write|monitor)|metric publish|security-group connect|service-token invoke)$/,
             );
           }
         }
@@ -1017,7 +1026,7 @@ describe("generator invariants", () => {
     }
   });
 
-  it("INV-18: handlers CDK adds directly under a stack, policies attached only to their roles, layers only they load, and a user's references to them change neither model.c4 nor warnings", () => {
+  it("INV-18: handlers CDK adds directly under a stack, policies attached only to their roles, layers only they load, and a user's references to them change neither warnings nor model.c4 apart from its internals", () => {
     const hex = fc.stringMatching(/^[0-9a-f]{32}$/);
     const internalId = fc.oneof(
       fc
@@ -1142,14 +1151,247 @@ describe("generator invariants", () => {
             );
             return generate(assembly(resources, "S", fqns));
           };
-          expect(withHandlers((id) => id)).toEqual(
+          const hidden = withHandlers((id) => id);
+          expect({ ...hidden, model: withoutInternals(hidden.model) }).toEqual(
             generate(assembly({ ...user, ...pointers(handlers, () => []) })),
           );
-          const shown = withHandlers((_, i) => `Shown${i}`).model;
+          const shown = withoutInternals(withHandlers((_, i) => `Shown${i}`).model);
           handlers.forEach((_, i) => expect(shown).toContain(`'Shown${i}`));
         },
       ),
     );
+  });
+
+  describe("INV-41", () => {
+    const HANDLERS = [
+      `LogRetention${"0".repeat(32)}`,
+      "Custom::S3AutoDeleteObjectsCustomResourceProvider",
+      BUCKET_DEPLOYMENT_HANDLER,
+    ] as const;
+    const HANDLER_FQNS = Object.fromEntries(
+      HANDLERS.map((id, k) => [
+        id,
+        ["constructs.Construct", CDK_PROVIDER_FQN, "aws-cdk-lib.aws_lambda.Function"][k] as string,
+      ]),
+    );
+    const handlerArb = fc.option(fc.boolean(), { nil: undefined });
+    const placeArb = fc.constantFrom("bucket", "own", "group", "groupDeep", "h0", "h1", "h2");
+    const customArb = fc.record({
+      type: fc.constantFrom("Custom::Thing", "AWS::CloudFormation::CustomResource"),
+      at: placeArb,
+      token: fc.constantFrom("none", "fn", "bucket", "h0", "h1", "h2"),
+    });
+    type Custom = typeof customArb extends fc.Arbitrary<infer T> ? T : never;
+    const casesArb = fc.record({
+      // Per handler: absent, a role only, or a Lambda function with its role.
+      handlers: fc.tuple(handlerArb, handlerArb, handlerArb),
+      store: fc.boolean(),
+      // A policy outside the handler, attached only to its role: hidden, and drawn nowhere.
+      policy: fc.boolean(),
+      customs: fc.array(customArb, { maxLength: 4 }),
+    });
+    type Cases = typeof casesArb extends fc.Arbitrary<infer T> ? T : never;
+
+    /** The resources of one stack, and the internal elements and relations INV-41 expects of it. */
+    function stackOf({ handlers, store, policy, customs }: Cases) {
+      const resources: Record<string, TestResource> = {
+        Bucket: { type: "AWS::S3::Bucket", path: "Bucket/Resource" },
+        Fn: { type: "AWS::Lambda::Function", path: "Fn/Resource" },
+        ...(store ? { Store: { type: "AWS::S3::Bucket", path: "Group/Store/Resource" } } : {}),
+      };
+      const typesAt = new Map<string, Set<string>>();
+      const add = (at: string, type: string) =>
+        typesAt.set(at, (typesAt.get(at) ?? new Set()).add(type));
+      handlers.forEach((lambda, k) => {
+        const id = HANDLERS[k] as string;
+        if (lambda === undefined) return;
+        resources[`H${k}Role`] = { type: "AWS::IAM::Role", path: `${id}/Role/Resource` };
+        add(id, "AWS::IAM::Role");
+        if (policy)
+          resources[`H${k}Policy`] = {
+            type: "AWS::IAM::Policy",
+            path: `Bucket/H${k}Policy/Resource`,
+            properties: { Roles: [{ Ref: `H${k}Role` }] },
+          };
+        if (!lambda) return;
+        resources[`H${k}Fn`] = {
+          type: "AWS::Lambda::Function",
+          path: `${id}/Handler`,
+          properties: { Role: { "Fn::GetAtt": [`H${k}Role`, "Arn"] } },
+        };
+        add(id, "AWS::Lambda::Function");
+      });
+      const pathOf = ({ at }: Custom, i: number) =>
+        (
+          {
+            bucket: `Bucket/Cr${i}/Default`,
+            own: `Cr${i}/Default`,
+            group: `Group/Cr${i}/Default`,
+            groupDeep: `Group/Deep/Cr${i}/Default`,
+          } as Record<string, string>
+        )[at] ?? `${HANDLERS[Number(at.slice(1))] as string}/Cr${i}/Default`;
+      const elementOf = ({ at }: Custom, i: number) =>
+        (
+          {
+            bucket: "Bucket",
+            own: `Cr${i}`,
+            group: store ? `Group/Cr${i}` : "Group",
+            groupDeep: store ? "Group/Deep" : "Group",
+          } as Record<string, string>
+        )[at] ?? (HANDLERS[Number(at.slice(1))] as string);
+      const targetOf = ({ token }: Custom) => {
+        if (token === "fn") return ["Fn", { "Fn::GetAtt": ["Fn", "Arn"] }] as const;
+        if (token === "bucket") return ["Bucket", { Ref: "Bucket" }] as const;
+        const k = Number(token.slice(1));
+        return token !== "none" && handlers[k] === true
+          ? ([HANDLERS[k] as string, { "Fn::GetAtt": [`H${k}Fn`, "Arn"] }] as const)
+          : undefined;
+      };
+      customs.forEach((custom, i) => {
+        const target = targetOf(custom);
+        resources[`Cr${i}`] = {
+          type: custom.type,
+          path: pathOf(custom, i),
+          ...(target === undefined ? {} : { properties: { ServiceToken: target[1] as Json } }),
+        };
+        if (custom.at !== "bucket") add(elementOf(custom, i), custom.type);
+      });
+      const evidence = new Map<string, string[]>();
+      customs.forEach((custom, i) => {
+        const [from, to] = [elementOf(custom, i), targetOf(custom)?.[0]];
+        if (to === undefined || from === to || !(typesAt.has(from) || typesAt.has(to))) return;
+        const key = `${from} -> ${to}`;
+        evidence.set(key, [...(evidence.get(key) ?? []), `Cr${i}: ${custom.type}`].sort());
+      });
+      return {
+        resources,
+        internals: [...typesAt]
+          .map(([at, types]) => {
+            const sorted = [...types].sort();
+            return `${at} [${sorted.join(", ")}] ${types.has("AWS::Lambda::Function") ? "aws:lambda" : "-"}`;
+          })
+          .sort(),
+        relations: [...evidence].map(([key, list]) => `${key}: ${list.join(", ")}`).sort(),
+      };
+    }
+
+    /** Each element of a module by id: its kind, stack-relative cdkPath, cfnTypes and icon. */
+    function elementsOf(model: string, stack: string) {
+      return new Map(
+        [
+          ...model.matchAll(
+            /^ {4}(\w+) = (\w+) '[^']*' \{\n(?: {6}(?:#generated|description .*)\n)*(?: {6}icon (\S+)\n)? {6}metadata \{\n {8}cdkPath '([^']*)'\n {8}cfnTypes '([^']*)'/gm,
+          ),
+        ]
+          .filter(([, , , , cdkPath]) => (cdkPath as string).startsWith(`${stack}/`))
+          .map(([, id, kind, icon, cdkPath, cfnTypes]) => [
+            id as string,
+            {
+              kind,
+              path: (cdkPath as string).slice(stack.length + 1),
+              text: `${(cdkPath as string).slice(stack.length + 1)} [${cfnTypes}] ${icon ?? "-"}`,
+            },
+          ]),
+      );
+    }
+
+    it("INV-41: one internal element per construct CDK adds for itself and per outermost free construct of the custom resources no element absorbs, and a ServiceToken relation only with an internal end", () => {
+      fc.assert(
+        fc.property(casesArb, fc.integer(), (cases, seed) => {
+          const { resources, internals, relations: expected } = stackOf(cases);
+          const input = assembly(resources, "S", HANDLER_FQNS);
+          const { model } = generate(input);
+          const elements = elementsOf(model, "S");
+          const internal = [...elements.values()].filter(({ kind }) => kind === "internal");
+          expect(internal.map(({ text }) => text).sort()).toEqual(internals);
+          const pathOf = (id: string | undefined) => elements.get(id as string)?.path;
+          const drawn = relations(model).filter(({ via }) => via === "service-token");
+          for (const { from, to, kind, confidence } of drawn) {
+            expect([kind, confidence]).toEqual(["invoke", "high"]);
+            expect([from, to].some((id) => elements.get(id as string)?.kind === "internal")).toBe(
+              true,
+            );
+          }
+          expect(
+            drawn
+              .map(
+                ({ from, to, evidence }) =>
+                  `${pathOf(from)} -> ${pathOf(to)}: ${evidence.join(", ")}`,
+              )
+              .sort(),
+          ).toEqual(expected);
+          // Determinism: the same assembly with its JSON keys in another order.
+          const files = Object.fromEntries(
+            Object.entries(input.files).map(([file, json]) => [file, shuffleKeys(json, seed)]),
+          );
+          expect(generate({ files }).model).toBe(model);
+        }),
+      );
+    });
+
+    it("INV-41: the internals view draws the internal elements framed by their stack and their ServiceToken relations, and no other view draws either", async () => {
+      const numRuns = Math.ceil((fc.readConfigureGlobal().numRuns ?? 100) / 10);
+      await fc.assert(
+        fc.asyncProperty(
+          casesArb,
+          fc.option(casesArb, { nil: undefined }),
+          async (first, second) => {
+            const stacks = [["S", first] as const, ...(second ? [["T", second] as const] : [])];
+            const { model: text } = generate(
+              multiStackAssembly(
+                Object.fromEntries(
+                  stacks.map(([name, cases]) => [
+                    name,
+                    { resources: stackOf(cases).resources, fqns: HANDLER_FQNS },
+                  ]),
+                ),
+              ),
+            );
+            const internal = new Map<string, string>(
+              stacks.flatMap(([name]) =>
+                [...elementsOf(text, name)]
+                  .filter(([, { kind }]) => kind === "internal")
+                  .map(([id]) => [`${toId(name)}.${id}`, name] as const),
+              ),
+            );
+            const likec4 = await LikeC4.fromSource(text);
+            try {
+              expect(likec4.getErrors()).toEqual([]);
+              const model = await likec4.computedModel();
+              const tokens = [...model.relationships()]
+                .filter((relation) => relation.getMetadata().via === "service-token")
+                .map((relation) => [relation.source.id, relation.target.id] as const);
+              const drawn = (view: NonNullable<ReturnType<typeof model.findView>>) =>
+                [...view.edges()]
+                  .flatMap((edge) => [...edge.relationships()])
+                  .map((relation) => `${relation.source.id}->${relation.target.id}`)
+                  .sort();
+              const tokenText = tokens.map(([from, to]) => `${from}->${to}`).sort();
+              for (const view of model.views()) {
+                if (view.id === "internals") continue;
+                for (const node of view.nodes()) expect(internal.has(node.id)).toBe(false);
+                for (const relation of drawn(view)) expect(tokenText).not.toContain(relation);
+              }
+              const view = model.findView("internals");
+              expect(view !== null).toBe(internal.size > 0);
+              if (view === null) return;
+              const elements = [...view.nodes()].filter((node) => !node.isGroup());
+              expect(elements.map((node) => node.id).sort()).toEqual(
+                [...new Set([...internal.keys(), ...tokens.flat()])].sort(),
+              );
+              for (const node of elements)
+                expect(node.parent?.isGroup() === true ? node.parent.title : undefined).toBe(
+                  stacks.find(([name]) => node.id.startsWith(`${toId(name)}.`))?.[0],
+                );
+              expect(drawn(view)).toEqual(tokenText);
+            } finally {
+              await likec4.dispose();
+            }
+          },
+        ),
+        { numRuns },
+      );
+    });
   });
 
   it("INV-15: alarms and their relations stay out of each module's default view and the index, and fill one view of their own with what their actions reach, which exists only when there are alarms", async () => {

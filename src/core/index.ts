@@ -15,6 +15,7 @@ import { inferNetwork } from "./infer-network.js";
 import { creditLogGroupsToSoleWriter, inferMetrics } from "./infer-metrics.js";
 import { inferRefs } from "./infer-refs.js";
 import { hideInternal, libraryIam, pipelineByDefaultPolicy } from "./internal.js";
+import { internals } from "./internals.js";
 import { constructPath } from "./ir.js";
 import type { ConstructPath, Edge } from "./ir.js";
 import { InputError } from "./errors.js";
@@ -158,7 +159,8 @@ export function generate(input: GenerateInput): GenerateResult {
     ...withProducts(tree, stack),
   }));
   const stacks = drawn.map(({ layout, templates }) => {
-    const roots = scopeTemplates(layout, tree, templates).map(({ root }) => root);
+    const scoped = scopeTemplates(layout, tree, templates);
+    const roots = scoped.map(({ root }) => root);
     const internalNestedStacks = roots.flatMap((root) =>
       root.children
         .filter((child) => isInternalConstruct(child.id, child.fqn))
@@ -197,7 +199,22 @@ export function generate(input: GenerateInput): GenerateResult {
         parent,
       })),
     );
-    return { stack: { layout, templates: visible }, model, folded, uses, hidden: hiddenByFile };
+    const inside = internals(
+      folded,
+      templates.map((each, index) => ({
+        ...each,
+        ...(scoped[index] as (typeof scoped)[number]),
+        hidden: hiddenByFile.get(each.file) as ReadonlySet<string>,
+      })),
+    );
+    return {
+      stack: { layout, templates: visible },
+      model,
+      folded,
+      uses,
+      hidden: hiddenByFile,
+      internals: inside,
+    };
   });
   const resolve = resolveStacks(stacks);
   const resolved = resolve();
@@ -250,8 +267,15 @@ export function generate(input: GenerateInput): GenerateResult {
     ...byStack.map(inferMetrics),
     ...groups.map(({ template, absorbedBy, hidden }) => inferNetwork(template, absorbedBy, hidden)),
     { edges: actions.flat().filter(({ kind }) => kind !== "deploy"), warnings: [] },
+    { edges: stacks.flatMap((each) => each.internals.edges), warnings: [] },
   ];
-  const merged = mergeStages(stacks.map(({ stack, folded }) => ({ layout: stack.layout, folded })));
+  // Only the model gets CDK's internals; inference above sees none of them.
+  const merged = mergeStages(
+    stacks.map(({ stack, folded, internals: inside }) => ({
+      layout: stack.layout,
+      folded: { ...folded, elements: [...folded.elements, ...inside.elements] },
+    })),
+  );
   const edges = results.flatMap((result) =>
     result.edges
       .map((edge) => ({
