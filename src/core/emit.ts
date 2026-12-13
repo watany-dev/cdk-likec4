@@ -524,10 +524,9 @@ export function emit(
                 }),
                 ...split.feeding,
                 ...splits.slice(0, index).flatMap((earlier) => earlier.claimed),
-                // LikeC4 adds the module boxes of a relation between modules that two includes match.
-                ...(several && split.modules === "hidden"
-                  ? ["exclude * where kind is module"]
-                  : []),
+                // LikeC4 adds the module boxes of a relation between modules that two includes match,
+                // and of a module with two elements in a view that takes elements from another module.
+                ...(several && split.modules !== "kept" ? ["exclude * where kind is module"] : []),
               ],
             },
           ],

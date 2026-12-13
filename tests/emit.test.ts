@@ -1076,6 +1076,7 @@ describe("emit", () => {
           "      include ops.* -> * where source.kind is internal",
           "      include * -> ops.* where target.kind is internal",
           "    }",
+          "    exclude * where kind is module",
           "  }",
           "}",
           "",
