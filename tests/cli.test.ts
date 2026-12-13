@@ -153,6 +153,9 @@ describe("cdk-likec4 gen", () => {
     ]);
     expect(err).toEqual([]);
     expect(readdirSync(dir)).toEqual(["cdk.out"]);
+    out.length = 0;
+    expect(await main(["explain", "s.b", "s.b", "--assembly", assemblyDir], io)).toBe(2);
+    expect(err[0]).toMatch(/^cdk-likec4: error: No relation from s\.b to s\.b in model\.c4\./);
   });
   it("exits 2 for explain without an id, with three, or with an id that matches nothing", async () => {
     const assemblyDir = writeTestAssembly();

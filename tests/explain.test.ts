@@ -70,6 +70,7 @@ describe("explain", () => {
     expect(explainAssembly(input, ["S/Fn", "S/T"])).toEqual(relation);
     expect(explainAssembly(input, ["fn -> t"])).toEqual(relation);
     expect(explainAssembly(input, ["fn -[write]-> t"])).toEqual(relation);
+    expect(explainAssembly(input, ["fn->s.t"])).toEqual(relation);
   });
 
   it("shows an element's resources, the attached ones with the element they came from, and its relations", () => {
@@ -87,6 +88,29 @@ describe("explain", () => {
       "    T AWS::DynamoDB::Table at S/T/Resource in S.template.json",
       "  relations (1):",
       "    <-[write]- s.fn (iam, high)",
+    ]);
+  });
+
+  it("lists an element's relations out and in, and leaves out the icon line when no icon fits", () => {
+    // The template lists Fn, FnRole, FnPolicy; explain lists them by construct path.
+    expect(explainAssembly(input, ["s.fn"]).slice(4, 8)).toEqual([
+      "  resources (3):",
+      "    Fn AWS::Lambda::Function at S/Fn/Resource in S.template.json",
+      "    FnPolicy AWS::IAM::Policy at S/Fn/ServiceRole/DefaultPolicy/Resource in S.template.json",
+      "    FnRole AWS::IAM::Role at S/Fn/ServiceRole/Resource in S.template.json",
+    ]);
+    expect(explainAssembly(input, ["s.fn"]).slice(-2)).toEqual([
+      "  relations (1):",
+      "    -[write]-> s.t (iam, high)",
+    ]);
+    const plain = assembly({ X: { type: "AWS::Example::Thing", path: "X/Resource" } });
+    expect(explainAssembly(plain, ["s.x"])).toEqual([
+      "element s.x",
+      "  cdkPath: S/X",
+      "  kind: resource, from AWS::Example::Thing",
+      "  resources (1):",
+      "    X AWS::Example::Thing at S/X/Resource in S.template.json",
+      "  relations (0):",
     ]);
   });
 
@@ -210,11 +234,33 @@ describe("explain", () => {
     expect(failure(input, ["s.t", "s.fn"])).toMatch(
       /^No relation from s\.t to s\.fn in model\.c4\. Did you mean: s\.fn s\.t\?\nFix: /,
     );
+    expect(failure(input, ["s.vpcFn", "s.fn"])).toMatch(
+      /^No relation from s\.vpcFn to s\.fn in model\.c4\.\nFix: /,
+    );
+    expect(failure(input, ["s.fn", "s.vpcFn"])).toMatch(
+      /^No relation from s\.fn to s\.vpcFn in model\.c4\. Did you mean: s\.fn s\.t\?\nFix: /,
+    );
+    expect(failure(input, ["s", "s.fn"])).toMatch(/^No relation from s to s\.fn in model\.c4\./);
+    expect(failure(input, ["zzzz"])).toBe(
+      'No element, module or resource matches "zzzz".\nFix: Pass an id from model.c4 ' +
+        "(<module>.<element>, or the element alone when one module has it), a construct path or a " +
+        "logical id; for a relation pass its two ends: explain <from> <to>.",
+    );
     expect(failure(input, ["s.fn", "s.nope"])).toMatch(/^No element or module matches "s\.nope"\./);
     const two = multiStackAssembly({
       A: { resources: { Q: { type: "AWS::SQS::Queue", path: "Q/Resource" } } },
       B: { resources: { Q: { type: "AWS::SQS::Queue", path: "Q/Resource" } } },
     });
+    expect(explainAssembly(two, ["b"])).toEqual([
+      "module b",
+      "  cdkPath: B",
+      "  elements (1):",
+      "    b.q",
+    ]);
+    expect(explainAssembly(two, ["Q"]).filter((line) => line.startsWith("  cdkPath"))).toEqual([
+      "  cdkPath: A/Q/Resource",
+      "  cdkPath: B/Q/Resource",
+    ]);
     expect(failure(two, ["q"])).toBe(
       '"q" is an element of 2 modules: a.q, b.q.\nFix: Pass the element with its module, <module>.<element>.',
     );
