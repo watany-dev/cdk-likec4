@@ -104,13 +104,15 @@ function strings(file: string, key: string, value: unknown): Map<string, string>
 }
 
 function parseRename(file: string, key: string, value: string): Rename {
-  const [, module, id] = RENAME.exec(value) ?? [];
-  if (id === undefined)
+  const match = RENAME.exec(value);
+  if (match === null)
     throw new InputError(
       `${file} renames ${JSON.stringify(key)} to ${JSON.stringify(value)}, which is no LikeC4 id.`,
       "Give an id of letters, digits and _ that does not start with a digit, or <module>.<id> " +
         "for an element.",
     );
+  const module = match[1];
+  const id = match[2] as string;
   const reserved = [module, id].find((part) => part !== undefined && RESERVED_IDS.has(part));
   if (reserved !== undefined)
     throw new InputError(
