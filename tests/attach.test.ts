@@ -5,7 +5,7 @@ import { describe, expect, it } from "vite-plus/test";
 import type { Json } from "../src/core/ir.js";
 import { generate } from "../src/core/index.js";
 import { PART_RULES } from "../src/core/registry.js";
-import { assembly, attachOnly } from "./helpers.js";
+import { assembly, attachOnly, multiStackAssembly, nestedStackId } from "./helpers.js";
 import type { TestResource } from "./helpers.js";
 import { relations } from "./relations.js";
 
@@ -697,6 +697,135 @@ describe("attach: parts that name their parent by id", () => {
     ).toEqual(["Api"]);
   });
 
+  it("folds a stage together with the domain mapping CDK puts under the stage's construct", () => {
+    expect(
+      run({
+        Api: api("Api"),
+        Domain: at("AWS::ApiGatewayV2::DomainName", "Domain/Resource"),
+        Stage: at("AWS::ApiGatewayV2::Stage", "Stage/Resource", apiId("Api")),
+        Mapping: at("AWS::ApiGatewayV2::ApiMapping", "Stage/Mapping/Resource", {
+          ...apiId("Api"),
+          DomainName: ref("Domain"),
+          Stage: ref("Stage"),
+        }),
+      }).elements.map(({ path, cfnTypes }) => ({ path, cfnTypes })),
+    ).toEqual([
+      {
+        path: "Api",
+        cfnTypes: [
+          "AWS::ApiGatewayV2::Api",
+          "AWS::ApiGatewayV2::ApiMapping",
+          "AWS::ApiGatewayV2::Stage",
+        ],
+      },
+      { path: "Domain", cfnTypes: ["AWS::ApiGatewayV2::DomainName"] },
+    ]);
+  });
+
+  it("folds parts that reach their parent through a nested stack's parameters or outputs, as in one template", () => {
+    const route = (properties: Record<string, Json>) =>
+      at("AWS::ApiGatewayV2::Route", "Route/Resource", properties);
+    const plain = generate(
+      assembly({
+        Api: api("Api/Resource"),
+        Route: at("AWS::ApiGatewayV2::Route", "Routes/Route/Resource", apiId("Api")),
+      }),
+    );
+    const viaParameter = generate(
+      multiStackAssembly({
+        S: {
+          resources: { Api: api("Api/Resource") },
+          nested: {
+            Routes: {
+              parameters: { ApiIdParam: ref("Api") },
+              resources: { Route: route({ ApiId: ref("ApiIdParam") }) },
+            },
+          },
+        },
+      }),
+    );
+    const viaOutput = generate(
+      multiStackAssembly({
+        S: {
+          resources: {
+            Route: at("AWS::ApiGatewayV2::Route", "Route/Resource", {
+              ApiId: { "Fn::GetAtt": [nestedStackId("Apis"), "Outputs.ApiId"] },
+            }),
+          },
+          nested: {
+            Apis: {
+              outputs: { ApiId: { Value: ref("Api") } },
+              resources: { Api: api("Api/Resource") },
+            },
+          },
+        },
+      }),
+    );
+    expect(viaParameter.model).toContain(
+      "cfnTypes 'AWS::ApiGatewayV2::Api, AWS::ApiGatewayV2::Route'",
+    );
+    expect(viaParameter.model).not.toContain("routesRoute");
+    expect(viaOutput.model).toContain(
+      "cfnTypes 'AWS::ApiGatewayV2::Api, AWS::ApiGatewayV2::Route'",
+    );
+    expect(viaOutput.model).not.toContain(" route = ");
+    expect(plain.model).not.toContain("routesRoute");
+  });
+
+  it("passes a nested stack's parameter on only when its value names exactly one element", () => {
+    const nestedRoute = (value: Json) =>
+      generate(
+        multiStackAssembly({
+          S: {
+            resources: { Api: api("Api/Resource"), Other: api("Other/Resource") },
+            nested: {
+              Routes: {
+                parameters: { ApiIdParam: value },
+                resources: {
+                  Route: at("AWS::ApiGatewayV2::Route", "Route/Resource", {
+                    ApiId: ref("ApiIdParam"),
+                  }),
+                },
+              },
+            },
+          },
+        }),
+      ).model;
+    expect(nestedRoute({ "Fn::Join": [":", [ref("AWS::Region"), ref("Api")]] })).not.toContain(
+      "routesRoute",
+    );
+    expect(nestedRoute({ "Fn::Join": [":", [ref("Api"), ref("Other")]] })).toContain("routesRoute");
+  });
+
+  it("follows an output up through two nested stacks", () => {
+    const { model } = generate(
+      multiStackAssembly({
+        S: {
+          resources: {
+            Route: at("AWS::ApiGatewayV2::Route", "Route/Resource", {
+              ApiId: { "Fn::GetAtt": [nestedStackId("Mid"), "Outputs.ApiId"] },
+            }),
+          },
+          nested: {
+            Mid: {
+              outputs: {
+                ApiId: { Value: { "Fn::GetAtt": [nestedStackId("Leaf"), "Outputs.ApiId"] } },
+              },
+              resources: {},
+              nested: {
+                Leaf: {
+                  outputs: { ApiId: { Value: ref("Api") } },
+                  resources: { Api: api("Api/Resource") },
+                },
+              },
+            },
+          },
+        },
+      }),
+    );
+    expect(model).toContain("cfnTypes 'AWS::ApiGatewayV2::Api, AWS::ApiGatewayV2::Route'");
+  });
+
   it("keeps types that join two parents or whose parent id is optional", () => {
     expect(
       paths({
@@ -720,21 +849,28 @@ describe("attach: parts that name their parent by id", () => {
 });
 
 describe("PART_RULES", () => {
-  // aws-cdk-lib's L1 classes check each required property in their constructor.
-  const required = (module: string, type: string, property: string) => {
+  const cdkL1Source = (module: string) => {
     const root = dirname(fileURLToPath(import.meta.resolve("aws-cdk-lib/package.json")));
-    const source = readFileSync(join(root, `aws-${module}/lib/${module}.generated.js`), "utf8");
-    const start = source.indexOf(`CFN_RESOURCE_TYPE_NAME="${type}"`);
-    const end = source.indexOf("CFN_RESOURCE_TYPE_NAME=", start + 1);
+    return readFileSync(join(root, `aws-${module}/lib/${module}.generated.js`), "utf8");
+  };
+  const cdkL1TypesRequiring = (module: string, property: string) => {
     const lower = property.charAt(0).toLowerCase() + property.slice(1);
-    return start >= 0 && source.slice(start, end).includes(`requireProperty(props,"${lower}"`);
+    return cdkL1Source(module)
+      .split('CFN_RESOURCE_TYPE_NAME="')
+      .slice(1)
+      .filter((part) => part.includes(`requireProperty(props,"${lower}"`))
+      .map((part) => part.slice(0, part.indexOf('"')));
   };
 
-  it("names only part types whose parent id property CloudFormation requires", () => {
-    for (const { parentId, parents, parts } of PART_RULES)
-      for (const type of [...parts, ...parents]) {
-        const module = (type.split("::")[1] as string).toLowerCase();
-        expect([type, required(module, type, parentId)]).toEqual([type, parts.includes(type)]);
-      }
+  it("lists as parts exactly the types of the parent's service whose parent id CloudFormation requires, less domain mappings", () => {
+    for (const { parentId, parents, parts, domainMappings } of PART_RULES) {
+      const modules = new Set(parents.map((type) => (type.split("::")[1] as string).toLowerCase()));
+      const requiring = [...modules].flatMap((module) => cdkL1TypesRequiring(module, parentId));
+      expect(parts.filter((type) => domainMappings.includes(type))).toEqual([]);
+      expect(parts.filter((type) => !requiring.includes(type))).toEqual([]);
+      expect(
+        requiring.filter((type) => !parts.includes(type) && !domainMappings.includes(type)),
+      ).toEqual([]);
+    }
   });
 });

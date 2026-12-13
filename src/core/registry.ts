@@ -230,22 +230,14 @@ export interface AttachRule {
   readonly outgoing?: readonly string[];
   readonly incoming?: readonly string[];
   readonly drawUsers?: true;
-  /** When given, the accessory folds only if each type it holds is one of these or auxiliary. */
-  readonly members?: readonly string[];
+  readonly foldsOnlyWith?: readonly string[];
 }
 
-/**
- * Parts of a parent resource: each part type has a required top-level property that holds the
- * parent's id, and a template made of L1 parts beside the parent draws the same as one whose parts
- * sit inside the parent's construct. A part folds into the one parent element that property names,
- * when the part's element holds nothing but parts and auxiliary resources.
- * Types whose parent id is optional (`BasePathMapping`), held in a list (`UsagePlan`), or that join
- * two parents (`ApiMapping`, `BasePathMappingV2`, `DomainNameApiAssociation`) are left out.
- */
 export interface PartRule {
   readonly parentId: string;
   readonly parents: readonly string[];
   readonly parts: readonly string[];
+  readonly domainMappings: readonly string[];
 }
 
 export const PART_RULES: readonly PartRule[] = [
@@ -264,6 +256,7 @@ export const PART_RULES: readonly PartRule[] = [
       "AWS::ApiGateway::Resource",
       "AWS::ApiGateway::Stage",
     ],
+    domainMappings: ["AWS::ApiGateway::BasePathMapping", "AWS::ApiGateway::BasePathMappingV2"],
   },
   {
     parentId: "ApiId",
@@ -279,6 +272,7 @@ export const PART_RULES: readonly PartRule[] = [
       "AWS::ApiGatewayV2::RouteResponse",
       "AWS::ApiGatewayV2::Stage",
     ],
+    domainMappings: ["AWS::ApiGatewayV2::ApiMapping"],
   },
   {
     parentId: "ApiId",
@@ -293,6 +287,7 @@ export const PART_RULES: readonly PartRule[] = [
       "AWS::AppSync::Resolver",
       "AWS::AppSync::Type",
     ],
+    domainMappings: ["AWS::AppSync::DomainNameApiAssociation"],
   },
 ];
 
@@ -340,12 +335,12 @@ export const ATTACH_RULES: readonly AttachRule[] = [
     owners: ["AWS::AutoScaling::AutoScalingGroup"],
     outgoing: ["AutoScalingGroupName"],
   },
-  ...PART_RULES.flatMap(({ parentId, parents, parts }) =>
+  ...PART_RULES.flatMap(({ parentId, parents, parts, domainMappings }) =>
     parts.map((accessory): AttachRule => ({
       accessory,
       owners: parents,
       outgoing: [parentId],
-      members: parts,
+      foldsOnlyWith: [...parts, ...domainMappings],
     })),
   ),
 ];

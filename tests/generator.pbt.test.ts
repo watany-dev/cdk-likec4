@@ -2013,7 +2013,7 @@ describe("generator invariants", () => {
     rules: fc.array(sgRuleArb, { maxLength: 6 }),
   });
 
-  it("INV-37: parts beside their parent, naming it by its required id property, draw byte for byte the same as parts inside the parent's construct", () => {
+  it("INV-37: parts beside their parent or in a nested stack, naming it by its required id property, draw byte for byte the same as parts inside the parent's construct", () => {
     const specArb = fc.constantFrom(...PART_RULES).chain((rule) =>
       fc.record({
         rule: fc.constant(rule),
@@ -2021,9 +2021,10 @@ describe("generator invariants", () => {
         parts: fc.array(
           fc.record({
             type: fc.constantFrom(...rule.parts),
-            beside: fc.boolean(),
+            place: fc.constantFrom("inside", "beside", "nested"),
             toFunction: fc.boolean(),
             role: fc.boolean(),
+            domainMapping: fc.boolean(),
             byAttribute: fc.boolean(),
           }),
           { minLength: 1, maxLength: 6 },
@@ -2032,28 +2033,58 @@ describe("generator invariants", () => {
     );
     fc.assert(
       fc.property(specArb, ({ rule, parent, parts }) => {
-        const draw = (besides: boolean) => {
+        const draw = (spread: boolean) => {
           const resources: Record<string, TestResource> = {
             Parent: { type: parent, path: "Api/Resource" },
             Fn: { type: "AWS::Lambda::Function", path: "Handler/Resource" },
           };
+          const nested: Record<string, TestResource> = {};
           parts.forEach((part, i) => {
-            const at = besides && part.beside ? `Part${i}` : `Api/Part${i}`;
-            const fnArn = { "Fn::GetAtt": ["Fn", "Arn"] };
-            resources[`P${i}`] = {
+            const inNested = spread && part.place === "nested";
+            const at = !spread || part.place === "inside" ? `Api/Part${i}` : `Part${i}`;
+            const parentRef = inNested
+              ? { Ref: "ParentRef" }
+              : part.byAttribute
+                ? { "Fn::GetAtt": ["Parent", rule.parentId] }
+                : { Ref: "Parent" };
+            const fnArn = inNested ? { Ref: "FnArn" } : { "Fn::GetAtt": ["Fn", "Arn"] };
+            const into = inNested ? nested : resources;
+            into[`P${i}`] = {
               type: part.type,
               path: `${at}/Resource`,
               properties: {
-                [rule.parentId]: part.byAttribute
-                  ? { "Fn::GetAtt": ["Parent", rule.parentId] }
-                  : { Ref: "Parent" },
+                [rule.parentId]: parentRef,
                 ...(part.toFunction ? { IntegrationUri: fnArn, Integration: { Uri: fnArn } } : {}),
               },
             };
-            if (part.role)
-              resources[`R${i}`] = { type: "AWS::IAM::Role", path: `${at}/Role/Resource` };
+            if (part.role) into[`R${i}`] = { type: "AWS::IAM::Role", path: `${at}/Role/Resource` };
+            if (part.domainMapping)
+              into[`M${i}`] = {
+                type: rule.domainMappings[0] as string,
+                path: `${at}/Mapping/Resource`,
+                properties: { [rule.parentId]: parentRef, DomainName: "api.example.com" },
+              };
           });
-          return generate(assembly(resources));
+          return generate(
+            multiStackAssembly({
+              S: {
+                resources,
+                ...(Object.keys(nested).length === 0
+                  ? {}
+                  : {
+                      nested: {
+                        Routes: {
+                          parameters: {
+                            ParentRef: { Ref: "Parent" },
+                            FnArn: { "Fn::GetAtt": ["Fn", "Arn"] },
+                          },
+                          resources: nested,
+                        },
+                      },
+                    }),
+              },
+            }),
+          );
         };
         expect(draw(true)).toEqual(draw(false));
       }),

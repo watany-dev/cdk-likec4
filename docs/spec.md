@@ -251,7 +251,7 @@ construct の木で決めた要素のうち、単独では構成を説明しな�
 - プロパティ名は `Ref`・`Fn::GetAtt`・`Fn::Sub` のすぐ上の名前で見る(`NetworkConfiguration.AwsvpcConfiguration.SecurityGroups` は `SecurityGroups`)。`Fn::Join`・`Fn::If` などは、それを持つプロパティの名前を引き継ぐ。SG ingress・egress の `SourceSecurityGroupId` などは使う側に数えない
 - ECS タスクを実行するターゲットの `EcsParameters`(EventBridge ルールの `Targets[]`、Scheduler のスケジュールの `Target`)では、`TaskDefinitionArn` 以外の参照(`NetworkConfiguration.AwsVpcConfiguration.SecurityGroups` など)はターゲットではなく実行するタスク定義の要素が使う、と数える。タスクの SG はタスクが通信に使うため。`TaskDefinitionArn` が指すタスク定義がちょうど1つでなければ(リテラルの ARN、`Fn::If` で2つを切り替えるなど)ターゲットを持つ要素が使う、と数える。`TaskDefinitionArn` 自身は今までどおりターゲットを持つ要素が使う
 - 使う要素がちょうど1つで、それが所有者になれる型のときだけ畳む。0個か2個以上(SG の共有、サービスとスケジュール実行の両方が使うタスク定義など)なら要素のまま残す。使う要素が付属物で、それ自身も畳まれるなら、畳まれる先をたどった最後の要素に畳む(ASG が自分で作る SG は、使う要素の LaunchConfiguration・LaunchTemplate ごと ASG に入る)。たどる先が輪になる付属物は要素のまま残す。使う要素は畳まれた先の要素に置き換えて数え直し、畳まれる付属物が増えなくなるまで繰り返す(LaunchTemplate とそれを使うインスタンスの両方が指す SG は、使う要素が1つになるのでインスタンスに畳む)
-- 判定はスタックごとに行う。他スタックが `Fn::ImportValue` で使っていても数えない。NestedStack を含むスタックでは、参照はテンプレートの中だけで数える(`Parameters`・`Outputs` を通る参照は使う要素にならない)。Stage ごとのスタックは Stage ごとに畳んでから統合する
+- 判定はスタックごとに行う。他スタックが `Fn::ImportValue` で使っていても数えない。NestedStack を含むスタックでは、`Parameters`・`Outputs` を通る参照を、渡した値がちょうど1つの要素を指すときその要素への参照として数える(NestedStack を普通の construct にした図と同じにするため。INV-22)。Stage ごとのスタックは Stage ごとに畳んでから統合する
 - 畳んだ要素の吸収リソースは所有者の要素に移り、関係もそこに付け替わる。所有者の kind・icon は変えない
 - `ApplicationLoadBalancedFargateService` では、タスク定義とサービスの SG がサービスの要素に入り、タスクロールの IAM 関係はサービスから出る
 - 共有された付属物(規則に `drawUsers` を付けた SG と LaunchTemplate)が要素のまま残るときは、`incoming` のプロパティで指す各要素(使う要素。畳まれていれば畳まれる先の要素)→ 付属物の要素へ、kind `uses`・via `ref`・確度 high の関係を出す(INV-35)。根拠は指したリソースの `<logicalId>: <CloudFormationの型>`(ECS ターゲットの SG なら、使う要素はタスク定義、根拠はターゲットを持つルール)。使う要素が1つで畳まれた付属物からは出さない。同じ向きに SG の規則の `connect` もあれば、確度の高い `uses` を残す。見せ方は使う要素の数や SG の規則の相手の数で切り替えない(SG を消して `connect` を使う要素に張り替える案は、相手と使う要素の掛け算で矢印が増えるため採らない)。要素の ID は畳み込みの前と同じ
@@ -269,10 +269,11 @@ API の Route・Integration・Stage のように、親リソースの ID を必�
 | `ApiId`            | `AWS::ApiGatewayV2::Api`                        | `ApiGatewayManagedOverrides`・`Authorizer`・`Deployment`・`Integration`・`IntegrationResponse`・`Model`・`Route`・`RouteResponse`・`Stage`             |
 | `ApiId`            | `AWS::AppSync::GraphQLApi`、`AWS::AppSync::Api` | `ApiCache`・`ApiKey`・`ChannelNamespace`・`DataSource`・`FunctionConfiguration`・`GraphQLSchema`・`Resolver`・`Type`                                   |
 
-- 表の部品の型は、CloudFormation が親 ID のプロパティを必須にしている型だけ。aws-cdk-lib の L1 が constructor で必須を検査しているかを unit test(`attach.test.ts` の `PART_RULES`)で照合する。部品の名前の文字列や construct ID では判定しない
-- 親 ID が任意の型(`BasePathMapping`)、リストの中に親 ID を持つ型(`UsagePlan` の `ApiStages`)、2つの親を結ぶ型(`ApiMapping`・`BasePathMappingV2`・`DomainNameApiAssociation`)は畳まない
-- 部品の要素が部品の型と補助型のほかのリソース(利用者が同じ construct に置いた Lambda など)を持つときは畳まない。部品と一緒に箱が消えないようにするため
-- 親 ID が他スタックの import やリテラルの ID なら畳まない。親の要素がちょうど1つで、表の親の型のときだけ畳む
+- 表の部品の型は、親のサービスの型のうち CloudFormation が親 ID のプロパティを必須にしている型から、カスタムドメインへの対応づけ(`domainMappings`)を除いたものに一致する。aws-cdk-lib の L1 が constructor で必須を検査している型を unit test(`attach.test.ts` の `PART_RULES`)で両方向に照合するので、表の足し忘れも余計な型も検出する。部品の名前の文字列や construct ID では判定しない
+- `domainMappings`(`ApiMapping`・`BasePathMapping`・`BasePathMappingV2`・`DomainNameApiAssociation`)はカスタムドメインと API の2つを結ぶので畳まない。ただし CDK はこれを Stage の construct の下に作るので(`WebSocketStage` の `domainMapping` など)、部品の要素がこれを持っていても畳む。リストの中に親 ID を持つ型(`UsagePlan` の `ApiStages`)も畳まない
+- 部品の要素が部品の型・`domainMappings`・補助型のほかのリソース(利用者が同じ construct に置いた Lambda など)を持つときは畳まない。部品と一緒に箱が消えないようにするため
+- 親 ID が他スタックの import やリテラルの ID なら畳まない。NestedStack の `Parameters`・`Outputs` を通る親 ID は、渡した値が指す親への参照として数える(aws-apigateway の README が勧める、Method を NestedStack に分ける構成)。親の型の要素がちょうど1つのときだけ畳む
+- 親の API が、kind を別のリソースが決める要素(利用者の construct が `Resource` という ID の Lambda と API を持つなど)に入っているときは、外に置いた部品は畳まない。中に置いた部品は construct の木で畳まれるので、このときだけ置き場所で図が変わる
 - 畳まれた部品の要素 ID は消え、部品から出ていた関係は親の要素から出る(Integration が指す Lambda への `route` は、もともと API から出ていて変わらない)
 - ALB の TargetGroup は親 ID を持たない(Listener と CodeDeploy の側から指される)ので対象にしない
 

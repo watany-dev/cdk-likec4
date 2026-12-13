@@ -1,6 +1,6 @@
-import type { Template } from "./assembly.js";
+import type { StackTemplate, Template } from "./assembly.js";
 import type { Element, Folded } from "./fold.js";
-import { referencedIds } from "./infer-iam.js";
+import { outputKey, referencedIds } from "./infer-iam.js";
 import { isJsonObject } from "./ir.js";
 import { constructPath } from "./ir.js";
 import type { ConstructPath, Edge, Json } from "./ir.js";
@@ -39,13 +39,55 @@ function keyedIds(value: Json | undefined, key: string, found: Reference[], from
     }
 }
 
+function push<K, V>(map: Map<K, V[]>, key: K, value: V): void {
+  const list = map.get(key);
+  if (list === undefined) map.set(key, [value]);
+  else list.push(value);
+}
+
 const ownsFor = (rule: AttachRule, element: Element) =>
   rule.owners.some((pattern) => matches(pattern, element.primaryType));
 
 export interface TemplatePaths {
+  readonly file?: string;
   readonly template: Template;
   /** Construct path of each resource node of the template, by logical id. */
   readonly paths: ReadonlyMap<string, ConstructPath>;
+  readonly parent?: StackTemplate["parent"];
+}
+
+/** The one path that `value` names through `paths`, if it names exactly one. */
+function onlyPath(value: Json, paths: ReadonlyMap<string, ConstructPath>) {
+  const named = new Set(referencedIds(value).flatMap((id) => paths.get(id) ?? []));
+  return named.size === 1 ? [...named][0] : undefined;
+}
+
+/**
+ * Each template's paths, plus a nested stack's parameters (by name) and a parent's `outputKey` of
+ * a nested stack's output, when the value passed names exactly one path. Chains through several
+ * nested stacks resolve by repeating until nothing is added.
+ */
+function linkedPaths(templates: readonly TemplatePaths[]): Map<string, ConstructPath>[] {
+  const linked = templates.map(({ paths }) => new Map(paths));
+  const index = new Map(templates.map(({ file }, i) => [file, i]));
+  for (let added = true; added;) {
+    added = false;
+    const add = (paths: Map<string, ConstructPath>, key: string, path?: ConstructPath) => {
+      if (path === undefined || paths.has(key)) return;
+      paths.set(key, path);
+      added = true;
+    };
+    templates.forEach(({ template, parent }, i) => {
+      if (parent === undefined) return;
+      const theirs = linked[index.get(parent.file) as number] as Map<string, ConstructPath>;
+      const mine = linked[i] as Map<string, ConstructPath>;
+      for (const [name, value] of Object.entries(parent.parameters))
+        add(mine, name, onlyPath(value, theirs));
+      for (const [name, value] of template.outputs)
+        add(theirs, outputKey(parent.logicalId, name), onlyPath(value, mine));
+    });
+  }
+  return linked;
 }
 
 type EvidenceByUser = Map<ConstructPath, Set<string>>;
@@ -57,13 +99,15 @@ export interface Attached {
 
 /**
  * Folds each accessory element into its one owner by `ATTACH_RULES`. Every decision reads the
- * folded elements as they came in, so the result does not depend on resource order. References
- * count within one template; a reference that crosses into a nested stack makes no user.
+ * folded elements as they came in, so the result does not depend on resource order. A reference
+ * through a nested stack's `Parameters` or `Outputs` counts as the reference it passes on.
  */
 export function attach(folded: Folded, templates: readonly TemplatePaths[]): Attached {
   const elementOf = folded.absorbedBy;
   const references: (Reference & { readonly evidence: string })[] = [];
-  for (const { template, paths } of templates)
+  const linked = linkedPaths(templates);
+  for (const [i, { template }] of templates.entries()) {
+    const paths = linked[i] as Map<string, ConstructPath>;
     for (const resource of template.resources) {
       const found: Reference[] = [];
       keyedIds(resource.properties, "", found, resource.logicalId);
@@ -78,10 +122,26 @@ export function attach(folded: Folded, templates: readonly TemplatePaths[]): Att
           });
       }
     }
+  }
 
   const byPath = new Map(folded.elements.map((element) => [element.path, element]));
   const elementAt = (path: string) =>
     byPath.get(elementOf.get(path as ConstructPath) as ConstructPath);
+  type Placed = (typeof references)[number] & {
+    readonly user: Element | undefined;
+    readonly target: Element | undefined;
+  };
+  const into = new Map<Element | undefined, Placed[]>();
+  const outOf = new Map<Element | undefined, Placed[]>();
+  for (const reference of references) {
+    const placed = {
+      ...reference,
+      user: elementAt(reference.from),
+      target: elementAt(reference.to),
+    };
+    push(into, placed.target, placed);
+    push(outOf, placed.user, placed);
+  }
   const accessories: {
     readonly path: ConstructPath;
     readonly rule: AttachRule;
@@ -91,25 +151,23 @@ export function attach(folded: Folded, templates: readonly TemplatePaths[]): Att
   for (const accessory of folded.elements) {
     const rule = attachRuleOf(accessory.primaryType);
     if (rule === undefined) continue;
-    const { members } = rule;
+    const { foldsOnlyWith } = rule;
     if (
-      members !== undefined &&
-      !accessory.cfnTypes.every((type) => isAuxiliary(type) || members.includes(type))
+      foldsOnlyWith !== undefined &&
+      !accessory.cfnTypes.every((type) => isAuxiliary(type) || foldsOnlyWith.includes(type))
     )
       continue;
     const users = new Set<Element | undefined>();
     const evidence: EvidenceByUser = new Map();
-    for (const { from, key, to, evidence: source } of references) {
-      const user = elementAt(from);
-      if (rule.incoming?.includes(key) && elementAt(to) === accessory) {
+    for (const { key, user, evidence: source } of into.get(accessory) ?? [])
+      if (rule.incoming?.includes(key)) {
         users.add(user);
         if (user !== undefined)
           evidence.set(user.path, (evidence.get(user.path) ?? new Set()).add(source));
       }
-      const target = elementAt(to);
-      if (rule.outgoing?.includes(key) && user === accessory && target !== undefined)
-        if (ownsFor(rule, target)) users.add(target);
-    }
+    for (const { key, target } of outOf.get(accessory) ?? [])
+      if (rule.outgoing?.includes(key) && target !== undefined && ownsFor(rule, target))
+        users.add(target);
     users.delete(undefined);
     users.delete(accessory);
     accessories.push({
