@@ -100,6 +100,7 @@ describe("generator invariants", () => {
     "AWS::IAM::Policy",
     "AWS::Logs::LogGroup",
     "AWS::Lambda::Permission",
+    "AWS::LakeFormation::PrincipalPermissions",
     "AWS::CDK::Metadata",
     "Custom::Thing",
   );
