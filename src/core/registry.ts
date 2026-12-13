@@ -156,6 +156,7 @@ export const RELATION_STYLES: {
   uses: { title: "uses", color: "gray", line: "dotted" },
   monitor: { title: "monitors", color: "red", line: "dashed" },
   deploy: { title: "deploys", color: "indigo", line: "dashed" },
+  hosts: { title: "hosts", color: "gray", line: "dotted" },
   depends: { title: "depends on", color: "muted", line: "dotted" },
 };
 

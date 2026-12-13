@@ -16,7 +16,7 @@ import { afterAll, describe, expect, it } from "vite-plus/test";
 import { loadAssembly } from "../src/cli/load.js";
 import { generate } from "../src/core/index.js";
 import type { Json } from "../src/core/ir.js";
-import { multiStackAssembly } from "./helpers.js";
+import { multiStackAssembly, logicalPart } from "./helpers.js";
 
 const dirs: string[] = [];
 afterAll(() => {
@@ -95,7 +95,7 @@ describe("crossRegionReferences", () => {
   it("resolves a path that every Stage writes within the reader's Stage, giving the same diagram as without Stages", () => {
     const plain = generate(loadAssembly(synthCrossRegion()));
     const staged = generate(loadAssembly(synthCrossRegion(["Dev", "Prod"])));
-    expect(staged.model).toBe(plain.model);
+    expect(logicalPart(staged.model)).toBe(logicalPart(plain.model));
     expect(staged.warnings).toEqual(plain.warnings);
   });
 
