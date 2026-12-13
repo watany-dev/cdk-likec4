@@ -18,7 +18,9 @@ export interface StackLayout {
   readonly templateFile: string;
   /** `properties.stackName` of the artifact, which CDK writes when it differs from the artifact id. */
   readonly stackName?: string;
+  /** The account of the artifact's `environment`, absent when CDK wrote `unknown-account`. */
   readonly account?: string;
+  /** The region of the artifact's `environment`, absent when CDK wrote `unknown-region`. */
   readonly region?: string;
 }
 
@@ -154,6 +156,22 @@ function artifacts(manifest: Json, file: string): [string, JsonObject][] {
     .sort(([a], [b]) => (a < b ? -1 : 1));
 }
 
+/**
+ * Account and region of a stack artifact's `environment` (`aws://<account>/<region>`). CDK writes
+ * `unknown-account` and `unknown-region` for an environment-agnostic stack; those stay absent.
+ */
+function stackEnvironment(value: Json | undefined, what: string) {
+  if (value === undefined) return {};
+  const match = /^aws:\/\/([^/]+)\/([^/]+)$/.exec(expectString(value, what));
+  if (match === null)
+    throw new InputError(`${what} must have the form aws://<account>/<region>.`, RESYNTH);
+  const [, account, region] = match as unknown as [string, string, string];
+  return {
+    ...(account === "unknown-account" ? {} : { account }),
+    ...(region === "unknown-region" ? {} : { region }),
+  };
+}
+
 function resolveSibling(from: string, file: string): string {
   return from.slice(0, from.lastIndexOf("/") + 1) + file;
 }
@@ -240,10 +258,6 @@ function walk(get: (file: string) => Json | undefined): Assembly | undefined {
       if (artifact.type === "aws:cloudformation:stack") {
         const properties = expectObject(artifact.properties, `${what} properties`);
         const stackName = optionalString(properties.stackName);
-        const [, account, region] =
-          /^aws:\/\/(?:unknown-account|([^/]+))\/(?:unknown-region|(.+))$/.exec(
-            optionalString(artifact.environment) ?? "",
-          ) ?? [];
         layouts.push({
           layout: {
             artifactId: id,
@@ -254,8 +268,7 @@ function walk(get: (file: string) => Json | undefined): Assembly | undefined {
               relativeFile(properties.templateFile, `${what} properties.templateFile`),
             ),
             ...(stackName === undefined ? {} : { stackName }),
-            ...(account === undefined ? {} : { account }),
-            ...(region === undefined ? {} : { region }),
+            ...stackEnvironment(artifact.environment, `${what} environment`),
           },
           manifest: file,
           assetManifests: listed.filter(

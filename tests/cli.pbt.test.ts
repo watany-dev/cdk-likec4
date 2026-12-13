@@ -1,4 +1,5 @@
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { logicalPart } from "./helpers.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import fc from "fast-check";
@@ -24,7 +25,7 @@ const edit = (text: string) =>
 function elementIds(model: string): string[] {
   const ids: string[] = [];
   let module = "";
-  for (const line of model.split("\n")) {
+  for (const line of logicalPart(model).split("\n")) {
     const opened = /^ {2}(\w+) = module /.exec(line)?.[1];
     if (opened !== undefined) {
       module = opened;

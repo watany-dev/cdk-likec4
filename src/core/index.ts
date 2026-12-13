@@ -350,6 +350,21 @@ function build(input: GenerateInput): {
       // which LikeC4 rejects; a Stage's stack and its top-level namesake are one module.
       .filter((edge) => edge.from !== edge.to && !edge.from.startsWith(`${edge.to}/`)),
   );
+  // CDK's internals stay out of the deployment model, as out of every view but `internals`.
+  const placements = stacks.map(({ stack: { layout }, folded }) => ({
+    stagePath: layout.stagePath,
+    cdkPath: folded.stackPath,
+    stackPath: merged.logical.get(folded.stackPath) as ConstructPath,
+    stackName: layout.stackName ?? layout.artifactId,
+    account: layout.account,
+    region: layout.region,
+    elements: folded.elements.map(
+      (element) =>
+        merged.logical.get(constructPath(`${folded.stackPath}/${element.path}`)) as ConstructPath,
+    ),
+  }));
+  const relations = onePerDirection(edges);
+  const model = emit(merged.stacks, relations, placements);
   const library = iam.flatMap((result) => result.library);
   const keys = results.flatMap((result) => result.unlisted ?? []);
   const distinct = (list: readonly string[]) => [...new Set(list.map(maskAccountIds))].sort();
@@ -357,6 +372,7 @@ function build(input: GenerateInput): {
     ...warnings,
     ...drawn.flatMap((stack) => stack.warnings),
     ...results.flatMap((result) => result.warnings),
+    ...model.warnings,
   ]);
   // A text that one stack lists is not summed up from another, so the counts match --verbose.
   const isListed = new Set(listed);
@@ -365,7 +381,6 @@ function build(input: GenerateInput): {
   const pipelines = iam.flatMap((result) => result.cdkPipelines);
   const libraryUnlisted = unlisted(library);
   const keysUnlisted = unlisted(keys);
-  const relations = onePerDirection(edges);
   const index = (): ExplainIndex => {
     const fullPaths = new Map<ConstructPath, ConstructPath[]>();
     for (const [full, logical] of merged.logical)
@@ -460,7 +475,7 @@ function build(input: GenerateInput): {
     };
   };
   const result = {
-    model: emit(merged.stacks, relations),
+    model: model.text,
     warnings: distinct([
       ...listed,
       ...cdkPipelinesSummary(pipelines),
