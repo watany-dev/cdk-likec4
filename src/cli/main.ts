@@ -8,13 +8,14 @@ import {
   maskAccountIds,
 } from "../core/index.js";
 import { loadAssembly } from "./load.js";
+import { loadConfig } from "./load-config.js";
 import { readModel } from "./read-model.js";
 import { validateWorkspace } from "./validate-workspace.js";
 import { writeModel } from "./write.js";
 
 export const USAGE = [
-  "Usage: cdk-likec4 <gen|check> [--assembly <dir>] [--out <dir>] [--verbose]",
-  "       cdk-likec4 explain <id> [<to>] [--assembly <dir>]",
+  "Usage: cdk-likec4 <gen|check> [--assembly <dir>] [--out <dir>] [--config <file>] [--verbose]",
+  "       cdk-likec4 explain <id> [<to>] [--assembly <dir>] [--config <file>]",
   "",
   "  gen               write model.c4 from the cloud assembly",
   "  check             exit 1 if model.c4 differs from what gen would write, or if a .c4 file",
@@ -26,6 +27,7 @@ export const USAGE = [
   "                    to <to>; '<from> -> <to>' as one argument works too",
   "  --assembly <dir>  cloud assembly to read (default: cdk.out)",
   "  --out <dir>       directory for model.c4 (default: architecture/generated)",
+  "  --config <file>   config file to read (default: cdk-likec4.config.ts if it exists)",
   "  --verbose         also list each warning that a summary line counts",
 ].join("\n");
 
@@ -54,6 +56,7 @@ function isCommand(value: string | undefined): value is Command {
 interface Paths {
   readonly assembly: string;
   readonly out: string;
+  readonly config?: string | undefined;
 }
 
 async function check(io: Io, model: string, out: string, shown: Paths): Promise<number> {
@@ -85,7 +88,8 @@ async function check(io: Io, model: string, out: string, shown: Paths): Promise<
   io.stderr(
     maskAccountIds(
       `cdk-likec4: ${file} ${cause}\n` +
-        `Fix: Run \`cdk-likec4 gen --assembly ${shown.assembly} --out ${shown.out}\` and commit the result.`,
+        `Fix: Run \`cdk-likec4 gen --assembly ${shown.assembly} --out ${shown.out}` +
+        `${shown.config === undefined ? "" : ` --config ${shown.config}`}\` and commit the result.`,
     ),
   );
   return 1;
@@ -105,6 +109,7 @@ export async function main(
       options: {
         assembly: { type: "string", default: "cdk.out" },
         out: { type: "string", default: "architecture/generated" },
+        config: { type: "string" },
         verbose: { type: "boolean", default: false },
         help: { type: "boolean", short: "h", default: false },
       },
@@ -129,12 +134,13 @@ export async function main(
       `explain takes an id, or the two ends of a relation, got ${args.length} arguments`,
     );
   try {
+    const config = await loadConfig(cwd, values.config);
+    const input = loadAssembly(resolve(cwd, values.assembly), values.assembly);
     if (command === "explain") {
-      const input = loadAssembly(resolve(cwd, values.assembly), values.assembly);
-      for (const line of explainAssembly(input, args)) io.stdout(line);
+      for (const line of explainAssembly(input, args, config)) io.stdout(line);
       return 0;
     }
-    const result = generate(loadAssembly(resolve(cwd, values.assembly), values.assembly));
+    const result = generate(input, config);
     const warnings = values.verbose
       ? [...result.warnings, ...result.unlisted].sort()
       : result.warnings;
