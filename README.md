@@ -146,7 +146,7 @@ export default defineConfig({
 - `title`・`describe` のキーは rename した後の ID（`<module>` か `<module>.<要素>`）です。LikeC4 の `extend` ではタイトルと説明文を変えられないので、ここで与えます。
   `describe` は要素の `description`（既定は親の construct path）を置き換えます。
 - `relations.minConfidence`（`low`・`medium`・`high`、既定 `medium`）より確度の低い関係は `model.c4` に描きません。`explain <元> <先>` では理由とともに見られます。
-- 何も指さないキー、知らないキー、まだ対応していないキー（`fold`・`kinds` など）は、近い候補を添えて終了コード 2 で止まります。
+- 何も指さないキー、知らないキー、まだ対応していないキー（`fold`・`kinds` など）があれば、終了コード 2 で止まります。何も指さないキーと知らないキーには近い候補を添えます。
 - 設定ファイルは Node.js が型を取り除いて ES module として実行します。`cdk synth` が CDK アプリを実行するのと同じく、あなたの権限で動くコードです。
   CI で信頼できない PR に `check` を実行すると、その PR の設定ファイルも実行されます。
 
