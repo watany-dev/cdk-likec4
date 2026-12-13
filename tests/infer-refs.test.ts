@@ -523,3 +523,154 @@ describe("property reference inference", () => {
     expect(model).not.toContain("via 'ref'");
   });
 });
+
+describe("references from #100", () => {
+  it("points a queue at its dead-letter queue", () => {
+    const { edges, warnings } = infer({
+      Dlq: { type: "AWS::SQS::Queue", path: "Dlq/Resource" },
+      Q: {
+        type: "AWS::SQS::Queue",
+        path: "Q/Resource",
+        properties: { RedrivePolicy: { deadLetterTargetArn: arn("Dlq"), maxReceiveCount: 3 } },
+      },
+    });
+    expect(edges).toEqual([ref("write", "Q", "Dlq", "Q: AWS::SQS::Queue")]);
+    expect(warnings).toEqual([]);
+  });
+
+  it("routes an alias record to its target and points a distribution at its certificate", () => {
+    const { edges, warnings } = infer({
+      Cert: { type: "AWS::CertificateManager::Certificate", path: "Cert/Resource" },
+      Dist: {
+        type: "AWS::CloudFront::Distribution",
+        path: "Dist/Resource",
+        properties: {
+          DistributionConfig: { ViewerCertificate: { AcmCertificateArn: { Ref: "Cert" } } },
+        },
+      },
+      Alias: {
+        type: "AWS::Route53::RecordSet",
+        path: "Alias/Resource",
+        properties: {
+          AliasTarget: { DNSName: { "Fn::GetAtt": ["Dist", "DomainName"] }, HostedZoneId: "Z2" },
+        },
+      },
+      Plain: {
+        type: "AWS::Route53::RecordSet",
+        path: "Plain/Resource",
+        properties: { ResourceRecords: ["192.0.2.1"] },
+      },
+      Outside: {
+        type: "AWS::Route53::RecordSet",
+        path: "Outside/Resource",
+        properties: { AliasTarget: { DNSName: "d111111abcdef8.cloudfront.net" } },
+      },
+    });
+    expect(edges).toEqual([
+      ref("route", "Alias", "Dist", "Alias: AWS::Route53::RecordSet"),
+      ref("uses", "Dist", "Cert", "Dist: AWS::CloudFront::Distribution"),
+    ]);
+    expect(warnings).toEqual([
+      "Reference Outside (AWS::Route53::RecordSet): AliasTarget.DNSName is not in this stack; no relation inferred.",
+    ]);
+  });
+
+  it("points an API at the user pool its authorizer trusts", () => {
+    const { edges } = infer({
+      Pool: { type: "AWS::Cognito::UserPool", path: "Pool/Resource" },
+      Api: { type: "AWS::ApiGateway::RestApi", path: "Api/Resource" },
+      Auth: {
+        type: "AWS::ApiGateway::Authorizer",
+        path: "Api/Auth/Resource",
+        properties: { RestApiId: { Ref: "Api" }, ProviderARNs: [arn("Pool")] },
+      },
+    });
+    expect(edges).toEqual([ref("uses", "Api", "Pool", "Auth: AWS::ApiGateway::Authorizer")]);
+  });
+
+  it("points a database at the secret that holds its credentials, and literals at nothing", () => {
+    const resolve = (field: string): Json => ({
+      "Fn::Join": [
+        "",
+        ["{{resolve:secretsmanager:", { Ref: "Secret" }, `:SecretString:${field}::}}`],
+      ],
+    });
+    const { edges, warnings } = infer({
+      Key: key,
+      Secret: { type: "AWS::SecretsManager::Secret", path: "Secret/Resource" },
+      Db: {
+        type: "AWS::RDS::DBInstance",
+        path: "Db/Resource",
+        properties: {
+          MasterUsername: resolve("username"),
+          MasterUserPassword: resolve("password"),
+        },
+      },
+      Cluster: {
+        type: "AWS::RDS::DBCluster",
+        path: "Cluster/Resource",
+        properties: {
+          MasterUsername: resolve("username"),
+          MasterUserPassword: resolve("password"),
+        },
+      },
+      Managed: {
+        type: "AWS::RDS::DBInstance",
+        path: "Managed/Resource",
+        properties: {
+          MasterUsername: "postgres",
+          ManageMasterUserPassword: true,
+          MasterUserSecret: { KmsKeyId: { Ref: "Key" } },
+        },
+      },
+    });
+    expect(edges).toEqual([
+      ref("uses", "Cluster", "Secret", "Cluster: AWS::RDS::DBCluster"),
+      ref("uses", "Db", "Secret", "Db: AWS::RDS::DBInstance"),
+      ref("uses", "Managed", "Key", "Managed: AWS::RDS::DBInstance"),
+    ]);
+    expect(warnings).toEqual([]);
+  });
+
+  it("points a deployment group at what it deploys to and the target groups it shifts", () => {
+    const name = (id: string, attribute: string): Json => ({ "Fn::GetAtt": [id, attribute] });
+    const { edges } = infer({
+      Svc: { type: "AWS::ECS::Service", path: "Svc/Resource" },
+      Asg: { type: "AWS::AutoScaling::AutoScalingGroup", path: "Asg/Resource" },
+      Blue: { type: "AWS::ElasticLoadBalancingV2::TargetGroup", path: "Blue/Resource" },
+      Green: { type: "AWS::ElasticLoadBalancingV2::TargetGroup", path: "Green/Resource" },
+      EcsDg: {
+        type: "AWS::CodeDeploy::DeploymentGroup",
+        path: "EcsDg/Resource",
+        properties: {
+          ECSServices: [{ ServiceName: name("Svc", "Name") }],
+          LoadBalancerInfo: {
+            TargetGroupPairInfoList: [
+              {
+                TargetGroups: [
+                  { Name: name("Blue", "TargetGroupName") },
+                  { Name: name("Green", "TargetGroupName") },
+                ],
+              },
+            ],
+          },
+        },
+      },
+      ServerDg: {
+        type: "AWS::CodeDeploy::DeploymentGroup",
+        path: "ServerDg/Resource",
+        properties: {
+          AutoScalingGroups: [{ Ref: "Asg" }],
+          LoadBalancerInfo: { TargetGroupInfoList: [{ Name: name("Blue", "TargetGroupName") }] },
+        },
+      },
+    });
+    expect(edges).toEqual([
+      ref("deploy", "EcsDg", "Svc", "EcsDg: AWS::CodeDeploy::DeploymentGroup"),
+      ref("deploy", "ServerDg", "Asg", "ServerDg: AWS::CodeDeploy::DeploymentGroup"),
+      ref("uses", "EcsDg", "Blue", "EcsDg: AWS::CodeDeploy::DeploymentGroup"),
+      ref("uses", "EcsDg", "Green", "EcsDg: AWS::CodeDeploy::DeploymentGroup"),
+      ref("uses", "ServerDg", "Blue", "ServerDg: AWS::CodeDeploy::DeploymentGroup"),
+    ]);
+  });
+});

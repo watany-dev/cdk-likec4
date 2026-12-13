@@ -669,6 +669,7 @@ describe("generator invariants", () => {
     type: fc.constantFrom(
       "alarm",
       "queue",
+      "dlq",
       "bucket",
       "chat",
       "ssm",
@@ -697,6 +698,7 @@ describe("generator invariants", () => {
           const shapes = {
             alarm: ["AWS::CloudWatch::Alarm", { AlarmActions: [value] }, "trigger"],
             queue: ["AWS::SQS::Queue", { KmsMasterKeyId: value }, "uses"],
+            dlq: ["AWS::SQS::Queue", { RedrivePolicy: { deadLetterTargetArn: value } }, "write"],
             bucket: [
               "AWS::S3::Bucket",
               { LoggingConfiguration: { DestinationBucketName: value } },

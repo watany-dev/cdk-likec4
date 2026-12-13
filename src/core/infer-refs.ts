@@ -29,6 +29,9 @@ const logBuckets = (r: CfnResource): End => ({
   ),
 });
 
+/** CDK names the credentials secret in `{{resolve:secretsmanager:...}}`; without one these are literals. */
+const masterSecret: Ends = (r) => [self(r), quiet(at(r, "MasterUsername", "MasterUserPassword"))];
+
 const REFS: readonly (readonly [EdgeKind, Readonly<Record<string, Ends | readonly Ends[]>>])[] = [
   [
     "trigger",
@@ -43,13 +46,35 @@ const REFS: readonly (readonly [EdgeKind, Readonly<Record<string, Ends | readonl
   ],
   ["monitor", { "AWS::CloudWatch::Alarm": alarmDimensions }],
   [
+    "deploy",
+    {
+      "AWS::CodeDeploy::DeploymentGroup": (r) => [
+        self(r),
+        at(r, "ECSServices.ServiceName", "AutoScalingGroups"),
+      ],
+    },
+  ],
+  ["route", { "AWS::Route53::RecordSet": selfTo("AliasTarget.DNSName") }],
+  [
     "uses",
     {
+      "AWS::ApiGateway::Authorizer": selfTo("ProviderARNs"),
       "AWS::Athena::WorkGroup": selfTo(
         "WorkGroupConfiguration.ResultConfiguration.EncryptionConfiguration.KmsKey",
       ),
-      "AWS::CloudFront::Distribution": selfTo("DistributionConfig.WebACLId"),
+      "AWS::CloudFront::Distribution": [
+        selfTo("DistributionConfig.WebACLId"),
+        selfTo("DistributionConfig.ViewerCertificate.AcmCertificateArn"),
+      ],
       "AWS::CloudTrail::Trail": selfTo("KMSKeyId"),
+      "AWS::CodeDeploy::DeploymentGroup": (r) => [
+        self(r),
+        at(
+          r,
+          "LoadBalancerInfo.TargetGroupPairInfoList.TargetGroups.Name",
+          "LoadBalancerInfo.TargetGroupInfoList.Name",
+        ),
+      ],
       "AWS::DynamoDB::Table": selfTo("SSESpecification.KMSMasterKeyId"),
       "AWS::ECR::Repository": selfTo("EncryptionConfiguration.KmsKey"),
       "AWS::EFS::FileSystem": selfTo("KmsKeyId"),
@@ -62,8 +87,20 @@ const REFS: readonly (readonly [EdgeKind, Readonly<Record<string, Ends | readonl
       "AWS::FSx::Volume": selfTo("OntapConfiguration.StorageVirtualMachineId"),
       "AWS::Kinesis::Stream": selfTo("StreamEncryption.KeyId"),
       "AWS::Lambda::Function": selfTo("KmsKeyArn"),
-      "AWS::RDS::DBCluster": (r) => [self(r), at(r, "KmsKeyId", "PerformanceInsightsKmsKeyId")],
-      "AWS::RDS::DBInstance": (r) => [self(r), at(r, "KmsKeyId", "PerformanceInsightsKMSKeyId")],
+      "AWS::RDS::DBCluster": [
+        (r) => [
+          self(r),
+          at(r, "KmsKeyId", "PerformanceInsightsKmsKeyId", "MasterUserSecret.KmsKeyId"),
+        ],
+        masterSecret,
+      ],
+      "AWS::RDS::DBInstance": [
+        (r) => [
+          self(r),
+          at(r, "KmsKeyId", "PerformanceInsightsKMSKeyId", "MasterUserSecret.KmsKeyId"),
+        ],
+        masterSecret,
+      ],
       "AWS::S3::Bucket": selfTo(
         "BucketEncryption.ServerSideEncryptionConfiguration.ServerSideEncryptionByDefault.KMSMasterKeyID",
       ),
@@ -84,6 +121,7 @@ const REFS: readonly (readonly [EdgeKind, Readonly<Record<string, Ends | readonl
       "AWS::EC2::FlowLog": selfTo("LogDestination"),
       "AWS::ElasticLoadBalancingV2::LoadBalancer": (r) => [self(r), logBuckets(r)],
       "AWS::S3::Bucket": selfTo("LoggingConfiguration.DestinationBucketName"),
+      "AWS::SQS::Queue": selfTo("RedrivePolicy.deadLetterTargetArn"),
     },
   ],
 ];
