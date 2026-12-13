@@ -947,6 +947,17 @@ describe("attach: FSx parts", () => {
     ]);
   });
 
+  it("keeps a part whose construct also holds a part of another service", () => {
+    expect(
+      paths({
+        Svm: at("AWS::FSx::StorageVirtualMachine", "Svm", { FileSystemId: "fs-0123456789abcdef0" }),
+        Volume: at("AWS::FSx::Volume", "Volume/Resource", ontap("StorageVirtualMachineId", "Svm")),
+        Api: at("AWS::ApiGatewayV2::Api", "Api"),
+        Route: at("AWS::ApiGatewayV2::Route", "Volume/Route", { ApiId: ref("Api") }),
+      }),
+    ).toEqual(["Api", "Svm", "Volume"]);
+  });
+
   it("folds a volume into its storage VM when the storage VM stays", () => {
     expect(
       run({
@@ -999,12 +1010,35 @@ describe("attach: accessories that one owner names", () => {
       Writer: "Db",
     });
     expect(
+      run({
+        Upgrade: at("AWS::RDS::DBParameterGroup", "Upgrade/Resource"),
+        Db: at("AWS::RDS::DBCluster", "Db/Resource", {
+          DBInstanceParameterGroupName: ref("Upgrade"),
+        }),
+      }).absorbedBy,
+    ).toEqual({ Db: "Db", Upgrade: "Db" });
+    expect(
       paths({
         Group: at("AWS::RDS::DBClusterParameterGroup", "Group/Resource"),
         A: cluster("A/Resource", "Group"),
         B: cluster("B/Resource", "Group"),
       }),
     ).toEqual(["A", "B", "Group"]);
+  });
+
+  it("keeps a parameter group that an element of no owner type names, even when that element folds into the owner", () => {
+    expect(
+      run({
+        Group: at("AWS::RDS::DBClusterParameterGroup", "Group/Resource"),
+        Db: at("AWS::RDS::DBCluster", "Db/Resource", {
+          DBClusterParameterGroupName: ref("Group"),
+          VpcSecurityGroupIds: [ref("Sg")],
+        }),
+        Sg: at("AWS::EC2::SecurityGroup", "Sg/Resource", {
+          DBClusterParameterGroupName: ref("Group"),
+        }),
+      }).absorbedBy,
+    ).toEqual({ Db: "Db", Group: "Group", Sg: "Db" });
   });
 
   const lb = (path: string) => at("AWS::ElasticLoadBalancingV2::LoadBalancer", path);
@@ -1037,6 +1071,18 @@ describe("attach: accessories that one owner names", () => {
       Service: "Service",
       Tg: "Lb",
     });
+  });
+
+  it("folds a target group that a listener rule of the load balancer forwards to", () => {
+    expect(
+      run({
+        Lb: lb("Lb/Resource"),
+        Rule: at("AWS::ElasticLoadBalancingV2::ListenerRule", "Lb/Listener/Rule/Resource", {
+          Actions: [{ Type: "forward", TargetGroupArn: ref("Tg") }],
+        }),
+        Tg: tg("Tg/Resource"),
+      }).absorbedBy,
+    ).toEqual({ Lb: "Lb", Rule: "Lb", Tg: "Lb" });
   });
 
   it("keeps a target group that CodeDeploy swaps, that two load balancers forward to, or that no listener names", () => {
@@ -1101,6 +1147,13 @@ describe("PART_RULES", () => {
       const modules = new Set(parents.map((type) => (type.split("::")[1] as string).toLowerCase()));
       const requiring = [...modules].flatMap((module) => cdkL1TypesRequiring(module, parentId));
       expect(parts.filter((type) => domainMappings.includes(type))).toEqual([]);
+      const declared = [...modules].flatMap((module) =>
+        cdkL1Source(module)
+          .split('CFN_RESOURCE_TYPE_NAME="')
+          .slice(1)
+          .map((part) => part.slice(0, part.indexOf('"'))),
+      );
+      expect(domainMappings.filter((type) => !declared.includes(type))).toEqual([]);
       expect(parts.filter((type) => !requiring.includes(type))).toEqual([]);
       expect(
         requiring.filter((type) => !parts.includes(type) && !domainMappings.includes(type)),
