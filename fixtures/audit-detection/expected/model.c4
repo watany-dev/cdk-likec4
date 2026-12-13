@@ -19,6 +19,8 @@ specification {
       shape rectangle
     }
   }
+  deploymentNode environment
+  deploymentNode cfnStack
   relationship publish {
     technology 'publishes'
     color secondary
@@ -145,6 +147,26 @@ model {
   }
 }
 
+deployment {
+  default = environment 'default' {
+    #generated
+
+    auditDetection = cfnStack 'AuditDetection' {
+      #generated
+      metadata {
+        cdkPath 'AuditDetection'
+        stackName 'AuditDetection'
+      }
+      instanceOf auditDetection.alerts
+      instanceOf auditDetection.newAccessKeyCreatedAlarm
+      instanceOf auditDetection.newAccessKeyCreatedFilter
+      instanceOf auditDetection.rootUserActivityAlarm
+      instanceOf auditDetection.rootUserActivityFilter
+      instanceOf auditDetection.trail
+    }
+  }
+}
+
 views {
   view index of auditDetection {
     include *
@@ -158,5 +180,14 @@ views {
     include * -> auditDetection.* where target.kind is alarm
     include auditDetection.* -> auditDetection.newAccessKeyCreatedFilter
     include auditDetection.* -> auditDetection.rootUserActivityFilter
+  }
+
+  deployment view default {
+    title 'default'
+    include
+      default,
+      default.auditDetection,
+      default.**
+    exclude * where kind is alarm
   }
 }

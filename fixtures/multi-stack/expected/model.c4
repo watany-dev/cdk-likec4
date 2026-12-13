@@ -25,6 +25,8 @@ specification {
       shape queue
     }
   }
+  deploymentNode environment
+  deploymentNode cfnStack
   relationship route {
     technology 'routes'
     color indigo
@@ -136,6 +138,33 @@ model {
   }
 }
 
+deployment {
+  default = environment 'default' {
+    #generated
+
+    api = cfnStack 'Api' {
+      #generated
+      metadata {
+        cdkPath 'Api'
+        stackName 'Api'
+      }
+      instanceOf api.endpoint
+      instanceOf api.handler
+      instanceOf api.worker
+    }
+
+    data = cfnStack 'Data' {
+      #generated
+      metadata {
+        cdkPath 'Data'
+        stackName 'Data'
+      }
+      instanceOf data.jobs
+      instanceOf data.orders
+    }
+  }
+}
+
 views {
   view index {
     include *
@@ -147,5 +176,14 @@ views {
 
   view data of data {
     include *
+  }
+
+  deployment view default {
+    title 'default'
+    include
+      default,
+      default.api,
+      default.data,
+      default.**
   }
 }

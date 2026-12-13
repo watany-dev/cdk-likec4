@@ -140,8 +140,8 @@ L2/L3 constructを論理モデルの要素に、StageとStackをデプロイモ�
 
 | CDK                       | LikeC4 DSL                                                                   | 規則                                        |
 | ------------------------- | ---------------------------------------------------------------------------- | ------------------------------------------- |
-| Stage                     | デプロイノード(kind `environment`)                                           | Stageなしのアプリは `default` を1つ作る     |
-| Stack                     | デプロイノード(kind `cfnStack`)と、論理モデルの最上位グループ(kind `module`) | accountとregionはデプロイノード側に記録する |
+| Stage                     | デプロイノード(kind `environment`)                                           | Stageの外のスタックは `default` に入れる    |
+| Stack                     | デプロイノード(kind `cfnStack`)と、論理モデルの最上位グループ(kind `module`) | regionは `region` ノード、accountはmetadata |
 | L3・ユーザー定義construct | 論理モデルのコンテナ要素                                                     | 子の葉要素を含む                            |
 | L2 construct              | 論理モデルの葉要素                                                           | kindは主リソースの種別から決める            |
 | L1(Cfn)リソース           | 親要素のmetadata                                                             | 既定では要素にしない                        |
@@ -497,11 +497,12 @@ model {
 }
 
 deployment {
-  environment prod {
-    apiStack = cfnStack 'ApiStack' {
-      technology 'ap-northeast-1'
-      instanceOf apiStack.handler
-      instanceOf apiStack.orders
+  prod = environment 'Prod' {
+    apNortheast1 = region 'ap-northeast-1' {
+      apiStack = cfnStack 'ApiStack' {
+        instanceOf apiStack.handler
+        instanceOf apiStack.orders
+      }
     }
   }
 }
@@ -509,7 +510,11 @@ deployment {
 views {
   deployment view prod {
     title 'Prod'
-    include prod.**
+    include
+      prod,
+      prod.apNortheast1,
+      prod.apNortheast1.apiStack,
+      prod.**
   }
 }
 ```
@@ -531,7 +536,7 @@ views {
   - 枠が1つもできないビュー(すべての要素がスタック直下にある、constructごとに1つずつ、すべてが1つのconstructの下に枠を分けずに並ぶなど)は今までどおり `include *` だけで、moduleの箱を描く
   - 枠の `include` は要素のIDの辞書順、枠はconstructの名前の辞書順に並べ、1要素1行で書く。`alarms`・`encryption`、スタックが2つ以上のときの `index` には枠を作らない(`internals` はmoduleごとの枠だけを作る)
 - `module.child` のような点区切りの参照は、`_` と数字で始まるID(`_1abc`)を解決できない。手書きファイルからそのような要素を参照する場合はconstructの名前を変える。スタックをまたぐ関係の端点がそのようなIDになる場合は、生成時に原因と直し方を示して終了コード2で止める
-- 環境変数の値、account ID、時刻、絶対パスは出力しない。デプロイモデルはまだ出さない(P2)。construct IDやARNに含まれる12桁の数字はaccount IDとみなしてマスクする
+- 環境変数の値、account ID、時刻、絶対パスは出力しない。construct IDやARNに含まれる12桁の数字はaccount IDとみなしてマスクする
 
 **IDと順序の規則**
 
@@ -549,6 +554,17 @@ views {
 - LikeC4 1.61の `extend` はタイトルも説明文も上書きできない(`extend` の中の `description` はパースエラー)。そのため説明文は設定の `describe` かヒントAPIで与え、生成側に出力する。`describe` を入れるまでは、生成側は `description` に親のconstruct pathを書く。`describe` を入れるときに、親のパスを `technology` などへ移すかを決める
 - 外部システムと利用者は手書きで定義し、生成要素への関係も手書き側に書く
 - 手書きビューが消えたIDを参照していたら、`check` が検出して失敗させる
+
+**デプロイモデルの形(P2の実装、LikeC4 1.61.1 の `likec4 validate` で確認)**
+
+- `model` の後ろ、`views` の前に `deployment` ブロックを置き、`specification` に `deploymentNode environment`、(リージョンのノードがあれば)`deploymentNode region`、`deploymentNode cfnStack` を element kind と relationship kind の間に足す。論理モデルと既存のビューは変えない。デプロイモデルを除いた出力は、manifest に `environment` がない assembly の出力とバイト単位で同じ(INV-43)
+- Stage(manifest の入れ子の cloud assembly)ごとに `environment` を1つ置く。IDはStageのconstruct path(マスク後)を `toId` で正規化したもの(CDK Pipelines の `Dev-BLEAEcsAppPipeline/Dev` なら `devBLEAEcsAppPipelineDev`)、タイトルはその最後の部分、metadata の `cdkPath` はStageのconstruct path。Stageの外のスタック(Stageのないアプリのスタック、CDK Pipelines のパイプラインのスタック、CodePipeline の cross-region support stack)は、ID・タイトルとも `default` の `environment` に入れ、`cdkPath` は書かない。`default` を先に、残りをStageのconstruct path順に並べる
+- `region` ノードは、manifest のスタックの `environment`(`aws://<account>/<region>`)がリージョンを書くときだけ作り、そのリージョンのスタックを入れる。IDはリージョン名を `toId` で正規化したもの(`apNortheast1`)、タイトルはリージョン名。`unknown-region`(環境に依存しないスタック)は推測で埋めず、スタックを `environment` の直下に置く。同じStageでリージョンが分かれるスタック(BLEAの `BLEAEcsFrontend` の `us-east-1` など)は別の `region` ノードに入る。リージョンのないスタックを先に、`region` ノードをリージョン名順に置く
+- `cfnStack` のIDとタイトルは論理モデルの module と同じ。metadata に `cdkPath`(Stageを含むスタックのconstruct path)、`stackName`(manifest の `properties.stackName`、なければ artifact ID)、`unknown-account` でなければ `account`(マスクするので `************`)を書く。account をノードにしないのは、マスクした値ではアカウントを区別できず、マスクを外す設定もまだないため
+- `cfnStack` の中には、そのStageのスタック(ネストしたスタック、ProductStack を含む)にある要素ごとに `instanceOf <module>.<要素>` をIDの辞書順に書く。Stageにない要素は置かない。LikeC4 は点区切りの参照で `_` と数字で始まるIDを解決できないので、そのような要素は置かずに警告する(論理モデルには残る)
+- `environment` ごとに `deployment view <ID>` を出し、`title` はそのタイトル、`include` は `environment`・`region`・`cfnStack` のノードを `<ID>`、`<ID>.<region>`、`<ID>.<region>.<cfnStack>` の形で並べた後(1行1ノード、`deployment` ブロックと同じ順)に `<ID>.**` を書く。LikeC4 1.61 は、子が1つだけのデプロイノードを、ビューが名前で含めないと枠として描かない(BLEA の ECS で、スタック1つのリージョンと、要素1つの support stack の枠が消えた)。`environment` から要素までの枠がそろうと、どのStage・リージョン・スタックに何があるかを1枚で読める。関係は論理モデルから LikeC4 が引き継ぐ。Alarm・キーを置く `environment` のビューは、moduleのビューと同じく `exclude * where kind is alarm`・`exclude * where kind is key` で外す(`instanceOf` には残る)。CDKの内部(kind `internal`、INV-42)は `internals` 以外のビューに出さないので、デプロイモデルにも置かない(BLEA の ECS で Alarm 9個とその矢印が配置を読みにくくしたため)
+- `environment` のIDが別のStageのID、Stageの外のスタックとStageで重なるか、論理モデルのビューの名前(`index`・`alarms`・`encryption`、スタックが2つ以上ならmoduleのID)と重なる場合と、リージョンのないスタックのIDが同じ `environment` の `region` ノードのIDと重なる場合は、生成時に終了コード2で止める。連番は付けない。moduleのIDが `_` と数字で始まるスタックは、点区切りで参照できないのでデプロイビューの `include` に名前を書かない(`<ID>.**` で描かれる)
+- crossRegionReferences は別のスタックを作らない(`Custom::CrossRegionExportWriter`・`Reader` は各スタックの中で隠す)ので、デプロイモデルでも特別に扱わない。CodePipeline の cross-region support stack は普通のスタックとして、manifest のリージョンの `region` ノードに置く
 
 デプロイビューの書き方は [LikeC4のデプロイビュー](https://likec4.dev/dsl/deployment/views/) に従います。
 
@@ -672,7 +688,7 @@ v1.0まで準備 + 5フェーズ、合計約21週を見込みます。期間は1
 
 **P2(約4週)**
 
-- 複数Stageとデプロイモデル(`instanceOf`)。Stageを論理モデルに1つにまとめる部分はP1で済み。残りは `deployment` ブロックとデプロイビュー
+- 複数Stageとデプロイモデル(`instanceOf`)。Stage・リージョン・スタックのデプロイノードとStageごとのデプロイビュー(7章「デプロイモデルの形」、完了)
 - 設定ファイルと `init`、`explain`(`explain` は完了。8章「`explain` の引数と出力」)
 - 完了条件: DevとProdの2 Stageを持つアプリで、デプロイビューの配置が正しい
 

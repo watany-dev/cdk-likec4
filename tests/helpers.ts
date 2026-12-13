@@ -1,3 +1,4 @@
+import { emit } from "../src/core/emit.js";
 import { createHash } from "node:crypto";
 import { parseTree, readAssembly } from "../src/core/assembly.js";
 import type { StackLayout, StackTemplate, Template, TreeNode } from "../src/core/assembly.js";
@@ -29,6 +30,8 @@ export interface TestStack {
   readonly products?: Record<string, TestProduct>;
   /** `properties.stackName` of the stack's artifact. */
   readonly stackName?: string;
+  /** The artifact's `environment`, such as `aws://unknown-account/us-east-1`. */
+  readonly environment?: string;
 }
 
 export interface TestProduct {
@@ -217,6 +220,7 @@ export function stagedAssembly(stages: Record<string, Record<string, TestStack>>
           const artifact = {
             type: "aws:cloudformation:stack",
             displayName: root.path,
+            ...(each.environment === undefined ? {} : { environment: each.environment }),
             properties: {
               templateFile: `${stack}.template.json`,
               ...(each.stackName === undefined ? {} : { stackName: each.stackName }),
@@ -339,10 +343,23 @@ export function attachOnly(input: GenerateInput): {
   };
 }
 
+/** The text that `emit` writes, for tests that read no warnings. */
+export function emitText(...args: Parameters<typeof emit>): string {
+  return emit(...args).text;
+}
+
+/** The output without the deployment model: its node kinds, its `deployment` block and its deployment views. */
+export function logicalPart(model: string): string {
+  return model
+    .replace(/^ {2}deploymentNode \w+\n/gm, "")
+    .replace(/^deployment \{\n[\s\S]*?^\}\n\n/m, "")
+    .replace(/\n\n {2}deployment view \w+ \{\n(?: {4}[^\n]*\n)* {2}\}/g, "");
+}
+
 /**
  * `model.c4` without CDK's internals: the `internal` elements, the relations with one at an end,
  * the `relationship` kinds that only those relations used, the `internals` view, and the lines
- * that keep them out of the other views. For INV-18, which compares the rest byte for byte.
+ * that keep them out of the other views, and their `instanceOf` lines. For INV-18, which compares the rest byte for byte.
  */
 export function withoutInternals(model: string): string {
   const lines = model.split("\n");
@@ -367,6 +384,7 @@ export function withoutInternals(model: string): string {
     else if (/^ {4}\w+ = internal /.test(line)) through = "    }";
     else if (relation?.slice(2).some((ref) => internal.has(qualified(ref))) === true)
       through = `${relation[1]}}`;
+    else if (internal.has(/^ +instanceOf (\S+)$/.exec(line)?.[1] ?? "")) continue;
     else if (!/^ +exclude .* kind is internal$/.test(line))
       kept.push(line.replace(/^( +include \*) where kind is not internal$/, "$1"));
   }

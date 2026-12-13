@@ -25,6 +25,8 @@ specification {
       shape rectangle
     }
   }
+  deploymentNode environment
+  deploymentNode cfnStack
   relationship publish {
     technology 'publishes'
     color secondary
@@ -110,6 +112,25 @@ model {
   }
 }
 
+deployment {
+  default = environment 'default' {
+    #generated
+
+    catalog = cfnStack 'Catalog' {
+      #generated
+      metadata {
+        cdkPath 'Catalog'
+        stackName 'Catalog'
+      }
+      instanceOf catalog.baselineAlerts
+      instanceOf catalog.baselineReporter
+      instanceOf catalog.baselineReports
+      instanceOf catalog.portfolio
+      instanceOf catalog.product
+    }
+  }
+}
+
 views {
   view index of catalog {
     group 'Catalog' {
@@ -125,5 +146,13 @@ views {
     }
     include *
     exclude catalog
+  }
+
+  deployment view default {
+    title 'default'
+    include
+      default,
+      default.catalog,
+      default.**
   }
 }
