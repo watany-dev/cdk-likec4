@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
+import type { TreeNode } from "../src/core/assembly.js";
 import { generate, InputError } from "../src/core/index.js";
+import { hideInternal } from "../src/core/internal.js";
 import type { GenerateInput } from "../src/core/index.js";
 import type { Json } from "../src/core/ir.js";
 import { CDK_PROVIDER_FQN, isInternalConstruct } from "../src/core/registry.js";
-import { assembly, multiStackAssembly, stagedAssembly } from "./helpers.js";
+import { assembly, multiStackAssembly, onlyStack, stagedAssembly } from "./helpers.js";
 import type { TestNestedStack, TestResource } from "./helpers.js";
 
 const HEX = "aae0aa3c5b4d4f87b02d85b201efdd8a";
@@ -605,5 +607,21 @@ describe("hiding CDK internal handlers", () => {
       Shared: policy("Shared/Resource", ["LrRole", "FnRole"]),
     });
     expect(generate(shared).model).toContain("fn -[write]-> bucket");
+  });
+});
+
+describe("hideInternal", () => {
+  it("hides only resources of internal constructs unless told to hide all", () => {
+    const input = asm({
+      Q: { type: "AWS::SQS::Queue", path: "Q/Resource" },
+      Retention: { type: "AWS::Lambda::Function", path: `LogRetention${HEX}/Resource` },
+    });
+    const { tree, template } = onlyStack(input);
+    const stack = tree.children.find((child) => child.id === "S") as TreeNode;
+    expect([...hideInternal(stack, template).hidden]).toEqual(["Retention"]);
+    expect([...hideInternal(stack, template, { all: true }).hidden].sort()).toEqual([
+      "Q",
+      "Retention",
+    ]);
   });
 });

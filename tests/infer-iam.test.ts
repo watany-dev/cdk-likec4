@@ -182,6 +182,63 @@ describe("IAM policy inference", () => {
       ["Fn", "Topic", "publish", ["FnPolicy: sns:Publish"]],
     ]);
   });
+  it("orders edges by principal, then target, and each edge's evidence by policy", () => {
+    const resources = base([allow("sns:Publish", [{ Ref: "Topic" }, { Ref: "Table" }])]);
+    resources.FnPolicy = policy(
+      "Fn/ServiceRole/DefaultPolicy/Resource",
+      allow("sns:Publish", [{ Ref: "Topic" }, arn("Table")]),
+      [{ Ref: "OtherRole" }, { Ref: "FnRole" }],
+    );
+    resources.FnRole = {
+      ...role("Fn/ServiceRole/Resource"),
+      properties: {
+        Policies: [
+          {
+            PolicyName: "Zeta",
+            PolicyDocument: { Statement: [allow("sns:Publish", { Ref: "Topic" })] },
+          },
+          {
+            PolicyName: "Alpha",
+            PolicyDocument: { Statement: [allow("sns:Publish", { Ref: "Topic" })] },
+          },
+        ],
+      },
+    };
+    resources.Other = fn("Other/Resource", "OtherRole");
+    resources.OtherRole = role("Other/ServiceRole/Resource");
+    expect(infer(resources).edges.map((e) => [e.from, e.to, e.evidence])).toEqual([
+      ["Fn", "Table", ["FnPolicy: sns:Publish"]],
+      [
+        "Fn",
+        "Topic",
+        ["FnPolicy: sns:Publish", "FnRole/Alpha: sns:Publish", "FnRole/Zeta: sns:Publish"],
+      ],
+      ["Other", "Table", ["FnPolicy: sns:Publish"]],
+      ["Other", "Topic", ["FnPolicy: sns:Publish"]],
+    ]);
+  });
+  it("turns the grant a function polls its event source with into a trigger with high confidence", () => {
+    const resources = base([allow(["sqs:ReceiveMessage", "sqs:DeleteMessage"], arn("Queue"))]);
+    resources.Queue = { type: "AWS::SQS::Queue", path: "Queue/Resource" };
+    resources.Mapping = {
+      type: "AWS::Lambda::EventSourceMapping",
+      path: "Fn/SqsEventSource/Resource",
+      properties: { FunctionName: { Ref: "Fn" }, EventSourceArn: arn("Queue") },
+    };
+    expect(infer(resources)).toMatchObject({
+      edges: [],
+      triggers: [
+        {
+          from: "Queue",
+          to: "Fn",
+          kind: "trigger",
+          via: "event-source",
+          confidence: "high",
+          evidence: ["FnPolicy: sqs:DeleteMessage, sqs:ReceiveMessage"],
+        },
+      ],
+    });
+  });
   it("draws invoke between functions and uses for unclassified actions", () => {
     const resources = base([
       allow("lambda:InvokeFunction", [arn("Other"), { "Fn::Join": ["", [arn("Other"), ":*"]] }]),

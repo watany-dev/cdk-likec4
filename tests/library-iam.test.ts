@@ -345,6 +345,39 @@ describe("inferIam with library roles", () => {
     expect(result.warnings).toEqual([line("Shared")]);
   });
 
+  it("sums up a library's managed policy that only library roles attach through ManagedPolicyArns", () => {
+    const attached = (roles: string[]) =>
+      foldOnly(
+        assembly({
+          ...resources,
+          ...Object.fromEntries(
+            roles.map((role) => [
+              role,
+              {
+                ...(resources[role] as TestResource),
+                properties: { ManagedPolicyArns: [{ Ref: "Managed" }] },
+              },
+            ]),
+          ),
+          Managed: {
+            type: "AWS::IAM::ManagedPolicy",
+            path: "Fn/Managed/Resource",
+            properties: { PolicyDocument: { Statement: [xrayStatement] } },
+          },
+        }),
+      );
+    const managed = { roles: new Set(["LibRole"]), policies: new Set(["Managed", "Shared"]) };
+    const lib = attached(["LibRole"]);
+    expect(inferIam(lib.template, lib.absorbedBy, new Set(), new Map(), managed)).toMatchObject({
+      library: [line("Managed")],
+      warnings: [line("Shared")],
+    });
+    const shared = attached(["LibRole", "UserRole"]);
+    expect(
+      inferIam(shared.template, shared.absorbedBy, new Set(), new Map(), managed),
+    ).toMatchObject({ warnings: [line("Managed"), line("Shared")] });
+  });
+
   it("lists everything without library roles", () => {
     const { template, absorbedBy } = folded();
     const result = inferIam(template, absorbedBy);

@@ -156,4 +156,14 @@ describe("refAliases", () => {
     const plain = [user("alias/app")];
     expect(refAliases(plain)).toEqual(plain);
   });
+
+  it("takes alias names only from AWS::KMS::Alias resources", () => {
+    const named: CfnResource = {
+      logicalId: "Other",
+      type: "AWS::Lambda::Alias",
+      properties: { AliasName: "alias/app" },
+    };
+    const queue = user("alias/app");
+    expect(refAliases([named, queue])).toEqual([named, queue]);
+  });
 });
