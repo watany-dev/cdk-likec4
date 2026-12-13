@@ -27,30 +27,18 @@ export type ElementKind =
 
 type Rule<T> = readonly [pattern: string, value: T];
 
-/** First matching rule wins; `resource` is the fallback. */
 export const KIND_RULES: readonly Rule<ElementKind>[] = [
-  ["AWS::Lambda::Function", "function"],
   ["AWS::DynamoDB::Table", "database"],
+  ["AWS::DynamoDB::GlobalTable", "database"],
   ["AWS::RDS::DBCluster", "database"],
   ["AWS::RDS::DBInstance", "database"],
   ["AWS::RDS::GlobalCluster", "database"],
+  ["AWS::RDS::EventSubscription", "rule"],
   ["AWS::S3::Bucket", "bucket"],
   ["AWS::SQS::Queue", "queue"],
-  ["AWS::SNS::Topic", "topic"],
-  ["AWS::Events::EventBus", "topic"],
-  ["AWS::ApiGateway::*", "api"],
-  ["AWS::ApiGatewayV2::*", "api"],
-  ["AWS::ECS::Service", "service"],
-  ["AWS::StepFunctions::StateMachine", "workflow"],
-  ["AWS::Events::Rule", "rule"],
-  ["AWS::RDS::EventSubscription", "rule"],
-  ["AWS::ElasticLoadBalancingV2::LoadBalancer", "loadbalancer"],
-  ["AWS::ElasticLoadBalancing::LoadBalancer", "loadbalancer"],
-  ["AWS::CloudFront::Distribution", "cdn"],
-  ["AWS::ECS::Cluster", "ecs"],
-  ["AWS::ECS::TaskDefinition", "ecs"],
-  ["AWS::ECR::*", "registry"],
   ["AWS::KMS::Key", "key"],
+  ["AWS::ECS::Service", "service"],
+  ["AWS::Events::EventBus", "topic"],
   ["AWS::CloudWatch::Alarm", "alarm"],
   ["AWS::CloudWatch::CompositeAlarm", "alarm"],
   ["AWS::EC2::VPC", "network"],
@@ -59,24 +47,51 @@ export const KIND_RULES: readonly Rule<ElementKind>[] = [
   ["AWS::EC2::InternetGateway", "network"],
   ["AWS::EC2::VPCEndpoint", "network"],
   ["AWS::EC2::SecurityGroup", "security"],
+  ["AWS::EC2::Instance", "instance"],
+  ["AWS::AutoScaling::AutoScalingGroup", "instance"],
+  ["AWS::Lambda::*", "function"],
+  ["AWS::SNS::*", "topic"],
+  ["AWS::Events::*", "rule"],
+  ["AWS::ApiGateway::*", "api"],
+  ["AWS::ApiGatewayV2::*", "api"],
+  ["AWS::AppSync::*", "api"],
+  ["AWS::StepFunctions::*", "workflow"],
+  ["AWS::ElasticLoadBalancing::*", "loadbalancer"],
+  ["AWS::ElasticLoadBalancingV2::*", "loadbalancer"],
+  ["AWS::CloudFront::*", "cdn"],
+  ["AWS::ECS::*", "ecs"],
+  ["AWS::ECR::*", "registry"],
+  ["AWS::Route53::*", "network"],
   ["AWS::WAFv2::*", "security"],
   ["AWS::GuardDuty::*", "security"],
   ["AWS::SecurityHub::*", "security"],
   ["AWS::LakeFormation::*", "security"],
+  ["AWS::Cognito::*", "security"],
+  ["AWS::SecretsManager::*", "security"],
+  ["AWS::CertificateManager::*", "security"],
   ["AWS::CloudWatch::*", "management"],
   ["AWS::Logs::*", "management"],
   ["AWS::Synthetics::*", "management"],
   ["AWS::CloudTrail::*", "management"],
   ["AWS::Config::*", "management"],
   ["AWS::Chatbot::*", "management"],
+  ["AWS::SSM::*", "management"],
+  ["AWS::ServiceCatalog::*", "management"],
+  ["AWS::Backup::*", "management"],
   ["AWS::FSx::*", "filesystem"],
   ["AWS::EFS::*", "filesystem"],
   ["AWS::Glue::*", "analytics"],
   ["AWS::Athena::*", "analytics"],
-  ["AWS::EC2::Instance", "instance"],
-  ["AWS::AutoScaling::AutoScalingGroup", "instance"],
+  ["AWS::OpenSearchService::*", "analytics"],
+  ["AWS::Kinesis::*", "analytics"],
+  ["AWS::KinesisFirehose::*", "analytics"],
+  ["AWS::MSK::*", "analytics"],
+  ["AWS::EKS::*", "instance"],
+  ["AWS::Batch::*", "instance"],
   ["AWS::CodePipeline::*", "devtools"],
   ["AWS::CodeBuild::*", "devtools"],
+  ["AWS::CodeCommit::*", "devtools"],
+  ["AWS::CodeDeploy::*", "devtools"],
 ];
 
 type LikeC4Color =
@@ -160,6 +175,7 @@ export const ICON_RULES: readonly Rule<Icon>[] = [
   ["AWS::ECS::*", "aws:elastic-container-service"],
   ["AWS::ECR::*", "aws:elastic-container-registry"],
   ["AWS::EKS::*", "aws:elastic-kubernetes-service"],
+  ["Custom::AWSCDK-EKS-Cluster", "aws:elastic-kubernetes-service"],
   ["AWS::StepFunctions::*", "aws:step-functions"],
   ["AWS::CloudFront::*", "aws:cloud-front"],
   ["AWS::ElasticLoadBalancing::*", "aws:elastic-load-balancing"],
@@ -209,6 +225,8 @@ export const ICON_RULES: readonly Rule<Icon>[] = [
   ["AWS::Batch::*", "aws:batch"],
   ["AWS::CodeBuild::*", "aws:code-build"],
   ["AWS::CodePipeline::*", "aws:code-pipeline"],
+  ["AWS::CodeCommit::*", "aws:code-commit"],
+  ["AWS::CodeDeploy::*", "aws:code-deploy"],
   ["AWS::SageMaker::*", "aws:sage-maker"],
 ];
 
@@ -349,8 +367,8 @@ export const ATTACH_RULES: readonly AttachRule[] = [
  * Constructs CDK adds directly under a stack for its own handlers, by id and, where the id alone
  * could be a user's, by fqn: the Lambda of `logRetention`, of `addEventNotification`, of
  * `AwsCustomResource`, of `BucketDeployment` (its fixed uuid, then the memory, storage, VPC and
- * security groups it runs with), and the providers of `autoDeleteObjects`, cross-region
- * references, `Trigger`, `CfnJson` and so on.
+ * security groups it runs with), the providers of `autoDeleteObjects`, cross-region
+ * references, `Trigger`, `CfnJson` and so on, and the nested stacks that hold aws-eks's handlers.
  */
 export const INTERNAL_CONSTRUCT_RULES: readonly (readonly [id: RegExp, fqn?: string])[] = [
   [/^LogRetention[0-9a-f]{32}$/, "constructs.Construct"],
@@ -361,6 +379,8 @@ export const INTERNAL_CONSTRUCT_RULES: readonly (readonly [id: RegExp, fqn?: str
     /^Custom::CDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C[0-9A-Za-z]*$/,
     "aws-cdk-lib.aws_lambda.Function",
   ],
+  [/^@aws-cdk--aws-eks\.ClusterResourceProvider$/, "aws-cdk-lib.NestedStack"],
+  [/^@aws-cdk--aws-eks\.KubectlProvider$/, "aws-cdk-lib.aws_eks.KubectlProvider"],
 ];
 
 export const BUCKET_DEPLOYMENT_FQNS: readonly string[] = [

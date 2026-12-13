@@ -59,7 +59,7 @@ construct木のノードが持つ項目は、[toolkit-libの型定義](https://c
 - テンプレートの各リソースは、`Metadata` の `aws:cdk:path` でconstruct木のノードに紐づける
 - `aws:cdk:path` のないリソースは、`tree.json` のノードの `attributes` にある `aws:cdk:cloudformation:logicalId` で探す(`CfnInclude` のリソースや、`cfnOptions.metadata` を置き換えたL1はパスを持たない)。どちらにもなければエラーで停止し、有効化の方法を案内する
 - Stageはネストしたcloud assemblyとして現れる。Stageがないアプリは `default` という1つのStageとして扱う
-- `NestedStack` のテンプレートは、親テンプレートの `AWS::CloudFormation::Stack` の `Metadata` にある `aws:asset:path`(`aws:asset:property` が `TemplateURL`)で探す。ネストしたスタックのリソースは、`tree.json` の `aws-cdk-lib.NestedStack` のノード(`P/X`)の下にあり、そのスタックのリソースは親テンプレートの `P/X.NestedStack/X.NestedStackResource` にある。logicalIdはテンプレートごとの名前空間なので、logicalIdからのパスの探索はテンプレートの範囲(ネストしたスタックの中に入らない部分木)に限る
+- `NestedStack` のテンプレートは、親テンプレートの `AWS::CloudFormation::Stack` の `Metadata` にある `aws:asset:path`(`aws:asset:property` が `TemplateURL`)で探す。ネストしたスタックのリソースは、`tree.json` のネストしたスタックのノード(`P/X`)の下にあり、そのスタックのリソースは親テンプレートの `P/X.NestedStack/X.NestedStackResource` にある。ネストしたスタックのノードは、fqnが `aws-cdk-lib.NestedStack` のノードと、兄弟の `X.NestedStack` の下に `X.NestedStackResource`(`tree.json` の `aws:cdk:cloudformation:type` が `AWS::CloudFormation::Stack`)を持つノード。jsiiのライブラリにある `NestedStack` のサブクラス(aws-eksの `KubectlProvider` など)は、`tree.json` でそのクラスのfqnになるため、後者で見つけるlogicalIdはテンプレートごとの名前空間なので、logicalIdからのパスの探索はテンプレートの範囲(ネストしたスタックの中に入らない部分木)に限る
 - Service Catalog の `ProductStack` のテンプレートは、製品(`AWS::ServiceCatalog::CloudFormationProduct`)の `ProvisioningArtifactParameters[].Info.LoadTemplateFromURL`(文字列か `Fn::Sub`)にある asset hash(`.json` の前の64桁の16進)で探す。スタックのartifactの `dependencies` にある `cdk:asset-manifest` の `properties.file` を読み、`files[hash].source.path`(`packaging` が `file`)をテンプレートとする。そのリソースが `tree.json` の `aws-cdk-lib.aws_servicecatalog.ProductStack` のノードの配下のL1とちょうど一致する(各リソースが配下のconstruct pathにあり、そのノードにlogicalIdがあれば同じで、logicalIdを持つ配下のL1がすべてある)ときだけ、そのProductStackの今のテンプレートとみなす。`ProductStackHistory` の古いスナップショット、`CloudFormationTemplate.fromAsset` のファイル、`fromUrl` のURLはこれに当たらない。logicalIdからのパスの探索はProductStackの中にも入らない
 - 未解決のTokenはテンプレート上で `Ref`、`Fn::GetAtt`、`Fn::ImportValue` などの組み込み関数になっている。これを参照として解析する
 - `manifest.json` のスキーマバージョンを検査し、未対応のバージョンは警告する
@@ -161,42 +161,45 @@ L2/L3 constructを論理モデルの要素に、StageとStackをデプロイモ�
 
 1. 主リソース(子IDが `Resource` または `Default` のL1)を持つconstructを葉要素にする。その配下のリソースはすべて葉要素に吸収する
 2. 主リソースを持たず、葉要素を2つ以上含むconstructをコンテナ要素にする。1つしか含まない場合は葉要素と統合する
-3. 補助リソース(`AWS::IAM::*`、`AWS::Logs::LogGroup`、`AWS::Lambda::Permission`、`AWS::CDK::Metadata`、`Custom::*`、`AWS::CloudFormation::CustomResource`)は単独では要素にしない。CustomResourceは `resourceType` を付けると `Custom::*`、付けないと `AWS::CloudFormation::CustomResource` になるが、どちらも同じく隠す。`ServiceToken` は推論の根拠にしないので、残すと矢印のない箱になるため。providerのLambdaや `custom_resources.Provider` の要素、利用者のハンドラは残る
+3. 補助リソース(`AWS::IAM::*`、`AWS::Logs::LogGroup`、`AWS::Lambda::Permission`、`AWS::CDK::Metadata`、`Custom::*`、`AWS::CloudFormation::CustomResource`)は単独では要素にしない。CustomResourceは `resourceType` を付けると `Custom::*`、付けないと `AWS::CloudFormation::CustomResource` になるが、どちらも同じく隠す。`ServiceToken` は推論の根拠にしないので、残すと矢印のない箱になるため。providerのLambdaや `custom_resources.Provider` の要素、利用者のハンドラは残る。ただし、補助型でないリソースがプロパティの中で `Ref` で指すカスタムリソースは、補助型でないリソースと同じく要素にする(INV-39)。カスタムリソースの `Ref` は物理IDで、ほかのリソースがそれを名前として使うなら、カスタムリソースは作ったもの(aws-eks v1の `Custom::AWSCDK-EKS-Cluster` が作るEKSクラスタなど)を表すため。`Ref` はネストしたスタックの `Parameters`・`Outputs` を通ってもよく、渡す値が `Fn::Join` などで包んでいてもたどる。`Fn::GetAtt` で属性を読むだけ(`CfnJson` の `Value`、`AwsCustomResource` の応答、`Custom::CrossRegionExportReader` の値など)、指すのが補助型か別のカスタムリソースだけ、別スタックからの `Fn::ImportValue` だけなら隠したまま。kindは `resource`、アイコンは `ICON_RULES` に型があれば付く(`Custom::AWSCDK-EKS-Cluster` はEKS)
 4. 階層が `maxDepth`(既定3)を超えたら、超えた部分を親に畳む
 5. 畳んだリソースに付く関係は、吸収先の要素に付け替える。自分自身への関係は捨てる
 
 **kindの既定対応**(設定で上書き可)
 
-| CloudFormationの種別                                                                                                             | kind           |
-| -------------------------------------------------------------------------------------------------------------------------------- | -------------- |
-| `AWS::Lambda::Function`                                                                                                          | `function`     |
-| `AWS::DynamoDB::Table`、`AWS::RDS::DBCluster`・`DBInstance`・`GlobalCluster`                                                     | `database`     |
-| `AWS::S3::Bucket`                                                                                                                | `bucket`       |
-| `AWS::SQS::Queue`                                                                                                                | `queue`        |
-| `AWS::SNS::Topic`、`AWS::Events::EventBus`                                                                                       | `topic`        |
-| `AWS::ApiGateway::*`、`AWS::ApiGatewayV2::*`                                                                                     | `api`          |
-| `AWS::ECS::Service`                                                                                                              | `service`      |
-| `AWS::StepFunctions::StateMachine`                                                                                               | `workflow`     |
-| `AWS::Events::Rule`、`AWS::RDS::EventSubscription`                                                                               | `rule`         |
-| `AWS::ElasticLoadBalancingV2::LoadBalancer`、`AWS::ElasticLoadBalancing::LoadBalancer`                                           | `loadbalancer` |
-| `AWS::CloudFront::Distribution`                                                                                                  | `cdn`          |
-| `AWS::ECS::Cluster`、`AWS::ECS::TaskDefinition`                                                                                  | `ecs`          |
-| `AWS::ECR::*`                                                                                                                    | `registry`     |
-| `AWS::KMS::Key`                                                                                                                  | `key`          |
-| `AWS::CloudWatch::Alarm`、`CompositeAlarm`                                                                                       | `alarm`        |
-| `AWS::EC2::VPC`・`Subnet`・`NatGateway`・`InternetGateway`・`VPCEndpoint`                                                        | `network`      |
-| `AWS::EC2::SecurityGroup`、`AWS::WAFv2::*`、`AWS::GuardDuty::*`、`AWS::SecurityHub::*`、`AWS::LakeFormation::*`                  | `security`     |
-| `AWS::CloudWatch::*`(Alarm以外)、`AWS::Logs::*`、`AWS::Synthetics::*`、`AWS::CloudTrail::*`、`AWS::Config::*`、`AWS::Chatbot::*` | `management`   |
-| `AWS::FSx::*`、`AWS::EFS::*`                                                                                                     | `filesystem`   |
-| `AWS::Glue::*`、`AWS::Athena::*`                                                                                                 | `analytics`    |
-| `AWS::EC2::Instance`、`AWS::AutoScaling::AutoScalingGroup`                                                                       | `instance`     |
-| `AWS::CodePipeline::*`、`AWS::CodeBuild::*`                                                                                      | `devtools`     |
-| その他(`AWS::RDS::DBSubnetGroup`・`DBProxy` などRDSの付属物を含む)                                                               | `resource`     |
+kind はサービス(`AWS::<サービス>::*`)ごとに1つ決め、サービスの中で kind が分かれるもの(ECS、EventBridge、CloudWatch、EC2、Auto Scaling)と、型を限って付ける kind(データを持つ型の形の `database`・`bucket`・`queue`、ビューを分ける `key`)だけを型ごとに決める。型の行はサービスの行より先に照合する。新しいサービスは表に1行足せばよい。表は `src/core/registry.ts` の `KIND_RULES`。
+
+| CloudFormationの種別                                                                                                                                                                        | kind           |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------- |
+| `AWS::Lambda::*`                                                                                                                                                                            | `function`     |
+| `AWS::DynamoDB::Table`・`GlobalTable`、`AWS::RDS::DBCluster`・`DBInstance`・`GlobalCluster`                                                                                                 | `database`     |
+| `AWS::S3::Bucket`                                                                                                                                                                           | `bucket`       |
+| `AWS::SQS::Queue`                                                                                                                                                                           | `queue`        |
+| `AWS::SNS::*`、`AWS::Events::EventBus`                                                                                                                                                      | `topic`        |
+| `AWS::ApiGateway::*`、`AWS::ApiGatewayV2::*`、`AWS::AppSync::*`                                                                                                                             | `api`          |
+| `AWS::ECS::Service`                                                                                                                                                                         | `service`      |
+| `AWS::StepFunctions::*`                                                                                                                                                                     | `workflow`     |
+| `AWS::Events::*`(EventBus以外)、`AWS::RDS::EventSubscription`                                                                                                                               | `rule`         |
+| `AWS::ElasticLoadBalancing::*`、`AWS::ElasticLoadBalancingV2::*`                                                                                                                            | `loadbalancer` |
+| `AWS::CloudFront::*`                                                                                                                                                                        | `cdn`          |
+| `AWS::ECS::*`(Service以外)                                                                                                                                                                  | `ecs`          |
+| `AWS::ECR::*`                                                                                                                                                                               | `registry`     |
+| `AWS::KMS::Key`                                                                                                                                                                             | `key`          |
+| `AWS::CloudWatch::Alarm`、`CompositeAlarm`                                                                                                                                                  | `alarm`        |
+| `AWS::EC2::VPC`・`Subnet`・`NatGateway`・`InternetGateway`・`VPCEndpoint`、`AWS::Route53::*`                                                                                                | `network`      |
+| `AWS::EC2::SecurityGroup`、`AWS::WAFv2::*`、`AWS::GuardDuty::*`、`AWS::SecurityHub::*`、`AWS::LakeFormation::*`、`AWS::Cognito::*`、`AWS::SecretsManager::*`、`AWS::CertificateManager::*`  | `security`     |
+| `AWS::CloudWatch::*`(Alarm以外)、`AWS::Logs::*`、`AWS::Synthetics::*`、`AWS::CloudTrail::*`、`AWS::Config::*`、`AWS::Chatbot::*`、`AWS::SSM::*`、`AWS::ServiceCatalog::*`、`AWS::Backup::*` | `management`   |
+| `AWS::FSx::*`、`AWS::EFS::*`                                                                                                                                                                | `filesystem`   |
+| `AWS::Glue::*`、`AWS::Athena::*`、`AWS::OpenSearchService::*`、`AWS::Kinesis::*`、`AWS::KinesisFirehose::*`、`AWS::MSK::*`                                                                  | `analytics`    |
+| `AWS::EC2::Instance`、`AWS::AutoScaling::AutoScalingGroup`、`AWS::EKS::*`、`AWS::Batch::*`                                                                                                  | `instance`     |
+| `AWS::CodePipeline::*`、`AWS::CodeBuild::*`、`AWS::CodeCommit::*`、`AWS::CodeDeploy::*`                                                                                                     | `devtools`     |
+| その他(`AWS::RDS::DBSubnetGroup`・`DBProxy`・パラメータグループなどRDSの付属物、S3・SQSのバケット・キュー以外、表にないサービスを含む)                                                      | `resource`     |
 
 - C4の手書きモデルでよく使う `container`・`component`・`system`・`person` はkind名に使わない(手書きの `specification` と同じkindを宣言するとLikeC4が重複エラーにする)
 - `network` 以降の kind は、AWS のサービス分類（ネットワーク、セキュリティ、管理とガバナンス、ストレージ、分析、コンピュート）ごとに、既存の kind と同じ色を使う（`network`・`analytics` は `api`・`loadbalancer` と同じ indigo、`security` は `alarm` と同じ red、`management` は `key` と同じ slate、`filesystem` は `bucket` と同じ green で形は storage、`instance` は `function` と同じ amber、開発者ツールの `devtools` は `workflow` と同じ secondary）。LikeC4 のテーマで見分けられる色は8つで、すべて使っているため。`resource` の灰色は、対応していない種別だけに残す
 - `AWS::EC2::*` は名前空間が広いため、VPCの部品・インスタンス・`SecurityGroup` だけを対応させる(`LaunchTemplate` はアイコン `aws:ec2` を持つが kind は `resource`)。`SecurityGroup` の箱は、付属物の畳み込みで使う要素に入らずに残った SG(共有された SG など)だけで、新しい色は使わず `security` の red にする。Auto Scaling は `AutoScalingGroup` だけで、`LaunchConfiguration`・`ScalingPolicy`・`LaunchTemplate` は付属物としてASGに畳む(「付属物の畳み込み」)
-- RDSは名前空間全体でなく、データを持つ種別だけを `database` にする。`EventSubscription` を `database` にするとRDSのアイコンと合わせてDBが増えたように見えるため `rule` にする
+- RDSは名前空間全体でなく、データを持つ種別だけを `database` にする。`EventSubscription` を `database` にするとRDSのアイコンと合わせてDBが増えたように見えるため `rule` にする。DynamoDB の `Table`・`GlobalTable`、S3 の `Bucket`、SQS の `Queue` も同じ理由で型だけにする(ポリシーやアクセスポイントがテーブル・バケット・キューの形になるのを避ける)。KMS は `Key` だけを `key` にする。`key` の要素は `encryption` ビューに分かれるので、キーに畳まれずに残った `Alias`(読み込んだキーのエイリアスなど)まで `key` にすると、その箱が既定ビューから消えるパラメータグループなどの部品は、kind を付けるより親の要素に畳む方がよいので `resource` に残す
+- アイコンを持つサービスのうち、データを持つ型と部品が同じ名前空間に混ざる ElastiCache・DocumentDB・Neptune・Redshift、合う分類の kind がない Application Auto Scaling・Amazon MQ・SES・SageMaker は、サービスの行を持たず `resource` になる
 
 **kindと関係の見た目**
 
@@ -220,7 +223,8 @@ L2/L3 constructを論理モデルの要素に、StageとStackをデプロイモ�
   - `AWS679f53fac002430cb0da5b7982bd2287`(`AwsCustomResource` のLambda)
   - `Custom::CDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C` で始まり、残りが英数字だけで、fqnが `aws-cdk-lib.aws_lambda.Function` のもの(`BucketDeployment` のシングルトンLambda。続く英数字は `memoryLimit`・`ephemeralStorageSize`・VPCごとの別のシングルトン)。uuidは `BucketDeployment` が固定で渡す値なので、利用者が `lambdaPurpose: "Custom::CDKBucketDeployment"` と別のuuidで作る `SingletonFunction` は隠さない。配備先バケットへの `readwrite` は配備時だけのデータの流れなので出さない
   - IDが `CustomResourceProvider` で終わり、fqnが `aws-cdk-lib.CustomResourceProviderBase` のもの。aws-cdk-libが自分で定義するprovider(`autoDeleteObjects`、VPCの `restrictDefaultSecurityGroup`、クロスリージョン参照、`Trigger`、`CfnJson`、OIDCプロバイダなど)はこのfqnになる。利用者が `CustomResourceProvider.getOrCreateProvider` で作るproviderはfqnが `aws-cdk-lib.CustomResourceProvider` なので隠さない
-- 照合するのはスタックの直下のconstructだけ。同じIDでも、ほかのconstructの下にあれば隠さない
+  - IDが `@aws-cdk--aws-eks.ClusterResourceProvider` でfqnが `aws-cdk-lib.NestedStack` のもの、IDが `@aws-cdk--aws-eks.KubectlProvider` でfqnが `aws-cdk-lib.aws_eks.KubectlProvider` のもの(aws-eks v1の `Cluster` がスタック直下に置く、ハンドラだけのネストしたスタック)。ネストしたスタックそのものが規則に合うので、そのテンプレートのリソース(中にさらにネストしたスタックがあればそのリソースも)をすべて取り除く。親がその `Parameters` に渡すロール・レイヤー・セキュリティグループは、隠したハンドラが使うものとして下の規則で数える(`kubectlLayer` に渡すレイヤーや `KubectlHandlerRole` は、使うのがハンドラだけなら取り除く)
+- 照合するのはスタック(ネストしたスタックを含むテンプレートの根)の直下のconstructだけ。同じIDでも、ほかのconstructの下にあれば隠さない
 - 隠したロールを `Roles` で指すか、`ManagedPolicyArns` で付けられたIAMポリシー(`AWS::IAM::Policy`・`AWS::IAM::ManagedPolicy`)のうち、付いた先がすべて隠したロールのものも取り除く(`addEventNotification` がバケットの下に置く `HandlerPolicy`、`AwsCustomResource` の `CustomResourcePolicy` など)。利用者のロールにも付いたポリシーは残す
 - 利用者が作ったロールでも、`Role`・`RoleArn` で終わるプロパティでそれを使うリソースがすべて隠したリソースなら、そのロールもインラインポリシーごと取り除く(`AwsCustomResource` の `role`、`logRetentionRole`、`notificationsHandlerRole`)
 - `Layers` でLambdaレイヤー(`AWS::Lambda::LayerVersion`)を読み込むリソースがすべて隠したリソースなら、そのレイヤーも取り除く(`BucketDeployment` が自分の下に置く `AwsCliLayer`)。利用者のLambdaも読み込むレイヤーは残す。設定が同じ `BucketDeployment` はハンドラを共有し、ハンドラは最初の1つの `AwsCliLayer` しか読み込まないので、fqnが `BucketDeployment`・`DeployTimeSubstitutedFile` のconstructの直下にある `AwsCliLayer` は、読み込むリソースがなくても取り除く
@@ -279,7 +283,7 @@ API の Route・Integration・Stage のように、親リソースの ID を必�
 
 **アイコンの既定対応**
 
-- kindを決めたリソース(主リソース、なければ要素自身のリソース、Providerなら配下でパス順に最初の補助型でないリソース)のCloudFormation種別から、LikeC4同梱のAWSアイコン(`aws:` で始まるもの)を1つ選び、要素に `icon aws:<名前>` を出力する。`AWS::EC2::SecurityGroup` は LikeC4 に AWS のアイコンが同梱されていないため、同梱の Bootstrap の盾(`bootstrap:shield-lock`)を使う。`aws:` 以外のアイコンはこれだけ。表は `src/core/registry.ts` の `ICON_RULES` で、先に合った規則を使う
+- kindを決めたリソース(主リソース、なければ要素自身のリソース、Providerなら配下でパス順に最初の補助型でないリソース)のCloudFormation種別から、LikeC4同梱のAWSアイコン(`aws:` で始まるもの)を1つ選び、要素に `icon aws:<名前>` を出力する。`AWS::EC2::SecurityGroup` は LikeC4 に AWS のアイコンが同梱されていないため、同梱の Bootstrap の盾(`bootstrap:shield-lock`)を使う。`aws:` 以外のアイコンはこれだけ。表は `src/core/registry.ts` の `ICON_RULES` で、先に合った規則を使う。`KIND_RULES` と同じくサービスの行が中心だが、型の例外が kind と違う(EC2 の `LaunchTemplate` はアイコンだけ、RDS・S3・SQS はアイコンがサービス単位で kind は型単位)ため、2つの表は分けたままにする。アイコンを持つサービスに kind の行がないとテストが失敗する(上の `resource` に残すサービスを除く)
 - 規則はおおむねサービスの名前空間単位(`AWS::Lambda::*` → `aws:lambda`)。`AWS::EC2::*` は名前空間が広いため、`VPC`・`Subnet`・`NatGateway`・`InternetGateway`(`aws:virtual-private-cloud`)、`VPCEndpoint`(`aws:private-link`)、`Instance`・`LaunchTemplate`(`aws:ec2`)だけを対応させる
 - 合うアイコンがない種別(`AWS::Bedrock::*` など)の要素は `icon` 行を出さない。推測でアイコンを当てない
 - 表のアイコンはすべて同梱パッケージ(`@likec4/icons`)にあることをunit testで、LikeC4のパーサが受け付けることをパーステストで確かめる

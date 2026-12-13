@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
-import { ICON_RULES, iconOf, isAuxiliary, kindOf } from "../src/core/registry.js";
+import { ICON_RULES, iconOf, isAuxiliary, KIND_RULES, kindOf } from "../src/core/registry.js";
 import { assembly, foldOnly } from "./helpers.js";
 import type { TestResource } from "./helpers.js";
 
@@ -27,7 +27,8 @@ describe("kind and auxiliary registry", () => {
     ["AWS::Events::Rule", "rule"],
     ["AWS::ElasticLoadBalancingV2::LoadBalancer", "loadbalancer"],
     ["AWS::ElasticLoadBalancing::LoadBalancer", "loadbalancer"],
-    ["AWS::ElasticLoadBalancingV2::TargetGroup", "resource"],
+    ["AWS::ElasticLoadBalancingV2::TargetGroup", "loadbalancer"],
+    ["AWS::ElasticLoadBalancingV2::Listener", "loadbalancer"],
     ["AWS::CloudFront::Distribution", "cdn"],
     ["AWS::ECS::Cluster", "ecs"],
     ["AWS::ECS::TaskDefinition", "ecs"],
@@ -78,12 +79,75 @@ describe("kind and auxiliary registry", () => {
     ["AWS::EC2::Instance", "instance"],
     ["AWS::AutoScaling::AutoScalingGroup", "instance"],
     ["AWS::AutoScaling::LaunchConfiguration", "resource"],
-    ["AWS::SSM::Parameter", "resource"],
+    ["AWS::SSM::Parameter", "management"],
+    ["AWS::Cognito::UserPool", "security"],
+    ["AWS::SecretsManager::Secret", "security"],
+    ["AWS::CertificateManager::Certificate", "security"],
+    ["AWS::Route53::RecordSet", "network"],
+    ["AWS::CodeCommit::Repository", "devtools"],
+    ["AWS::CodeDeploy::DeploymentGroup", "devtools"],
+    ["AWS::AppSync::GraphQLApi", "api"],
+    ["AWS::AppSync::Resolver", "api"],
+    ["AWS::AppSync::FunctionConfiguration", "api"],
+    ["AWS::EKS::Cluster", "instance"],
+    ["AWS::EKS::Nodegroup", "instance"],
+    ["AWS::EKS::Addon", "instance"],
+    ["AWS::Batch::JobQueue", "instance"],
+    ["AWS::Backup::BackupVault", "management"],
+    ["AWS::OpenSearchService::Domain", "analytics"],
+    ["AWS::Kinesis::Stream", "analytics"],
+    ["AWS::KinesisFirehose::DeliveryStream", "analytics"],
+    ["AWS::MSK::Cluster", "analytics"],
+    ["AWS::Events::Archive", "rule"],
+    ["AWS::DynamoDB::GlobalTable", "database"],
+    ["AWS::DynamoDB::ResourcePolicy", "resource"],
+    ["AWS::KMS::Alias", "resource"],
+    ["AWS::KMS::ReplicaKey", "resource"],
+    ["AWS::ECS::CapacityProvider", "ecs"],
+    ["AWS::RDS::DBClusterParameterGroup", "resource"],
+    ["AWS::S3::AccessPoint", "resource"],
+    ["AWS::SQS::QueuePolicy", "resource"],
+    ["AWS::EC2::LaunchTemplate", "resource"],
+    ["AWS::ElastiCache::CacheCluster", "resource"],
     ["AWS::S3::BucketPolicy", "resource"],
     ["AWS::RDS", "resource"],
     ["XAWS::Lambda::Function", "resource"],
   ])("%s is %s", (type, kind) => {
     expect(kindOf(type)).toBe(kind);
+  });
+  it("reaches every type row before the service row that would shadow it", () => {
+    const typeRows = KIND_RULES.filter(([pattern]) => !pattern.endsWith("*"));
+    expect(typeRows.filter(([type, kind]) => kindOf(type) !== kind)).toEqual([]);
+  });
+  it("gives every service with an icon a kind, but those whose parts would look like data", () => {
+    const kindedByTypeOnly = [
+      "AWS::DynamoDB::",
+      "AWS::RDS::",
+      "AWS::S3::",
+      "AWS::SQS::",
+      "AWS::KMS::",
+      "AWS::AutoScaling::",
+    ];
+    const noKind = [
+      "AWS::ApplicationAutoScaling::",
+      "AWS::ElastiCache::",
+      "AWS::DocDB::",
+      "AWS::Neptune::",
+      "AWS::Redshift::",
+      "AWS::AmazonMQ::",
+      "AWS::SES::",
+      "AWS::SageMaker::",
+    ];
+    const services = ICON_RULES.map(([pattern]) => pattern)
+      .filter((pattern) => pattern.endsWith("::*"))
+      .map((pattern) => pattern.slice(0, -1));
+    expect(
+      services.filter(
+        (service) =>
+          (kindOf(`${service}Example`) === "resource") !==
+          [...kindedByTypeOnly, ...noKind].includes(service),
+      ),
+    ).toEqual([]);
   });
   it.each([
     ["AWS::IAM::Role", true],
@@ -171,6 +235,8 @@ describe("icon registry", () => {
     ["AWS::Batch::Example", "aws:batch"],
     ["AWS::CodeBuild::Example", "aws:code-build"],
     ["AWS::CodePipeline::Example", "aws:code-pipeline"],
+    ["AWS::CodeCommit::Example", "aws:code-commit"],
+    ["AWS::CodeDeploy::Example", "aws:code-deploy"],
     ["AWS::SageMaker::Example", "aws:sage-maker"],
     ["AWS::Lambda::Url", "aws:lambda"],
     ["AWS::EC2::SecurityGroup", "bootstrap:shield-lock"],

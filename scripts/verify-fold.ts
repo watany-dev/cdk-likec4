@@ -22,7 +22,7 @@ if (TYPES.map(isAuxiliary).join() !== "true,false")
 const MUTANTS = [
   {
     name: "an auxiliary Resource/Default child makes its construct an element",
-    find: "(resource) => resource !== undefined && !isAuxiliary(resource.type),",
+    find: "(resource) => resource !== undefined && !resource.auxiliary,",
     replace: "(resource) => resource !== undefined,",
     expect: "INV-7",
   },
@@ -41,7 +41,7 @@ const MUTANTS = [
   {
     name: "auxiliary resources inside an element are dropped",
     find: "if (owner === undefined) continue;",
-    replace: "if (owner === undefined || isAuxiliary(resource.type)) continue;",
+    replace: "if (owner === undefined || resource.auxiliary) continue;",
     expect: "INV-7",
   },
   {

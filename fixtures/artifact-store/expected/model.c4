@@ -6,13 +6,13 @@ specification {
       shape bucket
     }
   }
-  element module
-  element resource {
+  element management {
     style {
-      color gray
+      color slate
       shape rectangle
     }
   }
+  element module
   tag generated
 }
 
@@ -33,7 +33,7 @@ model {
       }
     }
 
-    artifactsCatalog = resource 'Catalog' {
+    artifactsCatalog = management 'Catalog' {
       #generated
       description 'Artifacts'
       icon aws:systems-manager
