@@ -3,7 +3,14 @@ import { InputError } from "./errors.js";
 import type { HideReason } from "./internal.js";
 import type { ConstructPath, Edge } from "./ir.js";
 import { maskAccountIds } from "./mask.js";
+import { PART_RULES, SOLE_OWNER_ACCESSORIES } from "./registry.js";
 import type { ElementKind, Icon } from "./registry.js";
+
+/** The invariants that fold an accessory of `type` into the element that uses it. */
+function attachInvariants(type: string): string {
+  if (PART_RULES.some(({ parts }) => parts.includes(type))) return "INV-19, INV-40";
+  return SOLE_OWNER_ACCESSORIES.includes(type) ? "INV-19, INV-44" : "INV-19";
+}
 
 export interface ExplainModule {
   /** LikeC4 id, as in model.c4. */
@@ -267,7 +274,7 @@ export function explain(index: ExplainIndex, args: readonly string[]): string[] 
           : [
               `  drawn in: ${element.id}, the element of the construct ${element.path} (INV-7)`,
               `  folded: the fold put it in ${fate.attachedFrom.path} (${fate.attachedFrom.type}),` +
-                ` which attaches to the one element that uses it (INV-19, INV-40)`,
+                ` which attaches to the one element that uses it (${attachInvariants(fate.attachedFrom.type)})`,
             ];
       }
       case "auxiliary":

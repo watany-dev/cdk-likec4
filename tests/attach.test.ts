@@ -917,6 +917,166 @@ describe("attach: parts that name their parent by id", () => {
   });
 });
 
+describe("attach: FSx parts", () => {
+  const ontap = (property: string, id: string) => ({ OntapConfiguration: { [property]: ref(id) } });
+
+  it("folds a storage VM, its volume and the volume's access point into the file system, each beside it", () => {
+    const result = run({
+      Fs: at("AWS::FSx::FileSystem", "Storage/FileSystem"),
+      Svm: at("AWS::FSx::StorageVirtualMachine", "Storage/StorageVirtualMachine", {
+        FileSystemId: ref("Fs"),
+      }),
+      Volume: at("AWS::FSx::Volume", "Storage/Volume", ontap("StorageVirtualMachineId", "Svm")),
+      Attachment: at(
+        "AWS::FSx::S3AccessPointAttachment",
+        "AccessPoint/Attachment",
+        ontap("VolumeId", "Volume"),
+      ),
+    });
+    expect(result.elements).toEqual([
+      {
+        path: "Storage/FileSystem",
+        kind: "filesystem",
+        cfnTypes: [
+          "AWS::FSx::FileSystem",
+          "AWS::FSx::S3AccessPointAttachment",
+          "AWS::FSx::StorageVirtualMachine",
+          "AWS::FSx::Volume",
+        ],
+      },
+    ]);
+  });
+
+  it("folds a volume into its storage VM when the storage VM stays", () => {
+    expect(
+      run({
+        Svm: at("AWS::FSx::StorageVirtualMachine", "Svm", { FileSystemId: "fs-0123456789abcdef0" }),
+        Volume: at("AWS::FSx::Volume", "Volume", ontap("StorageVirtualMachineId", "Svm")),
+      }).absorbedBy,
+    ).toEqual({ Svm: "Svm", Volume: "Svm" });
+  });
+
+  it("keeps a volume whose construct also holds its access point when the access point names another volume", () => {
+    expect(
+      paths({
+        Svm: at("AWS::FSx::StorageVirtualMachine", "Svm", { FileSystemId: "fs-0123456789abcdef0" }),
+        Volume: at("AWS::FSx::Volume", "Volume/Resource", ontap("StorageVirtualMachineId", "Svm")),
+        Other: at("AWS::FSx::Volume", "Other", ontap("StorageVirtualMachineId", "Svm")),
+        Attachment: at(
+          "AWS::FSx::S3AccessPointAttachment",
+          "Volume/Attachment",
+          ontap("VolumeId", "Other"),
+        ),
+      }),
+    ).toEqual(["Svm"]);
+  });
+});
+
+describe("attach: accessories that one owner names", () => {
+  const cluster = (path: string, group: string) =>
+    at("AWS::RDS::DBCluster", path, { DBClusterParameterGroupName: ref(group) });
+
+  it("folds a parameter group into the one cluster or instance that names it, and keeps a shared one", () => {
+    expect(
+      run({
+        Group: at("AWS::RDS::DBClusterParameterGroup", "Group/Resource"),
+        Db: cluster("Db/Resource", "Group"),
+        Writer: at("AWS::RDS::DBInstance", "Db/Writer/Resource", {
+          DBParameterGroupName: ref("InstanceGroup"),
+        }),
+        InstanceGroup: at("AWS::RDS::DBParameterGroup", "InstanceGroup/Resource"),
+        Single: at("AWS::RDS::DBInstance", "Single/Resource", {
+          DBParameterGroupName: ref("SingleGroup"),
+        }),
+        SingleGroup: at("AWS::RDS::DBParameterGroup", "SingleGroup/Resource"),
+      }).absorbedBy,
+    ).toEqual({
+      Db: "Db",
+      Group: "Db",
+      InstanceGroup: "Db",
+      Single: "Single",
+      SingleGroup: "Single",
+      Writer: "Db",
+    });
+    expect(
+      paths({
+        Group: at("AWS::RDS::DBClusterParameterGroup", "Group/Resource"),
+        A: cluster("A/Resource", "Group"),
+        B: cluster("B/Resource", "Group"),
+      }),
+    ).toEqual(["A", "B", "Group"]);
+  });
+
+  const lb = (path: string) => at("AWS::ElasticLoadBalancingV2::LoadBalancer", path);
+  const tg = (path: string) => at("AWS::ElasticLoadBalancingV2::TargetGroup", path);
+  const listener = (path: string, lbId: string, ...groups: string[]) =>
+    at("AWS::ElasticLoadBalancingV2::Listener", path, {
+      LoadBalancerArn: ref(lbId),
+      DefaultActions: [
+        {
+          Type: "forward",
+          ForwardConfig: { TargetGroups: groups.map((g) => ({ TargetGroupArn: ref(g) })) },
+        },
+      ],
+    });
+
+  it("folds a target group beside the load balancer into it when only its listeners forward to it", () => {
+    const result = run({
+      Lb: lb("Lb/Resource"),
+      Http: listener("Lb/Http/Resource", "Lb", "Tg"),
+      Https: listener("Lb/Https/Resource", "Lb", "Tg"),
+      Tg: tg("Tg/Resource"),
+      Service: at("AWS::ECS::Service", "Service/Resource", {
+        LoadBalancers: [{ TargetGroupArn: ref("Tg"), ContainerPort: 80 }],
+      }),
+    });
+    expect(result.absorbedBy).toEqual({
+      Http: "Lb",
+      Https: "Lb",
+      Lb: "Lb",
+      Service: "Service",
+      Tg: "Lb",
+    });
+  });
+
+  it("keeps a target group that CodeDeploy swaps, that two load balancers forward to, or that no listener names", () => {
+    const deploymentGroup = at("AWS::CodeDeploy::DeploymentGroup", "Deploy/Resource", {
+      LoadBalancerInfo: {
+        TargetGroupPairInfoList: [
+          {
+            TargetGroups: [
+              { Name: { "Fn::GetAtt": ["Blue", "TargetGroupName"] } },
+              { Name: { "Fn::GetAtt": ["Green", "TargetGroupName"] } },
+            ],
+          },
+        ],
+      },
+    });
+    expect(
+      paths({
+        Lb: lb("Lb/Resource"),
+        Prod: listener("Lb/Prod/Resource", "Lb", "Blue"),
+        Blue: tg("Blue/Resource"),
+        Green: tg("Green/Resource"),
+        Deploy: deploymentGroup,
+      }),
+    ).toEqual(["Blue", "Deploy", "Green", "Lb"]);
+    expect(
+      paths({
+        A: lb("A/Resource"),
+        B: lb("B/Resource"),
+        OnA: listener("A/Listener/Resource", "A", "Tg"),
+        OnB: listener("B/Listener/Resource", "B", "Tg"),
+        Tg: tg("Tg/Resource"),
+        Lone: tg("Lone/Resource"),
+        Asg: at("AWS::AutoScaling::AutoScalingGroup", "Asg/Resource", {
+          TargetGroupARNs: [ref("Lone")],
+        }),
+      }),
+    ).toEqual(["A", "Asg", "B", "Lone", "Tg"]);
+  });
+});
+
 describe("PART_RULES", () => {
   const cdkL1Source = (module: string) => {
     const root = dirname(fileURLToPath(import.meta.resolve("aws-cdk-lib/package.json")));
@@ -927,7 +1087,12 @@ describe("PART_RULES", () => {
     return cdkL1Source(module)
       .split('CFN_RESOURCE_TYPE_NAME="')
       .slice(1)
-      .filter((part) => part.includes(`requireProperty(props,"${lower}"`))
+      .filter(
+        (part) =>
+          part.includes(`requireProperty(props,"${lower}"`) ||
+          // Required inside a configuration block, as FSx's `OntapConfiguration.VolumeId`.
+          part.includes(`propertyValidator("${lower}",cdk().requiredValidator)`),
+      )
       .map((part) => part.slice(0, part.indexOf('"')));
   };
 

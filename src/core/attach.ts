@@ -104,7 +104,7 @@ export interface Attached {
  */
 export function attach(folded: Folded, templates: readonly TemplatePaths[]): Attached {
   const elementOf = folded.absorbedBy;
-  const references: (Reference & { readonly evidence: string })[] = [];
+  const references: (Reference & { readonly fromType: string; readonly evidence: string })[] = [];
   const linked = linkedPaths(templates);
   for (const [i, { template }] of templates.entries()) {
     const paths = linked[i] as Map<string, ConstructPath>;
@@ -118,6 +118,7 @@ export function attach(folded: Folded, templates: readonly TemplatePaths[]): Att
             from: fromPath,
             key,
             to: toPath,
+            fromType: resource.type,
             evidence: `${resource.logicalId}: ${resource.type}`,
           });
       }
@@ -145,6 +146,8 @@ export function attach(folded: Folded, templates: readonly TemplatePaths[]): Att
   const accessories: {
     readonly path: ConstructPath;
     readonly rule: AttachRule;
+    /** Whether every user is of an owner type, before any of them folds. */
+    readonly owned: boolean;
     readonly users: readonly ConstructPath[];
     readonly evidence: EvidenceByUser;
   }[] = [];
@@ -159,8 +162,11 @@ export function attach(folded: Folded, templates: readonly TemplatePaths[]): Att
       continue;
     const users = new Set<Element | undefined>();
     const evidence: EvidenceByUser = new Map();
-    for (const { key, user, evidence: source } of into.get(accessory) ?? [])
-      if (rule.incoming?.includes(key)) {
+    for (const { key, fromType, user, evidence: source } of into.get(accessory) ?? [])
+      if (
+        rule.incoming?.includes(key) &&
+        (rule.incomingFrom?.some((pattern) => matches(pattern, fromType)) ?? true)
+      ) {
         users.add(user);
         if (user !== undefined)
           evidence.set(user.path, (evidence.get(user.path) ?? new Set()).add(source));
@@ -173,21 +179,23 @@ export function attach(folded: Folded, templates: readonly TemplatePaths[]): Att
     accessories.push({
       path: accessory.path,
       rule,
+      owned: [...users].every((user) => ownsFor(rule, user as Element)),
       users: [...users].map((user) => (user as Element).path),
       evidence,
     });
   }
 
   // Users count at the element they fold into, so decisions repeat until none changes. An
-  // accessory whose owner folds away itself waits for the next round; on a cycle it stays.
+  // accessory whose owner folds away itself waits for the next round and then follows it there;
+  // on a cycle it stays.
   let ownerOf = new Map<ConstructPath, ConstructPath>();
   for (let changed = true; changed;) {
     const settled = ownerOf;
     const chosen = new Map<ConstructPath, ConstructPath>();
-    for (const { path, rule, users } of accessories) {
+    for (const { path, owned, users } of accessories) {
       const [owner, ...others] = new Set(users.map((user) => settled.get(user) ?? user));
-      if (others.length === 0 && owner !== undefined && owner !== path)
-        if (ownsFor(rule, byPath.get(owner) as Element)) chosen.set(path, owner);
+      if (owned && others.length === 0 && owner !== undefined && owner !== path)
+        chosen.set(path, owner);
     }
     ownerOf = new Map([...chosen].filter(([, owner]) => !chosen.has(owner)));
     changed = JSON.stringify([...ownerOf]) !== JSON.stringify([...settled]);
