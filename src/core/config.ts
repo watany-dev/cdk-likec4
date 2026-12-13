@@ -1,0 +1,179 @@
+import { InputError } from "./errors.js";
+import type { Edge } from "./ir.js";
+import { RESERVED_IDS } from "./naming.js";
+import { nearest } from "./nearest.js";
+
+export type Confidence = Edge["confidence"];
+
+/** Lowest first. */
+export const CONFIDENCES: readonly Confidence[] = ["low", "medium", "high"];
+
+/** The default export of `cdk-likec4.config.ts`, as its author writes it. */
+export interface UserConfig {
+  /**
+   * New LikeC4 ids by the construct path that `cdkPath` shows: a module id for a stack,
+   * `<module>.<id>` or `<id>` for an element.
+   */
+  readonly rename?: Readonly<Record<string, string>>;
+  /** Titles by LikeC4 id after `rename`: `<module>` or `<module>.<element>`. */
+  readonly title?: Readonly<Record<string, string>>;
+  /** Descriptions by LikeC4 id after `rename`: `<module>` or `<module>.<element>`. */
+  readonly describe?: Readonly<Record<string, string>>;
+  readonly relations?: {
+    /** Relations below this confidence stay out of model.c4. Default `"medium"`. */
+    readonly minConfidence?: Confidence;
+  };
+}
+
+/** The new id of a construct: a module id for a stack; an element id, maybe after its module's. */
+export interface Rename {
+  readonly module: string | undefined;
+  readonly id: string;
+}
+
+export interface Config {
+  /** The config file as the user gave it, for messages. */
+  readonly file: string;
+  readonly rename: ReadonlyMap<string, Rename>;
+  readonly title: ReadonlyMap<string, string>;
+  readonly describe: ReadonlyMap<string, string>;
+  readonly minConfidence: Confidence;
+}
+
+export const DEFAULT_CONFIG: Config = {
+  file: "cdk-likec4.config.ts",
+  rename: new Map(),
+  title: new Map(),
+  describe: new Map(),
+  minConfidence: "medium",
+};
+
+const KEYS = ["rename", "title", "describe", "relations"] as const;
+/** Keys of the spec's config file that this version does not read yet. */
+const NOT_YET = ["assembly", "out", "stages", "fold", "kinds", "maskAccountId"];
+const RELATIONS_KEYS = ["minConfidence"];
+/** `<id>` or `<module>.<id>`, each a LikeC4 id. */
+const RENAME = /^(?:([A-Za-z_][A-Za-z0-9_]*)\.)?([A-Za-z_][A-Za-z0-9_]*)$/;
+
+function what(value: unknown): string {
+  if (value === null) return "null";
+  if (Array.isArray(value)) return "an array";
+  if (typeof value === "object") return "an object that is not a plain object";
+  return typeof value === "undefined" ? "undefined" : `a ${typeof value}`;
+}
+
+function isPlainObject(value: unknown): value is Readonly<Record<string, unknown>> {
+  if (typeof value !== "object" || value === null) return false;
+  const prototype: unknown = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+
+/** One line per key, sorted, each with up to five of `names` near it. */
+export function keyLines(prefix: string, keys: readonly string[], names: readonly string[]) {
+  return [...keys].sort().map((key) => {
+    const near = nearest(key, names);
+    return `  ${prefix}${JSON.stringify(key)}${near.length === 0 ? "" : ` (did you mean: ${near.join(", ")}?)`}`;
+  });
+}
+
+function unknownKeys(
+  file: string,
+  where: string,
+  value: Readonly<Record<string, unknown>>,
+  known: readonly string[],
+): void {
+  const unknown = Object.keys(value).filter((key) => !known.includes(key));
+  if (unknown.length > 0)
+    throw new InputError(
+      [`${file} has unknown keys${where}:`, ...keyLines("", unknown, known)].join("\n"),
+      `Use only ${known.join(", ")}${where}.`,
+    );
+}
+
+function strings(file: string, key: string, value: unknown): Map<string, string> {
+  if (value === undefined) return new Map();
+  if (!isPlainObject(value))
+    throw new InputError(
+      `${file} sets ${key} to ${what(value)}.`,
+      `Set ${key} to an object whose values are strings, or leave it out.`,
+    );
+  const entries = Object.entries(value);
+  const bad = entries.filter(([, each]) => typeof each !== "string").map(([name]) => name);
+  if (bad.length > 0)
+    throw new InputError(
+      `${file} sets ${key} ${bad
+        .sort()
+        .map((name) => `${JSON.stringify(name)} to ${what(value[name])}`)
+        .join(", ")}.`,
+      `Give each key of ${key} a string.`,
+    );
+  return new Map(entries as [string, string][]);
+}
+
+function parseRename(file: string, key: string, value: string): Rename {
+  const [, module, id] = RENAME.exec(value) ?? [];
+  if (id === undefined)
+    throw new InputError(
+      `${file} renames ${JSON.stringify(key)} to ${JSON.stringify(value)}, which is no LikeC4 id.`,
+      "Give an id of letters, digits and _ that does not start with a digit, or <module>.<id> " +
+        "for an element.",
+    );
+  const reserved = [module, id].find((part) => part !== undefined && RESERVED_IDS.has(part));
+  if (reserved !== undefined)
+    throw new InputError(
+      `${file} renames ${JSON.stringify(key)} to ${JSON.stringify(value)}, but LikeC4 ` +
+        `reserves ${reserved}.`,
+      "Choose another id; LikeC4 does not accept its keywords as ids.",
+    );
+  return { module, id };
+}
+
+function parseMinConfidence(file: string, value: unknown): Confidence {
+  if (value === undefined) return DEFAULT_CONFIG.minConfidence;
+  if (!isPlainObject(value))
+    throw new InputError(
+      `${file} sets relations to ${what(value)}.`,
+      'Set relations to an object such as { minConfidence: "medium" }, or leave it out.',
+    );
+  unknownKeys(file, " in relations", value, RELATIONS_KEYS);
+  const { minConfidence } = value;
+  if (minConfidence === undefined) return DEFAULT_CONFIG.minConfidence;
+  const found = CONFIDENCES.find((confidence) => confidence === minConfidence);
+  if (found === undefined)
+    throw new InputError(
+      `${file} sets relations.minConfidence to ${typeof minConfidence === "string" ? JSON.stringify(minConfidence) : what(minConfidence)}.`,
+      `Set it to one of ${CONFIDENCES.map((each) => JSON.stringify(each)).join(", ")}.`,
+    );
+  return found;
+}
+
+/** Parses the default export of the config file; `file` is the file as the user gave it. */
+export function parseConfig(value: unknown, file: string): Config {
+  if (!isPlainObject(value))
+    throw new InputError(
+      `${file} exports ${what(value)} as its default export.`,
+      "Export the settings as an object: export default defineConfig({ ... }).",
+    );
+  const notYet = Object.keys(value)
+    .filter((key) => NOT_YET.includes(key))
+    .sort();
+  if (notYet.length > 0)
+    throw new InputError(
+      `${file} sets ${notYet.join(", ")}, which this version of cdk-likec4 does not support yet.`,
+      `Remove ${notYet.length === 1 ? "it" : "them"}; this version reads only ${KEYS.join(", ")}. ` +
+        "Pass the cloud assembly and the output directory with --assembly and --out.",
+    );
+  unknownKeys(file, "", value, KEYS);
+  return {
+    file,
+    rename: new Map(
+      [...strings(file, "rename", value.rename)].map(([key, to]) => [
+        key,
+        parseRename(file, key, to),
+      ]),
+    ),
+    title: strings(file, "title", value.title),
+    describe: strings(file, "describe", value.describe),
+    minConfidence: parseMinConfidence(file, value.relations),
+  };
+}
