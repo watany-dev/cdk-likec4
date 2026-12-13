@@ -25,11 +25,6 @@ specification {
       shape queue
     }
   }
-  relationship readwrite {
-    technology 'reads/writes'
-    color blue
-    line solid
-  }
   relationship route {
     technology 'routes'
     color indigo
@@ -131,17 +126,11 @@ model {
       evidence 'HandlerServiceRoleDefaultPolicyCBD0CC91: dynamodb:BatchWriteItem, dynamodb:DeleteItem, dynamodb:DescribeTable, dynamodb:PutItem, dynamodb:UpdateItem'
     }
   }
-  api.worker -[readwrite]-> data.jobs {
-    metadata {
-      via 'iam'
-      confidence 'high'
-      evidence 'WorkerServiceRoleDefaultPolicyAE71B5FA: sqs:ChangeMessageVisibility, sqs:DeleteMessage, sqs:GetQueueAttributes, sqs:GetQueueUrl, sqs:ReceiveMessage'
-    }
-  }
   data.jobs -[trigger]-> api.worker {
     metadata {
       via 'event-source'
       confidence 'high'
+      evidence 'WorkerServiceRoleDefaultPolicyAE71B5FA: sqs:ChangeMessageVisibility, sqs:DeleteMessage, sqs:GetQueueAttributes, sqs:GetQueueUrl, sqs:ReceiveMessage'
       evidence 'WorkerSqsEventSourceDataJobs591D97BE5AA82BDA: AWS::Lambda::EventSourceMapping'
     }
   }

@@ -150,6 +150,7 @@ describe("IAM policy inference", () => {
     expect(
       infer(base([allow(["dynamodb:PutItem", "dynamodb:DescribeTable"], [arn("Table")])])),
     ).toEqual({
+      triggers: [],
       cdkPipelines: [],
       library: [],
       edges: [
@@ -203,6 +204,7 @@ describe("IAM policy inference", () => {
         ]),
       ),
     ).toEqual({
+      triggers: [],
       cdkPipelines: [],
       library: [],
       edges: [],
@@ -224,7 +226,13 @@ describe("IAM policy inference", () => {
     ]);
     resources.Logs = { type: "AWS::Logs::LogGroup", path: "Fn/LogGroup/Resource" };
     resources.Loose = role("Loose/Resource");
-    expect(infer(resources)).toEqual({ edges: [], warnings: [], cdkPipelines: [], library: [] });
+    expect(infer(resources)).toEqual({
+      edges: [],
+      triggers: [],
+      warnings: [],
+      cdkPipelines: [],
+      library: [],
+    });
   });
   it("warns about NotAction and NotResource statements", () => {
     const { edges, warnings } = infer(
@@ -299,12 +307,14 @@ describe("IAM policy inference", () => {
     expect(infer(loose([{ Ref: "LooseRole" }]))).toEqual({
       edges: [],
       warnings: [warning],
+      triggers: [],
       cdkPipelines: [],
       library: [],
     });
     expect(infer(loose(["imported-role-name"]))).toEqual({
       edges: [],
       warnings: [warning],
+      triggers: [],
       cdkPipelines: [],
       library: [],
     });
@@ -315,7 +325,13 @@ describe("IAM policy inference", () => {
       path: "LooseRole/DefaultPolicy/Resource",
       properties: { Roles: [{ Ref: "LooseRole" }] },
     };
-    expect(infer(noDocument)).toEqual({ edges: [], warnings: [], cdkPipelines: [], library: [] });
+    expect(infer(noDocument)).toEqual({
+      edges: [],
+      triggers: [],
+      warnings: [],
+      cdkPipelines: [],
+      library: [],
+    });
   });
   it("reads managed policies attached through Roles or ManagedPolicyArns and inline role policies", () => {
     const resources: Record<string, TestResource> = {
@@ -363,6 +379,7 @@ describe("IAM policy inference", () => {
       evidence: [evidence],
     });
     expect(infer(resources)).toEqual({
+      triggers: [],
       cdkPipelines: [],
       library: [],
       edges: [
