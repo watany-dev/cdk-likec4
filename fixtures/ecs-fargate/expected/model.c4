@@ -42,6 +42,11 @@ specification {
     color slate
     line dashed
   }
+  relationship hosts {
+    technology 'hosts'
+    color gray
+    line dotted
+  }
   relationship readwrite {
     technology 'reads/writes'
     color blue
@@ -51,11 +56,6 @@ specification {
     technology 'routes'
     color indigo
     line solid
-  }
-  relationship uses {
-    technology 'uses'
-    color gray
-    line dotted
   }
   tag generated
 }
@@ -123,16 +123,16 @@ model {
       }
     }
 
-    webLB -[route]-> webServiceService {
+    cluster -[hosts]-> webServiceService {
       metadata {
-        via 'integration'
+        via 'ref'
         confidence 'high'
         evidence 'WebServiceD04B5F3E: AWS::ECS::Service'
       }
     }
-    webServiceService -[uses]-> cluster {
+    webLB -[route]-> webServiceService {
       metadata {
-        via 'ref'
+        via 'integration'
         confidence 'high'
         evidence 'WebServiceD04B5F3E: AWS::ECS::Service'
       }

@@ -57,6 +57,7 @@ const REFS: readonly (readonly [EdgeKind, Readonly<Record<string, Ends | readonl
     },
   ],
   ["route", { "AWS::Route53::RecordSet": selfTo("AliasTarget.DNSName") }],
+  ["hosts", { "AWS::ECS::Service": (r) => [at(r, "Cluster"), self(r)] }],
   [
     "uses",
     {
@@ -79,7 +80,6 @@ const REFS: readonly (readonly [EdgeKind, Readonly<Record<string, Ends | readonl
       ],
       "AWS::DynamoDB::Table": selfTo("SSESpecification.KMSMasterKeyId"),
       "AWS::ECR::Repository": selfTo("EncryptionConfiguration.KmsKey"),
-      "AWS::ECS::Service": selfTo("Cluster"),
       "AWS::EFS::FileSystem": selfTo("KmsKeyId"),
       "AWS::FSx::FileSystem": selfTo("KmsKeyId"),
       "AWS::FSx::S3AccessPointAttachment": [

@@ -681,14 +681,14 @@ describe("references from #110", () => {
     properties,
   });
 
-  it("points a service at the cluster it runs in, and warns about a cluster named outside the stack", () => {
+  it("points a cluster at each service it hosts, and warns about a cluster named outside the stack", () => {
     const { edges, warnings } = infer({
       Cluster: { type: "AWS::ECS::Cluster", path: "Cluster/Resource" },
       Svc: service("Svc/Resource", { Cluster: { Ref: "Cluster" } }),
       Default: service("Default/Resource", {}),
       Named: service("Named/Resource", { Cluster: "shared" }),
     });
-    expect(edges).toEqual([ref("uses", "Svc", "Cluster", "Svc: AWS::ECS::Service")]);
+    expect(edges).toEqual([ref("hosts", "Cluster", "Svc", "Svc: AWS::ECS::Service")]);
     expect(warnings).toEqual([
       "Reference Named (AWS::ECS::Service): Cluster is not in this stack; no relation inferred.",
     ]);
@@ -702,6 +702,6 @@ describe("references from #110", () => {
       }),
     );
     expect(model).toContain("cluster = ecs 'Cluster'");
-    expect(model).not.toMatch(/svc = |-\[uses\]->/);
+    expect(model).not.toMatch(/svc = |-\[hosts\]->/);
   });
 });

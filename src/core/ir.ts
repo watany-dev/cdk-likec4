@@ -45,6 +45,7 @@ export type EdgeKind =
   | "uses"
   | "monitor"
   | "deploy"
+  | "hosts"
   | "depends";
 
 export interface Edge {
