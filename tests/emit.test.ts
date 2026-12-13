@@ -310,6 +310,38 @@ describe("emit", () => {
       ].join("\n"),
     );
   });
+  it("names no feeder in the alarms view for a relation that only an earlier view claims", () => {
+    const text = emit(
+      [
+        folded([
+          ["Fn", "function"],
+          ["Root", "alarm"],
+          ["Seed", "internal"],
+        ]),
+      ],
+      [
+        edge("Stack/Fn", "Stack/Root", "publish", ["A: AWS::CloudWatch::Alarm"]),
+        {
+          ...edge("Stack/Seed", "Stack/Fn", "invoke", ["Seed: Custom::Seed"]),
+          via: "service-token",
+        },
+      ],
+    );
+    expect(text.slice(text.indexOf("  view alarms"))).toBe(
+      [
+        "  view alarms of stack {",
+        "    title 'Alarms'",
+        "    include stack.* where kind is alarm",
+        "    include stack.* -> * where source.kind is alarm",
+        "    include * -> stack.* where target.kind is alarm",
+        "    exclude * -> * where source.kind is internal",
+        "    exclude * -> * where target.kind is internal",
+        "  }",
+        "}",
+        "",
+      ].join("\n"),
+    );
+  });
   it("leaves KMS keys out of the index view and gives them and the relations into them a view of their own", () => {
     const text = emit(
       [

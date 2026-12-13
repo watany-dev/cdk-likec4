@@ -421,7 +421,13 @@ export function emit(
   if (between.length > 0) lines.push("");
   for (const relation of between) lines.push(...relationLines("  ", relation));
   lines.push("}", "", "views {");
-  const splits = SPLIT_VIEWS.map((split) => {
+  const splits = SPLIT_VIEWS.map((split, index) => {
+    const unclaimed = relations.filter(
+      (relation) =>
+        !SPLIT_VIEWS.slice(0, index).some(({ kind, kindAt }) =>
+          kindAt.some((end) => relation[end].kind === kind),
+        ),
+    );
     const owners = modules.filter((module) =>
       module.elements.some((element) => element.kind === split.kind),
     );
@@ -439,7 +445,7 @@ export function emit(
     const feeding = split.feeders
       ? [
           ...new Set(
-            relations
+            unclaimed
               .filter(({ target }) => feeders.has(target))
               .map(({ source, target }) => ({
                 to: dotted(target, `the ${split.view} view`),
