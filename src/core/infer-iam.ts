@@ -1,4 +1,4 @@
-import type { Template } from "./assembly.js";
+import type { CfnResource, Template } from "./assembly.js";
 import { isJsonObject } from "./ir.js";
 import type { ConstructPath, Edge, EdgeKind, Json, JsonObject } from "./ir.js";
 import { matches } from "./registry.js";
@@ -70,6 +70,13 @@ export const POLLERS: Readonly<
   },
 };
 
+export const NAME_THE_RESOURCE =
+  'If the statement is for a resource in this stack, name that resource in Resource instead of "*".';
+export const BUILD_THE_ARN =
+  "If it is in this stack, build the ARN from the resource (Ref or Fn::GetAtt, such as a construct's ARN attribute) instead of writing its name.";
+
+type SumUpOnRoles = "any" | "library" | "none";
+
 interface Grant {
   readonly from: ConstructPath;
   readonly to: ConstructPath;
@@ -78,10 +85,18 @@ interface Grant {
 
 export const PRINCIPAL_PROPERTY = /Role(Arn)?$/;
 
-const INTEGRATION_ROLE: Readonly<Record<string, (properties: JsonObject) => Json | undefined>> = {
+const NESTED_ROLE_PROPERTIES: Readonly<
+  Record<string, (properties: JsonObject) => Json | undefined>
+> = {
   "AWS::ApiGateway::Method": ({ Integration }) =>
     isJsonObject(Integration) ? Integration.Credentials : undefined,
   "AWS::ApiGatewayV2::Integration": ({ CredentialsArn }) => CredentialsArn,
+  "AWS::EC2::FlowLog": ({ DeliverLogsPermissionArn }) => DeliverLogsPermissionArn,
+  "AWS::Config::RemediationConfiguration": ({ Parameters }) => {
+    const role = isJsonObject(Parameters) ? Parameters.AutomationAssumeRole : undefined;
+    const value = isJsonObject(role) ? role.StaticValue : undefined;
+    return isJsonObject(value) ? value.Values : undefined;
+  },
 };
 
 export function classify(action: string): readonly ActionClass[] {
@@ -165,42 +180,56 @@ export function referencedIds(value: Json | undefined): string[] {
 interface PolicySource {
   readonly logicalId: string;
   readonly roles: readonly string[];
+  readonly groupsAndUsers: readonly string[];
+  readonly namesOutsideTemplate: boolean;
   readonly document: Json | undefined;
   /** Whether it is an inline policy of its one role. */
   readonly inline?: true;
 }
 
+export const POLICY_TYPES: readonly string[] = ["AWS::IAM::Policy", "AWS::IAM::ManagedPolicy"];
+
 function policySources(
   template: Template,
   resolve: (value: Json | undefined) => string[],
 ): PolicySource[] {
-  const rolesByManagedPolicy = new Map<string, string[]>();
-  for (const role of template.resources.filter(({ type }) => type === "AWS::IAM::Role"))
-    for (const policy of resolve(role.properties.ManagedPolicyArns)) {
-      const list = rolesByManagedPolicy.get(policy) ?? [];
-      list.push(role.logicalId);
-      rolesByManagedPolicy.set(policy, list);
+  const holdersByManagedPolicy = new Map<string, string[]>();
+  for (const holder of template.resources)
+    for (const policy of resolve(holder.properties.ManagedPolicyArns)) {
+      const list = holdersByManagedPolicy.get(policy) ?? [];
+      list.push(holder.logicalId);
+      holdersByManagedPolicy.set(policy, list);
     }
+  const roleIds = new Set(
+    template.resources
+      .filter(({ type }) => type === "AWS::IAM::Role")
+      .map(({ logicalId }) => logicalId),
+  );
+  const attached = ({ logicalId, properties }: CfnResource) => {
+    const holders = [
+      ...new Set([
+        ...resolve(properties.Roles),
+        ...resolve(properties.Groups),
+        ...resolve(properties.Users),
+        ...(holdersByManagedPolicy.get(logicalId) ?? []),
+      ]),
+    ];
+    return {
+      roles: holders.filter((id) => roleIds.has(id)),
+      groupsAndUsers: holders.filter((id) => !roleIds.has(id)),
+      namesOutsideTemplate: [properties.Roles, properties.Groups, properties.Users]
+        .flatMap(list)
+        .some((value) => resolve(value).length === 0),
+    };
+  };
   return template.resources.flatMap((resource): PolicySource[] => {
     switch (resource.type) {
       case "AWS::IAM::Policy":
-        return [
-          {
-            logicalId: resource.logicalId,
-            roles: resolve(resource.properties.Roles),
-            document: resource.properties.PolicyDocument,
-          },
-        ];
       case "AWS::IAM::ManagedPolicy":
         return [
           {
             logicalId: resource.logicalId,
-            roles: [
-              ...new Set([
-                ...resolve(resource.properties.Roles),
-                ...(rolesByManagedPolicy.get(resource.logicalId) ?? []),
-              ]),
-            ],
+            ...attached(resource),
             document: resource.properties.PolicyDocument,
           },
         ];
@@ -210,6 +239,8 @@ function policySources(
           .map((inline) => ({
             logicalId: `${resource.logicalId}/${typeof inline.PolicyName === "string" ? inline.PolicyName : "inline"}`,
             roles: [resource.logicalId],
+            groupsAndUsers: [],
+            namesOutsideTemplate: false,
             document: inline.PolicyDocument,
             inline: true as const,
           }));
@@ -230,8 +261,7 @@ export interface IamResult extends InferResult {
   /** Event-source relations, source → receiver, whose evidence is the grants their pollers use. */
   readonly triggers: readonly Edge[];
   readonly cdkPipelines: readonly (readonly [pipeline: ConstructPath, warning: string])[];
-  /** Warnings on library roles' statements that name no specific resource; listed with --verbose. */
-  readonly library: readonly string[];
+  readonly unspecificWarnings: readonly string[];
 }
 
 /** The roles and policies of a template that a library construct creates, from `libraryIam`. */
@@ -265,17 +295,24 @@ export function inferIam(
   );
   const warnings: string[] = [];
   const cdkPipelines: (readonly [pipeline: ConstructPath, warning: string])[] = [];
-  const library: string[] = [];
+  const unspecificWarnings: string[] = [];
   const grants = new Map<string, Grant>();
 
+  const referredToOutsidePolicies = new Set([
+    ...template.resources
+      .filter(({ type }) => !POLICY_TYPES.includes(type))
+      .flatMap(({ logicalId, properties }) =>
+        referencedIds(properties).filter((id) => id !== logicalId),
+      ),
+    ...template.outputs.flatMap(([, value]) => referencedIds(value)),
+  ]);
   const usersByRole = new Map<string, string[]>();
   for (const { logicalId, type, properties } of template.resources) {
-    const integrationRole = INTEGRATION_ROLE[type];
     const roles = [
       ...Object.entries(properties)
         .filter(([key]) => PRINCIPAL_PROPERTY.test(key))
         .flatMap(([, value]) => resolve(value)),
-      ...resolve(integrationRole?.(properties)),
+      ...resolve(NESTED_ROLE_PROPERTIES[type]?.(properties)),
     ];
     for (const role of new Set(roles)) {
       const users = usersByRole.get(role) ?? [];
@@ -310,6 +347,11 @@ export function inferIam(
     grant.actionsByPolicy.set(policy, set);
   };
 
+  const heldOnlyOutsideTheDiagram = (policy: PolicySource) =>
+    !policy.namesOutsideTemplate &&
+    policy.roles.length + policy.groupsAndUsers.length > 0 &&
+    !policy.roles.some((role) => referredToOutsidePolicies.has(role));
+
   for (const policy of policySources(template, resolve)) {
     const pipeline =
       policy.roles.length === 1 ? pipelineByDefaultPolicy.get(policy.logicalId) : undefined;
@@ -317,16 +359,18 @@ export function inferIam(
       policy.roles.length > 0 &&
       policy.roles.every((role) => libraryIam.roles.has(role)) &&
       (policy.inline === true || libraryIam.policies.has(policy.logicalId));
-    const warn = (warning: string, unspecific = false) => {
+    const warn = (warning: string, sumUpOn: SumUpOnRoles = "none") => {
       if (pipeline !== undefined) cdkPipelines.push([pipeline, warning]);
-      else if (unspecific && fromLibrary) library.push(warning);
+      else if (sumUpOn === "any" || (sumUpOn === "library" && fromLibrary))
+        unspecificWarnings.push(warning);
       else warnings.push(warning);
     };
     const principals = [...new Set(policy.roles.flatMap(principalsOf))];
     if (principals.length === 0) {
-      warn(
-        `IAM policy ${policy.logicalId}: no element in this stack uses its roles; no relation inferred.`,
-      );
+      if (!heldOnlyOutsideTheDiagram(policy))
+        warn(
+          `IAM policy ${policy.logicalId}: no element in this stack uses its roles; no relation inferred.`,
+        );
       continue;
     }
     const document = policy.document;
@@ -342,8 +386,9 @@ export function inferIam(
       for (const resource of list(statement.Resource)) {
         if (resource === "*") {
           warn(
-            `IAM policy ${policy.logicalId}: Resource "*" for ${actions.join(", ")}; no relation inferred.`,
-            actions.every(hasNoResourceTypes),
+            `IAM policy ${policy.logicalId}: Resource "*" for ${actions.join(", ")}; no relation inferred. ` +
+              NAME_THE_RESOURCE,
+            actions.every(hasNoResourceTypes) ? "any" : "none",
           );
           continue;
         }
@@ -355,8 +400,9 @@ export function inferIam(
           const ids = referencedIds(resource);
           if (ids.length > 0 && ids.every((id) => hidden.has(id))) continue;
           warn(
-            `IAM policy ${policy.logicalId}: resource ${JSON.stringify(resource)} is not in this stack; no relation inferred.`,
-            isWildcardArn(resource),
+            `IAM policy ${policy.logicalId}: resource ${JSON.stringify(resource)} is not in this stack; no relation inferred. ` +
+              BUILD_THE_ARN,
+            isWildcardArn(resource) ? "library" : "none",
           );
           continue;
         }
@@ -413,5 +459,5 @@ export function inferIam(
       ([id, actions]) => `${id}: ${[...actions].sort().join(", ")}`,
     ),
   }));
-  return { edges, triggers: triggerEdges, warnings, cdkPipelines, library };
+  return { edges, triggers: triggerEdges, warnings, cdkPipelines, unspecificWarnings };
 }

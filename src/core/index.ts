@@ -129,15 +129,16 @@ function cdkPipelinesSummary(
   );
 }
 
-function unlistedSummary(library: number, keys: number): string[] {
+function unlistedSummary(unspecific: number, keys: number): string[] {
   const lines: string[] = [];
-  if (library > 0)
+  if (unspecific > 0)
     lines.push(
-      `IAM warnings on roles that library constructs create are not listed (${library}); ` +
-        'their statements name no specific resource (Resource "*" for actions that take no ' +
-        "resource, or ARNs with a wildcard in the resource name). They come from the constructs, " +
-        "and from any such statement your code adds to those roles (addToRolePolicy, " +
-        "rolePolicyStatements, grants). Run with --verbose to list them.",
+      `IAM warnings on statements that name no specific resource are not listed (${unspecific}); ` +
+        'they are Resource "*" for actions that take no resource, on any role, and ARNs with a ' +
+        "wildcard in the resource name, on roles that library constructs create. Those actions " +
+        'take only Resource "*", and those ARNs come from the constructs and from any such ' +
+        "statement your code adds to their roles (addToRolePolicy, rolePolicyStatements, grants). " +
+        "Run with --verbose to list them.",
     );
   if (keys > 0)
     lines.push(
@@ -263,7 +264,7 @@ export function generate(input: GenerateInput): GenerateResult {
       // which LikeC4 rejects; a Stage's stack and its top-level namesake are one module.
       .filter((edge) => edge.from !== edge.to && !edge.from.startsWith(`${edge.to}/`)),
   );
-  const library = iam.flatMap((result) => result.library);
+  const unspecific = iam.flatMap((result) => result.unspecificWarnings);
   const keys = results.flatMap((result) => result.unlisted ?? []);
   const distinct = (list: readonly string[]) => [...new Set(list.map(maskAccountIds))].sort();
   const listed = distinct([
@@ -276,18 +277,18 @@ export function generate(input: GenerateInput): GenerateResult {
   const unlisted = (list: readonly string[]) =>
     distinct(list).filter((warning) => !isListed.has(warning));
   const pipelines = iam.flatMap((result) => result.cdkPipelines);
-  const libraryUnlisted = unlisted(library);
+  const unspecificUnlisted = unlisted(unspecific);
   const keysUnlisted = unlisted(keys);
   return {
     model: emit(merged.stacks, onePerDirection(edges)),
     warnings: distinct([
       ...listed,
       ...cdkPipelinesSummary(pipelines),
-      ...unlistedSummary(libraryUnlisted.length, keysUnlisted.length),
+      ...unlistedSummary(unspecificUnlisted.length, keysUnlisted.length),
     ]),
     unlisted: unlisted([
       ...pipelines.map(([, warning]) => warning),
-      ...libraryUnlisted,
+      ...unspecificUnlisted,
       ...keysUnlisted,
     ]),
   };
