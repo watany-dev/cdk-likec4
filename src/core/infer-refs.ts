@@ -79,6 +79,7 @@ const REFS: readonly (readonly [EdgeKind, Readonly<Record<string, Ends | readonl
       ],
       "AWS::DynamoDB::Table": selfTo("SSESpecification.KMSMasterKeyId"),
       "AWS::ECR::Repository": selfTo("EncryptionConfiguration.KmsKey"),
+      "AWS::ECS::Service": selfTo("Cluster"),
       "AWS::EFS::FileSystem": selfTo("KmsKeyId"),
       "AWS::FSx::FileSystem": selfTo("KmsKeyId"),
       "AWS::FSx::S3AccessPointAttachment": [

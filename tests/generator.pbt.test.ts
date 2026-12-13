@@ -676,6 +676,7 @@ describe("generator invariants", () => {
       "canary",
       "dimension",
       "trail",
+      "service",
     ),
     target: fc.option(fc.constantFrom(...REF_TARGETS), { nil: undefined }),
   });
@@ -712,6 +713,7 @@ describe("generator invariants", () => {
               "monitor",
             ],
             trail: ["AWS::CloudTrail::Trail", { S3BucketName: value }, "write"],
+            service: ["AWS::ECS::Service", { Cluster: value }, "uses"],
             canary: [
               "AWS::Synthetics::Canary",
               { RunConfig: { EnvironmentVariables: { TARGETHOST: value, MODE: "probe" } } },

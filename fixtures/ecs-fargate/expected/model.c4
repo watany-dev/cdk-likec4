@@ -52,6 +52,11 @@ specification {
     color indigo
     line solid
   }
+  relationship uses {
+    technology 'uses'
+    color gray
+    line dotted
+  }
   tag generated
 }
 
@@ -121,6 +126,13 @@ model {
     webLB -[route]-> webServiceService {
       metadata {
         via 'integration'
+        confidence 'high'
+        evidence 'WebServiceD04B5F3E: AWS::ECS::Service'
+      }
+    }
+    webServiceService -[uses]-> cluster {
+      metadata {
+        via 'ref'
         confidence 'high'
         evidence 'WebServiceD04B5F3E: AWS::ECS::Service'
       }
