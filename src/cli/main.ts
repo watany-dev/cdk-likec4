@@ -1,6 +1,12 @@
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { firstDifferentLine, generate, InputError, maskAccountIds } from "../core/index.js";
+import {
+  explainAssembly,
+  firstDifferentLine,
+  generate,
+  InputError,
+  maskAccountIds,
+} from "../core/index.js";
 import { loadAssembly } from "./load.js";
 import { readModel } from "./read-model.js";
 import { validateWorkspace } from "./validate-workspace.js";
@@ -8,10 +14,16 @@ import { writeModel } from "./write.js";
 
 export const USAGE = [
   "Usage: cdk-likec4 <gen|check> [--assembly <dir>] [--out <dir>] [--verbose]",
+  "       cdk-likec4 explain <id> [<to>] [--assembly <dir>]",
   "",
   "  gen               write model.c4 from the cloud assembly",
   "  check             exit 1 if model.c4 differs from what gen would write, or if a .c4 file",
   "                    in the parent of --out has LikeC4 errors; writes nothing",
+  "  explain <id>      print why an element, module or template resource is drawn, folded or",
+  "                    hidden; <id> is a LikeC4 id, a construct path or a logical id",
+  "  explain <from> <to>",
+  "                    print the kind, via, confidence and evidence of the relation from <from>",
+  "                    to <to>; '<from> -> <to>' as one argument works too",
   "  --assembly <dir>  cloud assembly to read (default: cdk.out)",
   "  --out <dir>       directory for model.c4 (default: architecture/generated)",
   "  --verbose         also list each warning that a summary line counts",
@@ -27,7 +39,7 @@ const processIo: Io = {
   stderr: (line) => process.stderr.write(`${line}\n`),
 };
 
-const COMMANDS = ["gen", "check"] as const;
+const COMMANDS = ["gen", "check", "explain"] as const;
 type Command = (typeof COMMANDS)[number];
 
 function usageError(io: Io, message: string): number {
@@ -105,13 +117,23 @@ export async function main(
     io.stdout(USAGE);
     return 0;
   }
-  const [command] = positionals;
-  if (positionals.length !== 1 || !isCommand(command))
+  const [command, ...args] = positionals;
+  if (!isCommand(command) || (command !== "explain" && args.length > 0))
     return usageError(
       io,
-      `expected the command gen or check, got ${JSON.stringify(positionals.join(" "))}`,
+      `expected the command gen, check or explain, got ${JSON.stringify(positionals.join(" "))}`,
+    );
+  if (command === "explain" && (args.length === 0 || args.length > 2))
+    return usageError(
+      io,
+      `explain takes an id, or the two ends of a relation, got ${args.length} arguments`,
     );
   try {
+    if (command === "explain") {
+      const input = loadAssembly(resolve(cwd, values.assembly), values.assembly);
+      for (const line of explainAssembly(input, args)) io.stdout(line);
+      return 0;
+    }
     const result = generate(loadAssembly(resolve(cwd, values.assembly), values.assembly));
     const warnings = values.verbose
       ? [...result.warnings, ...result.unlisted].sort()

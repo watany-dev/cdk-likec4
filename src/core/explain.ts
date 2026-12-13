@@ -1,0 +1,337 @@
+import { compare } from "./emit.js";
+import { InputError } from "./errors.js";
+import type { HideReason } from "./internal.js";
+import type { ConstructPath, Edge } from "./ir.js";
+import { maskAccountIds } from "./mask.js";
+import type { ElementKind, Icon } from "./registry.js";
+
+export interface ExplainModule {
+  /** LikeC4 id, as in model.c4. */
+  readonly id: string;
+  /** Logical stack path: a Stage's stacks of the same path are one module. */
+  readonly path: ConstructPath;
+  /** The stack path in each Stage that has the module; the logical path outside Stages. */
+  readonly fullPaths: readonly ConstructPath[];
+}
+
+export interface ExplainElement {
+  /** `<module>.<element>`, as a view of model.c4 names it. */
+  readonly id: string;
+  /** Logical construct path, the `cdkPath` of model.c4. */
+  readonly path: ConstructPath;
+  /** The construct path in each Stage that has the element; the logical path outside Stages. */
+  readonly fullPaths: readonly ConstructPath[];
+  readonly module: ConstructPath;
+  readonly kind: ElementKind;
+  /** The CloudFormation type that decided `kind` and `icon`. */
+  readonly primaryType: string;
+  readonly icon: Icon | undefined;
+  readonly cfnTypes: readonly string[];
+}
+
+/** Where a template resource went in model.c4. */
+export type Fate =
+  | {
+      readonly drawn: "element";
+      /** Logical construct path of the element. */
+      readonly element: ConstructPath;
+      /** The element that the fold gave the resource, when `attach` folded that element into this one. */
+      readonly attachedFrom?: { readonly path: ConstructPath; readonly type: string };
+    }
+  | { readonly drawn: "hidden"; readonly reason: HideReason }
+  /** An auxiliary type with no element among the constructs above it. */
+  | { readonly drawn: "auxiliary" }
+  /** A nested stack's AWS::CloudFormation::Stack: the resources of its template stand for it. */
+  | { readonly drawn: "nested-stack"; readonly file: string };
+
+export interface ExplainResource {
+  /** Logical stack path of the module. */
+  readonly module: ConstructPath;
+  readonly file: string;
+  readonly logicalId: string;
+  readonly type: string;
+  /** Full construct path. */
+  readonly path: ConstructPath;
+  /** The construct path without its Stage, as the logical model names it; `path` outside Stages. */
+  readonly logicalPath: ConstructPath;
+  readonly fate: Fate;
+}
+
+/** What model.c4 holds and where each template resource went, as `generate` decided it. */
+export interface ExplainIndex {
+  readonly modules: readonly ExplainModule[];
+  readonly elements: readonly ExplainElement[];
+  /** The relations of model.c4, between logical construct paths. */
+  readonly relations: readonly Edge[];
+  readonly resources: readonly ExplainResource[];
+}
+
+const RELATION = /^(.+?)\s*(?:-\[[^\]]*\]->|->)\s*(.+)$/;
+const EVIDENCE_ID = /^([A-Za-z0-9]+)[/:]/;
+const USAGE_FIX =
+  "Pass an id from model.c4 (<module>.<element>, or the element alone when one module has it), a " +
+  "construct path or a logical id; for a relation pass its two ends: explain <from> <to>.";
+
+/** Levenshtein distance, case-insensitive. */
+function distance(a: string, b: string): number {
+  const x = a.toLowerCase();
+  const y = b.toLowerCase();
+  let row = Array.from({ length: y.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= x.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= y.length; j++)
+      next.push(
+        Math.min(
+          (row[j] as number) + 1,
+          (next[j - 1] as number) + 1,
+          (row[j - 1] as number) + (x[i - 1] === y[j - 1] ? 0 : 1),
+        ),
+      );
+    row = next;
+  }
+  return row[y.length] as number;
+}
+
+/** The text after the last `.` or `/`: the element id of `<module>.<element>`, a construct id of a path. */
+const tail = (name: string) =>
+  name.slice(Math.max(name.lastIndexOf("."), name.lastIndexOf("/")) + 1);
+
+/**
+ * Up to five names nearest to `query`: those that contain it, then by edit distance, comparing
+ * the whole names and their tails.
+ */
+export function nearest(query: string, names: readonly string[]): string[] {
+  const lower = query.toLowerCase();
+  const limit = Math.max(2, Math.floor(tail(query).length / 3));
+  return [...new Set(names)]
+    .map((name) => {
+      const contains = name.toLowerCase().includes(lower);
+      const score = contains
+        ? 0
+        : Math.min(distance(query, name), distance(tail(query), tail(name)));
+      return { name, score, contains };
+    })
+    .filter(({ score, contains }) => contains || score <= limit)
+    .sort((a, b) => a.score - b.score || compare(a.name, b.name))
+    .slice(0, 5)
+    .map(({ name }) => name);
+}
+
+function notFound(what: string, candidates: readonly string[]): InputError {
+  const near = candidates.length === 0 ? "" : ` Did you mean: ${candidates.join(", ")}?`;
+  return new InputError(`${what}${near}`, USAGE_FIX);
+}
+
+type End = { readonly module: ExplainModule } | { readonly element: ExplainElement };
+
+const pathOf = (end: End) => ("module" in end ? end.module.path : end.element.path);
+const idOf = (end: End) => ("module" in end ? end.module.id : end.element.id);
+const moduleOf = (end: End) => ("module" in end ? end.module.path : end.element.module);
+
+export function explain(index: ExplainIndex, args: readonly string[]): string[] {
+  const masked = maskAccountIds;
+  // What explain prints is masked, so a name matches as printed or as written in the assembly.
+  const is = (name: string, query: string) => name === query || masked(name) === query;
+  const isOrUnder = (name: string, query: string) =>
+    is(name, query) || name.startsWith(`${query}/`) || masked(name).startsWith(`${query}/`);
+  const elementByPath = new Map(index.elements.map((element) => [element.path, element]));
+  const shortIds = (element: ExplainElement) => element.id.slice(element.id.indexOf(".") + 1);
+  const endNames = [
+    ...index.modules.map(({ id }) => id),
+    ...index.elements.flatMap((element) => [element.id, masked(element.path)]),
+  ];
+
+  const findEnd = (query: string): End | undefined => {
+    const module = index.modules.find(
+      ({ id, path, fullPaths }) =>
+        id === query || [path, ...fullPaths].some((each) => is(each, query)),
+    );
+    const short = index.elements.filter((element) => shortIds(element) === query);
+    if (module !== undefined && short.length > 0)
+      throw new InputError(
+        `${JSON.stringify(query)} is a module and an element: ${[module.id, ...short.map(({ id }) => id)].join(", ")}.`,
+        "Pass the element with its module, <module>.<element>, or the module's construct path.",
+      );
+    if (module !== undefined) return { module };
+    const byId = index.elements.find(
+      (element) =>
+        element.id === query ||
+        [element.path, ...element.fullPaths].some((path) => is(path, query)),
+    );
+    if (byId !== undefined) return { element: byId };
+    if (short.length > 1)
+      throw new InputError(
+        `${JSON.stringify(query)} is an element of ${short.length} modules: ` +
+          `${short.map(({ id }) => id).join(", ")}.`,
+        "Pass the element with its module, <module>.<element>.",
+      );
+    if (short[0] !== undefined) return { element: short[0] };
+    return undefined;
+  };
+
+  const relationOf = (from: End, to: End) =>
+    index.relations.find((edge) => edge.from === pathOf(from) && edge.to === pathOf(to));
+
+  const endText = (path: ConstructPath) =>
+    elementByPath.get(path)?.id ??
+    (index.modules.find((module) => module.path === path) as ExplainModule).id;
+
+  const explainRelation = (from: End, to: End): string[] => {
+    const edge = relationOf(from, to);
+    if (edge === undefined) {
+      const reverse = relationOf(to, from);
+      const fromHere = index.relations.filter((each) => each.from === pathOf(from));
+      throw notFound(
+        `No relation from ${idOf(from)} to ${idOf(to)} in model.c4.`,
+        [...(reverse === undefined ? [] : [reverse]), ...fromHere]
+          .slice(0, 5)
+          .map((each) => `${endText(each.from)} ${endText(each.to)}`),
+      );
+    }
+    const modules = new Set([moduleOf(from), moduleOf(to)]);
+    const ends = new Set([pathOf(from), pathOf(to)]);
+    return [
+      `relation ${endText(edge.from)} -[${edge.kind}]-> ${endText(edge.to)}`,
+      `  via: ${edge.via}`,
+      `  confidence: ${edge.confidence}`,
+      "  evidence:",
+      ...edge.evidence.flatMap((evidence) => {
+        const logicalId = EVIDENCE_ID.exec(evidence)?.[1];
+        const named = index.resources.filter(
+          (resource) => resource.logicalId === logicalId && modules.has(resource.module),
+        );
+        // A logical id repeats across nested templates and Stages; prefer the ends' own resources.
+        const inEnds = named.filter(
+          ({ fate }) => fate.drawn === "element" && ends.has(fate.element),
+        );
+        const declared = inEnds.length > 0 ? inEnds : named;
+        return [
+          `    - ${evidence}`,
+          ...declared.map(
+            (resource) => `      ${resource.type} at ${resource.path} in ${resource.file}`,
+          ),
+        ];
+      }),
+    ];
+  };
+
+  const explainModule = (module: ExplainModule): string[] => {
+    const elements = index.elements.filter((element) => element.module === module.path);
+    return [
+      `module ${module.id}`,
+      `  cdkPath: ${module.path}`,
+      `  elements (${elements.length}):`,
+      ...elements.map((element) => `    ${element.id}`),
+    ];
+  };
+
+  const explainElement = (element: ExplainElement): string[] => {
+    const resources = index.resources.filter(
+      ({ fate }) => fate.drawn === "element" && fate.element === element.path,
+    );
+    const out = index.relations.filter((edge) => edge.from === element.path);
+    const into = index.relations.filter((edge) => edge.to === element.path);
+    const relationLine = (edge: Edge) =>
+      edge.from === element.path
+        ? `    -[${edge.kind}]-> ${endText(edge.to)} (${edge.via}, ${edge.confidence})`
+        : `    <-[${edge.kind}]- ${endText(edge.from)} (${edge.via}, ${edge.confidence})`;
+    return [
+      `element ${element.id}`,
+      `  cdkPath: ${element.path}`,
+      `  kind: ${element.kind}, from ${element.primaryType}`,
+      ...(element.icon === undefined ? [] : [`  icon: ${element.icon}`]),
+      `  resources (${resources.length}):`,
+      ...resources.map((resource) => {
+        const from = resource.fate.drawn === "element" ? resource.fate.attachedFrom : undefined;
+        return (
+          `    ${resource.logicalId} ${resource.type} at ${resource.path} in ${resource.file}` +
+          (from === undefined ? "" : `, folded with ${from.path} (${from.type})`)
+        );
+      }),
+      `  relations (${out.length + into.length}):`,
+      ...[...out, ...into].map(relationLine),
+    ];
+  };
+
+  const fateLines = (resource: ExplainResource): string[] => {
+    const { fate } = resource;
+    switch (fate.drawn) {
+      case "element": {
+        const element = elementByPath.get(fate.element) as ExplainElement;
+        return fate.attachedFrom === undefined
+          ? [`  drawn in: ${element.id}, the element of the construct ${element.path} (INV-7)`]
+          : [
+              `  drawn in: ${element.id}, the element of the construct ${element.path} (INV-7)`,
+              `  folded: the fold put it in ${fate.attachedFrom.path} (${fate.attachedFrom.type}),` +
+                ` which attaches to the one element that uses it (INV-19, INV-40)`,
+            ];
+      }
+      case "auxiliary":
+        return ["  not drawn: an auxiliary type, and no construct above it is an element (INV-7)"];
+      case "nested-stack":
+        return [
+          `  not drawn: a nested stack; the resources of its template ${fate.file} stand for it`,
+        ];
+      case "hidden":
+        return [`  hidden: ${hiddenText(fate.reason)}`];
+    }
+  };
+
+  const explainResource = (resource: ExplainResource): string[] => [
+    `resource ${resource.logicalId} (${resource.type})`,
+    `  cdkPath: ${resource.path}`,
+    `  template: ${resource.file}`,
+    ...fateLines(resource),
+  ];
+
+  const explainOne = (query: string): string[] => {
+    const end = findEnd(query);
+    if (end !== undefined)
+      return "module" in end ? explainModule(end.module) : explainElement(end.element);
+    const byPath = index.resources.filter(
+      ({ path, logicalPath }) => isOrUnder(path, query) || isOrUnder(logicalPath, query),
+    );
+    const byLogicalId = index.resources.filter(({ logicalId }) => is(logicalId, query));
+    const resources = byPath.length > 0 ? byPath : byLogicalId;
+    if (resources.length === 0)
+      throw notFound(`No element, module or resource matches ${JSON.stringify(query)}.`, [
+        ...nearest(query, [
+          ...endNames,
+          ...index.resources.flatMap(({ logicalId, path }) => [masked(logicalId), masked(path)]),
+        ]),
+      ]);
+    return resources.flatMap((resource, i) => [
+      ...(i === 0 ? [] : [""]),
+      ...explainResource(resource),
+    ]);
+  };
+
+  const pair = args.length === 1 ? RELATION.exec(args[0] as string) : null;
+  const [from, to] = pair === null ? args : [pair[1] as string, pair[2] as string];
+  if (to === undefined) return explainOne(from as string).map(masked);
+  const ends = [from as string, to].map((query) => {
+    const end = findEnd(query);
+    if (end === undefined)
+      throw notFound(
+        `No element or module matches ${JSON.stringify(query)}.`,
+        nearest(query, endNames),
+      );
+    return end;
+  });
+  return explainRelation(ends[0] as End, ends[1] as End).map(masked);
+}
+
+function hiddenText(reason: HideReason): string {
+  switch (reason.rule) {
+    case "internal-construct":
+      return `below ${reason.construct}, a construct that CDK adds for its own handlers (INV-18)`;
+    case "internal-stack":
+      return `in the template of the nested stack ${reason.stack}, which is in a construct that CDK adds for its own handlers (INV-18)`;
+    case "used-only-by-hidden":
+      return `only hidden resources or hidden nested stacks use it: ${reason.users.join(", ")} (INV-18)`;
+    case "unloaded-deployment-layer":
+      return "a layer of a BucketDeployment whose shared handler loads another deployment's layer (INV-18)";
+    case "attached-only-to-hidden":
+      return `attached only to hidden roles: ${reason.roles.join(", ")} (INV-18)`;
+  }
+}
