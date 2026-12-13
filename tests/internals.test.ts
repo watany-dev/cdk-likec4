@@ -106,8 +106,8 @@ describe("CDK internals", () => {
     const group = run(
       assembly(
         {
-          G: { type: "AWS::EC2::SecurityGroup", path: `${LOG_RETENTION}/SecurityGroup/Resource` },
-          R: { type: "AWS::IAM::Role", path: `${LOG_RETENTION}/Role/Resource` },
+          A: { type: "AWS::IAM::Role", path: `${LOG_RETENTION}/Role/Resource` },
+          B: { type: "AWS::EC2::SecurityGroup", path: `${LOG_RETENTION}/SecurityGroup/Resource` },
         },
         "S",
         FQNS,
@@ -138,14 +138,22 @@ describe("CDK internals", () => {
 
   it("leaves a custom resource that an element absorbs, or that holds another element below it, to the other views", () => {
     const result = run(
-      assembly({
-        Bucket: bucket,
-        Notify: custom("Custom::S3BucketNotifications", "Bucket/Notifications/Resource"),
-        Odd: custom("Custom::Odd", "Odd"),
-        Queue: { type: "AWS::SQS::Queue", path: "Odd/Queue/Resource" },
-      }),
+      assembly(
+        {
+          ...handler("Lr", LOG_RETENTION),
+          Bucket: bucket,
+          Notify: custom("Custom::S3BucketNotifications", "Bucket/Notifications/Resource"),
+          Odd: custom("Custom::Odd", "Odd", getAtt("LrFn")),
+          Queue: { type: "AWS::SQS::Queue", path: "Odd/Queue/Resource" },
+        },
+        "S",
+        FQNS,
+      ),
     );
-    expect(result.internals).toEqual([]);
+    expect(result.internals).toEqual([
+      `s.logRetention${HEX} S/${LOG_RETENTION} [AWS::IAM::Policy, AWS::IAM::Role, AWS::Lambda::Function] aws:lambda`,
+    ]);
+    expect(result.serviceTokens).toEqual([]);
   });
 
   it("relates a custom resource to the element its ServiceToken names, when one of the two is internal", () => {
@@ -176,6 +184,12 @@ describe("CDK internals", () => {
           Notify: custom("Custom::Notify", "Bucket/Notify/Resource", getAtt("UserFn")),
           // A ServiceToken into its own element, or to nothing drawn.
           Self: custom("Custom::Self", `${LOG_RETENTION}/Self/Default`, getAtt("LrFn")),
+          // A role that no element absorbs, and an attribute named by a parameter.
+          Loose: { type: "AWS::IAM::Role", path: "Loose/Resource" },
+          Stray: custom("Custom::Stray", "Stray/Default", getAtt("Loose")),
+          ByParameter: custom("Custom::ByParameter", "ByParameter/Default", {
+            "Fn::GetAtt": ["LrFn", { Ref: "AttributeName" }],
+          }),
           Lost: custom(
             "Custom::Lost",
             "Lost/Default",
@@ -196,6 +210,8 @@ describe("CDK internals", () => {
       `s.logRetention${HEX} S/${LOG_RETENTION} [AWS::IAM::Policy, AWS::IAM::Role, AWS::Lambda::Function, Custom::Self] aws:lambda`,
     );
     expect(result.internals).toContain("s.lost S/Lost [Custom::Lost] -");
+    expect(result.internals).toContain("s.stray S/Stray [Custom::Stray] -");
+    expect(result.internals).toContain("s.byParameter S/ByParameter [Custom::ByParameter] -");
     expect(result.warnings).toEqual([]);
   });
 
@@ -234,6 +250,41 @@ describe("CDK internals", () => {
     ]);
     expect(result.serviceTokens).toEqual([
       "clusterResource -[invoke]-> awsCdkAwsEksClusterResourceProvider | high | Cluster: Custom::AWSCDK-EKS-Cluster",
+    ]);
+  });
+
+  it("follows a ServiceToken to the output it names of a user's nested stack, and to nothing for a missing one", () => {
+    const result = run(
+      multiStackAssembly({
+        S: {
+          resources: {
+            Bucket: bucket,
+            ...Object.fromEntries(
+              ["Second", "Missing"].map((output) => [
+                output,
+                custom("Custom::Thing", `${output}/Default`, {
+                  "Fn::GetAtt": [nestedStackId("Tools"), `Outputs.${output}`],
+                }),
+              ]),
+            ),
+            NotAStack: custom("Custom::Thing", "NotAStack/Default", {
+              "Fn::GetAtt": ["Bucket", "Outputs.Second"],
+            }),
+          },
+          nested: {
+            Tools: {
+              resources: {
+                A: { type: "AWS::Lambda::Function", path: "A/Resource" },
+                B: { type: "AWS::Lambda::Function", path: "B/Resource" },
+              },
+              outputs: { First: { Value: getAtt("A") }, Second: { Value: getAtt("B") } },
+            },
+          },
+        },
+      }),
+    );
+    expect(result.serviceTokens).toEqual([
+      "second -[invoke]-> toolsB | high | Second: Custom::Thing",
     ]);
   });
 

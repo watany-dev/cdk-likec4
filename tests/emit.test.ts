@@ -342,6 +342,24 @@ describe("emit", () => {
       ].join("\n"),
     );
   });
+  it("names a feeder in the alarms view for a relation that only a later view claims", () => {
+    const text = emit(
+      [
+        folded([
+          ["Filter", "management"],
+          ["Root", "alarm"],
+          ["Key", "key"],
+        ]),
+      ],
+      [
+        edge("Stack/Filter", "Stack/Root", "publish", ["A: AWS::CloudWatch::Alarm"]),
+        edge("Stack/Key", "Stack/Filter", "uses", ["F: AWS::Logs::MetricFilter"]),
+      ],
+    );
+    expect(text).toContain(
+      "    include * -> stack.* where target.kind is alarm\n    include stack.* -> stack.filter\n",
+    );
+  });
   it("leaves KMS keys out of the index view and gives them and the relations into them a view of their own", () => {
     const text = emit(
       [

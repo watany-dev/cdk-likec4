@@ -58,8 +58,9 @@ export function internals(folded: Folded, templates: readonly InternalsTemplate[
       if (holder !== undefined) hold(file, resource, holder.slice(0, -1));
     }
   const taken = [...folded.elements.map(({ path }) => path), ...typesAt.keys()];
-  const free = (path: string) =>
-    !taken.some((other) => other === path || other.startsWith(`${path}/`));
+  // No element is at a custom resource's path or its ancestors: `fold` would have absorbed it, and
+  // `hideInternal` hides all below an internal construct.
+  const free = (path: string) => !taken.some((other) => other.startsWith(`${path}/`));
   for (const { file, template, paths, hidden } of templates)
     for (const resource of template.resources) {
       const path = paths.get(resource.logicalId) as ConstructPath;
@@ -83,11 +84,11 @@ export function internals(folded: Folded, templates: readonly InternalsTemplate[
   const evidence = new Map<string, Set<string>>();
   for (const { file, template } of templates)
     for (const resource of template.resources) {
-      if (!isCustomResource(resource.type)) continue;
       const from = elementOf(file, resource.logicalId);
       for (const [targetFile, target] of named(file, resource.properties.ServiceToken)) {
         const to = elementOf(targetFile, target.logicalId);
-        if (from === undefined || to === undefined || from === to) continue;
+        // `generate` drops a relation into its own element.
+        if (from === undefined || to === undefined) continue;
         if (!typesAt.has(from) && !typesAt.has(to)) continue;
         const pair = JSON.stringify([from, to]);
         evidence.set(
