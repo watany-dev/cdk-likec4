@@ -78,8 +78,7 @@ interface Grant {
 
 export const PRINCIPAL_PROPERTY = /Role(Arn)?$/;
 
-/** Roles an API integration assumes to call its target, under names `PRINCIPAL_PROPERTY` misses. */
-const CREDENTIALS: Readonly<Record<string, (properties: JsonObject) => Json | undefined>> = {
+const INTEGRATION_ROLE: Readonly<Record<string, (properties: JsonObject) => Json | undefined>> = {
   "AWS::ApiGateway::Method": ({ Integration }) =>
     isJsonObject(Integration) ? Integration.Credentials : undefined,
   "AWS::ApiGatewayV2::Integration": ({ CredentialsArn }) => CredentialsArn,
@@ -271,12 +270,12 @@ export function inferIam(
 
   const usersByRole = new Map<string, string[]>();
   for (const { logicalId, type, properties } of template.resources) {
-    const credentials = CREDENTIALS[type];
+    const integrationRole = INTEGRATION_ROLE[type];
     const roles = [
       ...Object.entries(properties)
         .filter(([key]) => PRINCIPAL_PROPERTY.test(key))
         .flatMap(([, value]) => resolve(value)),
-      ...resolve(credentials?.(properties)),
+      ...resolve(integrationRole?.(properties)),
     ];
     for (const role of new Set(roles)) {
       const users = usersByRole.get(role) ?? [];

@@ -29,8 +29,10 @@ const logBuckets = (r: CfnResource): End => ({
   ),
 });
 
-/** CDK names the credentials secret in `{{resolve:secretsmanager:...}}`; without one these are literals. */
-const masterSecret: Ends = (r) => [self(r), quiet(at(r, "MasterUsername", "MasterUserPassword"))];
+const credentialsSecretUnlessLiteral: Ends = (r) => [
+  self(r),
+  quiet(at(r, "MasterUsername", "MasterUserPassword")),
+];
 
 const REFS: readonly (readonly [EdgeKind, Readonly<Record<string, Ends | readonly Ends[]>>])[] = [
   [
@@ -92,14 +94,14 @@ const REFS: readonly (readonly [EdgeKind, Readonly<Record<string, Ends | readonl
           self(r),
           at(r, "KmsKeyId", "PerformanceInsightsKmsKeyId", "MasterUserSecret.KmsKeyId"),
         ],
-        masterSecret,
+        credentialsSecretUnlessLiteral,
       ],
       "AWS::RDS::DBInstance": [
         (r) => [
           self(r),
           at(r, "KmsKeyId", "PerformanceInsightsKMSKeyId", "MasterUserSecret.KmsKeyId"),
         ],
-        masterSecret,
+        credentialsSecretUnlessLiteral,
       ],
       "AWS::S3::Bucket": selfTo(
         "BucketEncryption.ServerSideEncryptionConfiguration.ServerSideEncryptionByDefault.KMSMasterKeyID",
