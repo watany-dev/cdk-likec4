@@ -188,6 +188,17 @@ export function inferIam(
   const ids = new Set(template.resources.map((resource) => resource.logicalId));
   const resolve = (value: Json | undefined) =>
     [...new Set(referencedIds(value))].filter((id) => ids.has(id));
+  // A pipeline's artifact store inside the pipeline's own element: actions that read and write it
+  // would draw arrows into the pipeline that runs them, against its `uses` of each action.
+  const artifactStores = new Set(
+    template.resources
+      .filter(({ type }) => type === "AWS::CodePipeline::Pipeline")
+      .flatMap(({ logicalId, properties }) =>
+        [properties.ArtifactStore, properties.ArtifactStores]
+          .flatMap(referencedIds)
+          .filter((id) => absorbedBy.get(id) === absorbedBy.get(logicalId)),
+      ),
+  );
   const warnings: string[] = [];
   const cdkPipelines: (readonly [pipeline: ConstructPath, warning: string])[] = [];
   const grants = new Map<string, Grant>();
@@ -253,6 +264,7 @@ export function inferIam(
           continue;
         }
         for (const to of targets
+          .filter((id) => !artifactStores.has(id))
           .map((id) => absorbedBy.get(id))
           .filter((element) => element !== undefined)) {
           for (const from of principals.filter((principal) => principal !== to)) {

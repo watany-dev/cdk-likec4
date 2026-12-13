@@ -161,7 +161,7 @@ L2/L3 constructを論理モデルの要素に、StageとStackをデプロイモ�
 
 1. 主リソース(子IDが `Resource` または `Default` のL1)を持つconstructを葉要素にする。その配下のリソースはすべて葉要素に吸収する
 2. 主リソースを持たず、葉要素を2つ以上含むconstructをコンテナ要素にする。1つしか含まない場合は葉要素と統合する
-3. 補助リソース(`AWS::IAM::*`、`AWS::Logs::LogGroup`、`AWS::Lambda::Permission`、`AWS::CDK::Metadata`、`Custom::*`、`AWS::CloudFormation::CustomResource`)は単独では要素にしない。CustomResourceは `resourceType` を付けると `Custom::*`、付けないと `AWS::CloudFormation::CustomResource` になるが、どちらも同じく隠す。`ServiceToken` は推論の根拠にしないので、残すと矢印のない箱になるため。providerのLambdaや `custom_resources.Provider` の要素、利用者のハンドラは残る。ただし、補助型でないリソースがプロパティの中で `Ref` で指すカスタムリソースは、補助型でないリソースと同じく要素にする(INV-37)。カスタムリソースの `Ref` は物理IDで、ほかのリソースがそれを名前として使うなら、カスタムリソースは作ったもの(aws-eks v1の `Custom::AWSCDK-EKS-Cluster` が作るEKSクラスタなど)を表すため。`Ref` はネストしたスタックの `Parameters`・`Outputs` を通ってもよく、渡す値が `Fn::Join` などで包んでいてもたどる。`Fn::GetAtt` で属性を読むだけ(`CfnJson` の `Value`、`AwsCustomResource` の応答、`Custom::CrossRegionExportReader` の値など)、指すのが補助型か別のカスタムリソースだけ、別スタックからの `Fn::ImportValue` だけなら隠したまま。kindは `resource`、アイコンは `ICON_RULES` に型があれば付く(`Custom::AWSCDK-EKS-Cluster` はEKS)
+3. 補助リソース(`AWS::IAM::*`、`AWS::Logs::LogGroup`、`AWS::Lambda::Permission`、`AWS::CDK::Metadata`、`Custom::*`、`AWS::CloudFormation::CustomResource`)は単独では要素にしない。CustomResourceは `resourceType` を付けると `Custom::*`、付けないと `AWS::CloudFormation::CustomResource` になるが、どちらも同じく隠す。`ServiceToken` は推論の根拠にしないので、残すと矢印のない箱になるため。providerのLambdaや `custom_resources.Provider` の要素、利用者のハンドラは残る。ただし、補助型でないリソースがプロパティの中で `Ref` で指すカスタムリソースは、補助型でないリソースと同じく要素にする(INV-39)。カスタムリソースの `Ref` は物理IDで、ほかのリソースがそれを名前として使うなら、カスタムリソースは作ったもの(aws-eks v1の `Custom::AWSCDK-EKS-Cluster` が作るEKSクラスタなど)を表すため。`Ref` はネストしたスタックの `Parameters`・`Outputs` を通ってもよく、渡す値が `Fn::Join` などで包んでいてもたどる。`Fn::GetAtt` で属性を読むだけ(`CfnJson` の `Value`、`AwsCustomResource` の応答、`Custom::CrossRegionExportReader` の値など)、指すのが補助型か別のカスタムリソースだけ、別スタックからの `Fn::ImportValue` だけなら隠したまま。kindは `resource`、アイコンは `ICON_RULES` に型があれば付く(`Custom::AWSCDK-EKS-Cluster` はEKS)
 4. 階層が `maxDepth`(既定3)を超えたら、超えた部分を親に畳む
 5. 畳んだリソースに付く関係は、吸収先の要素に付け替える。自分自身への関係は捨てる
 
@@ -363,13 +363,28 @@ construct の木で決めた要素のうち、単独では構成を説明しな�
 - 同じテンプレートのSG以外のリソースを指す値(VPCの `DefaultSecurityGroup` など)は端点にせず、警告もしない。ネストしたスタックのパラメータと出力(`Fn::GetAtt` の `Outputs.<名前>`)、`Fn::ImportValue` は、ほかの推論と同じ規則で解決するが、値がSGを指すときだけ解決する。値がSG以外のリソース(他スタックのVPCの `DefaultSecurityGroup` など)を指すなら解決せず、スタック外の端点として警告する。自分自身を許すルール(両端が同じ要素)は関係にしない
 - 端点の読み方、根拠の形(`<logicalId>: <CloudFormationの型>`)、両端ごとのまとめ方、`Fn::ImportValue` の解決、スタック外の端点の警告(リテラルの `sg-...` など)はイベントソースと同じで、警告の主語は `Security group rule`
 
-**パイプラインのデプロイ先の推論(P1の実装)**
+**パイプラインのデプロイ先とアクションの推論(P1の実装)**
 
 - `AWS::CodePipeline::Pipeline` の `Stages[].Actions[]` のうち、`ActionTypeId` の `Category` が `Deploy`、`Provider` が `CloudFormation` で、`Configuration.TemplatePath` が `<入力アーティファクト>::<ファイル>` の文字列のものを読む。`<ファイル>` が同じ cloud assembly のスタックのテンプレート(ルートからの相対パス、Stage なら `assembly-<Stage>/<テンプレート>`)と一致すれば、Pipeline の要素 → そのスタックの module を via `pipeline`・確度high・kind `deploy` で作る。根拠は `<logicalId>: AWS::CodePipeline::Pipeline TemplatePath <ファイル>`
 - CDK Pipelines は Stage のスタックごとに、合成出力のテンプレートをこの形で指す CloudFormation アクションを作る。スタック名・ロール名・アカウント・リージョンの文字列は見ないので、別のアカウントやリージョンへのデプロイも同じ根拠でつながる
 - 一致するスタックがないファイル(外部のテンプレート、合成出力でない入力)、文字列でない `TemplatePath`、`::` のないパス、パイプラインと同じ論理 module のスタック(パイプライン自身のスタック、Stage の外と中の同じ名前のスタック)のテンプレートからは関係も警告も作らない。LikeC4 は要素からそれを含む module への関係を親子の関係として受け付けないため。`CHANGE_SET_EXECUTE` は `TemplatePath` を持たないので読まない
 - Stage ごとの同じスタックは1つの module なので、Stage ごとのアクションは1本の関係にまとまり、根拠が並ぶ
 - 関係の先は module なので、`index` では Pipeline のスタック → デプロイ先のスタックの矢印になり、Pipeline のスタックのビューではデプロイ先の module が外側に並ぶ
+- CloudFormation 以外のアクションは、`ActionTypeId` の `<Category>/<Provider>` ごとに「`Configuration` のどのキーが先を指すか」の表(`src/core/infer-deploy.ts` の `ACTION_TARGETS`)で読む(INV-37)。値が `Ref`・`Fn::GetAtt`・`Fn::ImportValue` で要素を指すときだけ、Pipeline の要素 → その要素を via `pipeline`・確度high で作る。根拠は `<logicalId>: AWS::CodePipeline::Pipeline <Provider> <キー>`
+
+  | `<Category>/<Provider>`             | 先を指す値                                                                                     | kind     |
+  | ----------------------------------- | ---------------------------------------------------------------------------------------------- | -------- |
+  | `Deploy/ECS`                        | `ServiceName`                                                                                  | `deploy` |
+  | `Deploy/S3`                         | `BucketName`                                                                                   | `deploy` |
+  | `Deploy/CodeDeployToECS`            | `DeploymentGroupName` が指す `AWS::CodeDeploy::DeploymentGroup` の `ECSServices[].ServiceName` | `deploy` |
+  | `Deploy/CodeDeploy`                 | `DeploymentGroupName` が指す `AWS::CodeDeploy::DeploymentGroup` の `AutoScalingGroups`         | `deploy` |
+  | `Build/CodeBuild`、`Test/CodeBuild` | `ProjectName`                                                                                  | `uses`   |
+  - CodeDeploy の2つは、デプロイグループを経由した先(ECS サービス、Auto Scaling グループ)を先にし、根拠に `<logicalId>: AWS::CodeDeploy::DeploymentGroup <パス>` を続ける。パイプラインとデプロイグループの間には IAM の `read` が別に出る。`ClusterName` はサービスの置き場所なので先にしない
+  - 先にしないもの: 名前が文字列だけの値(既存のサービスやグループを名前で指す場合)、`Ec2TagFilters`・`OnPremisesInstanceTagFilters` のタグ(どのインスタンスかは配備時まで決まらない)、Lambda の CodeDeploy(デプロイグループが先を持たず、alias の `UpdatePolicy` が指す)、表にないプロバイダ(Elastic Beanstalk、Service Catalog、AppConfig、StackSets、Lambda の Invoke など)。どれも関係も警告も作らない
+  - CodeBuild の `uses` は、CDK Pipelines のようにアクションのロールを Pipeline の要素が使わない(IAM から Pipeline → CodeBuild が出ない)場合に、パイプラインとビルドをつなぐ。同じ向きに IAM の関係があれば IAM を残す
+  - 同じ向きの関係では、`deploy` はほかのどの推論にも勝つ(S3 のデプロイアクションのロールの書き込み権限の `write` より、`deploy` を残す)
+
+- パイプラインのアーティファクトストア(`ArtifactStore`、クロスリージョンの `ArtifactStores[].ArtifactStore` の `Location` の bucket と `EncryptionKey.Id` のキー)が Pipeline と同じ要素に畳まれているとき、それへの IAM の権限は関係にも警告にもしない(INV-38)。CodeBuild などのアクションがアーティファクトを読み書きする権限が、パイプライン自身へ向かう逆向きの矢印(`CodeBuild -[readwrite]-> Pipeline`)に見えるため。パイプラインとアクションの関係は、上の `uses` と IAM の `uses` で Pipeline → アクションの向きに出る。別の要素のアーティファクトストア(別スタックのクロスリージョン用 bucket)への権限は今までどおり関係にする
 
 **解決と整理の規則**
 
@@ -381,7 +396,7 @@ construct の木で決めた要素のうち、単独では構成を説明しな�
 - 解決しないimportは関係を作らず、スタック外の参照と同じ警告を出す。どのスタックもexportしていない名前、同じ名前のexportが2つ以上(同じスタックの中でも)、`Value` が要素を指さない(リテラルや捨てた補助リソース)か2つ以上の要素を指す場合がこれに当たる。名前を組み込み関数(`Fn::Sub` など)で作るimportはexportと照合しない
 - ポリシーの呼び出す側(ロールを使う要素)は、ポリシーと同じスタックのロールだけで決める。他スタックからimportしたロールに付けたポリシーは、使う要素がないと警告する
 - リージョンをまたぐ参照(`crossRegionReferences`)は、SSMパラメータを引かずにテンプレートだけで解決する。書く側の `Custom::CrossRegionExportWriter` の `WriterProps.exports` の各キー(`/cdk/exports/` で始まるSSMパラメータのパス)を export 名、その値を `Value` とみなし、読む側の `Fn::GetAtt: [<Reader>, <パス>]`(属性名が `/cdk/exports/` で始まるもの)をその名前の `Fn::ImportValue` とみなす。あとは上の import と同じ1つの規則で解決し、解決しないものは同じ警告を出す
-- 同じ両端の関係は1本にまとめ、確度の高い根拠を優先する。向きは区別する。確度が同じなら、イベントソース、統合設定、IAM、プロパティの参照(共有された付属物の `uses` を含む)の順に優先する。(EventBridgeルールがStep Functionsを起動する権限は、起動そのものを表すルールの関係に含める)。セキュリティグループの関係(medium)は、同じ向きにほかの関係がないときだけ残る(ALB → ECSサービスは統合設定の `route` になる)。残った関係と kind・via が同じ関係がほかのテンプレートやStageにあれば、その根拠を足す(SGのegressとingressの組が親とネストしたスタックに分かれる場合や、Stageごとのイベントソース)
+- 同じ両端の関係は1本にまとめ、確度の高い根拠を優先する。向きは区別する。確度が同じなら、パイプラインのデプロイアクション、イベントソース、統合設定、IAM、プロパティの参照(共有された付属物の `uses` を含む)の順に優先する。パイプラインのビルドアクションの `uses` は、同じ向きにほかの関係がないときだけ残る。(EventBridgeルールがStep Functionsを起動する権限は、起動そのものを表すルールの関係に含める)。セキュリティグループの関係(medium)は、同じ向きにほかの関係がないときだけ残る(ALB → ECSサービスは統合設定の `route` になる)。残った関係と kind・via が同じ関係がほかのテンプレートやStageにあれば、その根拠を足す(SGのegressとingressの組が親とネストしたスタックに分かれる場合や、Stageごとのイベントソース)
 - 既定では確度medium以上だけを出力する。`depends` は出力しない
 - SDK経由の実行時呼び出しのうちIAMにも環境変数にも現れないものは検出できない。ヒントで補う
 

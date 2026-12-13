@@ -25,7 +25,7 @@ const REFERRERS: readonly (readonly [type: string, draws: boolean])[] = [
 const UNDER_THE_CUSTOM_RESOURCE = "C/Child#/Resource";
 
 describe("custom resources named by Ref", () => {
-  it("INV-37: a custom resource is an element exactly when a resource of a type that is not auxiliary names it with Ref", () => {
+  it("INV-39: a custom resource is an element exactly when a resource of a type that is not auxiliary names it with Ref", () => {
     const referrerArb = fc.record({
       write: fc.constantFrom(...WRITES),
       referrer: fc.constantFrom(...REFERRERS),

@@ -23,7 +23,7 @@ function names(value: Json | undefined): Name[] {
 
 /**
  * Logical ids of the custom resources that a resource of a type that is not auxiliary names with
- * `Ref`, by template file (INV-37). A custom resource's `Ref` is its physical id, so such a resource
+ * `Ref`, by template file (INV-39). A custom resource's `Ref` is its physical id, so such a resource
  * stands for what it creates, such as an EKS cluster of aws-eks.
  */
 export function customResourcesNamedByRef(

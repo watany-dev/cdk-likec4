@@ -6,7 +6,7 @@ import { compare, emit } from "./emit.js";
 import { extract, resourcePaths, scopeTemplates, withProducts } from "./extract.js";
 import { fold } from "./fold.js";
 import type { Element, Folded } from "./fold.js";
-import { inferDeploys } from "./infer-deploy.js";
+import { inferPipelineActions } from "./infer-deploy.js";
 import { inferEvents } from "./infer-events.js";
 import { inferIam } from "./infer-iam.js";
 import { inferIntegrations } from "./infer-integrations.js";
@@ -194,12 +194,17 @@ export function generate(input: GenerateInput): GenerateResult {
   );
   let first = 0;
   const byStack = stacks.map(({ stack }) => logged.slice(first, (first += stack.templates.length)));
-  // For one direction, event sources win over integrations, integrations over IAM, IAM over
-  // property references, and those over security group rules.
+  // For one direction, deploy actions win over event sources, event sources over integrations,
+  // integrations over IAM, IAM over property references, those over security group rules, and
+  // those over the builds a pipeline runs.
   const iam = resolved.map(({ file, template, absorbedBy, hidden }) =>
     inferIam(template, absorbedBy, hidden, pipelinePolicies.get(file)),
   );
+  const actions = resolved.map(({ template, absorbedBy }) =>
+    inferPipelineActions(template, absorbedBy, stackOfTemplate),
+  );
   const results = [
+    { edges: actions.flat().filter(({ kind }) => kind === "deploy"), warnings: [] },
     ...[inferEvents, inferIntegrations].flatMap((infer) =>
       resolved.map(({ template, absorbedBy, hidden }) => infer(template, absorbedBy, hidden)),
     ),
@@ -208,10 +213,7 @@ export function generate(input: GenerateInput): GenerateResult {
     ...stacks.map(({ uses }) => ({ edges: uses, warnings: [] })),
     ...byStack.map(inferMetrics),
     ...groups.map(({ template, absorbedBy, hidden }) => inferNetwork(template, absorbedBy, hidden)),
-    ...resolved.map(({ template, absorbedBy }) => ({
-      edges: inferDeploys(template, absorbedBy, stackOfTemplate),
-      warnings: [],
-    })),
+    { edges: actions.flat().filter(({ kind }) => kind !== "deploy"), warnings: [] },
   ];
   const merged = mergeStages(stacks.map(({ stack, folded }) => ({ layout: stack.layout, folded })));
   const edges = results.flatMap((result) =>
