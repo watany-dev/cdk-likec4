@@ -140,6 +140,11 @@ describe("parseConfig", () => {
         "Fix: Choose another id; LikeC4 does not accept its keywords as ids.",
     );
     expect(failure({ rename: { S: "view" } })).toMatch(/LikeC4 reserves view\./);
+    for (const rename of [
+      { "S/B": "1b", "S/A": "a-b" },
+      { "S/A": "a-b", "S/B": "1b" },
+    ])
+      expect(failure({ rename })).toMatch(/^cdk-likec4\.config\.ts renames "S\/A" to "a-b", /);
     expect(failure({ rename: { "S/A": "this.a" } })).toMatch(/LikeC4 reserves this\./);
   });
 });

@@ -1,3 +1,4 @@
+import { compare } from "./compare.js";
 import { InputError } from "./errors.js";
 import type { Edge } from "./ir.js";
 import { RESERVED_IDS } from "./naming.js";
@@ -159,10 +160,9 @@ export function parseConfig(value: unknown, file: string): Config {
   return {
     file,
     rename: new Map(
-      [...strings(file, "rename", value.rename)].map(([key, to]) => [
-        key,
-        parseRename(file, key, to),
-      ]),
+      [...strings(file, "rename", value.rename)]
+        .sort(([a], [b]) => compare(a, b))
+        .map(([key, to]) => [key, parseRename(file, key, to)]),
     ),
     title: strings(file, "title", value.title),
     describe: strings(file, "describe", value.describe),
