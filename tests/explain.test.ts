@@ -1,0 +1,343 @@
+import { join } from "node:path";
+import { describe, expect, inject, it } from "vite-plus/test";
+import { loadAssembly } from "../src/cli/load.js";
+import { nearest } from "../src/core/explain.js";
+import { explainAssembly, InputError } from "../src/core/index.js";
+import type { GenerateInput } from "../src/core/index.js";
+import type { Json } from "../src/core/ir.js";
+import { assembly, multiStackAssembly, stagedAssembly } from "./helpers.js";
+import type { TestResource } from "./helpers.js";
+
+const arn = (id: string): Json => ({ "Fn::GetAtt": [id, "Arn"] });
+const LOG_RETENTION = "LogRetentionaae0aa3c5b4d4f87b02d85b201efdd8a";
+
+const fixture = (name: string) => loadAssembly(join(inject("assemblies"), name));
+
+function failure(input: GenerateInput, args: readonly string[]): string {
+  try {
+    explainAssembly(input, args);
+  } catch (error) {
+    if (error instanceof InputError) return error.message;
+    throw error;
+  }
+  throw new Error(`explain ${args.join(" ")} did not fail`);
+}
+
+const policy = (path: string, role: string, action: string, to: string): TestResource => ({
+  type: "AWS::IAM::Policy",
+  path,
+  properties: {
+    Roles: [{ Ref: role }],
+    PolicyDocument: { Statement: [{ Effect: "Allow", Action: action, Resource: arn(to) }] },
+  },
+});
+
+const writerAndLogRetention: Record<string, TestResource> = {
+  Fn: { type: "AWS::Lambda::Function", path: "Fn/Resource", properties: { Role: arn("FnRole") } },
+  FnRole: { type: "AWS::IAM::Role", path: "Fn/ServiceRole/Resource" },
+  FnPolicy: policy("Fn/ServiceRole/DefaultPolicy/Resource", "FnRole", "dynamodb:PutItem", "T"),
+  FnSg: { type: "AWS::EC2::SecurityGroup", path: "FnSg/Resource" },
+  FnVpcFn: {
+    type: "AWS::Lambda::Function",
+    path: "VpcFn/Resource",
+    properties: { VpcConfig: { SecurityGroupIds: [arn("FnSg")] } },
+  },
+  T: { type: "AWS::DynamoDB::Table", path: "T/Resource" },
+  H: {
+    type: "AWS::Lambda::Function",
+    path: `${LOG_RETENTION}/Resource`,
+    properties: { Role: arn("HRole") },
+  },
+  HRole: { type: "AWS::IAM::Role", path: `${LOG_RETENTION}/ServiceRole/Resource` },
+  HGrant: policy("Grant/Resource", "HRole", "dynamodb:GetItem", "T"),
+  Loose: { type: "AWS::IAM::Role", path: "Loose/Resource" },
+};
+const input = assembly(writerAndLogRetention, "S", { [LOG_RETENTION]: "constructs.Construct" });
+
+describe("explain", () => {
+  it("shows a relation with its via, confidence, and evidence, and where the evidence is declared", () => {
+    const relation = [
+      "relation s.fn -[write]-> s.t",
+      "  via: iam",
+      "  confidence: high",
+      "  evidence:",
+      "    - FnPolicy: dynamodb:PutItem",
+      "      AWS::IAM::Policy at S/Fn/ServiceRole/DefaultPolicy/Resource in S.template.json",
+    ];
+    expect(explainAssembly(input, ["s.fn", "s.t"])).toEqual(relation);
+    expect(explainAssembly(input, ["fn", "t"])).toEqual(relation);
+    expect(explainAssembly(input, ["S/Fn", "S/T"])).toEqual(relation);
+    expect(explainAssembly(input, ["fn -> t"])).toEqual(relation);
+    expect(explainAssembly(input, ["fn -[write]-> t"])).toEqual(relation);
+    expect(explainAssembly(input, ["fn->s.t"])).toEqual(relation);
+  });
+
+  it("shows an element's resources, the attached ones with the element they came from, and its relations", () => {
+    expect(explainAssembly(input, ["s.vpcFn"])).toEqual([
+      "element s.vpcFn",
+      "  cdkPath: S/VpcFn",
+      "  kind: function, from AWS::Lambda::Function",
+      "  icon: aws:lambda",
+      "  resources (2):",
+      "    FnSg AWS::EC2::SecurityGroup at S/FnSg/Resource in S.template.json, folded with S/FnSg (AWS::EC2::SecurityGroup)",
+      "    FnVpcFn AWS::Lambda::Function at S/VpcFn/Resource in S.template.json",
+      "  relations (0):",
+    ]);
+    expect(explainAssembly(input, ["s.t"]).slice(-3)).toEqual([
+      "    T AWS::DynamoDB::Table at S/T/Resource in S.template.json",
+      "  relations (1):",
+      "    <-[write]- s.fn (iam, high)",
+    ]);
+  });
+
+  it("lists an element's resources by construct path, its relations, and no icon line when no icon fits", () => {
+    expect(explainAssembly(input, ["s.fn"]).slice(4, 8)).toEqual([
+      "  resources (3):",
+      "    Fn AWS::Lambda::Function at S/Fn/Resource in S.template.json",
+      "    FnPolicy AWS::IAM::Policy at S/Fn/ServiceRole/DefaultPolicy/Resource in S.template.json",
+      "    FnRole AWS::IAM::Role at S/Fn/ServiceRole/Resource in S.template.json",
+    ]);
+    expect(explainAssembly(input, ["s.fn"]).slice(-2)).toEqual([
+      "  relations (1):",
+      "    -[write]-> s.t (iam, high)",
+    ]);
+    const plain = assembly({ X: { type: "AWS::Example::Thing", path: "X/Resource" } });
+    expect(explainAssembly(plain, ["s.x"])).toEqual([
+      "element s.x",
+      "  cdkPath: S/X",
+      "  kind: resource, from AWS::Example::Thing",
+      "  resources (1):",
+      "    X AWS::Example::Thing at S/X/Resource in S.template.json",
+      "  relations (0):",
+    ]);
+  });
+
+  it("says which element a resource is drawn in, and which element the fold had put it in", () => {
+    expect(explainAssembly(input, ["FnRole"])).toEqual([
+      "resource FnRole (AWS::IAM::Role)",
+      "  cdkPath: S/Fn/ServiceRole/Resource",
+      "  template: S.template.json",
+      "  drawn in: s.fn, the element of the construct S/Fn (INV-7)",
+    ]);
+    expect(explainAssembly(input, ["S/FnSg/Resource"])).toEqual([
+      "resource FnSg (AWS::EC2::SecurityGroup)",
+      "  cdkPath: S/FnSg/Resource",
+      "  template: S.template.json",
+      "  drawn in: s.vpcFn, the element of the construct S/VpcFn (INV-7)",
+      "  folded: the fold put it in S/FnSg (AWS::EC2::SecurityGroup), which attaches to the one element that uses it (INV-19, INV-40)",
+    ]);
+  });
+
+  it("says why a resource is hidden or not drawn, for every resource below a construct path", () => {
+    expect(explainAssembly(input, [`S/${LOG_RETENTION}`])).toEqual([
+      "resource H (AWS::Lambda::Function)",
+      `  cdkPath: S/${LOG_RETENTION}/Resource`,
+      "  template: S.template.json",
+      `  hidden: below S/${LOG_RETENTION}, a construct that CDK adds for its own handlers (INV-18)`,
+      "",
+      "resource HRole (AWS::IAM::Role)",
+      `  cdkPath: S/${LOG_RETENTION}/ServiceRole/Resource`,
+      "  template: S.template.json",
+      `  hidden: below S/${LOG_RETENTION}, a construct that CDK adds for its own handlers (INV-18)`,
+    ]);
+    expect(explainAssembly(input, ["HGrant"]).at(-1)).toBe(
+      "  hidden: attached only to hidden roles: HRole (INV-18)",
+    );
+    expect(explainAssembly(input, ["Loose"]).at(-1)).toBe(
+      "  not drawn: an auxiliary type, and no construct above it is an element (INV-7)",
+    );
+  });
+
+  it("names the hidden users of a role that only hidden resources use, and a layer no handler loads", () => {
+    const deploy = "Custom::CDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C";
+    const layered = assembly(
+      {
+        H: {
+          type: "AWS::Lambda::Function",
+          path: `${deploy}/Resource`,
+          properties: { Role: arn("Shared"), Layers: [{ Ref: "L1" }] },
+        },
+        Shared: { type: "AWS::IAM::Role", path: "Shared/Resource" },
+        L1: { type: "AWS::Lambda::LayerVersion", path: "D1/AwsCliLayer/Resource" },
+        L2: { type: "AWS::Lambda::LayerVersion", path: "D2/AwsCliLayer/Resource" },
+      },
+      "S",
+      {
+        [deploy]: "aws-cdk-lib.aws_lambda.Function",
+        D1: "aws-cdk-lib.aws_s3_deployment.BucketDeployment",
+        D2: "aws-cdk-lib.aws_s3_deployment.BucketDeployment",
+        "D1/AwsCliLayer": "aws-cdk-lib.lambda_layer_awscli.AwsCliLayer",
+        "D2/AwsCliLayer": "aws-cdk-lib.lambda_layer_awscli.AwsCliLayer",
+      },
+    );
+    expect(explainAssembly(layered, ["Shared"]).at(-1)).toBe(
+      "  hidden: only hidden resources or hidden nested stacks use it: H (INV-18)",
+    );
+    expect(explainAssembly(layered, ["L2"]).at(-1)).toBe(
+      "  hidden: a layer of a BucketDeployment whose shared handler loads another deployment's layer (INV-18)",
+    );
+  });
+
+  it("says that a nested stack's resource stands for nothing drawn, and hides an internal nested stack's template", () => {
+    const nested = multiStackAssembly({
+      S: {
+        resources: {},
+        nested: {
+          N: { resources: { Q: { type: "AWS::SQS::Queue", path: "Q/Resource" } } },
+          "@aws-cdk--aws-eks.ClusterResourceProvider": {
+            resources: { P: { type: "AWS::Lambda::Function", path: "P/Resource" } },
+          },
+        },
+      },
+    });
+    expect(explainAssembly(nested, ["NNestedStackResource"])).toEqual([
+      "resource NNestedStackResource (AWS::CloudFormation::Stack)",
+      "  cdkPath: S/N.NestedStack/N.NestedStackResource",
+      "  template: S.template.json",
+      "  not drawn: a nested stack; the resources of its template S.template.N.nested.json stand for it",
+    ]);
+    expect(explainAssembly(nested, ["P"]).at(-1)).toBe(
+      "  hidden: in the template of the nested stack S/@aws-cdk--aws-eks.ClusterResourceProvider, which is in a construct that CDK adds for its own handlers (INV-18)",
+    );
+  });
+
+  it("finds an element of a Stage by its full construct path, and lists each Stage's resource", () => {
+    const staged = stagedAssembly({
+      Dev: { Api: { resources: { Q: { type: "AWS::SQS::Queue", path: "Q/Resource" } } } },
+      Prod: { Api: { resources: { Q: { type: "AWS::SQS::Queue", path: "Q/Resource" } } } },
+    });
+    expect(explainAssembly(staged, ["Prod/Api/Q"])).toEqual(explainAssembly(staged, ["api.q"]));
+    expect(explainAssembly(staged, ["api.q"]).slice(4, 7)).toEqual([
+      "  resources (2):",
+      "    Q AWS::SQS::Queue at Dev/Api/Q/Resource in assembly-Dev/Api.template.json",
+      "    Q AWS::SQS::Queue at Prod/Api/Q/Resource in assembly-Prod/Api.template.json",
+    ]);
+    expect(explainAssembly(staged, ["Q"]).filter((line) => line.startsWith("  cdkPath"))).toEqual([
+      "  cdkPath: Dev/Api/Q/Resource",
+      "  cdkPath: Prod/Api/Q/Resource",
+    ]);
+    const sg: Record<string, TestResource> = {
+      Sg: { type: "AWS::EC2::SecurityGroup", path: "Sg/Resource" },
+      Fn: {
+        type: "AWS::Lambda::Function",
+        path: "Fn/Resource",
+        properties: { VpcConfig: { SecurityGroupIds: [arn("Sg")] } },
+      },
+    };
+    const attached = stagedAssembly({ Dev: { Api: { resources: sg } } });
+    expect(explainAssembly(attached, ["Sg"]).slice(-2)).toEqual([
+      "  drawn in: api.fn, the element of the construct Api/Fn (INV-7)",
+      "  folded: the fold put it in Api/Sg (AWS::EC2::SecurityGroup), which attaches to the one element that uses it (INV-19, INV-40)",
+    ]);
+    expect(explainAssembly(staged, ["Api/Q/Resource"])).toEqual(explainAssembly(staged, ["Q"]));
+    expect(explainAssembly(staged, ["Dev/Api"])).toEqual([
+      "module api",
+      "  cdkPath: Api",
+      "  elements (1):",
+      "    api.q",
+    ]);
+  });
+
+  it("fails with near candidates for an id that matches nothing, an ambiguous element, or a missing relation", () => {
+    expect(failure(input, ["s.vpcFm"])).toMatch(
+      /^No element, module or resource matches "s\.vpcFm"\. Did you mean: S\/VpcFn, s\.vpcFn\?\nFix: /,
+    );
+    expect(failure(input, ["s.t", "s.fn"])).toMatch(
+      /^No relation from s\.t to s\.fn in model\.c4\. Did you mean: s\.fn s\.t\?\nFix: /,
+    );
+    expect(failure(input, ["s.vpcFn", "s.fn"])).toMatch(
+      /^No relation from s\.vpcFn to s\.fn in model\.c4\.\nFix: /,
+    );
+    expect(failure(input, ["s.fn", "s.vpcFn"])).toMatch(
+      /^No relation from s\.fn to s\.vpcFn in model\.c4\. Did you mean: s\.fn s\.t\?\nFix: /,
+    );
+    expect(failure(input, ["s", "s.fn"])).toMatch(/^No relation from s to s\.fn in model\.c4\./);
+    expect(failure(input, ["zzzz"])).toBe(
+      'No element, module or resource matches "zzzz".\nFix: Pass an id from model.c4 ' +
+        "(<module>.<element>, or the element alone when one module has it), a construct path or a " +
+        "logical id; for a relation pass its two ends: explain <from> <to>.",
+    );
+    expect(failure(input, ["s.fn", "s.nope"])).toMatch(/^No element or module matches "s\.nope"\./);
+    const two = multiStackAssembly({
+      A: { resources: { Q: { type: "AWS::SQS::Queue", path: "Q/Resource" } } },
+      B: { resources: { Q: { type: "AWS::SQS::Queue", path: "Q/Resource" } } },
+    });
+    expect(explainAssembly(two, ["b"])).toEqual([
+      "module b",
+      "  cdkPath: B",
+      "  elements (1):",
+      "    b.q",
+    ]);
+    expect(explainAssembly(two, ["Q"]).filter((line) => line.startsWith("  cdkPath"))).toEqual([
+      "  cdkPath: A/Q/Resource",
+      "  cdkPath: B/Q/Resource",
+    ]);
+    expect(failure(two, ["q"])).toBe(
+      '"q" is an element of 2 modules: a.q, b.q.\nFix: Pass the element with its module, <module>.<element>.',
+    );
+  });
+
+  it("shows only the ends' own resource for evidence whose logical id a nested template repeats", () => {
+    const writer = (table: string): Record<string, TestResource> => ({
+      Fn: {
+        type: "AWS::Lambda::Function",
+        path: "Fn/Resource",
+        properties: { Role: arn("FnRole") },
+      },
+      FnRole: { type: "AWS::IAM::Role", path: "Fn/ServiceRole/Resource" },
+      FnPolicy: policy("Fn/ServiceRole/DefaultPolicy/Resource", "FnRole", "sqs:SendMessage", table),
+      [table]: { type: "AWS::SQS::Queue", path: `${table}/Resource` },
+    });
+    const twice = multiStackAssembly({
+      S: { resources: writer("Q"), nested: { N: { resources: writer("Q2") } } },
+    });
+    expect(explainAssembly(twice, ["s.fn", "s.q"]).slice(4)).toEqual([
+      "    - FnPolicy: sqs:SendMessage",
+      "      AWS::IAM::Policy at S/Fn/ServiceRole/DefaultPolicy/Resource in S.template.json",
+    ]);
+  });
+
+  it("fails when an id names a module and an element of another module", () => {
+    const both = multiStackAssembly({
+      Db: { resources: { T: { type: "AWS::DynamoDB::Table", path: "T/Resource" } } },
+      Web: { resources: { Db: { type: "AWS::S3::Bucket", path: "Db/Resource" } } },
+    });
+    expect(failure(both, ["db"])).toBe(
+      '"db" is a module and an element: db, web.db.\nFix: Pass the element with its module, <module>.<element>, or the module\'s construct path.',
+    );
+    expect(explainAssembly(both, ["Db"])[0]).toBe("module db");
+  });
+
+  it("masks account IDs in what it prints and finds paths by their masked text", () => {
+    const masked = assembly(
+      { Q: { type: "AWS::SQS::Queue", path: "Q123456789012/Resource" } },
+      "S",
+    );
+    expect(explainAssembly(masked, ["S/Q************"])[1]).toBe("  cdkPath: S/Q************");
+  });
+
+  it("ranks candidates that contain the query first, then by edit distance of whole names and tails", () => {
+    expect(nearest("seed", ["site.seeds", "site.seedHandler", "site.website"])).toEqual([
+      "site.seedHandler",
+      "site.seeds",
+    ]);
+    expect(nearest("app.handlr", ["app.handler", "other.handler", "app.table"])).toEqual([
+      "app.handler",
+      "other.handler",
+    ]);
+    expect(nearest("zzzz", ["app.handler"])).toEqual([]);
+  });
+
+  it("explains the fixtures' custom resources and their handlers", () => {
+    const site = fixture("custom-resources");
+    expect(explainAssembly(site, ["Seed"]).at(-1)).toBe(
+      "  not drawn: an auxiliary type, and no construct above it is an element (INV-7)",
+    );
+    expect(explainAssembly(site, ["site.seedProvider"]).slice(0, 4)).toEqual([
+      "element site.seedProvider",
+      "  cdkPath: Site/SeedProvider",
+      "  kind: function, from AWS::Lambda::Function",
+      "  icon: aws:lambda",
+    ]);
+  });
+});
