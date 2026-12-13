@@ -549,8 +549,21 @@ views {
 | `cdk-likec4 gen`          | cloud assemblyを読み、`generated/model.c4` を書き出す      | P1(済み)               |
 | `cdk-likec4 check`        | 再生成し、コミット済みの生成物と差分があれば失敗する(CI用) | P1(済み)               |
 | `cdk-likec4 init`         | 設定ファイルと手書きファイルの雛形を作る                   | P2(設定ファイルと同時) |
-| `cdk-likec4 explain <id>` | 要素や関係がそうなった根拠を表示する                       | P2                     |
+| `cdk-likec4 explain <id>` | 要素や関係がそうなった根拠を表示する                       | P2(済み)               |
 | `cdk-likec4 watch`        | `cdk.out` の変更を監視して再生成する                       | P3                     |
+
+**`explain` の引数と出力**
+
+`cdk-likec4 explain <id>` と `cdk-likec4 explain <from> <to>`(`'<from> -> <to>'`、`'<from> -[<kind>]-> <to>'` の1引数も可)。`gen` と同じ生成を行い、判断の根拠をstdoutに出す。何も書き込まない。
+
+- `<id>` は次の順で探す。module のID、`<module>.<要素>`、construct path(`cdkPath`。Stageの中ならStageから始まるpathも)、1つのmoduleにしかない要素のID、リソースのconstruct path(Stageから始まるpathでも、Stageを除いたpathでもよい。その下のリソースすべて)、logicalId(一致するリソースすべて。ネストしたスタックやStageで同じlogicalIdがあれば複数)。要素のIDが2つ以上のmoduleにあるとき、moduleのIDがほかのmoduleの要素のIDと同じときはエラーにする
+- 関係: `model.c4` の関係と同じ kind・via・confidence・evidence を同じ順で出す。evidenceの先頭のlogicalIdが両端のmoduleのテンプレートにあれば、その型・construct path・テンプレートを添える(両端の要素に入ったリソースがあればそれだけを、なければmoduleの中で一致したものすべて)。同じ向きの関係は `model.c4` と同じく1本だけで、優先順で負けた推論は出さない
+- 要素: `cdkPath`、kind を決めた型、アイコン、要素に入ったリソース(logicalId・型・construct path・テンプレート。付属物として畳まれたものは畳まれる前の要素)、出入りする関係(kind・via・confidence)
+- module: `cdkPath` と要素のID
+- リソース: 次のどれか1つ。要素に入った(fold で入った要素と、付属物として畳まれたならその前の要素)、CDKが足すハンドラとして隠した(5章「CDK内部リソースを隠す規則」のどの規則か。construct、ネストしたスタック、使うのが隠したリソースだけ、読み込まれないレイヤー、隠したロールにだけ付くポリシー)、要素のない補助型、NestedStack の `AWS::CloudFormation::Stack`
+- 一致するものがなければ、IDの末尾(`.` か `/` の後)も比べた編集距離で近い候補を最大5件添えて終了コード2で止まる
+- 出力は決定的で、account IDをマスクする(マスクした `************` のpathでも探せる)。出すのはIRと生成の途中結果が持つ情報だけで、プロパティの参照からの関係のevidenceはリソースの `<logicalId>: <型>` なので、どのプロパティかは出さない
+- 警告は出さない(`gen --verbose` で見る)
 
 共通オプションは `--assembly <dir>`(既定 `cdk.out`)、`--out <dir>`(既定 `architecture/generated`)、`--verbose`(まとめの行が数えた警告を1件ずつ出す)。終了コードは 0 = 成功、1 = 差分あり、2 = 入力または設定のエラー。synthを実行するオプションとIRを書き出すオプションは持たない(2章、4章)。
 
@@ -645,7 +658,7 @@ v1.0まで準備 + 5フェーズ、合計約21週を見込みます。期間は1
 **P2(約4週)**
 
 - 複数Stageとデプロイモデル(`instanceOf`)。Stageを論理モデルに1つにまとめる部分はP1で済み。残りは `deployment` ブロックとデプロイビュー
-- 設定ファイルと `init`、`explain`
+- 設定ファイルと `init`、`explain`(`explain` は完了。8章「`explain` の引数と出力」)
 - 完了条件: DevとProdの2 Stageを持つアプリで、デプロイビューの配置が正しい
 
 **P3(約4週)**

@@ -106,6 +106,16 @@ export function toId(path: string): string {
   return /^[0-9]/.test(id) || RESERVED_IDS.has(id) ? `_${id}` : id;
 }
 
+/** The LikeC4 id of a stack's module: its masked construct id. */
+export function moduleIdOf(stackPath: string): string {
+  return toId(maskAccountIds(stackPath).split("/").at(-1) as string);
+}
+
+/** The LikeC4 id of an element in its module, from its stack-relative construct path. */
+export function elementIdOf(path: string): string {
+  return toId(maskAccountIds(path));
+}
+
 /** Kinds that leave the default views for a view of their own; a relation goes to the first that claims it. */
 const SPLIT_VIEWS: readonly {
   readonly kind: ElementKind;
@@ -265,7 +275,7 @@ export function emit(
   const modules = unmaskedStacks.map((unmasked) => {
     const stackPath = mask(unmasked.stackPath);
     const constructId = stackPath.split("/").at(-1) as string;
-    const moduleId = toId(constructId);
+    const moduleId = moduleIdOf(unmasked.stackPath);
     const { stackName } = unmasked;
     // A masked account ID means nothing to a reader; the stack name says what the stack is.
     const title =
@@ -290,7 +300,7 @@ export function emit(
     const ids = new Map<string, ConstructPath>();
     const elements = unmasked.elements.map((element) => {
       const path = mask(element.path);
-      const id = toId(path);
+      const id = elementIdOf(element.path);
       const clash = ids.get(id);
       if (clash !== undefined)
         throw new InputError(
