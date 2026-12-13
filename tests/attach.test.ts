@@ -594,6 +594,75 @@ describe("attach: shared security groups", () => {
   });
 });
 
+describe("attach: accessories across a nested stack", () => {
+  const sameAsPlain = (
+    parent: Record<string, TestResource>,
+    nested: Record<string, TestResource>,
+    parameters: Record<string, Json>,
+    outputs: Record<string, Json>,
+    plainNested: Record<string, TestResource>,
+  ) => {
+    const viaNested = generate(
+      multiStackAssembly({
+        S: {
+          resources: parent,
+          nested: {
+            N: {
+              parameters,
+              outputs: Object.fromEntries(
+                Object.entries(outputs).map(([name, value]) => [name, { Value: value }]),
+              ),
+              resources: nested,
+            },
+          },
+        },
+      }),
+    );
+    const plain = generate(assembly({ ...parent, ...plainNested }));
+    expect(viaNested).toEqual(plain);
+    return plain.model;
+  };
+
+  it("folds a subscription in the parent into the topic a nested stack outputs, as without the nested stack", () => {
+    const model = sameAsPlain(
+      {
+        Sub: at("AWS::SNS::Subscription", "Sub/Resource", {
+          TopicArn: { "Fn::GetAtt": [nestedStackId("N"), "Outputs.TopicArn"] },
+        }),
+      },
+      { Topic: at("AWS::SNS::Topic", "Topic/Resource") },
+      {},
+      { TopicArn: ref("Topic") },
+      {
+        Sub: at("AWS::SNS::Subscription", "Sub/Resource", { TopicArn: ref("Topic") }),
+        Topic: at("AWS::SNS::Topic", "N/Topic/Resource"),
+      },
+    );
+    expect(model).not.toContain(" sub = ");
+  });
+
+  it("keeps a security group that a function in a nested stack also uses, as without the nested stack", () => {
+    const fn = (path: string, group: Json) =>
+      at("AWS::Lambda::Function", path, { VpcConfig: { SecurityGroupIds: [group] } });
+    const groupId = { "Fn::GetAtt": ["Sg", "GroupId"] };
+    const model = sameAsPlain(
+      {
+        Sg: at("AWS::EC2::SecurityGroup", "Sg/Resource"),
+        A: fn("A/Resource", groupId),
+      },
+      { B: fn("B/Resource", ref("SgId")) },
+      { SgId: groupId },
+      {},
+      {
+        Sg: at("AWS::EC2::SecurityGroup", "Sg/Resource"),
+        A: fn("A/Resource", groupId),
+        B: fn("N/B/Resource", groupId),
+      },
+    );
+    expect(model).toContain("sg = security");
+  });
+});
+
 describe("attach: parts that name their parent by id", () => {
   const fn = (path: string) => at("AWS::Lambda::Function", path);
   const api = (path: string) => at("AWS::ApiGatewayV2::Api", path);
