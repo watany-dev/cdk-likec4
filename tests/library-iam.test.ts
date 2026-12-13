@@ -94,10 +94,11 @@ function synthApp(): string {
 
 describe("warnings on roles that library constructs create", () => {
   const outdir = synthApp();
-  const { warnings, unlisted } = generate(loadAssembly(outdir));
+  const generated = () => generate(loadAssembly(outdir));
   const iam = (id: string, rest: string) => `IAM policy ${id}: ${rest}; no relation inferred.`;
 
   it("sums up the unspecific ones on the library's role, its own statements and the user's", () => {
+    const { warnings, unlisted } = generated();
     expect(unlisted).toEqual([
       iam(
         "FnServiceRoleDefaultPolicyC6A839BF",
@@ -123,7 +124,7 @@ describe("warnings on roles that library constructs create", () => {
   });
 
   it("lists the user's roles and policies, and what names a resource or takes one", () => {
-    expect(warnings.filter((warning) => warning.startsWith("IAM policy"))).toEqual([
+    expect(generated().warnings.filter((warning) => warning.startsWith("IAM policy"))).toEqual([
       iam("Extra6C4EAC05", 'Resource "*" for sts:GetCallerIdentity'),
       iam("FnServiceRoleDefaultPolicyC6A839BF", 'Resource "*" for s3:GetObject'),
       iam(
@@ -138,6 +139,7 @@ describe("warnings on roles that library constructs create", () => {
   });
 
   it("prints the summed-up warnings, in order among the rest, only for --verbose", async () => {
+    const { warnings, unlisted } = generated();
     const run = async (args: readonly string[]) => {
       const err: string[] = [];
       const out = join(outdir, "ws", "generated");
@@ -323,18 +325,20 @@ describe("inferIam with library roles", () => {
       },
     },
   };
-  const { template, absorbedBy } = foldOnly(assembly(resources));
+  const folded = () => foldOnly(assembly(resources));
   const library = { roles: new Set(["LibRole"]), policies: new Set(["Shared"]) };
   const line = (id: string) =>
     `IAM policy ${id}: Resource "*" for xray:PutTraceSegments; no relation inferred.`;
 
   it("sums up a library role's inline policy, but not a policy that a user role shares", () => {
+    const { template, absorbedBy } = folded();
     const result = inferIam(template, absorbedBy, new Set(), new Map(), library);
     expect(result.library).toEqual([line("LibRole/Own")]);
     expect(result.warnings).toEqual([line("Shared")]);
   });
 
   it("lists a policy on library roles alone that no library construct created", () => {
+    const { template, absorbedBy } = folded();
     const own = { roles: new Set(["LibRole", "UserRole"]), policies: new Set<string>() };
     const result = inferIam(template, absorbedBy, new Set(), new Map(), own);
     expect(result.library).toEqual([line("LibRole/Own")]);
@@ -342,6 +346,7 @@ describe("inferIam with library roles", () => {
   });
 
   it("lists everything without library roles", () => {
+    const { template, absorbedBy } = folded();
     const result = inferIam(template, absorbedBy);
     expect(result.library).toEqual([]);
     expect(result.warnings).toEqual([line("LibRole/Own"), line("Shared")]);
