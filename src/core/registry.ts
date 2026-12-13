@@ -28,10 +28,10 @@ export type ElementKind =
 type Rule<T> = readonly [pattern: string, value: T];
 
 /**
- * First matching rule wins; `resource` is the fallback. A whole service (`AWS::<Service>::*`) takes
- * one kind, so a new service needs one row. A type of its own comes first only where its service
- * mixes kinds (ECS, Events, EC2, Auto Scaling) or where the kind has a shape that the service's other types must
- * not take (a database, bucket or queue).
+ * First matching rule wins; `resource` is the fallback. A service (`AWS::<Service>::*`) takes one
+ * kind, so a new service needs one row. A type comes first only where its service mixes kinds
+ * (ECS, Events, CloudWatch, EC2, Auto Scaling) or where only the type that holds data may take
+ * the kind's shape (RDS, S3, SQS).
  */
 export const KIND_RULES: readonly Rule<ElementKind>[] = [
   ["AWS::RDS::DBCluster", "database"],
