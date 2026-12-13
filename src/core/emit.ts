@@ -609,6 +609,15 @@ function deploymentLines(
       byRegion.set(stack.region, [...(byRegion.get(stack.region) ?? []), stack]);
     for (const [region, inRegion] of [...byRegion].sort(([a], [b]) => compare(a ?? "", b ?? ""))) {
       const indent = region === undefined ? "    " : "      ";
+      const clash = (byRegion.get(undefined) ?? []).find(
+        (stack) => region !== undefined && moduleOf.get(mask(stack.stackPath))?.id === toId(region),
+      );
+      if (clash !== undefined)
+        throw new InputError(
+          `Stack ${mask(clash.cdkPath)} has the LikeC4 id ${toId(region as string)}, which names the ` +
+            `node of the region ${region} beside it.`,
+          "Rename the stack, or give it a region.",
+        );
       if (region !== undefined) {
         regions.add(region);
         nodes.push(`${id}.${toId(region)}`);
@@ -616,7 +625,9 @@ function deploymentLines(
       }
       for (const stack of inRegion) {
         const module = moduleOf.get(mask(stack.stackPath)) as { id: string; title: string };
-        nodes.push(`${id}.${region === undefined ? "" : `${toId(region)}.`}${module.id}`);
+        // LikeC4 cannot resolve an id that starts with _ and a digit after a dot; `.**` still draws it.
+        if (!/^_[0-9]/.test(module.id))
+          nodes.push(`${id}.${region === undefined ? "" : `${toId(region)}.`}${module.id}`);
         const instances = stack.elements
           .map((path) => ends.get(mask(path)) as End & { id: string })
           .filter((end) => {

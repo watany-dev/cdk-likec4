@@ -542,7 +542,7 @@ views {
 - `cfnStack` のIDとタイトルは論理モデルの module と同じ。metadata に `cdkPath`(Stageを含むスタックのconstruct path)、`stackName`(manifest の `properties.stackName`、なければ artifact ID)、`unknown-account` でなければ `account`(マスクするので `************`)を書く。account をノードにしないのは、マスクした値ではアカウントを区別できず、マスクを外す設定もまだないため
 - `cfnStack` の中には、そのStageのスタック(ネストしたスタック、ProductStack を含む)にある要素ごとに `instanceOf <module>.<要素>` をIDの辞書順に書く。Stageにない要素は置かない。LikeC4 は点区切りの参照で `_` と数字で始まるIDを解決できないので、そのような要素は置かずに警告する(論理モデルには残る)
 - `environment` ごとに `deployment view <ID>` を出し、`title` はそのタイトル、`include` は `environment`・`region`・`cfnStack` のノードを `<ID>`、`<ID>.<region>`、`<ID>.<region>.<cfnStack>` の形で並べた後(1行1ノード、`deployment` ブロックと同じ順)に `<ID>.**` を書く。LikeC4 1.61 は、子が1つだけのデプロイノードを、ビューが名前で含めないと枠として描かない(BLEA の ECS で、スタック1つのリージョンと、要素1つの support stack の枠が消えた)。`environment` から要素までの枠がそろうと、どのStage・リージョン・スタックに何があるかを1枚で読める。関係は論理モデルから LikeC4 が引き継ぐ。Alarm・キーを置く `environment` のビューは、moduleのビューと同じく `exclude * where kind is alarm`・`exclude * where kind is key` で外す(BLEA の ECS で Alarm 9個とその矢印が配置を読みにくくしたため)
-- `environment` のIDが別のStageのID、Stageの外のスタックとStageで重なるか、論理モデルのビューの名前(`index`・`alarms`・`encryption`、スタックが2つ以上ならmoduleのID)と重なる場合は、生成時に終了コード2で止める。連番は付けない
+- `environment` のIDが別のStageのID、Stageの外のスタックとStageで重なるか、論理モデルのビューの名前(`index`・`alarms`・`encryption`、スタックが2つ以上ならmoduleのID)と重なる場合と、リージョンのないスタックのIDが同じ `environment` の `region` ノードのIDと重なる場合は、生成時に終了コード2で止める。連番は付けない。moduleのIDが `_` と数字で始まるスタックは、点区切りで参照できないのでデプロイビューの `include` に名前を書かない(`<ID>.**` で描かれる)
 - crossRegionReferences は別のスタックを作らない(`Custom::CrossRegionExportWriter`・`Reader` は各スタックの中で隠す)ので、デプロイモデルでも特別に扱わない。CodePipeline の cross-region support stack は普通のスタックとして、manifest のリージョンの `region` ノードに置く
 
 デプロイビューの書き方は [LikeC4のデプロイビュー](https://likec4.dev/dsl/deployment/views/) に従います。

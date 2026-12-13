@@ -226,4 +226,24 @@ describe("deployment model", () => {
       /^manifest\.json artifact Api environment must have the form aws:\/\/<account>\/<region>\./,
     );
   });
+
+  it("stops when a stack without a region has the id of a region node beside it", () => {
+    const run = () =>
+      generate(
+        stagedAssembly({
+          S: { UsEast1: queue(), Web: queue("Q/Resource", "aws://unknown-account/us-east-1") },
+        }),
+      );
+    expect(run).toThrow(InputError);
+    expect(run).toThrow(
+      /^Stack S\/UsEast1 has the LikeC4 id usEast1, which names the node of the region us-east-1 beside it\.\nFix: Rename the stack, or give it a region\./,
+    );
+  });
+
+  it("names no stack whose id starts with _ and a digit in a deployment view, which LikeC4 cannot resolve", async () => {
+    const { model } = generate(stagedAssembly({ S: { "1Api": queue(), Data: queue() } }));
+    expect(model).toContain("    include\n      s,\n      s.data,\n      s.**\n");
+    expect(model).toContain("      instanceOf _1Api.q\n");
+    expect(await errorsOf(model)).toEqual([]);
+  }, 60000);
 });
