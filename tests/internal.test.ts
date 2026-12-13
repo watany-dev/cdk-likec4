@@ -370,7 +370,7 @@ describe("hiding CDK internal handlers", () => {
         properties: { Roles: { unauthenticated: getAtt("LrRole") } },
       },
     });
-    expect(generate(input).model).toContain("attach = resource 'Attach'");
+    expect(generate(input).model).toContain("attach = security 'Attach'");
   });
 
   it("drops a user's reference to a hidden handler without a warning", () => {

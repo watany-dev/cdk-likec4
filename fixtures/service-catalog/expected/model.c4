@@ -12,13 +12,13 @@ specification {
       shape rectangle
     }
   }
-  element module
-  element resource {
+  element management {
     style {
-      color gray
+      color slate
       shape rectangle
     }
   }
+  element module
   element topic {
     style {
       color secondary
@@ -75,7 +75,7 @@ model {
       }
     }
 
-    portfolio = resource 'Portfolio' {
+    portfolio = management 'Portfolio' {
       #generated
       icon aws:service-catalog
       metadata {
@@ -84,7 +84,7 @@ model {
       }
     }
 
-    product = resource 'Product' {
+    product = management 'Product' {
       #generated
       icon aws:service-catalog
       metadata {
