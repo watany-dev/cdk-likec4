@@ -3,32 +3,38 @@ import { isJsonObject } from "./ir.js";
 import type { Json } from "./ir.js";
 import { isAuxiliary } from "./registry.js";
 
-const isCustomResource = (type: string) =>
+export const isCustomResource = (type: string) =>
   type.startsWith("Custom::") || type === "AWS::CloudFormation::CustomResource";
 
 type Name = { readonly ref: string } | { readonly stack: string; readonly output: string };
 
-/** The `Ref`s and the `Fn::GetAtt`s of a nested stack's `Outputs.<key>` inside `value`. */
-function names(value: Json | undefined): Name[] {
-  if (Array.isArray(value)) return value.flatMap(names);
+/**
+ * The `Ref`s and the `Fn::GetAtt`s of a nested stack's `Outputs.<key>` inside `value`; with
+ * `attributes`, the resource of every other `Fn::GetAtt` too.
+ */
+function names(value: Json | undefined, attributes: boolean): Name[] {
+  if (Array.isArray(value)) return value.flatMap((item) => names(item, attributes));
   if (!isJsonObject(value)) return [];
   if (typeof value.Ref === "string") return [{ ref: value.Ref }];
   const [stack, attribute] = Array.isArray(value["Fn::GetAtt"]) ? value["Fn::GetAtt"] : [];
   if (typeof stack === "string" && typeof attribute === "string")
     return attribute.startsWith("Outputs.")
       ? [{ stack, output: attribute.slice("Outputs.".length) }]
-      : [];
-  return Object.values(value).flatMap(names);
+      : attributes
+        ? [{ ref: stack }]
+        : [];
+  return Object.values(value).flatMap((inner) => names(inner, attributes));
 }
 
 /**
- * Logical ids of the custom resources that a resource of a type that is not auxiliary names with
- * `Ref`, by template file (INV-39). A custom resource's `Ref` is its physical id, so such a resource
- * stands for what it creates, such as an EKS cluster of aws-eks.
+ * The resources that a value of a template names with `Ref` (with `attributes`, with `Fn::GetAtt`
+ * of an attribute too), by template file. A name that a nested stack's `Parameters` or `Outputs`
+ * passes on resolves to what the passed value names.
  */
-export function customResourcesNamedByRef(
+export function namedResources(
   templates: readonly StackTemplate[],
-): ReadonlyMap<string, ReadonlySet<string>> {
+  attributes: boolean,
+): (file: string, value: Json | undefined) => (readonly [file: string, resource: CfnResource])[] {
   const byFile = new Map(templates.map((each) => [each.file, each]));
   const resolve = (
     file: string,
@@ -40,7 +46,7 @@ export function customResourcesNamedByRef(
     const next = new Set([...seen, key]);
     const { template, parent } = byFile.get(file) as StackTemplate;
     const through = (into: string, value: Json | undefined) =>
-      names(value).flatMap((inner) => resolve(into, inner, next));
+      names(value, attributes).flatMap((inner) => resolve(into, inner, next));
     if ("ref" in name) {
       const resource = template.resources.find(({ logicalId }) => logicalId === name.ref);
       if (resource !== undefined) return [[file, resource]];
@@ -52,14 +58,25 @@ export function customResourcesNamedByRef(
     const output = child?.template.outputs.find(([key]) => key === name.output);
     return child === undefined || output === undefined ? [] : through(child.file, output[1]);
   };
+  return (file, value) =>
+    names(value, attributes).flatMap((name) => resolve(file, name, new Set()));
+}
+
+/**
+ * Logical ids of the custom resources that a resource of a type that is not auxiliary names with
+ * `Ref`, by template file (INV-39). A custom resource's `Ref` is its physical id, so such a resource
+ * stands for what it creates, such as an EKS cluster of aws-eks.
+ */
+export function customResourcesNamedByRef(
+  templates: readonly StackTemplate[],
+): ReadonlyMap<string, ReadonlySet<string>> {
+  const named = namedResources(templates, false);
   const namedByRef = new Map<string, Set<string>>();
   for (const { file, template } of templates) {
     const passesParameters = new Set(template.nestedStacks.map(([logicalId]) => logicalId));
     for (const { logicalId, type, properties } of template.resources) {
       if (isAuxiliary(type) || passesParameters.has(logicalId)) continue;
-      for (const [targetFile, target] of names(properties).flatMap((name) =>
-        resolve(file, name, new Set()),
-      ))
+      for (const [targetFile, target] of named(file, properties))
         if (isCustomResource(target.type))
           namedByRef.set(
             targetFile,

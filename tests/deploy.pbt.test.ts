@@ -125,7 +125,7 @@ describe("deploy relations", () => {
             text
               .replace(/^ {2}relationship deploy \{\n(?: {4}.*\n)+ {2}\}\n/m, "")
               .replace(/\n {2}tools\.pipeline -\[deploy\]-> \w+ \{\n(?: {4}.*\n)+ {2}\}/g, "")
-              .replace(/\n\n\}\n\nviews/, "\n}\n\nviews");
+              .replace(/\n\n\}\n\n(deployment|views)/, "\n}\n\n$1");
           expect(strip(withActions.model)).toBe(without.model);
           expect(withActions.warnings).toEqual(without.warnings);
         },

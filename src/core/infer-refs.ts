@@ -57,6 +57,7 @@ const REFS: readonly (readonly [EdgeKind, Readonly<Record<string, Ends | readonl
     },
   ],
   ["route", { "AWS::Route53::RecordSet": selfTo("AliasTarget.DNSName") }],
+  ["hosts", { "AWS::ECS::Service": (r) => [at(r, "Cluster"), self(r)] }],
   [
     "uses",
     {

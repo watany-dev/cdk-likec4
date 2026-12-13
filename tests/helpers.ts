@@ -1,3 +1,4 @@
+import { emit } from "../src/core/emit.js";
 import { createHash } from "node:crypto";
 import { parseTree, readAssembly } from "../src/core/assembly.js";
 import type { StackLayout, StackTemplate, Template, TreeNode } from "../src/core/assembly.js";
@@ -29,6 +30,8 @@ export interface TestStack {
   readonly products?: Record<string, TestProduct>;
   /** `properties.stackName` of the stack's artifact. */
   readonly stackName?: string;
+  /** The artifact's `environment`, such as `aws://unknown-account/us-east-1`. */
+  readonly environment?: string;
 }
 
 export interface TestProduct {
@@ -217,6 +220,7 @@ export function stagedAssembly(stages: Record<string, Record<string, TestStack>>
           const artifact = {
             type: "aws:cloudformation:stack",
             displayName: root.path,
+            ...(each.environment === undefined ? {} : { environment: each.environment }),
             properties: {
               templateFile: `${stack}.template.json`,
               ...(each.stackName === undefined ? {} : { stackName: each.stackName }),
@@ -337,4 +341,66 @@ export function attachOnly(input: GenerateInput): {
     before: { ...before, absorbedBy: byLogicalId(model, before, file) },
     after: { ...after, absorbedBy: byLogicalId(model, after, file) },
   };
+}
+
+/** The text that `emit` writes, for tests that read no warnings. */
+export function emitText(...args: Parameters<typeof emit>): string {
+  return emit(...args).text;
+}
+
+/** The output without the deployment model: its node kinds, its `deployment` block and its deployment views. */
+export function logicalPart(model: string): string {
+  return model
+    .replace(/^ {2}deploymentNode \w+\n/gm, "")
+    .replace(/^deployment \{\n[\s\S]*?^\}\n\n/m, "")
+    .replace(/\n\n {2}deployment view \w+ \{\n(?: {4}[^\n]*\n)* {2}\}/g, "");
+}
+
+/**
+ * `model.c4` without CDK's internals: the `internal` elements, the relations with one at an end,
+ * the `relationship` kinds that only those relations used, the `internals` view, and the lines
+ * that keep them out of the other views, and their `instanceOf` lines. For INV-18, which compares the rest byte for byte.
+ */
+export function withoutInternals(model: string): string {
+  const lines = model.split("\n");
+  const internal = new Set<string>();
+  let module = "";
+  for (const line of lines) {
+    module = /^ {2}(\w+) = module /.exec(line)?.[1] ?? module;
+    const id = /^ {4}(\w+) = internal /.exec(line)?.[1];
+    if (id !== undefined) internal.add(`${module}.${id}`);
+  }
+  const kept: string[] = [];
+  let through: string | undefined;
+  for (const line of lines) {
+    if (through !== undefined) {
+      if (line === through) through = undefined;
+      continue;
+    }
+    module = /^ {2}(\w+) = module /.exec(line)?.[1] ?? module;
+    const relation = /^( {2}| {4})(\S+) -\[\w+\]-> (\S+) \{$/.exec(line);
+    const qualified = (ref: string) => (relation?.[1] === "    " ? `${module}.${ref}` : ref);
+    if (line === "  element internal {" || /^ {2}view internals\b/.test(line)) through = "  }";
+    else if (/^ {4}\w+ = internal /.test(line)) through = "    }";
+    else if (relation?.slice(2).some((ref) => internal.has(qualified(ref))) === true)
+      through = `${relation[1]}}`;
+    else if (internal.has(/^ +instanceOf (\S+)$/.exec(line)?.[1] ?? "")) continue;
+    else if (!/^ +exclude .* kind is internal$/.test(line))
+      kept.push(line.replace(/^( +include \*) where kind is not internal$/, "$1"));
+  }
+  const used = new Set(kept.flatMap((line) => /-\[(\w+)\]->/.exec(line)?.[1] ?? []));
+  const rest: string[] = [];
+  for (const line of kept) {
+    if (through !== undefined) {
+      if (line === through) through = undefined;
+      continue;
+    }
+    const kind = /^ {2}relationship (\w+) \{$/.exec(line)?.[1];
+    if (kind !== undefined && !used.has(kind)) through = "  }";
+    else rest.push(line);
+  }
+  return rest
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .replace(/\n\n( {0,2}\})/g, "\n$1");
 }

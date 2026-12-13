@@ -1,11 +1,17 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { TreeNode } from "../src/core/assembly.js";
-import { generate, InputError } from "../src/core/index.js";
-import { hideInternal } from "../src/core/internal.js";
+import { generate as generateAll, InputError } from "../src/core/index.js";
 import type { GenerateInput } from "../src/core/index.js";
+import { hideInternal } from "../src/core/internal.js";
 import type { Json } from "../src/core/ir.js";
 import { CDK_PROVIDER_FQN, isInternalConstruct } from "../src/core/registry.js";
-import { assembly, multiStackAssembly, onlyStack, stagedAssembly } from "./helpers.js";
+import {
+  assembly,
+  multiStackAssembly,
+  onlyStack,
+  stagedAssembly,
+  withoutInternals,
+} from "./helpers.js";
 import type { TestNestedStack, TestResource } from "./helpers.js";
 
 const HEX = "aae0aa3c5b4d4f87b02d85b201efdd8a";
@@ -21,6 +27,11 @@ const getAtt = (id: string): Json => ({ "Fn::GetAtt": [id, "Arn"] });
 const FQNS = {
   [`LogRetention${HEX}`]: CONSTRUCT,
   [AUTO_DELETE]: CDK_PROVIDER_FQN,
+};
+// Hiding leaves the other views as if the handlers were absent; the internals view draws them (INV-42).
+const generate = (input: GenerateInput) => {
+  const result = generateAll(input);
+  return { ...result, model: withoutInternals(result.model) };
 };
 const asm = (resources: Record<string, TestResource>, fqns: Record<string, string> = {}) =>
   assembly(resources, "S", { ...FQNS, ...fqns });
@@ -618,8 +629,8 @@ describe("hideInternal", () => {
     });
     const { tree, template } = onlyStack(input);
     const stack = tree.children.find((child) => child.id === "S") as TreeNode;
-    expect([...hideInternal(stack, template).hidden]).toEqual(["Retention"]);
-    expect([...hideInternal(stack, template, { all: true }).hidden].sort()).toEqual([
+    expect([...hideInternal(stack, template).reasons.keys()]).toEqual(["Retention"]);
+    expect([...hideInternal(stack, template, { all: true }).reasons.keys()].sort()).toEqual([
       "Q",
       "Retention",
     ]);

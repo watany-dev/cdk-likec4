@@ -132,18 +132,58 @@ describe("cdk-likec4 gen", () => {
     expect(await main(["gen", "--bogus"], io)).toBe(2);
     expect(await main(["gen", "--out"], io)).toBe(2);
     expect(err).toHaveLength(5);
-    expect(err[0]).toBe(`cdk-likec4: error: expected the command gen or check, got ""\n${USAGE}`);
+    expect(err[0]).toBe(
+      `cdk-likec4: error: expected the command gen, check or explain, got ""\n${USAGE}`,
+    );
     expect(err[1]).toMatch(/got "lint"/);
     expect(err[2]).toMatch(/got "gen extra"/);
     for (const message of err) expect(message.endsWith(USAGE)).toBe(true);
   });
+  it("explains an element and a relation on stdout and writes nothing", async () => {
+    const assemblyDir = writeTestAssembly();
+    expect(await main(["explain", "s.b", "--assembly", assemblyDir], io)).toBe(0);
+    expect(out).toEqual([
+      "element s.b",
+      "  cdkPath: S/B",
+      "  kind: bucket, from AWS::S3::Bucket",
+      "  icon: aws:simple-storage-service",
+      "  resources (1):",
+      "    B AWS::S3::Bucket at S/B/Resource in S.template.json",
+      "  relations (0):",
+    ]);
+    expect(err).toEqual([]);
+    expect(readdirSync(dir)).toEqual(["cdk.out"]);
+    out.length = 0;
+    expect(await main(["explain", "s.b", "s.b", "--assembly", assemblyDir], io)).toBe(2);
+    expect(err[0]).toMatch(/^cdk-likec4: error: No relation from s\.b to s\.b in model\.c4\./);
+  });
+  it("exits 2 for explain without an id, with three, or with an id that matches nothing", async () => {
+    const assemblyDir = writeTestAssembly();
+    expect(await main(["explain"], io)).toBe(2);
+    expect(await main(["explain", "a", "b", "c"], io)).toBe(2);
+    expect(await main(["explain", "s.bb", "--assembly", assemblyDir], io)).toBe(2);
+    expect(err[0]).toBe(
+      `cdk-likec4: error: explain takes an id, or the two ends of a relation, got 0 arguments\n${USAGE}`,
+    );
+    expect(err[1]).toMatch(/got 3 arguments/);
+    expect(err[2]).toMatch(
+      /^cdk-likec4: error: No element, module or resource matches "s\.bb"\. Did you mean: B, S\/B, s\.b, s\?\nFix: /,
+    );
+    expect(out).toEqual([]);
+  });
   it("documents both commands and all options in the usage text", async () => {
     expect(USAGE.split("\n")).toEqual([
       "Usage: cdk-likec4 <gen|check> [--assembly <dir>] [--out <dir>] [--verbose]",
+      "       cdk-likec4 explain <id> [<to>] [--assembly <dir>]",
       "",
       "  gen               write model.c4 from the cloud assembly",
       "  check             exit 1 if model.c4 differs from what gen would write, or if a .c4 file",
       "                    in the parent of --out has LikeC4 errors; writes nothing",
+      "  explain <id>      print why an element, module or template resource is drawn, folded or",
+      "                    hidden; <id> is a LikeC4 id, a construct path or a logical id",
+      "  explain <from> <to>",
+      "                    print the kind, via, confidence and evidence of the relation from <from>",
+      "                    to <to>; '<from> -> <to>' as one argument works too",
       "  --assembly <dir>  cloud assembly to read (default: cdk.out)",
       "  --out <dir>       directory for model.c4 (default: architecture/generated)",
       "  --verbose         also list each warning that a summary line counts",
@@ -163,7 +203,7 @@ describe("cdk-likec4 gen", () => {
       expect(await main(["deploy"])).toBe(2);
       expect(stdout.mock.calls).toEqual([[`${USAGE}\n`]]);
       expect(stderr.mock.calls).toEqual([
-        [`cdk-likec4: error: expected the command gen or check, got "deploy"\n${USAGE}\n`],
+        [`cdk-likec4: error: expected the command gen, check or explain, got "deploy"\n${USAGE}\n`],
       ]);
     } finally {
       stdout.mockRestore();

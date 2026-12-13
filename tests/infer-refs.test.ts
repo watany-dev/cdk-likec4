@@ -673,3 +673,35 @@ describe("references from #100", () => {
     ]);
   });
 });
+
+describe("references from #110", () => {
+  const service = (path: string, properties: Record<string, Json>): TestResource => ({
+    type: "AWS::ECS::Service",
+    path,
+    properties,
+  });
+
+  it("points a cluster at each service it hosts, and warns about a cluster named outside the stack", () => {
+    const { edges, warnings } = infer({
+      Cluster: { type: "AWS::ECS::Cluster", path: "Cluster/Resource" },
+      Svc: service("Svc/Resource", { Cluster: { Ref: "Cluster" } }),
+      Default: service("Default/Resource", {}),
+      Named: service("Named/Resource", { Cluster: "shared" }),
+    });
+    expect(edges).toEqual([ref("hosts", "Cluster", "Svc", "Svc: AWS::ECS::Service")]);
+    expect(warnings).toEqual([
+      "Reference Named (AWS::ECS::Service): Cluster is not in this stack; no relation inferred.",
+    ]);
+  });
+
+  it("draws no arrow when the service folds into the cluster it is defined in", () => {
+    const { model } = generate(
+      assembly({
+        Cluster: { type: "AWS::ECS::Cluster", path: "Cluster/Resource" },
+        Svc: service("Cluster/Svc/Resource", { Cluster: { Ref: "Cluster" } }),
+      }),
+    );
+    expect(model).toContain("cluster = ecs 'Cluster'");
+    expect(model).not.toMatch(/svc = |-\[hosts\]->/);
+  });
+});
