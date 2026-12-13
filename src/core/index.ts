@@ -3,7 +3,7 @@ import type { AssemblyFiles, StackLayout, TreeNode } from "./assembly.js";
 import { attach } from "./attach.js";
 import { resolveStacks } from "./cross-stack.js";
 import { compare } from "./compare.js";
-import { DEFAULT_CONFIG } from "./config.js";
+import { CONFIDENCES, DEFAULT_CONFIG } from "./config.js";
 import type { Config } from "./config.js";
 import { emit } from "./emit.js";
 import { explain } from "./explain.js";
@@ -354,7 +354,11 @@ function build(
   const libraryUnlisted = unlisted(library);
   const keysUnlisted = unlisted(keys);
   const named = names(merged.stacks, config);
-  const relations = onePerDirection(edges);
+  const lowest = CONFIDENCES.indexOf(config.minConfidence);
+  const relations: Edge[] = [];
+  const undrawn: Edge[] = [];
+  for (const relation of onePerDirection(edges))
+    (CONFIDENCES.indexOf(relation.confidence) >= lowest ? relations : undrawn).push(relation);
   const index = (): ExplainIndex => {
     const fullPaths = new Map<ConstructPath, ConstructPath[]>();
     for (const [full, logical] of merged.logical)
@@ -447,6 +451,8 @@ function build(
         }),
       ),
       relations,
+      undrawn,
+      minConfidence: config.minConfidence,
       resources: resources.sort(
         (a, b) =>
           compare(a.module, b.module) ||

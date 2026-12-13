@@ -1,4 +1,5 @@
 import { InputError } from "./errors.js";
+import type { Confidence } from "./config.js";
 import type { HideReason } from "./internal.js";
 import type { ConstructPath, Edge } from "./ir.js";
 import { maskAccountIds } from "./mask.js";
@@ -73,6 +74,9 @@ export interface ExplainIndex {
   readonly elements: readonly ExplainElement[];
   /** The relations of model.c4, between logical construct paths. */
   readonly relations: readonly Edge[];
+  /** The relations that `relations.minConfidence` of the config leaves out of model.c4. */
+  readonly undrawn: readonly Edge[];
+  readonly minConfidence: Confidence;
   readonly resources: readonly ExplainResource[];
 }
 
@@ -135,8 +139,9 @@ export function explain(index: ExplainIndex, args: readonly string[]): string[] 
     return undefined;
   };
 
+  const known = [...index.relations, ...index.undrawn];
   const relationOf = (from: End, to: End) =>
-    index.relations.find((edge) => edge.from === pathOf(from) && edge.to === pathOf(to));
+    known.find((edge) => edge.from === pathOf(from) && edge.to === pathOf(to));
 
   const endText = (path: ConstructPath) =>
     elementByPath.get(path)?.id ??
@@ -146,7 +151,7 @@ export function explain(index: ExplainIndex, args: readonly string[]): string[] 
     const edge = relationOf(from, to);
     if (edge === undefined) {
       const reverse = relationOf(to, from);
-      const fromHere = index.relations.filter((each) => each.from === pathOf(from));
+      const fromHere = known.filter((each) => each.from === pathOf(from));
       throw notFound(
         `No relation from ${idOf(from)} to ${idOf(to)} in model.c4.`,
         [...(reverse === undefined ? [] : [reverse]), ...fromHere]
@@ -156,6 +161,7 @@ export function explain(index: ExplainIndex, args: readonly string[]): string[] 
     }
     const modules = new Set([moduleOf(from), moduleOf(to)]);
     const ends = new Set([pathOf(from), pathOf(to)]);
+    const drawn = index.relations.includes(edge);
     return [
       `relation ${endText(edge.from)} -[${edge.kind}]-> ${endText(edge.to)}`,
       `  via: ${edge.via}`,
@@ -177,6 +183,12 @@ export function explain(index: ExplainIndex, args: readonly string[]): string[] 
           ),
         ];
       }),
+      ...(drawn
+        ? []
+        : [
+            `  not drawn: confidence ${edge.confidence} is below relations.minConfidence ` +
+              index.minConfidence,
+          ]),
     ];
   };
 

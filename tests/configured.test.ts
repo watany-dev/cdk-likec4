@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import { parseConfig } from "../src/core/config.js";
 import type { UserConfig } from "../src/core/config.js";
-import { explainAssembly, generate, InputError } from "../src/core/index.js";
+import { explainAssembly, explainIndexOf, generate, InputError } from "../src/core/index.js";
 import type { Json } from "../src/core/ir.js";
 import { multiStackAssembly } from "./helpers.js";
 import type { TestResource } from "./helpers.js";
@@ -300,11 +300,38 @@ describe("title and describe", () => {
   });
 });
 
+describe("relations.minConfidence", () => {
+  it("leaves the relations below it out of model.c4, and nothing else", () => {
+    const high = generate(input, config({ relations: { minConfidence: "high" } })).model;
+    expect(plain).toContain("    appService -[connect]-> dbCluster {");
+    expect(high).not.toContain("-[connect]->");
+    expect(high).not.toContain("  relationship connect {");
+    expect(high).toContain("    handler -[write]-> orders {");
+    for (const head of [
+      "    appService = service 'Service' {",
+      "    dbCluster = database 'Cluster' {",
+    ])
+      expect(block(high, head)).toEqual(block(plain, head));
+    expect(generate(input, config({ relations: { minConfidence: "low" } })).model).toBe(plain);
+    expect(generate(input, config({ relations: { minConfidence: "medium" } })).model).toBe(plain);
+  });
+
+  it("keeps the warnings as they are", () => {
+    const shared = multiStackAssembly({
+      S: { resources: { ...API, Q: { type: "AWS::SQS::Queue", path: "Q/Resource" } } },
+    });
+    expect(generate(shared, config({ relations: { minConfidence: "high" } })).warnings).toEqual(
+      generate(shared).warnings,
+    );
+  });
+});
+
 describe("explain with a config", () => {
   const configured = config({
     rename: { Api: "shop", "Api/Handler": "put" },
     title: { "shop.put": "注文ハンドラ" },
     describe: { "shop.put": "注文を受け付ける", shop: "注文 API" },
+    relations: { minConfidence: "high" },
   });
 
   it("finds the renamed ids and not the default ones", () => {
@@ -337,5 +364,34 @@ describe("explain with a config", () => {
       "  cdkPath: Api",
       "  elements (4):",
     ]);
+  });
+
+  it("explains a relation below minConfidence and says why it is not drawn", () => {
+    const drawn = explainAssembly(input, ["api.appService", "api.dbCluster"]);
+    expect(explainAssembly(input, ["shop.appService", "shop.dbCluster"], configured)).toEqual([
+      ...drawn.map((line) => line.replaceAll("api.", "shop.")),
+      "  not drawn: confidence medium is below relations.minConfidence high",
+    ]);
+    expect(drawn.some((line) => line.includes("not drawn"))).toBe(false);
+    const element = explainAssembly(input, ["shop.appService"], configured);
+    expect(element.slice(element.indexOf("  relations (0):"))).toEqual(["  relations (0):"]);
+    expect(explainAssembly(input, ["api.appService"])).toContain(
+      "    -[connect]-> api.dbCluster (security-group, medium)",
+    );
+    expect(
+      failure(() => explainAssembly(input, ["shop.dbCluster", "shop.appService"], configured)),
+    ).toMatch(
+      /^No relation from shop\.dbCluster to shop\.appService in model\.c4\. Did you mean: shop\.appService shop\.dbCluster\?/,
+    );
+  });
+
+  it("indexes the drawn relations and the ones left out apart", () => {
+    const index = explainIndexOf(input, configured);
+    expect(index.relations.map(({ kind }) => kind)).toEqual(["write"]);
+    expect(index.undrawn.map(({ kind, confidence }) => [kind, confidence])).toEqual([
+      ["connect", "medium"],
+    ]);
+    expect(index.minConfidence).toBe("high");
+    expect(explainIndexOf(input).undrawn).toEqual([]);
   });
 });
