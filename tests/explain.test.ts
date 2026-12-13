@@ -32,8 +32,7 @@ const policy = (path: string, role: string, action: string, to: string): TestRes
   },
 });
 
-/** A function that writes to a table, and a LogRetention handler whose role a user grant names. */
-const app: Record<string, TestResource> = {
+const writerAndLogRetention: Record<string, TestResource> = {
   Fn: { type: "AWS::Lambda::Function", path: "Fn/Resource", properties: { Role: arn("FnRole") } },
   FnRole: { type: "AWS::IAM::Role", path: "Fn/ServiceRole/Resource" },
   FnPolicy: policy("Fn/ServiceRole/DefaultPolicy/Resource", "FnRole", "dynamodb:PutItem", "T"),
@@ -53,7 +52,7 @@ const app: Record<string, TestResource> = {
   HGrant: policy("Grant/Resource", "HRole", "dynamodb:GetItem", "T"),
   Loose: { type: "AWS::IAM::Role", path: "Loose/Resource" },
 };
-const input = assembly(app, "S", { [LOG_RETENTION]: "constructs.Construct" });
+const input = assembly(writerAndLogRetention, "S", { [LOG_RETENTION]: "constructs.Construct" });
 
 describe("explain", () => {
   it("shows a relation with its via, confidence, and evidence, and where the evidence is declared", () => {
@@ -91,8 +90,7 @@ describe("explain", () => {
     ]);
   });
 
-  it("lists an element's relations out and in, and leaves out the icon line when no icon fits", () => {
-    // The template lists Fn, FnRole, FnPolicy; explain lists them by construct path.
+  it("lists an element's resources by construct path, its relations, and no icon line when no icon fits", () => {
     expect(explainAssembly(input, ["s.fn"]).slice(4, 8)).toEqual([
       "  resources (3):",
       "    Fn AWS::Lambda::Function at S/Fn/Resource in S.template.json",
@@ -217,6 +215,19 @@ describe("explain", () => {
     expect(explainAssembly(staged, ["Q"]).filter((line) => line.startsWith("  cdkPath"))).toEqual([
       "  cdkPath: Dev/Api/Q/Resource",
       "  cdkPath: Prod/Api/Q/Resource",
+    ]);
+    const sg: Record<string, TestResource> = {
+      Sg: { type: "AWS::EC2::SecurityGroup", path: "Sg/Resource" },
+      Fn: {
+        type: "AWS::Lambda::Function",
+        path: "Fn/Resource",
+        properties: { VpcConfig: { SecurityGroupIds: [arn("Sg")] } },
+      },
+    };
+    const attached = stagedAssembly({ Dev: { Api: { resources: sg } } });
+    expect(explainAssembly(attached, ["Sg"]).slice(-2)).toEqual([
+      "  drawn in: api.fn, the element of the construct Api/Fn (INV-7)",
+      "  folded: the fold put it in Api/Sg (AWS::EC2::SecurityGroup), which attaches to the one element that uses it (INV-19, INV-40)",
     ]);
     expect(explainAssembly(staged, ["Api/Q/Resource"])).toEqual(explainAssembly(staged, ["Q"]));
     expect(explainAssembly(staged, ["Dev/Api"])).toEqual([

@@ -26,8 +26,7 @@ const writer = (id: string, table: string, role: string): Record<string, TestRes
   },
 });
 
-/** Groups of resources that a stack has or lacks together, each folding, hiding or dropping some. */
-const UNITS: Readonly<Record<string, Record<string, TestResource>>> = {
+const RESOURCE_GROUPS: Readonly<Record<string, Record<string, TestResource>>> = {
   table: { T: { type: "AWS::DynamoDB::Table", path: "T/Resource" } },
   writer: writer("W", "T", "WRole"),
   queue: {
@@ -65,7 +64,7 @@ const UNITS: Readonly<Record<string, Record<string, TestResource>>> = {
     },
   },
 };
-const UNIT_NAMES = Object.keys(UNITS);
+const UNIT_NAMES = Object.keys(RESOURCE_GROUPS);
 
 interface Choice {
   readonly units: readonly string[];
@@ -73,11 +72,15 @@ interface Choice {
 }
 
 const stackOf = ({ units, nested }: Choice): TestStack => ({
-  resources: Object.assign({}, ...units.map((unit) => UNITS[unit])),
+  resources: Object.assign({}, ...units.map((unit) => RESOURCE_GROUPS[unit])),
   fqns: { [LOG_RETENTION]: "constructs.Construct" },
   ...(nested.length === 0
     ? {}
-    : { nested: { N: { resources: Object.assign({}, ...nested.map((unit) => UNITS[unit])) } } }),
+    : {
+        nested: {
+          N: { resources: Object.assign({}, ...nested.map((unit) => RESOURCE_GROUPS[unit])) },
+        },
+      }),
 });
 
 describe("explain invariants", () => {

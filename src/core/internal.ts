@@ -29,7 +29,7 @@ function resourcePathOf(stack: TreeNode): (resource: CfnResource) => ConstructPa
   return (resource) => resource.path ?? treePaths.get(resource.logicalId);
 }
 
-/** Why `hideInternal` hid a resource; `explain` prints it. */
+/** Why `hideInternal` hid a resource. */
 export type HideReason =
   /** Below a child of the stack that `INTERNAL_CONSTRUCT_RULES` names. */
   | { readonly rule: "internal-construct"; readonly construct: ConstructPath }
@@ -44,8 +44,6 @@ export type HideReason =
 
 export interface Hidden {
   readonly template: Template;
-  readonly hidden: ReadonlySet<string>;
-  /** Why each logical id of `hidden` is hidden. */
   readonly reasons: ReadonlyMap<string, HideReason>;
 }
 
@@ -73,20 +71,19 @@ export function hideInternal(
     .flatMap((node) => node.children.filter((child) => child.fqn === AWS_CLI_LAYER_FQN))
     .map((layer) => `${layer.path}/`);
   const hidden = new Map<string, HideReason>();
-  // The first rule that hides a resource is its reason.
-  const hide = (resource: CfnResource, reason: HideReason) => {
+  const hideByFirstReason = (resource: CfnResource, reason: HideReason) => {
     if (!hidden.has(resource.logicalId)) hidden.set(resource.logicalId, reason);
   };
   for (const resource of template.resources) {
     const path = pathOf(resource);
     if (all) {
       if (!nested.has(resource.logicalId))
-        hide(resource, { rule: "internal-stack", stack: stack.path });
+        hideByFirstReason(resource, { rule: "internal-stack", stack: stack.path });
       continue;
     }
     const construct = internal.find((prefix) => path?.startsWith(prefix) === true);
     if (construct !== undefined)
-      hide(resource, {
+      hideByFirstReason(resource, {
         rule: "internal-construct",
         construct: constructPath(construct.slice(0, -1)),
       });
@@ -114,7 +111,7 @@ export function hideInternal(
       (users.length > 0 || unusedPartOfDeployment) &&
       users.every(({ logicalId }) => hidden.has(logicalId) || hiddenStacks.has(logicalId))
     )
-      hide(
+      hideByFirstReason(
         used,
         users.length === 0
           ? { rule: "unloaded-deployment-layer" }
@@ -137,14 +134,16 @@ export function hideInternal(
   for (const resource of template.resources) {
     const roles = rolesOfPolicy(resource);
     if (roles.length > 0)
-      hide(resource, { rule: "attached-only-to-hidden", roles: [...new Set(roles)].sort() });
+      hideByFirstReason(resource, {
+        rule: "attached-only-to-hidden",
+        roles: [...new Set(roles)].sort(),
+      });
   }
   return {
     template: {
       ...template,
       resources: template.resources.filter((resource) => !hidden.has(resource.logicalId)),
     },
-    hidden: new Set(hidden.keys()),
     reasons: hidden,
   };
 }

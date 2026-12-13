@@ -163,7 +163,6 @@ export function explainAssembly(input: GenerateInput, args: readonly string[]): 
   return explain(explainIndexOf(input), args);
 }
 
-/** What `explain` reads: the elements and relations of model.c4, and where each resource went. */
 export function explainIndexOf(input: GenerateInput): ExplainIndex {
   return build(input).index();
 }
@@ -197,7 +196,7 @@ function build(input: GenerateInput): {
     const hiddenByFile = new Map<string, ReadonlySet<string>>();
     const reasonsByFile = new Map<string, Hidden["reasons"]>();
     const visible = templates.map((each, index) => {
-      const { template, hidden, reasons } = hideInternal(roots[index] as TreeNode, each.template, {
+      const { template, reasons } = hideInternal(roots[index] as TreeNode, each.template, {
         all: hidesAll[index] === true,
         hiddenStacks: new Set(
           templates.flatMap(({ parent }, child) =>
@@ -205,7 +204,7 @@ function build(input: GenerateInput): {
           ),
         ),
       });
-      hiddenByFile.set(each.file, hidden);
+      hiddenByFile.set(each.file, new Set(reasons.keys()));
       reasonsByFile.set(each.file, reasons);
       pipelinePolicies.set(
         each.file,
@@ -355,7 +354,7 @@ function build(input: GenerateInput): {
                         ? {}
                         : {
                             attachedFrom: {
-                              path: constructPath(`${stackPath}/${foldedInto}`),
+                              path: constructPath(`${module}/${foldedInto}`),
                               type: explained.prefolded.elements.find(
                                 (each) => each.path === foldedInto,
                               )?.primaryType as string,

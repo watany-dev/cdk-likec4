@@ -72,8 +72,7 @@ const USAGE_FIX =
   "Pass an id from model.c4 (<module>.<element>, or the element alone when one module has it), a " +
   "construct path or a logical id; for a relation pass its two ends: explain <from> <to>.";
 
-/** Levenshtein distance, case-insensitive. */
-function distance(a: string, b: string): number {
+function caseInsensitiveLevenshtein(a: string, b: string): number {
   const x = a.toLowerCase();
   const y = b.toLowerCase();
   let row = Array.from({ length: y.length + 1 }, (_, j) => j);
@@ -92,7 +91,6 @@ function distance(a: string, b: string): number {
   return row[y.length] as number;
 }
 
-/** The text after the last `.` or `/`: the element id of `<module>.<element>`, a construct id of a path. */
 const tail = (name: string) =>
   name.slice(Math.max(name.lastIndexOf("."), name.lastIndexOf("/")) + 1);
 
@@ -108,7 +106,10 @@ export function nearest(query: string, names: readonly string[]): string[] {
       const contains = name.toLowerCase().includes(lower);
       const score = contains
         ? 0
-        : Math.min(distance(query, name), distance(tail(query), tail(name)));
+        : Math.min(
+            caseInsensitiveLevenshtein(query, name),
+            caseInsensitiveLevenshtein(tail(query), tail(name)),
+          );
       return { name, score, contains };
     })
     .filter(({ score, contains }) => contains || score <= limit)
@@ -129,22 +130,23 @@ const idOf = (end: End) => ("module" in end ? end.module.id : end.element.id);
 const moduleOf = (end: End) => ("module" in end ? end.module.path : end.element.module);
 
 export function explain(index: ExplainIndex, args: readonly string[]): string[] {
-  const masked = maskAccountIds;
-  // What explain prints is masked, so a name matches as printed or as written in the assembly.
-  const is = (name: string, query: string) => name === query || masked(name) === query;
+  const isRawOrMasked = (name: string, query: string) =>
+    name === query || maskAccountIds(name) === query;
   const isOrUnder = (name: string, query: string) =>
-    is(name, query) || name.startsWith(`${query}/`) || masked(name).startsWith(`${query}/`);
+    isRawOrMasked(name, query) ||
+    name.startsWith(`${query}/`) ||
+    maskAccountIds(name).startsWith(`${query}/`);
   const elementByPath = new Map(index.elements.map((element) => [element.path, element]));
   const shortIds = (element: ExplainElement) => element.id.slice(element.id.indexOf(".") + 1);
   const endNames = [
     ...index.modules.map(({ id }) => id),
-    ...index.elements.flatMap((element) => [element.id, masked(element.path)]),
+    ...index.elements.flatMap((element) => [element.id, maskAccountIds(element.path)]),
   ];
 
   const findEnd = (query: string): End | undefined => {
     const module = index.modules.find(
       ({ id, path, fullPaths }) =>
-        id === query || [path, ...fullPaths].some((each) => is(each, query)),
+        id === query || [path, ...fullPaths].some((each) => isRawOrMasked(each, query)),
     );
     const short = index.elements.filter((element) => shortIds(element) === query);
     if (module !== undefined && short.length > 0)
@@ -156,7 +158,7 @@ export function explain(index: ExplainIndex, args: readonly string[]): string[] 
     const byId = index.elements.find(
       (element) =>
         element.id === query ||
-        [element.path, ...element.fullPaths].some((path) => is(path, query)),
+        [element.path, ...element.fullPaths].some((path) => isRawOrMasked(path, query)),
     );
     if (byId !== undefined) return { element: byId };
     if (short.length > 1)
@@ -200,11 +202,10 @@ export function explain(index: ExplainIndex, args: readonly string[]): string[] 
         const named = index.resources.filter(
           (resource) => resource.logicalId === logicalId && modules.has(resource.module),
         );
-        // A logical id repeats across nested templates and Stages; prefer the ends' own resources.
-        const inEnds = named.filter(
+        const ownedByEnds = named.filter(
           ({ fate }) => fate.drawn === "element" && ends.has(fate.element),
         );
-        const declared = inEnds.length > 0 ? inEnds : named;
+        const declared = ownedByEnds.length > 0 ? ownedByEnds : named;
         return [
           `    - ${evidence}`,
           ...declared.map(
@@ -291,13 +292,16 @@ export function explain(index: ExplainIndex, args: readonly string[]): string[] 
     const byPath = index.resources.filter(
       ({ path, logicalPath }) => isOrUnder(path, query) || isOrUnder(logicalPath, query),
     );
-    const byLogicalId = index.resources.filter(({ logicalId }) => is(logicalId, query));
+    const byLogicalId = index.resources.filter(({ logicalId }) => isRawOrMasked(logicalId, query));
     const resources = byPath.length > 0 ? byPath : byLogicalId;
     if (resources.length === 0)
       throw notFound(`No element, module or resource matches ${JSON.stringify(query)}.`, [
         ...nearest(query, [
           ...endNames,
-          ...index.resources.flatMap(({ logicalId, path }) => [masked(logicalId), masked(path)]),
+          ...index.resources.flatMap(({ logicalId, path }) => [
+            maskAccountIds(logicalId),
+            maskAccountIds(path),
+          ]),
         ]),
       ]);
     return resources.flatMap((resource, i) => [
@@ -308,7 +312,7 @@ export function explain(index: ExplainIndex, args: readonly string[]): string[] 
 
   const pair = args.length === 1 ? RELATION.exec(args[0] as string) : null;
   const [from, to] = pair === null ? args : [pair[1] as string, pair[2] as string];
-  if (to === undefined) return explainOne(from as string).map(masked);
+  if (to === undefined) return explainOne(from as string).map(maskAccountIds);
   const ends = [from as string, to].map((query) => {
     const end = findEnd(query);
     if (end === undefined)
@@ -318,7 +322,7 @@ export function explain(index: ExplainIndex, args: readonly string[]): string[] 
       );
     return end;
   });
-  return explainRelation(ends[0] as End, ends[1] as End).map(masked);
+  return explainRelation(ends[0] as End, ends[1] as End).map(maskAccountIds);
 }
 
 function hiddenText(reason: HideReason): string {

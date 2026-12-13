@@ -1,4 +1,5 @@
-import { readAssembly } from "../src/core/assembly.js";
+import { parseTree, readAssembly } from "../src/core/assembly.js";
+import { withProducts } from "../src/core/extract.js";
 import { explainAssembly, explainIndexOf, generate, maskAccountIds } from "../src/core/index.js";
 import type { GenerateInput } from "../src/core/index.js";
 import { isAuxiliary } from "../src/core/registry.js";
@@ -14,13 +15,12 @@ interface WrittenRelation {
   readonly evidence: readonly string[];
 }
 
-/** Elements (`<module>.<element>` → cdkPath) and relations as model.c4 writes them. */
-export function written(model: string): {
-  readonly elements: ReadonlyMap<string, string>;
+function parseModelC4(model: string): {
+  readonly cdkPathById: ReadonlyMap<string, string>;
   readonly relations: readonly WrittenRelation[];
 } {
   const lines = model.slice(0, model.indexOf("\nviews {")).split("\n");
-  const elements = new Map<string, string>();
+  const cdkPathById = new Map<string, string>();
   const relations: WrittenRelation[] = [];
   let module = "";
   let element: string | undefined;
@@ -30,7 +30,8 @@ export function written(model: string): {
     const elementHead = /^ {4}(\S+) = \S+ '/.exec(line);
     if (elementHead !== null) element = `${module}.${elementHead[1] as string}`;
     const path = /^ {8}cdkPath ('.*')$/.exec(line);
-    if (path !== null && element !== undefined) elements.set(element, unquote(path[1] as string));
+    if (path !== null && element !== undefined)
+      cdkPathById.set(element, unquote(path[1] as string));
     const relation = /^( +)(\S+) -\[(\w+)\]-> (\S+) \{$/.exec(line);
     if (relation === null) continue;
     const inner = (relation[1] as string).length === 4;
@@ -51,23 +52,19 @@ export function written(model: string): {
       evidence: values("evidence"),
     });
   }
-  return { elements, relations };
+  return { cdkPathById, relations };
 }
 
-/**
- * INV-41 for one assembly: the problems found, empty when explain agrees with model.c4 and
- * explains every template resource exactly once.
- */
 export function explainViolations(input: GenerateInput): string[] {
   const problems: string[] = [];
   const { model } = generate(input);
-  const { elements, relations } = written(model);
+  const { cdkPathById, relations } = parseModelC4(model);
   const index = explainIndexOf(input);
-  if (index.elements.length !== elements.size)
-    problems.push(`index has ${index.elements.length} elements, model.c4 ${elements.size}`);
+  if (index.elements.length !== cdkPathById.size)
+    problems.push(`index has ${index.elements.length} elements, model.c4 ${cdkPathById.size}`);
   if (index.relations.length !== relations.length)
     problems.push(`index has ${index.relations.length} relations, model.c4 ${relations.length}`);
-  for (const [id, path] of elements) {
+  for (const [id, path] of cdkPathById) {
     const lines = explainAssembly(input, [id]);
     if (lines[0] !== `element ${id}` || lines[1] !== `  cdkPath: ${path}`)
       problems.push(`explain ${id} starts ${JSON.stringify(lines.slice(0, 2))}`);
@@ -85,18 +82,11 @@ export function explainViolations(input: GenerateInput): string[] {
     if (JSON.stringify(shown) !== JSON.stringify(expected))
       problems.push(`explain ${relation.from} ${relation.to} gives ${JSON.stringify(shown)}`);
   }
-  const { stacks } = readAssembly(input.files);
-  // A Service Catalog product's template is drawn only when it is a ProductStack's (INV-33).
-  const drawnProducts = new Set(index.resources.map(({ file }) => file));
-  const declared = stacks.flatMap(({ templates, products }) =>
-    [
-      ...templates,
-      ...new Map(
-        products.flatMap(({ loads }) =>
-          loads === undefined || !drawnProducts.has(loads.file) ? [] : [[loads.file, loads]],
-        ),
-      ).values(),
-    ].flatMap(({ file, template }) =>
+  const assembly = readAssembly(input.files);
+  const tree = parseTree(assembly.tree);
+  // withProducts decides which product templates are drawn (INV-33), before explain sees them.
+  const declared = assembly.stacks.flatMap((stack) =>
+    withProducts(tree, stack).templates.flatMap(({ file, template }) =>
       template.resources.map((resource) => ({ file, ...resource })),
     ),
   );
