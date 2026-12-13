@@ -440,6 +440,33 @@ describe("emit", () => {
         ].join("\n"),
       );
     });
+    it("puts an element only in the frames of its construct path's ancestors, not in its own construct's frame", () => {
+      const text = emit(
+        [
+          folded([
+            ["Api", "api"],
+            ["Api/Get", "function"],
+            ["Api/Put", "function"],
+            ["Root", "function"],
+          ]),
+        ],
+        [],
+      );
+      expect(indexView(text)).toContain(
+        [
+          "    group 'Stack' {",
+          "      include",
+          "        stack.api,",
+          "        stack.root",
+          "      group 'Api' {",
+          "        include",
+          "          stack.apiGet,",
+          "          stack.apiPut",
+          "      }",
+          "    }",
+        ].join("\n"),
+      );
+    });
     it("orders frames by construct name in code unit order, not by element id", () => {
       const text = emit(
         [

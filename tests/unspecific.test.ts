@@ -64,6 +64,8 @@ describe("isWildcardArn", () => {
       true,
     );
     expect(isWildcardArn("arn:aws:secretsmanager:us-east-1:123456789012:secret:db-*")).toBe(true);
+    // The `+` of `/domainnames/{}+{}` is text: `api-*` matches only `/domainnames/{}`.
+    expect(isWildcardArn("arn:aws:apigateway:us-east-1::/domainnames/api-*")).toBe(true);
   });
 
   it("is false for a named resource, even with a wildcard below it", () => {

@@ -64,6 +64,37 @@ describe("Stages", () => {
       );
     }
   });
+  it("names the first Stage's construct when a later Stage changes a logical element's kind", () => {
+    const api = (type: string) => ({ Api: { resources: { X: { type, path: "X/Resource" } } } });
+    expect(() =>
+      generate(
+        stagedAssembly({
+          Dev: api("AWS::SQS::Queue"),
+          Prod: api("AWS::SQS::Queue"),
+          Test: api("AWS::SNS::Topic"),
+        }),
+      ),
+    ).toThrow(/^Constructs Dev\/Api\/X and Test\/Api\/X are one element of the logical model/);
+  });
+  it("lists a logical element's CloudFormation types over every Stage, sorted", () => {
+    const alarm = { type: "AWS::CloudWatch::Alarm", path: "Q/Alarm/Resource" };
+    const { model } = generate(
+      stagedAssembly({
+        Dev: { Api: { resources: queue() } },
+        Prod: { Api: { resources: { ...queue(), A: alarm } } },
+      }),
+    );
+    expect(model).toContain("        cfnTypes 'AWS::CloudWatch::Alarm, AWS::SQS::Queue'\n");
+  });
+  it("orders modules by logical stack path, whichever Stage holds the stack", () => {
+    const { model } = generate(
+      stagedAssembly({ "": { Beta: { resources: queue() } }, A: { Zeta: { resources: queue() } } }),
+    );
+    expect(model.indexOf("  beta = module 'Beta' {")).toBeGreaterThan(-1);
+    expect(model.indexOf("  beta = module 'Beta' {")).toBeLessThan(
+      model.indexOf("  zeta = module 'Zeta' {"),
+    );
+  });
   it("drops a relation that only links one logical element to itself across Stages", () => {
     const { files } = stagedAssembly({
       Dev: {
@@ -144,6 +175,38 @@ describe("Stages", () => {
       expect(result.warnings).toEqual([unresolved]);
       expect(result.model).not.toContain("-[trigger]->");
     });
+  });
+  it("resolves a logical id in its own template even when an export's name is part of it", () => {
+    const handler = "OrderProcessorFunction1A2B3C4D";
+    const api: TestStack = {
+      resources: {
+        [handler]: { type: "AWS::Lambda::Function", path: "Fn/Resource" },
+        Q: { type: "AWS::SQS::Queue", path: "Q/Resource" },
+        M: {
+          type: "AWS::Lambda::EventSourceMapping",
+          path: "Fn/M/Resource",
+          properties: {
+            FunctionName: { Ref: handler },
+            EventSourceArn: { "Fn::GetAtt": ["Q", "Arn"] },
+          },
+        },
+      },
+    };
+    const exported = (names: readonly string[]): TestStack => ({
+      resources: queue(),
+      outputs: Object.fromEntries(
+        names.map((name, index) => [
+          `O${index}`,
+          { Value: { "Fn::GetAtt": ["Q", "Arn"] }, Export: { Name: name } },
+        ]),
+      ),
+    });
+    const suffixes = Array.from({ length: handler.length - 1 }, (_, index) =>
+      handler.slice(index + 1),
+    );
+    const result = generate(multiStackAssembly({ Api: api, Data: exported(suffixes) }));
+    expect(result).toEqual(generate(multiStackAssembly({ Api: api, Data: exported([]) })));
+    expect(result.model).toContain("    q -[trigger]-> fn {");
   });
   it("asks for nothing but manifest.json before it has it", () => {
     expect(missingFiles({})).toEqual(["manifest.json"]);
@@ -261,6 +324,50 @@ describe("nested stacks", () => {
     expect(model).not.toContain("= resource 'Sub'");
     expect(model.match(/cfnTypes 'AWS::SNS::Subscription, AWS::SNS::Topic'/g)).toHaveLength(2);
     expect(model).toContain("        cdkPath 'S/Inner/Topic'");
+  });
+  it("resolves each template's references to its own resources where logical ids repeat", () => {
+    const alarmed: TestStack["resources"] = {
+      T: { type: "AWS::SNS::Topic", path: "Topic/Resource" },
+      A: {
+        type: "AWS::CloudWatch::Alarm",
+        path: "Alarm/Resource",
+        properties: { AlarmActions: [{ Ref: "T" }] },
+      },
+    };
+    const { model } = generate(
+      multiStackAssembly({ S: { resources: alarmed, nested: { Inner: { resources: alarmed } } } }),
+    );
+    expect(model).toContain("    alarm -[trigger]-> topic {");
+    expect(model).toContain("    innerAlarm -[trigger]-> innerTopic {");
+    expect(model.match(/-\[trigger\]->/g)).toHaveLength(2);
+  });
+  it("counts a hidden nested stack as a user only in its parent's template", () => {
+    const kubectl = "@aws-cdk--aws-eks.KubectlProvider";
+    const { model } = generate(
+      multiStackAssembly({
+        S: {
+          resources: {},
+          nested: {
+            [kubectl]: {
+              fqn: "aws-cdk-lib.aws_eks.KubectlProvider",
+              resources: { Handler: { type: "AWS::Lambda::Function", path: "Handler/Resource" } },
+            },
+            Svc: {
+              resources: {
+                Layer: { type: "AWS::Lambda::LayerVersion", path: "Layer/Resource" },
+                [nestedStackId(kubectl)]: {
+                  type: "AWS::Lambda::Function",
+                  path: "Fn/Resource",
+                  properties: { Layers: [{ Ref: "Layer" }] },
+                },
+              },
+            },
+          },
+        },
+      }),
+    );
+    expect(model).toContain("        cdkPath 'S/Svc/Layer'");
+    expect(model).not.toContain("cdkPath 'S/@aws-cdk--aws-eks.KubectlProvider");
   });
   it("draws property references across nested stacks and merges them across Stages", () => {
     const arn = (id: string): Json => ({ "Fn::GetAtt": [id, "Arn"] });

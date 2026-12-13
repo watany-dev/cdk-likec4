@@ -304,6 +304,61 @@ describe("IAM policy inference", () => {
       "IAM policy FnPolicy: NotAction/NotResource statements are not inferred.",
     ]);
   });
+  it("draws nothing and warns nothing for an Allow statement without actions or resources", () => {
+    expect(
+      infer(
+        base([
+          { Effect: "Allow", Resource: "*" },
+          { Effect: "Allow", Action: "dynamodb:GetItem" },
+          allow([], "*"),
+          allow([], "arn:aws:s3:::elsewhere/*"),
+        ]),
+      ),
+    ).toEqual({ edges: [], triggers: [], warnings: [], cdkPipelines: [], library: [] });
+  });
+  it("skips null statements and actions that are not text", () => {
+    const writes = { "Fn::If": ["Writes", "dynamodb:PutItem", { Ref: "AWS::NoValue" }] };
+    const { edges, warnings } = infer(
+      base([null, allow(["dynamodb:GetItem", writes], arn("Table"))]),
+    );
+    expect(edges.map((e) => [e.from, e.to, e.kind, e.evidence])).toEqual([
+      ["Fn", "Table", "read", ["FnPolicy: dynamodb:GetItem"]],
+    ]);
+    expect(warnings).toEqual([]);
+  });
+  it("takes no principal from a resource that no element holds", () => {
+    const setup = (roleId: string): TestResource => ({
+      type: "Custom::Setup",
+      path: "Setup/Default",
+      properties: {
+        ServiceToken: "arn:aws:lambda:us-east-1:1:function:setup",
+        RoleArn: arn(roleId),
+      },
+    });
+    const shared = base([allow("dynamodb:GetItem", arn("Table"))]);
+    shared.Setup = setup("FnRole");
+    expect(infer(shared).edges.map((e) => [e.from, e.to])).toEqual([["Fn", "Table"]]);
+    expect(
+      infer({
+        SetupRole: role("SetupRole/Resource"),
+        SetupPolicy: policy(
+          "SetupRole/DefaultPolicy/Resource",
+          [allow("dynamodb:GetItem", arn("Table"))],
+          [{ Ref: "SetupRole" }],
+        ),
+        Setup: setup("SetupRole"),
+        Table: { type: "AWS::DynamoDB::Table", path: "Table/Resource" },
+      }),
+    ).toEqual({
+      edges: [],
+      triggers: [],
+      warnings: [
+        "IAM policy SetupPolicy: no element in this stack uses its roles; no relation inferred.",
+      ],
+      cdkPipelines: [],
+      library: [],
+    });
+  });
   it("accepts a single statement object", () => {
     expect(infer(base(allow("dynamodb:GetItem", arn("Table")))).edges.map((e) => e.kind)).toEqual([
       "read",

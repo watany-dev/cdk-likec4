@@ -378,6 +378,62 @@ describe("inferIam with library roles", () => {
     ).toMatchObject({ warnings: [line("Managed"), line("Shared")] });
   });
 
+  it("sums up a library's managed policy that names only library roles in Roles", () => {
+    const { template, absorbedBy } = foldOnly(
+      assembly({
+        ...resources,
+        Managed: {
+          type: "AWS::IAM::ManagedPolicy",
+          path: "Fn/Managed/Resource",
+          properties: {
+            Roles: [{ Ref: "LibRole" }],
+            PolicyDocument: { Statement: [xrayStatement] },
+          },
+        },
+      }),
+    );
+    const managed = { roles: new Set(["LibRole"]), policies: new Set(["Managed", "Shared"]) };
+    expect(inferIam(template, absorbedBy, new Set(), new Map(), managed)).toMatchObject({
+      library: [line("LibRole/Own"), line("Managed")],
+      warnings: [line("Shared")],
+    });
+  });
+
+  it("lists a library role's statements that name a resource type or are not inferred", () => {
+    const own = (statement: Json) =>
+      foldOnly(
+        assembly({
+          ...resources,
+          LibRole: {
+            ...(resources.LibRole as TestResource),
+            properties: {
+              Policies: [{ PolicyName: "Own", PolicyDocument: { Statement: [statement] } }],
+            },
+          },
+        }),
+      );
+    const result = (statement: Json) => {
+      const { template, absorbedBy } = own(statement);
+      return inferIam(template, absorbedBy, new Set(), new Map(), library);
+    };
+    expect(
+      result({ Effect: "Allow", Action: ["xray:PutTraceSegments", "s3:GetObject"], Resource: "*" }),
+    ).toMatchObject({
+      library: [],
+      warnings: [
+        'IAM policy LibRole/Own: Resource "*" for xray:PutTraceSegments, s3:GetObject; no relation inferred.',
+        line("Shared"),
+      ],
+    });
+    expect(result({ Effect: "Allow", NotAction: "s3:DeleteObject", Resource: "*" })).toMatchObject({
+      library: [],
+      warnings: [
+        "IAM policy LibRole/Own: NotAction/NotResource statements are not inferred.",
+        line("Shared"),
+      ],
+    });
+  });
+
   it("lists everything without library roles", () => {
     const { template, absorbedBy } = folded();
     const result = inferIam(template, absorbedBy);

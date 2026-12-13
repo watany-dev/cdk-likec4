@@ -59,9 +59,19 @@ const layouts = (manifest: Json, files: Record<string, Json> = {}) =>
 describe("readAssembly", () => {
   it("finds the single stack and its template", () => {
     const manifest = { version: "55.0.0", artifacts: { Tree: tree, S: stack("Sample") } };
-    expect(layouts(manifest)).toEqual([
+    expect(layouts(manifest)).toStrictEqual([
       { artifactId: "S", stackPath: "Sample", templateFile: "S.template.json" },
     ]);
+  });
+  it("reports the same problem whatever the order of the artifact keys", () => {
+    const outside = (templateFile: string) => ({
+      type: "aws:cloudformation:stack",
+      properties: { templateFile },
+    });
+    const problem = (artifacts: Json) => inputError(() => layouts({ artifacts })).message;
+    const sorted = problem({ A: outside("../a.json"), B: outside("../b.json"), Tree: tree });
+    expect(sorted).toMatch(/points outside the assembly directory/);
+    expect(problem({ Tree: tree, B: outside("../b.json"), A: outside("../a.json") })).toBe(sorted);
   });
   it("lists every stack sorted by stack path", () => {
     const manifest = {
@@ -178,22 +188,37 @@ describe("readAssembly", () => {
       inputError(() => layouts({ artifacts: { S: stack(), Tree: { type: "cdk:tree" } } })).message,
     ).toMatch(/artifact Tree properties must be a JSON object/);
     expect(
+      inputError(() =>
+        layouts({
+          artifacts: { S: stack(), Tree: { type: "cdk:tree", properties: { file: "../t.json" } } },
+        }),
+      ).message,
+    ).toMatch(
+      /^manifest\.json artifact Tree properties\.file \(\.\.\/t\.json\) points outside the assembly directory\./,
+    );
+    expect(
       inputError(() => layouts({ artifacts: { Tree: tree, Dev: { type: "cdk:cloud-assembly" } } }))
         .message,
     ).toMatch(/artifact Dev properties must be a JSON object/);
   });
-  it.each(["/etc/passwd", "../x.json", "a/../../x.json", "C:\\x.json", "..\\x.json", "\\x"])(
-    "refuses files outside the assembly: %s",
-    (file) => {
-      const manifest = {
-        artifacts: {
-          S: { type: "aws:cloudformation:stack", properties: { templateFile: file } },
-          Tree: tree,
-        },
-      };
-      expect(inputError(() => layouts(manifest)).message).toMatch(/points outside/);
-    },
-  );
+  it.each([
+    "/etc/passwd",
+    "../x.json",
+    "a/../../x.json",
+    "C:\\x.json",
+    "..\\x.json",
+    "\\x",
+    "..",
+    "a/../..",
+  ])("refuses files outside the assembly: %s", (file) => {
+    const manifest = {
+      artifacts: {
+        S: { type: "aws:cloudformation:stack", properties: { templateFile: file } },
+        Tree: tree,
+      },
+    };
+    expect(inputError(() => layouts(manifest)).message).toMatch(/points outside/);
+  });
   it.each([".", "./x.json", "a/./x.json", "a//x.json", "a/"])(
     "refuses paths with empty or . segments: %s",
     (file) => {
@@ -203,8 +228,8 @@ describe("readAssembly", () => {
           Dev: { type: "cdk:cloud-assembly", properties: { directoryName: file } },
         },
       };
-      expect(inputError(() => layouts(manifest)).message).toMatch(
-        /has an empty or "\." path segment/,
+      expect(inputError(() => layouts(manifest)).message).toContain(
+        `manifest.json artifact Dev properties.directoryName (${file}) has an empty or "." path segment.`,
       );
     },
   );
@@ -233,7 +258,7 @@ describe("manifestWarnings", () => {
     expect(manifestWarnings({ version: "55.0.0" })).toEqual([]);
     expect(manifestWarnings({ version: "55.12.3" })).toEqual([]);
   });
-  it.each(["56.0.0", "5.0.0", "155.0.0", "x", "55"])("warns for %s", (version) => {
+  it.each(["56.0.0", "5.0.0", "155.0.0", "x", "55", "v55.0.0"])("warns for %s", (version) => {
     expect(manifestWarnings({ version })).toEqual([
       `manifest.json schema version ${version} is not one this generator was checked against (55.x); output may be incomplete.`,
     ]);
@@ -243,11 +268,14 @@ describe("manifestWarnings", () => {
       /version must be a non-empty string/,
     );
     expect(inputError(() => manifestWarnings({ version: "" })).message).toMatch(/version/);
+    expect(inputError(() => manifestWarnings([])).message).toMatch(
+      /^manifest\.json must be a JSON object\./,
+    );
   });
 });
 
 describe("parseTree", () => {
-  it("reads ids, paths, fqns and sorted children", () => {
+  it("reads ids, paths, fqns, logical ids, types and sorted children, skipping non-string values", () => {
     const parsed = parseTree({
       version: "tree-0.1",
       tree: {
@@ -261,12 +289,29 @@ describe("parseTree", () => {
             children: {
               B: { id: "B", path: "S/B", constructInfo: { version: "1" } },
               A: { id: "A", path: "S/A", constructInfo: { fqn: "x.A" } },
+              Q: {
+                id: "Q",
+                path: "S/Q",
+                attributes: {
+                  "aws:cdk:cloudformation:logicalId": "Queue",
+                  "aws:cdk:cloudformation:type": "AWS::SQS::Queue",
+                },
+              },
+              Odd: {
+                id: "Odd",
+                path: "S/Odd",
+                constructInfo: { fqn: 7 },
+                attributes: {
+                  "aws:cdk:cloudformation:logicalId": 1,
+                  "aws:cdk:cloudformation:type": true,
+                },
+              },
             },
           },
         },
       },
     });
-    expect(parsed).toEqual({
+    expect(parsed).toStrictEqual({
       id: "App",
       path: "",
       fqn: "aws-cdk-lib.App",
@@ -277,12 +322,33 @@ describe("parseTree", () => {
           children: [
             { id: "A", path: "S/A", fqn: "x.A", children: [] },
             { id: "B", path: "S/B", children: [] },
+            { id: "Odd", path: "S/Odd", children: [] },
+            {
+              id: "Q",
+              path: "S/Q",
+              logicalId: "Queue",
+              cfnType: "AWS::SQS::Queue",
+              children: [],
+            },
           ],
         },
       ],
     });
   });
+  it("sorts children by path whatever the order of their keys", () => {
+    const paths = (ids: string[]) =>
+      parseTree({
+        tree: {
+          id: "App",
+          path: "",
+          children: Object.fromEntries(ids.map((id) => [id, { id, path: id }])),
+        },
+      }).children.map(({ path }) => path);
+    expect(paths(["A", "B", "C"])).toEqual(["A", "B", "C"]);
+    expect(paths(["C", "B", "A"])).toEqual(["A", "B", "C"]);
+  });
   it("rejects malformed nodes", () => {
+    expect(inputError(() => parseTree(null)).message).toMatch(/^tree\.json must be a JSON object/);
     expect(inputError(() => parseTree({})).message).toMatch(
       /tree\.json node root must be a JSON object/,
     );
@@ -314,7 +380,7 @@ describe("parseTemplate", () => {
       },
       "S.template.json",
     );
-    expect(parsed.resources).toEqual([
+    expect(parsed.resources).toStrictEqual([
       { logicalId: "A", type: "AWS::SNS::Topic", properties: { X: 1 } },
       { logicalId: "B", type: "AWS::S3::Bucket", path: "S/B/Resource", properties: {} },
       { logicalId: "C", type: "AWS::SQS::Queue", properties: {} },

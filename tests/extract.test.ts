@@ -46,7 +46,7 @@ describe("extract", () => {
         },
       },
     };
-    expect(run({ Bucket: { type: "AWS::S3::Bucket", path: "B/Resource" } }, tree)).toEqual({
+    expect(run({ Bucket: { type: "AWS::S3::Bucket", path: "B/Resource" } }, tree)).toStrictEqual({
       schemaVersion: 1,
       stages: ["default"],
       nodes: [
@@ -65,8 +65,11 @@ describe("extract", () => {
     });
   });
   it("stops with a fix when aws:cdk:path metadata is missing", () => {
-    expect(message(() => run({ Bucket: { type: "AWS::S3::Bucket" } }))).toMatch(
-      /^S\.template\.json resource Bucket has no aws:cdk:path metadata, and no construct in tree\.json has its logical id\.\nFix: .*aws:cdk:enable-path-metadata/,
+    expect(message(() => run({ Bucket: { type: "AWS::S3::Bucket" } }))).toBe(
+      "S.template.json resource Bucket has no aws:cdk:path metadata, and no construct in tree.json has its logical id.\n" +
+        "Fix: Synthesize with path metadata enabled: the CDK CLI enables it unless `--no-path-metadata` or " +
+        '`"pathMetadata": false` in cdk.json is set; an App created in code needs the context ' +
+        '`"aws:cdk:enable-path-metadata": true`.',
     );
   });
   it("finds a resource without aws:cdk:path through the logical id in tree.json", () => {
@@ -128,9 +131,41 @@ describe("extract", () => {
         },
       },
     };
-    expect(message(() => run({}, tree))).toMatch(
-      /^Stack S contains the nested stack S\/Wrapper\/Backend, but no template names its template file in aws:asset:path metadata\.\nFix: /,
+    expect(message(() => run({}, tree))).toBe(
+      "Stack S contains the nested stack S/Wrapper/Backend, but no template names its template file in aws:asset:path metadata.\n" +
+        "Fix: Synthesize with asset metadata enabled: the CDK CLI enables it unless `--no-asset-metadata` or " +
+        '`"assetMetadata": false` in cdk.json is set; an App created in code needs the context ' +
+        '`"aws:cdk:enable-asset-metadata": true`.',
     );
+  });
+  it("keeps a construct beside an X.NestedStack construct that holds no AWS::CloudFormation::Stack", () => {
+    const tree = {
+      tree: {
+        id: "App",
+        path: "",
+        children: {
+          S: {
+            id: "S",
+            path: "S",
+            children: {
+              Api: {
+                id: "Api",
+                path: "S/Api",
+                children: { Resource: { id: "Resource", path: "S/Api/Resource" } },
+              },
+              "Api.NestedStack": { id: "Api.NestedStack", path: "S/Api.NestedStack" },
+            },
+          },
+        },
+      },
+    };
+    const model = run({ Bucket: { type: "AWS::S3::Bucket", path: "Api/Resource" } }, tree);
+    expect(model.nodes.map(({ id, level }) => [id, level])).toEqual([
+      ["S", "stack"],
+      ["S/Api", "construct"],
+      ["S/Api.NestedStack", "construct"],
+      ["S/Api/Resource", "resource"],
+    ]);
   });
   it("rejects resources outside the stack or missing from tree.json", () => {
     const input = assembly({ Bucket: { type: "AWS::S3::Bucket", path: "B/Resource" } });
@@ -144,8 +179,9 @@ describe("extract", () => {
         ),
       },
     ];
-    expect(message(() => extract(layout, tree, template("Other/B/Resource")))).toMatch(
-      /resource X has aws:cdk:path Other\/B\/Resource, which is not a construct of stack S in tree\.json\.\nFix: /,
+    expect(message(() => extract(layout, tree, template("Other/B/Resource")))).toBe(
+      "t resource X has aws:cdk:path Other/B/Resource, which is not a construct of stack S in tree.json.\n" +
+        "Fix: Re-run `cdk synth` so that the templates and tree.json come from the same synthesis.",
     );
     expect(message(() => extract(layout, tree, template("SB/Resource")))).toMatch(
       /not a construct/,

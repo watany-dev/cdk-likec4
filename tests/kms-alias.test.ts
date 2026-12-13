@@ -110,6 +110,9 @@ describe("refAliases", () => {
     expect(rewritten({ "Fn::If": ["C", "alias/app", "alias/other"] })).toEqual({
       "Fn::If": ["C", { Ref: "A" }, "alias/other"],
     });
+    expect(rewritten({ "Fn::If": ["C", ["alias/app"], ["alias/other"]] })).toEqual({
+      "Fn::If": ["C", [{ Ref: "A" }], ["alias/other"]],
+    });
     const piece = pseudoJoin({ Ref: "Param" }, "alias/app");
     expect(rewritten({ "Fn::Join": ["", ["alias/app", { Ref: "Param" }]] })).toEqual({
       "Fn::Join": ["", ["alias/app", { Ref: "Param" }]],
