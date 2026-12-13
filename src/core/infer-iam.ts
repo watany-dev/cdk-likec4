@@ -271,6 +271,7 @@ export function inferIam(
           .filter((id) => absorbedBy.get(id) === absorbedBy.get(logicalId)),
       ),
   );
+  const artifactStoreElements = new Set([...artifactStores].map((id) => absorbedBy.get(id)));
   const warnings: string[] = [];
   const cdkPipelines: (readonly [pipeline: ConstructPath, warning: string])[] = [];
   const library: string[] = [];
@@ -369,7 +370,7 @@ export function inferIam(
           );
           continue;
         }
-        if (byName !== undefined)
+        if (byName !== undefined && !artifactStoreElements.has(byName.element))
           for (const from of principals.filter((principal) => principal !== byName.element)) {
             const key = JSON.stringify([from, byName.element]);
             const grant = grants.get(key) ?? newGrant(from, byName.element);

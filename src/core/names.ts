@@ -1,16 +1,21 @@
 import type { Template } from "./assembly.js";
 import { dig } from "./infer-ends.js";
+import { isJsonObject } from "./ir.js";
 import type { ConstructPath, Json } from "./ir.js";
 import { literalText } from "./kms-alias.js";
 
 const NAMED: Readonly<
-  Record<string, { name: string; service: string; arns: readonly string[]; global?: true }>
+  Record<
+    string,
+    { name: string; service: string; arns: readonly string[]; global?: true; catalog?: true }
+  >
 > = {
   "AWS::ECR::Repository": { name: "RepositoryName", service: "ecr", arns: ["repository/{}"] },
   "AWS::Glue::Database": {
     name: "DatabaseInput.Name",
     service: "glue",
     arns: ["database/{}", "table/{}/*"],
+    catalog: true,
   },
   "AWS::S3::Bucket": { name: "BucketName", service: "s3", arns: ["{}", "{}/*"], global: true },
 };
@@ -41,8 +46,32 @@ interface Target extends Place, Named {
 
 const REGION = "\0region\0";
 const ACCOUNT = "\0account\0";
+const PARTITION = "\0partition\0";
 const pseudo = (name: string) =>
-  name === "AWS::Region" ? REGION : name === "AWS::AccountId" ? ACCOUNT : "\0";
+  name === "AWS::Region"
+    ? REGION
+    : name === "AWS::AccountId"
+      ? ACCOUNT
+      : name === "AWS::Partition"
+        ? PARTITION
+        : "\0";
+
+const partitionOf = (region: string | undefined) =>
+  region === undefined
+    ? undefined
+    : region.startsWith("cn-")
+      ? "aws-cn"
+      : region.startsWith("us-gov-")
+        ? "aws-us-gov"
+        : "aws";
+
+/** A Glue database lives in the catalog `CatalogId` names, which is the stack's own account here. */
+function inOwnCatalog(catalogId: Json | undefined, account: string | undefined): boolean {
+  return (
+    (isJsonObject(catalogId) && catalogId.Ref === "AWS::AccountId") ||
+    (catalogId !== undefined && catalogId === account)
+  );
+}
 
 function sameField(
   field: string,
@@ -71,20 +100,35 @@ export function nameLookup(templates: readonly NamedTemplate[]): (referrer: Plac
       const [name] = dig(properties, rule.name.split("."));
       const element = absorbedBy.get(logicalId);
       if (typeof name !== "string" || element === undefined) return [];
+      if (rule.catalog && !inOwnCatalog(properties.CatalogId, place.account)) return [];
       const evidence = `${logicalId}: ${type} ${rule.name} ${name}`;
       return [{ ...place, rule, name, element, evidence }];
     }),
   );
   return (referrer) => (value) => {
     const text = literalText(value, pseudo);
-    const arn = text === undefined ? null : /^arn:[^:]*:([^:]*):([^:]*):([^:]*):(.*)$/s.exec(text);
+    const arn =
+      text === undefined ? null : /^arn:([^:]*):([^:]*):([^:]*):([^:]*):(.*)$/s.exec(text);
     if (arn === null) return undefined;
-    const [, service, region, account, resource] = arn as unknown as [string, ...string[]];
+    const [, partition, service, region, account, resource] = arn as unknown as [
+      string,
+      ...string[],
+    ];
     const found = targets.filter((target) => {
       const together = target.deployGroup === referrer.deployGroup;
       if (
         service !== target.rule.service ||
         !matchesArn(target.rule, target.name, resource as string)
+      )
+        return false;
+      if (
+        !sameField(
+          partition as string,
+          PARTITION,
+          together,
+          partitionOf(referrer.region),
+          partitionOf(target.region),
+        )
       )
         return false;
       if (target.rule.global) return region === "" && account === "";

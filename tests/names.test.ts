@@ -341,4 +341,57 @@ describe("references by name", () => {
       },
     ]);
   });
+
+  it("resolves nothing in another partition, or in a Glue catalog of another account", () => {
+    const bucket = {
+      Logs: {
+        type: "AWS::S3::Bucket",
+        path: "Logs/Resource",
+        properties: { BucketName: "audit-logs" },
+      },
+    };
+    const db = (catalog: Json) => ({
+      Db: {
+        type: "AWS::Glue::Database",
+        path: "Db/Resource",
+        properties: { CatalogId: catalog, DatabaseInput: { Name: "sales" } },
+      },
+    });
+    const count = (resources: Record<string, TestResource>, environment = HERE) =>
+      relations(run({ S: { environment, resources } }).model).length;
+    const glue = "arn:aws:glue:ap-northeast-1:123456789012:database/sales";
+    expect(count({ ...bucket, ...policy("arn:aws:s3:::audit-logs/*", "s3:GetObject") })).toBe(1);
+    expect(count({ ...bucket, ...policy("arn:aws-cn:s3:::audit-logs/*", "s3:GetObject") })).toBe(0);
+    expect(count({ ...db("123456789012"), ...policy(glue, "glue:GetTable") })).toBe(1);
+    expect(count({ ...db({ Ref: "AWS::AccountId" }), ...policy(glue, "glue:GetTable") })).toBe(1);
+    expect(count({ ...db("111111111111"), ...policy(glue, "glue:GetTable") })).toBe(0);
+  });
+
+  it("draws no relation into a pipeline from its artifact store named by ARN, as with a Ref", () => {
+    const resources = (store: Json): Record<string, TestResource> => ({
+      Pipeline: {
+        type: "AWS::CodePipeline::Pipeline",
+        path: "Pipeline/Resource",
+        properties: { ArtifactStore: { Type: "S3", Location: { Ref: "Store" } } },
+      },
+      Store: {
+        type: "AWS::S3::Bucket",
+        path: "Pipeline/Store/Resource",
+        properties: { BucketName: "artifacts" },
+      },
+      ...policy(store, "s3:GetObject"),
+    });
+    const named = run({
+      S: { environment: HERE, resources: resources("arn:aws:s3:::artifacts/*") },
+    });
+    const byRef = run({
+      S: {
+        environment: HERE,
+        resources: resources({ "Fn::Join": ["", [{ "Fn::GetAtt": ["Store", "Arn"] }, "/*"]] }),
+      },
+    });
+    expect(relations(named.model)).toEqual([]);
+    expect(named.model).toBe(byRef.model);
+    expect(named.warnings).toEqual(byRef.warnings);
+  });
 });
