@@ -1227,6 +1227,25 @@ describe("attach: owners in another stack or a traffic swap", () => {
       }),
     );
     expect(elementsOf(model)).toEqual(["A", "A/Db", "A/Group", "B", "B/Db"]);
+    const description = generate(
+      multiStackAssembly({
+        A: {
+          resources: {
+            Group: at("AWS::RDS::DBClusterParameterGroup", "Group/Resource"),
+            Db: at("AWS::RDS::DBCluster", "Db/Resource", {
+              DBClusterParameterGroupName: ref("Group"),
+            }),
+          },
+          outputs: { Group: exported("Group") },
+        },
+        B: {
+          resources: {
+            Db: at("AWS::RDS::DBCluster", "Db/Resource", { Description: imported("Group") }),
+          },
+        },
+      }),
+    );
+    expect(elementsOf(description.model)).toEqual(["A", "A/Db", "B", "B/Db"]);
   });
 
   it("keeps both target groups of an ECS service's blue/green pair", () => {
@@ -1244,11 +1263,21 @@ describe("attach: owners in another stack or a traffic swap", () => {
             ],
           }),
           Green: at("AWS::ElasticLoadBalancingV2::TargetGroup", "Green/Resource"),
+          Solo: at("AWS::ElasticLoadBalancingV2::TargetGroup", "Solo/Resource"),
+          SoloRule: at("AWS::ElasticLoadBalancingV2::ListenerRule", "Lb/Listener/Solo/Resource", {
+            Actions: [{ Type: "forward", TargetGroupArn: ref("Solo") }],
+          }),
+          Sg: at("AWS::EC2::SecurityGroup", "Sg/Resource"),
           Service: at("AWS::ECS::Service", "Service/Resource", {
+            NetworkConfiguration: { AwsvpcConfiguration: { SecurityGroups: [ref("Sg")] } },
             LoadBalancers: [
               {
                 TargetGroupArn: ref("Tg"),
                 AdvancedConfiguration: { AlternateTargetGroupArn: ref("Green") },
+              },
+              {
+                TargetGroupArn: ref("Sg"),
+                AdvancedConfiguration: { AlternateTargetGroupArn: ref("Sg") },
               },
             ],
           }),
