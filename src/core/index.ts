@@ -1,6 +1,6 @@
 import { manifestWarnings, parseTree, readAssembly } from "./assembly.js";
 import type { AssemblyFiles, StackLayout, TreeNode } from "./assembly.js";
-import { attach, sharedAcrossStacks } from "./attach.js";
+import { attachAcrossStages, sharedAcrossStacks } from "./attach.js";
 import { resolveStacks } from "./cross-stack.js";
 import { compare } from "./compare.js";
 import { CONFIDENCES, DEFAULT_CONFIG } from "./config.js";
@@ -29,7 +29,7 @@ import type { ConstructPath, Edge } from "./ir.js";
 import { InputError } from "./errors.js";
 import { maskAccountIds } from "./mask.js";
 import { names } from "./naming.js";
-import type { Name } from "./naming.js";
+import type { Name, Names } from "./naming.js";
 import { nameLookup } from "./names.js";
 import type { Place } from "./names.js";
 import { isInternalConstruct } from "./registry.js";
@@ -87,6 +87,9 @@ function onePerDirection(edges: readonly Edge[]): Edge[] {
   return [...taken.values()];
 }
 
+const logicalStackPath = ({ stackPath, stagePath }: StackLayout) =>
+  constructPath(stagePath === undefined ? stackPath : stackPath.slice(stagePath.length + 1));
+
 /**
  * Stacks with the same path below their Stage are one stack of the logical model: its elements are
  * the union over the Stages. Returns the merged stacks by stack path, and each element's logical
@@ -107,9 +110,7 @@ function mergeStages(
   const logical = new Map<ConstructPath, ConstructPath>();
   for (const { layout, folded, containers: drawn } of stacks) {
     const { stagePath, stackName } = layout;
-    const stackPath = constructPath(
-      stagePath === undefined ? folded.stackPath : folded.stackPath.slice(stagePath.length + 1),
-    );
+    const stackPath = logicalStackPath(layout);
     if (stagePath === undefined && stackName !== undefined) stackNames.set(stackPath, stackName);
     logical.set(folded.stackPath, stackPath);
     const elements = merged.get(stackPath) ?? new Map();
@@ -189,6 +190,16 @@ export function generate(input: GenerateInput, config: Config = DEFAULT_CONFIG):
   return build(input, config).result;
 }
 
+/** The ids without rename; the renamed ids when a construct has no default id, which only rename gives it. */
+function defaultNames(stacks: Parameters<typeof names>[0], naming: Names): Names {
+  try {
+    return names(stacks, DEFAULT_CONFIG);
+  } catch (error) {
+    if (error instanceof InputError) return naming;
+    throw error;
+  }
+}
+
 /**
  * The lines that `cdk-likec4 explain` prints for `args`: one element, module or resource query, or
  * the two ends of a relation. Throws `InputError` with near candidates when nothing matches.
@@ -225,7 +236,7 @@ function build(
     ...withProducts(tree, stack),
   }));
   const shared = sharedAcrossStacks(drawn.flatMap(({ templates }) => templates));
-  const stacks = drawn.map(({ layout, templates }) => {
+  const prepared = drawn.map(({ layout, templates }) => {
     const scoped = scopeTemplates(layout, tree, templates);
     const roots = scoped.map(({ root }) => root);
     const internalNestedStacks = roots.flatMap((root) =>
@@ -260,16 +271,25 @@ function build(
     });
     const model = extract(layout, tree, visible);
     const prefolded = fold(model);
-    const { folded, uses } = attach(
-      prefolded,
-      visible.map(({ file, template, parent }) => ({
+    return { layout, templates, scoped, visible, hiddenByFile, reasonsByFile, model, prefolded };
+  });
+  const attached = attachAcrossStages(
+    prepared.map(({ layout, visible, model, prefolded }) => ({
+      logicalModule: logicalStackPath(layout),
+      folded: prefolded,
+      templates: visible.map(({ file, template, parent }) => ({
         file,
         template,
         paths: resourcePaths(model, file),
         parent,
       })),
-      shared,
-    );
+    })),
+    shared,
+  );
+  const stacks = prepared.map((prepare, i) => {
+    const { layout, templates, scoped, visible, hiddenByFile, reasonsByFile, model, prefolded } =
+      prepare;
+    const { folded, uses } = attached[i] as (typeof attached)[number];
     const inside = internals(
       folded,
       templates.map((each, index) => ({
@@ -475,6 +495,7 @@ function build(
     }),
   );
   const naming = names(merged.stacks, config);
+  const plain = defaultNames(merged.stacks, naming);
   const lowest = CONFIDENCES.indexOf(config.minConfidence);
   const relations: Edge[] = [];
   const undrawn: Edge[] = [];
@@ -562,9 +583,11 @@ function build(
     return {
       modules: merged.stacks.flatMap(({ stackPath, containers }) => {
         const { id, title, description } = naming.modules.get(stackPath) as Name;
+        const plainId = (plain.modules.get(stackPath) as Name).id;
         return [
           {
             id,
+            defaultId: plainId,
             title,
             description,
             path: stackPath,
@@ -575,6 +598,7 @@ function build(
             const name = naming.elements.get(path) as Name;
             return {
               id: `${id}.${name.id}`,
+              defaultId: `${plainId}.${(plain.elements.get(path) as Name).id}`,
               title: name.title,
               description: name.description,
               path,
@@ -590,6 +614,7 @@ function build(
           const { id, title, description } = naming.elements.get(path) as Name;
           return {
             id: `${(naming.modules.get(stackPath) as Name).id}.${id}`,
+            defaultId: `${(plain.modules.get(stackPath) as Name).id}.${(plain.elements.get(path) as Name).id}`,
             title,
             description,
             path,

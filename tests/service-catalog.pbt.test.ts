@@ -115,7 +115,7 @@ describe("Service Catalog product invariants", () => {
             drawn.elements.map(({ path }) => idOf(path)),
           );
           const withoutIds = (index: typeof drawn) =>
-            index.elements.map(({ id: _id, ...rest }) => rest);
+            index.elements.map(({ id: _id, defaultId: _default, ...rest }) => rest);
           expect(withoutIds(drawn)).toEqual(withoutIds(baseline));
           expect(drawn.relations).toEqual([
             ...PRODUCT_STACKS.map((place) => ({
@@ -133,6 +133,7 @@ describe("Service Catalog product invariants", () => {
           expect(drawn.modules.filter(({ of }) => of !== undefined)).toEqual(
             PRODUCT_STACKS.map((place) => ({
               id: `s.${toId(place)}`,
+              defaultId: `s.${toId(place)}`,
               path: `S/${place}`,
               fullPaths: [`S/${place}`],
               of: "S",

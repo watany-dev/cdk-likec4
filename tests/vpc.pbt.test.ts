@@ -208,7 +208,7 @@ describe("VPC frames", () => {
     );
   });
 
-  it("INV-50: VPC frames change only the views: each element whose placing properties name subnets of one VPC is in that VPC's frame, in the frame of its subnets' tier when they share one", () => {
+  it("INV-51: VPC frames change only the views: each element whose placing properties name subnets of one VPC is in that VPC's frame, in the frame of its subnets' tier when they share one", () => {
     const placements = fc.array(fc.subarray([...TIERS]), { minLength: 1, maxLength: 5 });
     fc.assert(
       fc.property(placements, (functions) => {

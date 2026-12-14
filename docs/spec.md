@@ -272,7 +272,8 @@ construct の木で決めた要素のうち、単独では構成を説明しな�
 - プロパティ名は `Ref`・`Fn::GetAtt`・`Fn::Sub` のすぐ上の名前で見る(`NetworkConfiguration.AwsvpcConfiguration.SecurityGroups` は `SecurityGroups`)。`Fn::Join`・`Fn::If` などは、それを持つプロパティの名前を引き継ぐ。SG ingress・egress の `SourceSecurityGroupId` などは使う側に数えない
 - ECS タスクを実行するターゲットの `EcsParameters`(EventBridge ルールの `Targets[]`、Scheduler のスケジュールの `Target`)では、`TaskDefinitionArn` 以外の参照(`NetworkConfiguration.AwsVpcConfiguration.SecurityGroups` など)はターゲットではなく実行するタスク定義の要素が使う、と数える。タスクの SG はタスクが通信に使うため。`TaskDefinitionArn` が指すタスク定義がちょうど1つでなければ(リテラルの ARN、`Fn::If` で2つを切り替えるなど)ターゲットを持つ要素が使う、と数える。`TaskDefinitionArn` 自身は今までどおりターゲットを持つ要素が使う
 - 使う要素がちょうど1つで、それが所有者になれる型のときだけ畳む。0個か2個以上(SG の共有、サービスとスケジュール実行の両方が使うタスク定義など)なら要素のまま残す。使う要素が付属物で、それ自身も畳まれるなら、畳まれる先をたどった最後の要素に畳む(ASG が自分で作る SG は、使う要素の LaunchConfiguration・LaunchTemplate ごと ASG に入る)。たどる先が輪になる付属物は要素のまま残す。使う要素は畳まれた先の要素に置き換えて数え直し、畳まれる付属物が増えなくなるまで繰り返す(LaunchTemplate とそれを使うインスタンスの両方が指す SG は、使う要素が1つになるのでインスタンスに畳む)
-- 判定はスタックごとに行う。他スタックが `Fn::ImportValue` で使っていても数えない。NestedStack を含むスタックでは、`Parameters`・`Outputs` を通る参照を、渡した値がちょうど1つの要素を指すときその要素への参照として数える(NestedStack を普通の construct にした図と同じにするため。INV-22)。Stage ごとのスタックは Stage ごとに畳んでから統合する
+- 判定はスタックごとに行う。他スタックが `Fn::ImportValue` で使っていても数えない。NestedStack を含むスタックでは、`Parameters`・`Outputs` を通る参照を、渡した値がちょうど1つの要素を指すときその要素への参照として数える(NestedStack を普通の construct にした図と同じにするため。INV-22)。Stage ごとのスタックも Stage ごとに判定し、同じ論理 module のスタックの間で判定を揃える(下の項目)
+- 同じ論理 module のスタック(Stage ごとのスタックと、Stage の外の同じ名前のスタック)の間で、付属物の行き先が食い違えば、すべてのスタックで箱のまま残す。どのスタックでも同じ要素に畳まれるときだけ畳む。1つの Stage で持ち主が決まっても、別の Stage で決まらないなら、論理モデルの付属物の持ち主は確実に1つとは言えないため(issue #133、INV-50)。箱に残すと別の付属物の行き先が変わることがあるので、食い違いがなくなるまで繰り返し、そのあと、畳んでも行き先が揃う付属物は畳み直す(起動テンプレートだけが使う SG は、起動テンプレートを残せば全 Stage で起動テンプレートに畳む)。揃えるのは関係の推論の前なので、関係、`uses`、`explain` の行き先、デプロイモデルの `instanceOf` は、すべて揃えた後の要素で作る。Stage を除いた和集合の assembly と比べると、ある Stage でだけ使う要素がない付属物(Stage によって CodeDeploy の有無が違い、ECS Service がタスク定義を指さないなど)は、和集合では畳まれるがここでは箱になる
 - 畳んだ要素の吸収リソースは所有者の要素に移り、関係もそこに付け替わる。所有者の kind・icon は変えない
 - `ApplicationLoadBalancedFargateService` では、タスク定義とサービスの SG がサービスの要素に入り、タスクロールの IAM 関係はサービスから出る
 - 共有された付属物(規則に `drawUsers` を付けた SG と LaunchTemplate)が要素のまま残るときは、`incoming` のプロパティで指す各要素(使う要素。畳まれていれば畳まれる先の要素)→ 付属物の要素へ、kind `uses`・via `ref`・確度 high の関係を出す(INV-35)。根拠は指したリソースの `<logicalId>: <CloudFormationの型>`(ECS ターゲットの SG なら、使う要素はタスク定義、根拠はターゲットを持つルール)。使う要素が1つで畳まれた付属物からは出さない。同じ向きに SG の規則の `connect` もあれば、確度の高い `uses` を残す。見せ方は使う要素の数や SG の規則の相手の数で切り替えない(SG を消して `connect` を使う要素に張り替える案は、相手と使う要素の掛け算で矢印が増えるため採らない)。要素の ID は畳み込みの前と同じ
@@ -313,7 +314,7 @@ TargetGroup とパラメータグループ・オプショングループは、1�
 - 入れ替えの設定は `registry.ts` の `TRAFFIC_SWAPS` で、CodeDeploy の DeploymentGroup の `LoadBalancerInfo` と、ECS Service の `LoadBalancers[]` のうち `AdvancedConfiguration.AlternateTargetGroupArn` を持つ項目の2つ。その項目では `TargetGroupArn` と `AlternateTargetGroupArn` の両方を数える。入れ替えの設定が指す TargetGroup は、Listener が今指している側も含めて箱のまま残す。片方だけを畳むと、対の片側だけが図から消えるため
 - 2つ以上の LoadBalancer の Listener が指すもの、どの Listener も指さないもの(Listener を L1 で別の construct に置いたときを含む)も箱のまま残す
 - 判定はスタックごとに行うが、TargetGroup とパラメータグループ・オプショングループに限り、ほかのスタックが `Fn::ImportValue` で指す参照も数える。数えるのは、入れ替えの設定と、規則が数えるプロパティ(TargetGroup なら Listener・ListenerRule の `TargetGroupArn`)。ほかのスタックの Listener やクラスタや DeploymentGroup が指すものは箱のまま残す。ほかのスタックの ECS Service が `TargetGroupArn` で登録するだけなら畳む
-- Stage ごとに畳んでから統合するので、Stage によって入れ替えの設定の有無が違うと、同じ TargetGroup が箱と畳み込みの両方で描かれる。ほかの付属物と同じ既存の制約
+- Stage によって入れ替えの設定の有無が違う TargetGroup は、すべての Stage で箱のまま残す(INV-50)
 - パラメータグループは、`DBClusterParameterGroupName`・`DBParameterGroupName`・`DBInstanceParameterGroupName` で指す DBCluster・DBInstance の要素がちょうど1つのとき、その要素に畳む。Aurora のクラスタとその中のインスタンスが同じグループを指すときは、インスタンスがクラスタの要素にあるので1つと数える。RDS・Neptune・DocumentDB で同じ。RDS の `OptionGroup` は `OptionGroupName` で指す要素で同じく数える
 - 所有者になれるのは同じサービスのクラスタ・インスタンスだけ。DocumentDB のグループを Neptune のクラスタが指すような、サービスをまたぐ参照では畳まない。同じサービスのパラメータグループとオプショングループは1つの construct にあっても畳む
 - 名前の文字列(`TargetGroupName` のリテラルなど)や construct ID では判定しない。パラメータグループの名前をリテラルで書いたクラスタは数えない
@@ -438,7 +439,7 @@ TargetGroup とパラメータグループ・オプショングループは、1�
 
 - VPCへの配置を表す参照(SG・ALB・TargetGroupの `VpcId`、ALB・ASG・Instance・ECS Service・FSx・DBSubnetGroupのサブネット)は、参照の表(`REFS`)に載せず、関係も警告も作らない。配置は呼び出しでもデータの流れでもなく、この章の向き(呼び出す側 → 呼び出される側)に当たらないため。VPCの中の要素すべてからVPCへ矢印を引くと、図がその矢印で埋まるためでもある。付属物の畳み込みがNetworkAclの `VpcId` を読むのは、NetworkAclをVPCに畳むためで、関係は作らない
 - そのためVPCの要素は、ほかの推論の関係(FlowLogの `LogDestination` のbucketへの `write` など)だけでつながり、それもなければ矢印のない箱になる(FlowLogの先が補助型のロググループの場合など)。これは正しい出力とする
-- どの要素がどのVPC・サブネットにあるかは、関係ではなくmoduleのビューのVPCの枠とサブネットの層の枠で見せる(7章「VPCの枠」、INV-50)
+- どの要素がどのVPC・サブネットにあるかは、関係ではなくmoduleのビューのVPCの枠とサブネットの層の枠で見せる(7章「VPCの枠」、INV-51)
 
 **セキュリティグループの規則からの推論(P1の実装)**
 
@@ -577,7 +578,7 @@ views {
   - 枠が1つでもあれば、スタック自身も `group '<スタック名>'` の枠にし、スタック直下の要素と、1つだけで枠にならない要素(BLEAのserverless-apiの `Datastore/Table` など)をその中に直接置く。LikeC4は要素の箱の中に `group` を描かないため、moduleの箱をビューから `exclude <module>` で外し、同じタイトルの枠で置き換える。スタック直下の要素を「その他」の枠に入れないのは、名前のない枠が意味を持たないため
   - 枠が1つもできないビュー(すべての要素がスタック直下にある、constructごとに1つずつ、すべてが1つのconstructの下に枠を分けずに並ぶなど)は今までどおり `include *` だけで、moduleの箱を描く
   - 枠の `include` は要素のIDの辞書順、枠はconstructの名前の辞書順に並べ、1要素1行で書く。`alarms`・`encryption`、スタックが2つ以上のときの `index` には枠を作らない(`internals` はmoduleごとの枠だけを作る)
-- VPCの枠(INV-50): moduleのビューでは、VPCに置かれる要素を、construct pathの枠ではなくVPCの枠に入れる。VPCは要素の箱(IGW・NAT・ルートテーブルなどを畳んだもの)としては中身を表さず、中のリソースを囲む境界なので、枠で描く。枠はビューにだけ書き、要素のID・`model` の中身・関係・警告は変えない
+- VPCの枠(INV-51): moduleのビューでは、VPCに置かれる要素を、construct pathの枠ではなくVPCの枠に入れる。VPCは要素の箱(IGW・NAT・ルートテーブルなどを畳んだもの)としては中身を表さず、中のリソースを囲む境界なので、枠で描く。枠はビューにだけ書き、要素のID・`model` の中身・関係・警告は変えない
   - 要素がどのVPCにあるかは、置き場所を表すプロパティ(`src/core/infer-placement.ts` の表)がテンプレートの参照(`Ref`・`Fn::GetAtt`・`Fn::ImportValue`、NestedStackの `Parameters`・`Outputs`。ほかの推論と同じ解決)で指すサブネットとVPCだけから決める。サブネットはALB・ASG・Instance・ECS Service・Lambdaの `VpcConfig`・DBSubnetGroup・FSx・EFSのMountTarget・VPCEndpoint・NatGatewayなど、サブネットを持たないものはSG・TargetGroup・VPCEndpointの `VpcId`。SSMパラメータの値や出力にサブネットのIDを渡すだけの参照は数えない。名前やタグからは決めない
   - 要素の置き場所は、畳み込んだリソース(付属物のSGなど)の置き場所の和。指すサブネットとVPCがすべて1つのVPCの要素に畳まれるときだけ、その要素のVPCの枠に入る。2つ以上のVPCを指す要素と、置き場所のプロパティの値に、assemblyのサブネット・VPCに解決しない値(リテラルのサブネットID、解決しない `Fn::ImportValue` など)を1つでも持つ要素は、どのVPCの枠にも入らない。`AWS::EC2::VPC` を持つ要素自身は、自分のVPCの枠の直下に入る
   - サブネットの層は、ルートテーブルの既定ルート(`0.0.0.0/0`・`::/0`)で決める。インターネットゲートウェイへのルートがあれば `Public subnets`、ほかの先(NAT・Transit Gatewayなど)だけなら `Private subnets`、既定ルートがなければ `Isolated subnets`。要素の指すサブネットがすべて同じ層のときだけ、その層の枠に入る。層の違うサブネットを指す要素(とVPCの要素自身)は、VPCの枠の直下に入る
@@ -642,9 +643,9 @@ views {
 - `<id>` は次の順で探す。module のID、`<module>.<要素>`、construct path(`cdkPath`。Stageの中ならStageから始まるpathも)、1つのmoduleにしかない要素のID、リソースのconstruct path(Stageから始まるpathでも、Stageを除いたpathでもよい。その下のリソースすべて)、logicalId(一致するリソースすべて。ネストしたスタックやStageで同じlogicalIdがあれば複数)。要素のIDが2つ以上のmoduleにあるとき、moduleのIDがほかのmoduleの要素のIDと同じときはエラーにする
 - 関係: `model.c4` の関係と同じ kind・via・confidence・evidence を同じ順で出す。evidenceの先頭のlogicalIdが両端のmoduleのテンプレートにあれば、その型・construct path・テンプレートを添える(両端の要素に入ったリソースがあればそれだけを、なければmoduleの中で一致したものすべて)。同じ向きの関係は `model.c4` と同じく1本だけで、優先順で負けた推論は出さない。設定の `relations.minConfidence` より確度が低く `model.c4` に描かない関係も同じ行で出し、最後に `  not drawn: confidence <確度> is below relations.minConfidence <最小>` を足す(終了コード0)
 - 要素: `cdkPath`、設定の `title`・`describe` があればその `title:`・`description:` の行、kind を決めた型、アイコン、要素に入ったリソース(logicalId・型・construct path・テンプレート。付属物として畳まれたものは畳まれる前の要素)、出入りする関係(kind・via・confidence。`model.c4` に描くものだけ)
-- module: `cdkPath`、設定の `title`・`describe` があればその行、要素のID
+- module: `cdkPath`、設定の `title`・`describe` があればその行、要素のID(`model.c4` と同じく rename の後のIDの辞書順)
 - リソース: 次のどれか1つ。要素に入った(fold で入った要素と、付属物として畳まれたならその前の要素)、CDKが足すハンドラとして隠した(5章「CDK内部リソースを隠す規則」のどの規則か。construct、ネストしたスタック、使うのが隠したリソースだけ、読み込まれないレイヤー、隠したロールにだけ付くポリシー)、要素のない補助型、NestedStack の `AWS::CloudFormation::Stack`。kind `internal` の要素(INV-42)に入ったリソースは、隠した理由があればそれと、入った要素を出す
-- IDは設定の `rename` の後のもの。renameした要素とmoduleは、既定のIDでは見つからない
+- IDは設定の `rename` の後のもの。renameした要素とmoduleは既定のIDでは見つからず、既定のID(`<module>.<要素>` でも要素のIDだけでも)を渡すと、近い候補の代わりに `"<既定のID>" is no id in model.c4: the config renames it to <新しいID>.` を出して終了コード2で止まる
 - 一致するものがなければ、IDの末尾(`.` か `/` の後)も比べた編集距離で近い候補を最大5件添えて終了コード2で止まる
 - 出力は決定的で、account IDをマスクする(マスクした `************` のpathでも探せる)。出すのはIRと生成の途中結果が持つ情報だけで、プロパティの参照からの関係のevidenceはリソースの `<logicalId>: <型>` なので、どのプロパティかは出さない
 - 警告は出さない(`gen --verbose` で見る)

@@ -1,3 +1,4 @@
+import { compare } from "./compare.js";
 import { InputError } from "./errors.js";
 import type { Confidence } from "./config.js";
 import type { HideReason } from "./internal.js";
@@ -15,6 +16,8 @@ function attachInvariants(type: string): string {
 export interface ExplainModule {
   /** LikeC4 id, as in model.c4. */
   readonly id: string;
+  /** The id without the config's rename. */
+  readonly defaultId: string;
   readonly title: string | undefined;
   readonly description: string | undefined;
   /** Logical stack path: a Stage's stacks of the same path are one module. */
@@ -26,6 +29,8 @@ export interface ExplainModule {
 
 export interface ExplainElement {
   /** `<module>.<element>`, as a view of model.c4 names it. */
+  /** The id without the config's rename. */
+  readonly defaultId: string;
   readonly id: string;
   readonly title: string | undefined;
   readonly description: string | undefined;
@@ -114,6 +119,18 @@ export function explain(index: ExplainIndex, args: readonly string[]): string[] 
     ...index.elements.flatMap((element) => [element.id, maskAccountIds(element.path)]),
   ];
 
+  const missing = (query: string, what: string, names: readonly string[]): InputError => {
+    const renamed = [...index.modules, ...index.elements]
+      .filter(({ defaultId }) => defaultId === query || defaultId.endsWith(`.${query}`))
+      .map(({ id }) => id);
+    return renamed.length === 0
+      ? notFound(`${what} ${JSON.stringify(query)}.`, nearest(query, names))
+      : new InputError(
+          `${JSON.stringify(query)} is no id in model.c4: the config renames it to ${renamed.join(", ")}.`,
+          `Pass the id after rename: ${renamed.join(", ")}.`,
+        );
+  };
+
   const findEnd = (query: string): End | undefined => {
     const module = index.modules.find(
       ({ id, path, fullPaths }) =>
@@ -201,11 +218,13 @@ export function explain(index: ExplainIndex, args: readonly string[]): string[] 
   ];
 
   const explainModule = (module: ExplainModule): string[] => {
-    const elements = index.elements.filter((element) =>
-      module.of === undefined
-        ? element.module === module.path
-        : element.path.startsWith(`${module.path}/`),
-    );
+    const elements = index.elements
+      .filter((element) =>
+        module.of === undefined
+          ? element.module === module.path
+          : element.path.startsWith(`${module.path}/`),
+      )
+      .sort((a, b) => compare(a.id, b.id));
     return [
       `module ${module.id}`,
       `  cdkPath: ${module.path}`,
@@ -293,13 +312,11 @@ export function explain(index: ExplainIndex, args: readonly string[]): string[] 
     const byLogicalId = index.resources.filter(({ logicalId }) => isRawOrMasked(logicalId, query));
     const resources = byPath.length > 0 ? byPath : byLogicalId;
     if (resources.length === 0)
-      throw notFound(`No element, module or resource matches ${JSON.stringify(query)}.`, [
-        ...nearest(query, [
-          ...endNames,
-          ...index.resources.flatMap(({ logicalId, path }) => [
-            maskAccountIds(logicalId),
-            maskAccountIds(path),
-          ]),
+      throw missing(query, "No element, module or resource matches", [
+        ...endNames,
+        ...index.resources.flatMap(({ logicalId, path }) => [
+          maskAccountIds(logicalId),
+          maskAccountIds(path),
         ]),
       ]);
     return resources.flatMap((resource, i) => [
@@ -313,11 +330,7 @@ export function explain(index: ExplainIndex, args: readonly string[]): string[] 
   if (to === undefined) return explainOne(from as string).map(maskAccountIds);
   const ends = [from as string, to].map((query) => {
     const end = findEnd(query);
-    if (end === undefined)
-      throw notFound(
-        `No element or module matches ${JSON.stringify(query)}.`,
-        nearest(query, endNames),
-      );
+    if (end === undefined) throw missing(query, "No element or module matches", endNames);
     return end;
   });
   return explainRelation(ends[0] as End, ends[1] as End).map(maskAccountIds);
