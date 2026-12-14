@@ -677,7 +677,6 @@ describe("relations of one direction across Stages", () => {
 
 describe("accessories whose Stages disagree (INV-50)", () => {
   const ref = (id: string): Json => ({ Ref: id });
-  /** A load balancer forwarding to the target group Blue, which the service registers in. */
   const web = (swap: boolean): Record<string, TestResource> => ({
     Lb: { type: "AWS::ElasticLoadBalancingV2::LoadBalancer", path: "Lb/Resource" },
     Http: {
@@ -746,6 +745,38 @@ describe("accessories whose Stages disagree (INV-50)", () => {
     );
     expect(model).toContain("    alias = resource 'Alias' {");
     expect(model).not.toContain("AWS::KMS::Alias, AWS::KMS::Key");
+  });
+
+  it("folds a security group into its launch template when only the template's Stages disagree", () => {
+    const app = (instances: readonly string[]): Record<string, TestResource> => ({
+      Sg: { type: "AWS::EC2::SecurityGroup", path: "Sg/Resource" },
+      Lt: {
+        type: "AWS::EC2::LaunchTemplate",
+        path: "Lt/Resource",
+        properties: { LaunchTemplateData: { SecurityGroupIds: [ref("Sg")] } },
+      },
+      ...Object.fromEntries(
+        instances.map((name): [string, TestResource] => [
+          name,
+          {
+            type: "AWS::EC2::Instance",
+            path: `${name}/Resource`,
+            properties: { LaunchTemplate: { LaunchTemplateId: ref("Lt") } },
+          },
+        ]),
+      ),
+    });
+    const staged = generate(
+      stagedAssembly({
+        Dev: { App: { resources: app(["A"]) } },
+        Prod: { App: { resources: app(["A", "B"]) } },
+      }),
+    );
+    const plain = generate(multiStackAssembly({ App: { resources: app(["A", "B"]) } }));
+    expect(logicalPart(staged.model)).toBe(logicalPart(plain.model));
+    expect(staged.model).toContain(
+      "        cfnTypes 'AWS::EC2::LaunchTemplate, AWS::EC2::SecurityGroup'",
+    );
   });
 
   it("draws Stages that agree as the Stage-less assembly, folding the target group into its load balancer", () => {

@@ -2217,7 +2217,6 @@ describe("generator invariants", () => {
   );
 
   type AttachSpec = (typeof attachStackArb extends fc.Arbitrary<infer T> ? T : never)[number];
-  /** Resources for `specs`: each in its own construct or a part of an earlier one, naming others by `refs`. */
   const attachResources = (specs: readonly AttachSpec[]): Record<string, TestResource> => {
     const resources: Record<string, TestResource> = {};
     specs.forEach((spec, i) => {
@@ -2411,8 +2410,7 @@ describe("generator invariants", () => {
       }),
       { minLength: 2, maxLength: 3 },
     );
-    // A security group that one function uses in Dev and two use in Prod.
-    const sharedInProd: [AttachSpec[], boolean[][][]] = [
+    const oneUserInS0TwoInS1: [AttachSpec[], boolean[][][]] = [
       [
         { type: "AWS::EC2::SecurityGroup", inside: undefined, refs: [{ key: "Other", to: 0 }] },
         {
@@ -2459,7 +2457,7 @@ describe("generator invariants", () => {
         }
         for (const seen of fates.values()) expect(seen.size).toBe(1);
       }),
-      { examples: [sharedInProd] },
+      { examples: [oneUserInS0TwoInS1] },
     );
   });
 

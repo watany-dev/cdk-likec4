@@ -263,7 +263,7 @@ function build(
   });
   const attached = attachAcrossStages(
     prepared.map(({ layout, visible, model, prefolded }) => ({
-      module: logicalStackPath(layout),
+      logicalModule: logicalStackPath(layout),
       folded: prefolded,
       templates: visible.map(({ file, template, parent }) => ({
         file,
