@@ -1,4 +1,5 @@
 import { mkdtempSync, rmSync } from "node:fs";
+import { BUILD_THE_ARN, NAME_THE_RESOURCE } from "../src/core/infer-iam.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { App, Stack } from "aws-cdk-lib";
@@ -66,6 +67,7 @@ function synthApp(): string {
     inlinePolicies: { Inline: new PolicyDocument({ statements: [xray()] }) },
   });
   own.addToPolicy(statement("ecr:GetAuthorizationToken", "*"));
+  own.addToPolicy(statement("kms:Decrypt", `arn:aws:kms:us-east-1:${env.account}:key/*`));
   new Function(stack, "Uses", {
     ...lambda,
     role: own,
@@ -95,11 +97,13 @@ function synthApp(): string {
 describe("warnings on roles that library constructs create", () => {
   const outdir = synthApp();
   const generated = () => generate(loadAssembly(outdir));
-  const iam = (id: string, rest: string) => `IAM policy ${id}: ${rest}; no relation inferred.`;
+  const iam = (id: string, rest: string) =>
+    `IAM policy ${id}: ${rest}; no relation inferred. ${rest.startsWith("Resource") ? NAME_THE_RESOURCE : BUILD_THE_ARN}`;
 
-  it("sums up the unspecific ones on the library's role, its own statements and the user's", () => {
+  it('sums up Resource "*" for actions that take no resource on any role, and wildcard ARNs on the library\'s role', () => {
     const { warnings, unlisted } = generated();
     expect(unlisted).toEqual([
+      iam("Extra6C4EAC05", 'Resource "*" for sts:GetCallerIdentity'),
       iam(
         "FnServiceRoleDefaultPolicyC6A839BF",
         'Resource "*" for xray:PutTraceSegments, xray:PutTelemetryRecords',
@@ -108,13 +112,18 @@ describe("warnings on roles that library constructs create", () => {
         "FnServiceRoleDefaultPolicyC6A839BF",
         'resource "arn:aws:kms:us-east-1:************:key/*" is not in this stack',
       ),
+      iam("GroupNestedDefaultPolicy0DF8E5E1", 'Resource "*" for logs:CreateLogDelivery'),
+      iam("Managed658ACE2E", 'Resource "*" for s3:ListAllMyBuckets'),
+      iam("Own30425842/Inline", 'Resource "*" for xray:PutTraceSegments, xray:PutTelemetryRecords'),
+      iam("OwnDefaultPolicy498E40D6", 'Resource "*" for ecr:GetAuthorizationToken'),
       "Reference TopicBFC7AF6E (AWS::SNS::Topic): KmsMasterKeyId is not in this stack; no relation inferred.",
     ]);
     expect(warnings).toContain(
-      "IAM warnings on roles that library constructs create are not listed (2); their statements " +
-        'name no specific resource (Resource "*" for actions that take no resource, or ARNs with a ' +
-        "wildcard in the resource name). They come from the constructs, and from any such statement " +
-        "your code adds to those roles (addToRolePolicy, rolePolicyStatements, grants). Run with " +
+      "IAM warnings on statements that name no specific resource are not listed (7); they are " +
+        'Resource "*" for actions that take no resource, on any role, and ARNs with a wildcard in ' +
+        "the resource name, on roles that library constructs create. Those actions take only " +
+        'Resource "*", and those ARNs come from the constructs and from any such statement your ' +
+        "code adds to their roles (addToRolePolicy, rolePolicyStatements, grants). Run with " +
         "--verbose to list them.",
     );
     expect(warnings).toContain(
@@ -123,18 +132,17 @@ describe("warnings on roles that library constructs create", () => {
     );
   });
 
-  it("lists the user's roles and policies, and what names a resource or takes one", () => {
+  it("lists what names a resource or takes one, and wildcard ARNs on the user's roles", () => {
     expect(generated().warnings.filter((warning) => warning.startsWith("IAM policy"))).toEqual([
-      iam("Extra6C4EAC05", 'Resource "*" for sts:GetCallerIdentity'),
       iam("FnServiceRoleDefaultPolicyC6A839BF", 'Resource "*" for s3:GetObject'),
       iam(
         "FnServiceRoleDefaultPolicyC6A839BF",
         'resource "arn:aws:s3:::other-bucket/*" is not in this stack',
       ),
-      iam("GroupNestedDefaultPolicy0DF8E5E1", 'Resource "*" for logs:CreateLogDelivery'),
-      iam("Managed658ACE2E", 'Resource "*" for s3:ListAllMyBuckets'),
-      iam("Own30425842/Inline", 'Resource "*" for xray:PutTraceSegments, xray:PutTelemetryRecords'),
-      iam("OwnDefaultPolicy498E40D6", 'Resource "*" for ecr:GetAuthorizationToken'),
+      iam(
+        "OwnDefaultPolicy498E40D6",
+        'resource "arn:aws:kms:us-east-1:************:key/*" is not in this stack',
+      ),
     ]);
   });
 
@@ -165,13 +173,14 @@ describe("the same warning text from two stacks", () => {
     const role = new Role(worker, "ServiceRole", {
       assumedBy: new ServicePrincipal("lambda.amazonaws.com"),
     });
-    role.addToPolicy(xray());
+    const wildcard = () => statement("kms:Decrypt", `arn:aws:kms:us-east-1:${env.account}:key/*`);
+    role.addToPolicy(wildcard());
     new Function(worker, "Fn", { ...lambda, role });
-    new Function(new Stack(app, "B", { env }), "Worker", { ...lambda, tracing: Tracing.ACTIVE });
+    new Function(new Stack(app, "B", { env }), "Worker", lambda).addToRolePolicy(wildcard());
     app.synth();
     const { warnings, unlisted } = generate(loadAssembly(outdir));
     expect(warnings).toEqual([
-      'IAM policy WorkerServiceRoleDefaultPolicyAE71B5FA: Resource "*" for xray:PutTraceSegments, xray:PutTelemetryRecords; no relation inferred.',
+      `IAM policy WorkerServiceRoleDefaultPolicyAE71B5FA: resource "arn:aws:kms:us-east-1:************:key/*" is not in this stack; no relation inferred. ${BUILD_THE_ARN}`,
     ]);
     expect(unlisted).toEqual([]);
   });
@@ -295,10 +304,10 @@ describe("libraryIam on construct trees", () => {
 });
 
 const arn = (id: string): Json => ({ "Fn::GetAtt": [id, "Arn"] });
-const xrayStatement: Json = {
+const wildcardStatement: Json = {
   Effect: "Allow",
-  Action: ["xray:PutTraceSegments"],
-  Resource: "*",
+  Action: ["kms:Decrypt"],
+  Resource: "arn:aws:kms:us-east-1:123456789012:key/*",
 };
 
 describe("inferIam with library roles", () => {
@@ -312,7 +321,7 @@ describe("inferIam with library roles", () => {
       type: "AWS::IAM::Role",
       path: "Fn/ServiceRole/Resource",
       properties: {
-        Policies: [{ PolicyName: "Own", PolicyDocument: { Statement: [xrayStatement] } }],
+        Policies: [{ PolicyName: "Own", PolicyDocument: { Statement: [wildcardStatement] } }],
       },
     },
     UserRole: { type: "AWS::IAM::Role", path: "UserRole/Resource" },
@@ -320,7 +329,7 @@ describe("inferIam with library roles", () => {
       type: "AWS::IAM::Policy",
       path: "Fn/ServiceRole/DefaultPolicy/Resource",
       properties: {
-        PolicyDocument: { Statement: [xrayStatement] },
+        PolicyDocument: { Statement: [wildcardStatement] },
         Roles: [{ Ref: "LibRole" }, { Ref: "UserRole" }],
       },
     },
@@ -328,12 +337,12 @@ describe("inferIam with library roles", () => {
   const folded = () => foldOnly(assembly(resources));
   const library = { roles: new Set(["LibRole"]), policies: new Set(["Shared"]) };
   const line = (id: string) =>
-    `IAM policy ${id}: Resource "*" for xray:PutTraceSegments; no relation inferred.`;
+    `IAM policy ${id}: resource "arn:aws:kms:us-east-1:123456789012:key/*" is not in this stack; no relation inferred. ${BUILD_THE_ARN}`;
 
   it("sums up a library role's inline policy, but not a policy that a user role shares", () => {
     const { template, absorbedBy } = folded();
     const result = inferIam(template, absorbedBy, new Set(), new Map(), library);
-    expect(result.library).toEqual([line("LibRole/Own")]);
+    expect(result.unspecificWarnings).toEqual([line("LibRole/Own")]);
     expect(result.warnings).toEqual([line("Shared")]);
   });
 
@@ -341,8 +350,43 @@ describe("inferIam with library roles", () => {
     const { template, absorbedBy } = folded();
     const own = { roles: new Set(["LibRole", "UserRole"]), policies: new Set<string>() };
     const result = inferIam(template, absorbedBy, new Set(), new Map(), own);
-    expect(result.library).toEqual([line("LibRole/Own")]);
+    expect(result.unspecificWarnings).toEqual([line("LibRole/Own")]);
     expect(result.warnings).toEqual([line("Shared")]);
+  });
+
+  it('sums up Resource "*" for actions that take no resource on a user role too', () => {
+    const user = foldOnly(
+      assembly({
+        Fn: {
+          type: "AWS::Lambda::Function",
+          path: "Fn/Resource",
+          properties: { Role: arn("UserRole") },
+        },
+        UserRole: { type: "AWS::IAM::Role", path: "UserRole/Resource" },
+        Grant: {
+          type: "AWS::IAM::Policy",
+          path: "Grant/Resource",
+          properties: {
+            PolicyDocument: {
+              Statement: [
+                { Effect: "Allow", Action: ["xray:PutTraceSegments"], Resource: "*" },
+                {
+                  Effect: "Allow",
+                  Action: ["xray:PutTraceSegments", "s3:GetObject"],
+                  Resource: "*",
+                },
+              ],
+            },
+            Roles: [{ Ref: "UserRole" }],
+          },
+        },
+      }),
+    );
+    const result = inferIam(user.template, user.absorbedBy);
+    const star = (actions: string) =>
+      `IAM policy Grant: Resource "*" for ${actions}; no relation inferred. ${NAME_THE_RESOURCE}`;
+    expect(result.unspecificWarnings).toEqual([star("xray:PutTraceSegments")]);
+    expect(result.warnings).toEqual([star("xray:PutTraceSegments, s3:GetObject")]);
   });
 
   it("sums up a library's managed policy that only library roles attach through ManagedPolicyArns", () => {
@@ -362,14 +406,14 @@ describe("inferIam with library roles", () => {
           Managed: {
             type: "AWS::IAM::ManagedPolicy",
             path: "Fn/Managed/Resource",
-            properties: { PolicyDocument: { Statement: [xrayStatement] } },
+            properties: { PolicyDocument: { Statement: [wildcardStatement] } },
           },
         }),
       );
     const managed = { roles: new Set(["LibRole"]), policies: new Set(["Managed", "Shared"]) };
     const lib = attached(["LibRole"]);
     expect(inferIam(lib.template, lib.absorbedBy, new Set(), new Map(), managed)).toMatchObject({
-      library: [line("Managed")],
+      unspecificWarnings: [line("Managed")],
       warnings: [line("Shared")],
     });
     const shared = attached(["LibRole", "UserRole"]);
@@ -387,14 +431,14 @@ describe("inferIam with library roles", () => {
           path: "Fn/Managed/Resource",
           properties: {
             Roles: [{ Ref: "LibRole" }],
-            PolicyDocument: { Statement: [xrayStatement] },
+            PolicyDocument: { Statement: [wildcardStatement] },
           },
         },
       }),
     );
     const managed = { roles: new Set(["LibRole"]), policies: new Set(["Managed", "Shared"]) };
     expect(inferIam(template, absorbedBy, new Set(), new Map(), managed)).toMatchObject({
-      library: [line("LibRole/Own"), line("Managed")],
+      unspecificWarnings: [line("LibRole/Own"), line("Managed")],
       warnings: [line("Shared")],
     });
   });
@@ -419,14 +463,14 @@ describe("inferIam with library roles", () => {
     expect(
       result({ Effect: "Allow", Action: ["xray:PutTraceSegments", "s3:GetObject"], Resource: "*" }),
     ).toMatchObject({
-      library: [],
+      unspecificWarnings: [],
       warnings: [
-        'IAM policy LibRole/Own: Resource "*" for xray:PutTraceSegments, s3:GetObject; no relation inferred.',
+        `IAM policy LibRole/Own: Resource "*" for xray:PutTraceSegments, s3:GetObject; no relation inferred. ${NAME_THE_RESOURCE}`,
         line("Shared"),
       ],
     });
     expect(result({ Effect: "Allow", NotAction: "s3:DeleteObject", Resource: "*" })).toMatchObject({
-      library: [],
+      unspecificWarnings: [],
       warnings: [
         "IAM policy LibRole/Own: NotAction/NotResource statements are not inferred.",
         line("Shared"),
@@ -437,7 +481,7 @@ describe("inferIam with library roles", () => {
   it("lists everything without library roles", () => {
     const { template, absorbedBy } = folded();
     const result = inferIam(template, absorbedBy);
-    expect(result.library).toEqual([]);
+    expect(result.unspecificWarnings).toEqual([]);
     expect(result.warnings).toEqual([line("LibRole/Own"), line("Shared")]);
   });
 });

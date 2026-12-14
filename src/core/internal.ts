@@ -1,5 +1,5 @@
 import type { CfnResource, Template, TreeNode } from "./assembly.js";
-import { PRINCIPAL_PROPERTY, referencedIds } from "./infer-iam.js";
+import { POLICY_TYPES, PRINCIPAL_PROPERTY, referencedIds } from "./infer-iam.js";
 import type { LibraryIam } from "./infer-iam.js";
 import { NESTED_STACK_FQN, PRODUCT_STACK_FQN, STACK_FQN } from "./extract.js";
 import { constructPath } from "./ir.js";
@@ -10,8 +10,6 @@ import {
   CDK_PIPELINES_ROLES,
   isInternalConstruct,
 } from "./registry.js";
-
-const POLICY_TYPES: readonly string[] = ["AWS::IAM::Policy", "AWS::IAM::ManagedPolicy"];
 
 const HIDDEN_WHEN_ONLY_HIDDEN_REFER_THROUGH: ReadonlyMap<string, RegExp> = new Map([
   ["AWS::IAM::Role", PRINCIPAL_PROPERTY],
