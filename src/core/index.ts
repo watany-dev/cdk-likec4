@@ -1,6 +1,6 @@
 import { manifestWarnings, parseTree, readAssembly } from "./assembly.js";
 import type { AssemblyFiles, StackLayout, TreeNode } from "./assembly.js";
-import { attach } from "./attach.js";
+import { attach, sharedAcrossStacks } from "./attach.js";
 import { resolveStacks } from "./cross-stack.js";
 import { compare, elementIdOf, emit, moduleIdOf } from "./emit.js";
 import { explain } from "./explain.js";
@@ -189,6 +189,7 @@ function build(input: GenerateInput): {
     layout: stack.layout,
     ...withProducts(tree, stack),
   }));
+  const shared = sharedAcrossStacks(drawn.flatMap(({ templates }) => templates));
   const stacks = drawn.map(({ layout, templates }) => {
     const scoped = scopeTemplates(layout, tree, templates);
     const roots = scoped.map(({ root }) => root);
@@ -232,6 +233,7 @@ function build(input: GenerateInput): {
         paths: resourcePaths(model, file),
         parent,
       })),
+      shared,
     );
     const inside = internals(
       folded,

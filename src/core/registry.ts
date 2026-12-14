@@ -1,4 +1,5 @@
-import type { EdgeKind } from "./ir.js";
+import { isJsonObject } from "./ir.js";
+import type { EdgeKind, Json, JsonObject } from "./ir.js";
 
 export type ElementKind =
   | "function"
@@ -253,6 +254,8 @@ export interface AttachRule {
   readonly owners: readonly string[];
   readonly outgoing?: readonly string[];
   readonly incoming?: readonly string[];
+  readonly incomingFrom?: readonly string[];
+  readonly soleOwner?: true;
   readonly drawUsers?: true;
   readonly foldsOnlyWith?: readonly string[];
 }
@@ -296,7 +299,7 @@ export const PART_RULES: readonly PartRule[] = [
       "AWS::ApiGatewayV2::RouteResponse",
       "AWS::ApiGatewayV2::Stage",
     ],
-    domainMappings: ["AWS::ApiGatewayV2::ApiMapping"],
+    domainMappings: ["AWS::ApiGatewayV2::ApiMapping", "AWS::ApiGatewayV2::RoutingRule"],
   },
   {
     parentId: "ApiId",
@@ -313,7 +316,50 @@ export const PART_RULES: readonly PartRule[] = [
     ],
     domainMappings: ["AWS::AppSync::DomainNameApiAssociation"],
   },
+  {
+    parentId: "FileSystemId",
+    parents: ["AWS::FSx::FileSystem"],
+    parts: ["AWS::FSx::DataRepositoryAssociation", "AWS::FSx::StorageVirtualMachine"],
+    domainMappings: [],
+  },
+  {
+    parentId: "StorageVirtualMachineId",
+    parents: ["AWS::FSx::StorageVirtualMachine"],
+    parts: ["AWS::FSx::Volume"],
+    domainMappings: [],
+  },
+  {
+    parentId: "VolumeId",
+    parents: ["AWS::FSx::Volume"],
+    parts: ["AWS::FSx::S3AccessPointAttachment", "AWS::FSx::Snapshot"],
+    domainMappings: [],
+  },
 ];
+
+const serviceOf = (type: string) => type.split("::")[1];
+
+const serviceRules = (rule: PartRule) =>
+  PART_RULES.filter(
+    ({ parents }) => serviceOf(parents[0] as string) === serviceOf(rule.parents[0] as string),
+  );
+
+const RDS_PARAMETER_GROUPS = ["AWS::RDS::DBClusterParameterGroup", "AWS::RDS::DBParameterGroup"];
+const TARGET_GROUP = "AWS::ElasticLoadBalancingV2::TargetGroup";
+
+const asList = (value: Json | undefined): readonly Json[] =>
+  Array.isArray(value) ? value : value === undefined ? [] : [value];
+
+/** Blue/Green settings that swap traffic between the target groups they name. */
+export const TRAFFIC_SWAPS: Readonly<Record<string, (properties: JsonObject) => readonly Json[]>> =
+  {
+    "AWS::CodeDeploy::DeploymentGroup": (properties) => asList(properties.LoadBalancerInfo),
+    "AWS::ECS::Service": (properties) =>
+      asList(properties.LoadBalancers).flatMap((entry) => {
+        if (!isJsonObject(entry) || !isJsonObject(entry.AdvancedConfiguration)) return [];
+        const alternate = entry.AdvancedConfiguration.AlternateTargetGroupArn;
+        return alternate === undefined ? [] : [entry.TargetGroupArn ?? null, alternate];
+      }),
+  };
 
 export const ATTACH_RULES: readonly AttachRule[] = [
   {
@@ -359,12 +405,37 @@ export const ATTACH_RULES: readonly AttachRule[] = [
     owners: ["AWS::AutoScaling::AutoScalingGroup"],
     outgoing: ["AutoScalingGroupName"],
   },
-  ...PART_RULES.flatMap(({ parentId, parents, parts, domainMappings }) =>
-    parts.map((accessory): AttachRule => ({
+  ...RDS_PARAMETER_GROUPS.map((accessory): AttachRule => ({
+    accessory,
+    soleOwner: true,
+    owners: ["AWS::RDS::DBCluster", "AWS::RDS::DBInstance"],
+    incoming: [
+      "DBClusterParameterGroupName",
+      "DBParameterGroupName",
+      "DBInstanceParameterGroupName",
+    ],
+    foldsOnlyWith: RDS_PARAMETER_GROUPS,
+  })),
+  {
+    accessory: TARGET_GROUP,
+    soleOwner: true,
+    owners: ["AWS::ElasticLoadBalancingV2::LoadBalancer"],
+    incoming: ["TargetGroupArn"],
+    incomingFrom: [
+      "AWS::ElasticLoadBalancingV2::Listener",
+      "AWS::ElasticLoadBalancingV2::ListenerRule",
+    ],
+    foldsOnlyWith: [TARGET_GROUP],
+  },
+  ...PART_RULES.flatMap((rule) =>
+    rule.parts.map((accessory): AttachRule => ({
       accessory,
-      owners: parents,
-      outgoing: [parentId],
-      foldsOnlyWith: [...parts, ...domainMappings],
+      owners: serviceRules(rule).flatMap(({ parents }) => parents),
+      outgoing: [...new Set(serviceRules(rule).map(({ parentId }) => parentId))],
+      foldsOnlyWith: serviceRules(rule).flatMap(({ parts, domainMappings }) => [
+        ...parts,
+        ...domainMappings,
+      ]),
     })),
   ),
 ];
