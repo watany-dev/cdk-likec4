@@ -330,8 +330,14 @@ export const PART_RULES: readonly PartRule[] = [
   },
   {
     parentId: "VolumeId",
-    parents: ["AWS::FSx::Volume"],
+    parents: ["AWS::FSx::Volume", "AWS::FSx::FileSystem"],
     parts: ["AWS::FSx::S3AccessPointAttachment", "AWS::FSx::Snapshot"],
+    domainMappings: [],
+  },
+  {
+    parentId: "ParentVolumeId",
+    parents: ["AWS::FSx::Volume", "AWS::FSx::FileSystem"],
+    parts: ["AWS::FSx::Volume"],
     domainMappings: [],
   },
 ];
@@ -343,7 +349,38 @@ const serviceRules = (rule: PartRule) =>
     ({ parents }) => serviceOf(parents[0] as string) === serviceOf(rule.parents[0] as string),
   );
 
-const RDS_PARAMETER_GROUPS = ["AWS::RDS::DBClusterParameterGroup", "AWS::RDS::DBParameterGroup"];
+const PARAMETER_GROUP_NAMES = [
+  "DBClusterParameterGroupName",
+  "DBParameterGroupName",
+  "DBInstanceParameterGroupName",
+];
+
+/** Settings groups that a database names by `incoming` and that several databases can share. */
+const DATABASE_GROUPS: readonly {
+  readonly groups: readonly string[];
+  readonly owners: readonly string[];
+  readonly incoming: readonly string[];
+}[] = [
+  {
+    owners: ["AWS::RDS::DBCluster", "AWS::RDS::DBInstance"],
+    incoming: [...PARAMETER_GROUP_NAMES, "OptionGroupName"],
+    groups: [
+      "AWS::RDS::DBClusterParameterGroup",
+      "AWS::RDS::DBParameterGroup",
+      "AWS::RDS::OptionGroup",
+    ],
+  },
+  {
+    owners: ["AWS::Neptune::DBCluster", "AWS::Neptune::DBInstance"],
+    incoming: PARAMETER_GROUP_NAMES,
+    groups: ["AWS::Neptune::DBClusterParameterGroup", "AWS::Neptune::DBParameterGroup"],
+  },
+  {
+    owners: ["AWS::DocDB::DBCluster"],
+    incoming: ["DBClusterParameterGroupName"],
+    groups: ["AWS::DocDB::DBClusterParameterGroup"],
+  },
+];
 const TARGET_GROUP = "AWS::ElasticLoadBalancingV2::TargetGroup";
 
 const asList = (value: Json | undefined): readonly Json[] =>
@@ -405,17 +442,15 @@ export const ATTACH_RULES: readonly AttachRule[] = [
     owners: ["AWS::AutoScaling::AutoScalingGroup"],
     outgoing: ["AutoScalingGroupName"],
   },
-  ...RDS_PARAMETER_GROUPS.map((accessory): AttachRule => ({
-    accessory,
-    soleOwner: true,
-    owners: ["AWS::RDS::DBCluster", "AWS::RDS::DBInstance"],
-    incoming: [
-      "DBClusterParameterGroupName",
-      "DBParameterGroupName",
-      "DBInstanceParameterGroupName",
-    ],
-    foldsOnlyWith: RDS_PARAMETER_GROUPS,
-  })),
+  ...DATABASE_GROUPS.flatMap(({ groups, owners, incoming }) =>
+    groups.map((accessory): AttachRule => ({
+      accessory,
+      soleOwner: true,
+      owners,
+      incoming,
+      foldsOnlyWith: groups,
+    })),
+  ),
   {
     accessory: TARGET_GROUP,
     soleOwner: true,
