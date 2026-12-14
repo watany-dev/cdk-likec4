@@ -141,6 +141,7 @@ export function sharedAcrossStacks(
 export interface Attached {
   readonly folded: Folded;
   readonly uses: readonly Edge[];
+  readonly foldedInto: ReadonlyMap<ConstructPath, ConstructPath>;
 }
 
 /**
@@ -152,6 +153,7 @@ export function attach(
   folded: Folded,
   templates: readonly TemplatePaths[],
   shared: ReadonlySet<string> = new Set(),
+  kept: ReadonlySet<ConstructPath> = new Set(),
 ): Attached {
   const elementOf = folded.absorbedBy;
   const linked = linkedPaths(templates);
@@ -241,7 +243,7 @@ export function attach(
     accessories.push({
       path: accessory.path,
       rule,
-      stays: rule.soleOwner === true && stays(accessory),
+      stays: kept.has(accessory.path) || (rule.soleOwner === true && stays(accessory)),
       users: [...users].map((user) => (user as Element).path),
       evidence,
     });
@@ -292,5 +294,66 @@ export function attach(
         evidence: [...sources].sort(),
       }));
     });
-  return { folded: { stackPath: folded.stackPath, elements, absorbedBy }, uses };
+  return {
+    folded: { stackPath: folded.stackPath, elements, absorbedBy },
+    uses,
+    foldedInto: ownerOf,
+  };
+}
+
+export interface StageStack {
+  readonly logicalModule: ConstructPath;
+  readonly folded: Folded;
+  readonly templates: readonly TemplatePaths[];
+}
+
+/**
+ * `attach` for each stack, where the stacks of one logical module agree: an accessory folds only
+ * when every stack that has it folds it into the same element, and otherwise stays in each.
+ * Keeping one accessory can change where others fold, so this keeps every accessory that disagrees
+ * until all agree, then lets each one fold again where the rest still agree without it (an SG that
+ * disagrees only because its launch template does).
+ */
+export function attachAcrossStages(
+  stacks: readonly StageStack[],
+  shared: ReadonlySet<string> = new Set(),
+): Attached[] {
+  const keyOf = (logicalModule: ConstructPath, path: ConstructPath) =>
+    JSON.stringify([logicalModule, path]);
+  const run = (kept: ReadonlySet<string>) => {
+    const attached = stacks.map(({ logicalModule, folded, templates }) =>
+      attach(
+        folded,
+        templates,
+        shared,
+        new Set(
+          folded.elements
+            .map(({ path }) => path)
+            .filter((path) => kept.has(keyOf(logicalModule, path))),
+        ),
+      ),
+    );
+    const fates = new Map<string, Set<ConstructPath>>();
+    stacks.forEach(({ logicalModule, folded }, i) => {
+      const { foldedInto } = attached[i] as Attached;
+      for (const { path } of folded.elements) {
+        const key = keyOf(logicalModule, path);
+        fates.set(key, (fates.get(key) ?? new Set()).add(foldedInto.get(path) ?? path));
+      }
+    });
+    const disagree = [...fates].flatMap(([key, seen]) => (seen.size > 1 ? [key] : []));
+    return { attached, disagree };
+  };
+  let kept = new Set<string>();
+  let result = run(kept);
+  while (result.disagree.length > 0) {
+    kept = new Set([...kept, ...result.disagree]);
+    result = run(kept);
+  }
+  for (const key of kept) {
+    const fewer = new Set([...kept].filter((each) => each !== key));
+    const tried = run(fewer);
+    if (tried.disagree.length === 0) [kept, result] = [fewer, tried];
+  }
+  return result.attached;
 }
