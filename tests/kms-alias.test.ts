@@ -110,6 +110,9 @@ describe("refAliases", () => {
     expect(rewritten({ "Fn::If": ["C", "alias/app", "alias/other"] })).toEqual({
       "Fn::If": ["C", { Ref: "A" }, "alias/other"],
     });
+    expect(rewritten({ "Fn::If": ["C", ["alias/app"], ["alias/other"]] })).toEqual({
+      "Fn::If": ["C", [{ Ref: "A" }], ["alias/other"]],
+    });
     const piece = pseudoJoin({ Ref: "Param" }, "alias/app");
     expect(rewritten({ "Fn::Join": ["", ["alias/app", { Ref: "Param" }]] })).toEqual({
       "Fn::Join": ["", ["alias/app", { Ref: "Param" }]],
@@ -155,5 +158,15 @@ describe("refAliases", () => {
     expect(rewritten("alias/app", { Ref: "Param" })).toBe("alias/app");
     const plain = [user("alias/app")];
     expect(refAliases(plain)).toEqual(plain);
+  });
+
+  it("takes alias names only from AWS::KMS::Alias resources", () => {
+    const named: CfnResource = {
+      logicalId: "Other",
+      type: "AWS::Lambda::Alias",
+      properties: { AliasName: "alias/app" },
+    };
+    const queue = user("alias/app");
+    expect(refAliases([named, queue])).toEqual([named, queue]);
   });
 });

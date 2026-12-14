@@ -22,6 +22,8 @@ describe("toId", () => {
     ["Bucket", "bucket"],
     ["MyAPI", "myAPI"],
     ["AB1", "ab1"],
+    ["SQS2Lambda", "sqs2Lambda"],
+    ["KMS_key", "kms_key"],
     ["ABc", "aBc"],
     ["1st/Queue", "_1stQueue"],
     ["9", "_9"],
@@ -526,6 +528,60 @@ describe("emit", () => {
           "    exclude stack.* where kind is key",
           "  }",
           "",
+        ].join("\n"),
+      );
+    });
+    it("keeps a construct's own elements in its frame when it holds one frame besides them", () => {
+      const text = emitText(
+        [
+          folded([
+            ["Api/Node/Get", "function"],
+            ["Api/Node/Put", "function"],
+            ["Api/RestApi", "api"],
+            ["Data/Table", "database"],
+            ["Data/Stream", "queue"],
+          ]),
+        ],
+        [],
+      );
+      expect(indexView(text)).toContain(
+        [
+          "      group 'Api' {",
+          "        include",
+          "          stack.apiRestApi",
+          "        group 'Node' {",
+          "          include",
+          "            stack.apiNodeGet,",
+          "            stack.apiNodePut",
+          "        }",
+          "      }",
+        ].join("\n"),
+      );
+    });
+    it("puts an element only in the frames of its construct path's ancestors, not in its own construct's frame", () => {
+      const text = emitText(
+        [
+          folded([
+            ["Api", "api"],
+            ["Api/Get", "function"],
+            ["Api/Put", "function"],
+            ["Root", "function"],
+          ]),
+        ],
+        [],
+      );
+      expect(indexView(text)).toContain(
+        [
+          "    group 'Stack' {",
+          "      include",
+          "        stack.api,",
+          "        stack.root",
+          "      group 'Api' {",
+          "        include",
+          "          stack.apiGet,",
+          "          stack.apiPut",
+          "      }",
+          "    }",
         ].join("\n"),
       );
     });

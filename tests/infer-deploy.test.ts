@@ -406,6 +406,22 @@ describe("pipeline action relations", () => {
       "a deployment group name that names another type with the same properties",
       act("Deploy", "CodeDeploy", { DeploymentGroupName: { Ref: "NotGroup" } }),
     ],
+    [
+      "an action type whose Category is a list",
+      {
+        Name: "S3",
+        ActionTypeId: { Category: ["Deploy"], Owner: "AWS", Provider: "S3", Version: "1" },
+        Configuration: { BucketName: { Ref: "Site" } },
+      },
+    ],
+    [
+      "an action type whose Provider is a list",
+      {
+        Name: "S3",
+        ActionTypeId: { Category: "Deploy", Owner: "AWS", Provider: ["S3"], Version: "1" },
+        Configuration: { BucketName: { Ref: "Site" } },
+      },
+    ],
   ])("draws nothing for %s", (_, action) => {
     expect(fromPipeline(modelOf([action]).model)).toEqual([]);
   });

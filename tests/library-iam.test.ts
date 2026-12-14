@@ -96,11 +96,12 @@ function synthApp(): string {
 
 describe("warnings on roles that library constructs create", () => {
   const outdir = synthApp();
-  const { warnings, unlisted } = generate(loadAssembly(outdir));
+  const generated = () => generate(loadAssembly(outdir));
   const iam = (id: string, rest: string) =>
     `IAM policy ${id}: ${rest}; no relation inferred. ${rest.startsWith("Resource") ? NAME_THE_RESOURCE : BUILD_THE_ARN}`;
 
   it('sums up Resource "*" for actions that take no resource on any role, and wildcard ARNs on the library\'s role', () => {
+    const { warnings, unlisted } = generated();
     expect(unlisted).toEqual([
       iam("Extra6C4EAC05", 'Resource "*" for sts:GetCallerIdentity'),
       iam(
@@ -132,7 +133,7 @@ describe("warnings on roles that library constructs create", () => {
   });
 
   it("lists what names a resource or takes one, and wildcard ARNs on the user's roles", () => {
-    expect(warnings.filter((warning) => warning.startsWith("IAM policy"))).toEqual([
+    expect(generated().warnings.filter((warning) => warning.startsWith("IAM policy"))).toEqual([
       iam("FnServiceRoleDefaultPolicyC6A839BF", 'Resource "*" for s3:GetObject'),
       iam(
         "FnServiceRoleDefaultPolicyC6A839BF",
@@ -146,6 +147,7 @@ describe("warnings on roles that library constructs create", () => {
   });
 
   it("prints the summed-up warnings, in order among the rest, only for --verbose", async () => {
+    const { warnings, unlisted } = generated();
     const run = async (args: readonly string[]) => {
       const err: string[] = [];
       const out = join(outdir, "ws", "generated");
@@ -332,18 +334,20 @@ describe("inferIam with library roles", () => {
       },
     },
   };
-  const { template, absorbedBy } = foldOnly(assembly(resources));
+  const folded = () => foldOnly(assembly(resources));
   const library = { roles: new Set(["LibRole"]), policies: new Set(["Shared"]) };
   const line = (id: string) =>
     `IAM policy ${id}: resource "arn:aws:kms:us-east-1:123456789012:key/*" is not in this stack; no relation inferred. ${BUILD_THE_ARN}`;
 
   it("sums up a library role's inline policy, but not a policy that a user role shares", () => {
+    const { template, absorbedBy } = folded();
     const result = inferIam(template, absorbedBy, new Set(), new Map(), library);
     expect(result.unspecificWarnings).toEqual([line("LibRole/Own")]);
     expect(result.warnings).toEqual([line("Shared")]);
   });
 
   it("lists a policy on library roles alone that no library construct created", () => {
+    const { template, absorbedBy } = folded();
     const own = { roles: new Set(["LibRole", "UserRole"]), policies: new Set<string>() };
     const result = inferIam(template, absorbedBy, new Set(), new Map(), own);
     expect(result.unspecificWarnings).toEqual([line("LibRole/Own")]);
@@ -385,7 +389,97 @@ describe("inferIam with library roles", () => {
     expect(result.warnings).toEqual([star("xray:PutTraceSegments, s3:GetObject")]);
   });
 
+  it("sums up a library's managed policy that only library roles attach through ManagedPolicyArns", () => {
+    const attached = (roles: string[]) =>
+      foldOnly(
+        assembly({
+          ...resources,
+          ...Object.fromEntries(
+            roles.map((role) => [
+              role,
+              {
+                ...(resources[role] as TestResource),
+                properties: { ManagedPolicyArns: [{ Ref: "Managed" }] },
+              },
+            ]),
+          ),
+          Managed: {
+            type: "AWS::IAM::ManagedPolicy",
+            path: "Fn/Managed/Resource",
+            properties: { PolicyDocument: { Statement: [wildcardStatement] } },
+          },
+        }),
+      );
+    const managed = { roles: new Set(["LibRole"]), policies: new Set(["Managed", "Shared"]) };
+    const lib = attached(["LibRole"]);
+    expect(inferIam(lib.template, lib.absorbedBy, new Set(), new Map(), managed)).toMatchObject({
+      unspecificWarnings: [line("Managed")],
+      warnings: [line("Shared")],
+    });
+    const shared = attached(["LibRole", "UserRole"]);
+    expect(
+      inferIam(shared.template, shared.absorbedBy, new Set(), new Map(), managed),
+    ).toMatchObject({ warnings: [line("Managed"), line("Shared")] });
+  });
+
+  it("sums up a library's managed policy that names only library roles in Roles", () => {
+    const { template, absorbedBy } = foldOnly(
+      assembly({
+        ...resources,
+        Managed: {
+          type: "AWS::IAM::ManagedPolicy",
+          path: "Fn/Managed/Resource",
+          properties: {
+            Roles: [{ Ref: "LibRole" }],
+            PolicyDocument: { Statement: [wildcardStatement] },
+          },
+        },
+      }),
+    );
+    const managed = { roles: new Set(["LibRole"]), policies: new Set(["Managed", "Shared"]) };
+    expect(inferIam(template, absorbedBy, new Set(), new Map(), managed)).toMatchObject({
+      unspecificWarnings: [line("LibRole/Own"), line("Managed")],
+      warnings: [line("Shared")],
+    });
+  });
+
+  it("lists a library role's statements that name a resource type or are not inferred", () => {
+    const own = (statement: Json) =>
+      foldOnly(
+        assembly({
+          ...resources,
+          LibRole: {
+            ...(resources.LibRole as TestResource),
+            properties: {
+              Policies: [{ PolicyName: "Own", PolicyDocument: { Statement: [statement] } }],
+            },
+          },
+        }),
+      );
+    const result = (statement: Json) => {
+      const { template, absorbedBy } = own(statement);
+      return inferIam(template, absorbedBy, new Set(), new Map(), library);
+    };
+    expect(
+      result({ Effect: "Allow", Action: ["xray:PutTraceSegments", "s3:GetObject"], Resource: "*" }),
+    ).toMatchObject({
+      unspecificWarnings: [],
+      warnings: [
+        `IAM policy LibRole/Own: Resource "*" for xray:PutTraceSegments, s3:GetObject; no relation inferred. ${NAME_THE_RESOURCE}`,
+        line("Shared"),
+      ],
+    });
+    expect(result({ Effect: "Allow", NotAction: "s3:DeleteObject", Resource: "*" })).toMatchObject({
+      unspecificWarnings: [],
+      warnings: [
+        "IAM policy LibRole/Own: NotAction/NotResource statements are not inferred.",
+        line("Shared"),
+      ],
+    });
+  });
+
   it("lists everything without library roles", () => {
+    const { template, absorbedBy } = folded();
     const result = inferIam(template, absorbedBy);
     expect(result.unspecificWarnings).toEqual([]);
     expect(result.warnings).toEqual([line("LibRole/Own"), line("Shared")]);
