@@ -579,7 +579,7 @@ views {
   - 枠の `include` は要素のIDの辞書順、枠はconstructの名前の辞書順に並べ、1要素1行で書く。`alarms`・`encryption`、スタックが2つ以上のときの `index` には枠を作らない(`internals` はmoduleごとの枠だけを作る)
 - VPCの枠(INV-50): moduleのビューでは、VPCに置かれる要素を、construct pathの枠ではなくVPCの枠に入れる。VPCは要素の箱(IGW・NAT・ルートテーブルなどを畳んだもの)としては中身を表さず、中のリソースを囲む境界なので、枠で描く。枠はビューにだけ書き、要素のID・`model` の中身・関係・警告は変えない
   - 要素がどのVPCにあるかは、置き場所を表すプロパティ(`src/core/infer-placement.ts` の表)がテンプレートの参照(`Ref`・`Fn::GetAtt`・`Fn::ImportValue`、NestedStackの `Parameters`・`Outputs`。ほかの推論と同じ解決)で指すサブネットとVPCだけから決める。サブネットはALB・ASG・Instance・ECS Service・Lambdaの `VpcConfig`・DBSubnetGroup・FSx・EFSのMountTarget・VPCEndpoint・NatGatewayなど、サブネットを持たないものはSG・TargetGroup・VPCEndpointの `VpcId`。SSMパラメータの値や出力にサブネットのIDを渡すだけの参照は数えない。名前やタグからは決めない
-  - 要素の置き場所は、畳み込んだリソース(付属物のSGなど)の置き場所の和。指すサブネットとVPCがすべて1つのVPCの要素に畳まれるときだけ、その要素のVPCの枠に入る。2つ以上のVPCを指す要素は、どのVPCの枠にも入らない。`AWS::EC2::VPC` を持つ要素自身は、自分のVPCの枠の直下に入る
+  - 要素の置き場所は、畳み込んだリソース(付属物のSGなど)の置き場所の和。指すサブネットとVPCがすべて1つのVPCの要素に畳まれるときだけ、その要素のVPCの枠に入る。2つ以上のVPCを指す要素と、置き場所のプロパティの値に、assemblyのサブネット・VPCに解決しない値(リテラルのサブネットID、解決しない `Fn::ImportValue` など)を1つでも持つ要素は、どのVPCの枠にも入らない。`AWS::EC2::VPC` を持つ要素自身は、自分のVPCの枠の直下に入る
   - サブネットの層は、ルートテーブルの既定ルート(`0.0.0.0/0`・`::/0`)で決める。インターネットゲートウェイへのルートがあれば `Public subnets`、ほかの先(NAT・Transit Gatewayなど)だけなら `Private subnets`、既定ルートがなければ `Isolated subnets`。要素の指すサブネットがすべて同じ層のときだけ、その層の枠に入る。層の違うサブネットを指す要素(とVPCの要素自身)は、VPCの枠の直下に入る
   - 枠の入れ子はスタックの枠 → VPCの枠 → 層の枠(Public・Private・Isolatedの順) → construct pathの枠。VPCの外の要素は今までどおりconstruct pathの枠に入る。VPCの枠があれば、スタックの枠はほかの枠1つだけでも残す
   - VPCの枠のタイトルは、VPCの要素のスタック相対のconstruct path(`Vpc`、`Networking/Vpc`)。設定の `title` で変えない(construct pathの枠と同じ)。ほかのスタックのVPCなら論理モデルのスタックのパスから書く(`Network/Vpc`)

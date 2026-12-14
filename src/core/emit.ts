@@ -71,7 +71,7 @@ const SPLIT_KINDS: ReadonlySet<ElementKind> = new Set(SPLIT_VIEWS.map(({ kind })
 export interface VpcPlace {
   /** Full construct path of the element that holds the VPC. */
   readonly vpc: ConstructPath;
-  readonly tier?: Tier;
+  readonly tier: Tier | undefined;
 }
 
 const TIER_TITLES: Readonly<Record<Tier, string>> = {
@@ -533,15 +533,16 @@ export function emit(
   ): Group => {
     const outside = shown.filter(({ place }) => place === undefined);
     if (outside.length === shown.length) return stackFrame(module.title, shown);
-    const byVpc = new Map<string, (typeof shown)[number][]>();
+    const byVpc = new Map<string, (Member & { readonly place: VpcPlace })[]>();
     for (const member of shown) {
-      if (member.place === undefined) continue;
-      const owner = owners.get(member.place.vpc) as {
+      const { place } = member;
+      if (place === undefined) continue;
+      const owner = owners.get(place.vpc) as {
         module: unknown;
         element: { path: string; cdkPath: string };
       };
       const title = owner.module === module ? owner.element.path : owner.element.cdkPath;
-      byVpc.set(title, [...(byVpc.get(title) ?? []), member]);
+      byVpc.set(title, [...(byVpc.get(title) ?? []), { ...member, place }]);
     }
     const root = grouped(module.title, outside, 0);
     return {
@@ -553,14 +554,14 @@ export function emit(
           .map(([title, members]): Group => {
             const base = grouped(
               title,
-              members.filter(({ place }) => place?.tier === undefined),
+              members.filter(({ place }) => place.tier === undefined),
               0,
             );
             return {
               ...base,
               groups: [
                 ...TIERS.flatMap((tier) => {
-                  const inTier = members.filter(({ place }) => place?.tier === tier);
+                  const inTier = members.filter(({ place }) => place.tier === tier);
                   return inTier.length === 0 ? [] : [grouped(TIER_TITLES[tier], inTier, 0)];
                 }),
                 ...base.groups,

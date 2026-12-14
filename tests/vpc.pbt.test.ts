@@ -2,7 +2,7 @@ import fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 import { generate } from "../src/core/index.js";
 import type { Json } from "../src/core/ir.js";
-import { assembly, multiStackAssembly } from "./helpers.js";
+import { assembly, multiStackAssembly, stagedAssembly } from "./helpers.js";
 import type { TestResource } from "./helpers.js";
 
 const ref = (id: string): Json => ({ Ref: id });
@@ -146,6 +146,51 @@ describe("VPC frames", () => {
     const view = indexView(model);
     expect(view).toContain("      include\n        s.param,\n        s.two\n");
     expect(view).toContain("group 'OtherVpc' {");
+  });
+
+  it("orders the VPC frames by title, and frames what each Stage places alike", () => {
+    const resources = {
+      ...vpc("A"),
+      ...vpc("B"),
+      A0: fn("A0/Resource", [ref("BprivateSubnet")]),
+      Zed: fn("Zed/Resource", [ref("AprivateSubnet")]),
+    };
+    const view = indexView(generate(assembly(resources)).model);
+    expect(view.indexOf("group 'AVpc'")).toBeGreaterThan(0);
+    expect(view.indexOf("group 'AVpc'")).toBeLessThan(view.indexOf("group 'BVpc'"));
+    const staged = generate(
+      stagedAssembly({ Dev: { S: { resources } }, Prod: { S: { resources } } }),
+    ).model;
+    expect(indexView(staged)).toBe(view);
+  });
+
+  it("leaves out an element when one of its placing values is no subnet or VPC of the assembly", () => {
+    const model = generate(
+      assembly({
+        ...vpc(),
+        Sg: {
+          type: "AWS::EC2::SecurityGroup",
+          path: "Literal/Sg",
+          properties: { VpcId: ref("Vpc") },
+        },
+        Literal: {
+          type: "AWS::Lambda::Function",
+          path: "Literal/Resource",
+          properties: {
+            VpcConfig: {
+              SubnetIds: ["subnet-1"],
+              SecurityGroupIds: [{ "Fn::GetAtt": ["Sg", "GroupId"] }],
+            },
+          },
+        },
+        Queue: { type: "AWS::SQS::Queue", path: "Queue/Resource" },
+        NotSubnet: fn("NotSubnet/Resource", [ref("Queue")]),
+      }),
+    ).model;
+    const view = indexView(model);
+    expect(view).toContain(
+      "      include\n        s.literal,\n        s.notSubnet,\n        s.queue\n",
+    );
   });
 
   it("names a VPC of another stack by its stack and construct path", () => {

@@ -16,7 +16,7 @@ export const TIERS: readonly Tier[] = ["public", "private", "isolated"];
  * Properties that place a resource in subnets. A reference to a subnet anywhere else (an SSM
  * parameter's value, an output, an environment variable) only passes the subnet's id along.
  */
-const SUBNETS: Readonly<Record<string, readonly string[]>> = {
+export const SUBNETS: Readonly<Record<string, readonly string[]>> = {
   "AWS::AutoScaling::AutoScalingGroup": ["VPCZoneIdentifier"],
   "AWS::Batch::ComputeEnvironment": ["ComputeResources.Subnets"],
   "AWS::CodeBuild::Project": ["VpcConfig.Subnets"],
@@ -42,7 +42,7 @@ const SUBNETS: Readonly<Record<string, readonly string[]>> = {
 };
 
 /** Properties that place a resource in a VPC without naming subnets. */
-const VPCS: Readonly<Record<string, readonly string[]>> = {
+export const VPCS: Readonly<Record<string, readonly string[]>> = {
   "AWS::EC2::SecurityGroup": ["VpcId"],
   "AWS::EC2::VPCEndpoint": ["VpcId"],
   "AWS::ElasticLoadBalancingV2::TargetGroup": ["VpcId"],
@@ -51,54 +51,57 @@ const VPCS: Readonly<Record<string, readonly string[]>> = {
 const valuesAt = (resource: CfnResource, paths: readonly string[]): Json[] =>
   paths.flatMap((path) => dig(resource.properties, path.split(".")));
 
-/** One element's place: the elements that hold its VPCs, and the subnets it is in. */
+/**
+ * One resource's place: the elements that hold the VPCs and the subnets that its placing properties
+ * name. `vpcs` is undefined when one of those references names no element (a literal subnet id, an
+ * import that does not resolve), so the VPC is not known for certain. `subnets` is undefined for
+ * the resource of the VPC itself: its element, with NAT gateways in public subnets, spans the VPC.
+ */
 export interface Placed {
   readonly element: ConstructPath;
-  readonly vpcs: readonly ConstructPath[];
-  readonly subnets: readonly ConstructPath[];
+  readonly vpcs: readonly ConstructPath[] | undefined;
+  readonly subnets: readonly ConstructPath[] | undefined;
 }
 
 /**
- * Where the resources of one template are, by element. `elements` resolves a reference to the
- * element that holds it (a subnet's is its VPC's element), `subnets` to the subnet itself.
+ * Where the resources of one template are, by the element that holds each. Each map resolves a
+ * reference only to a resource of its kind: `elements` to the element that holds any resource,
+ * `subnets` to a subnet itself, `subnetVpcs` to the element that holds a subnet, `vpcs` to the
+ * element that holds a VPC. Resources with no placing property are left out.
  */
 export function inferPlacement(
   template: Template,
   elements: ReadonlyMap<string, ConstructPath>,
   subnets: ReadonlyMap<string, ConstructPath>,
-  hidden: ReadonlySet<string>,
+  subnetVpcs: ReadonlyMap<string, ConstructPath>,
+  vpcs: ReadonlyMap<string, ConstructPath>,
 ): Placed[] {
-  const placed = new Map<
-    ConstructPath,
-    { vpcs: Set<ConstructPath>; subnets: Set<ConstructPath>; holdsVpc: boolean }
-  >();
-  for (const resource of template.resources) {
+  return template.resources.flatMap((resource): Placed[] => {
     const element = elements.get(resource.logicalId);
-    if (element === undefined || hidden.has(resource.logicalId)) continue;
-    const holdsVpc = resource.type === "AWS::EC2::VPC";
-    const subnetIds = referencedIds(valuesAt(resource, SUBNETS[resource.type] ?? []));
-    const vpcIds = referencedIds(valuesAt(resource, VPCS[resource.type] ?? []));
-    const vpcs = [...subnetIds, ...vpcIds].flatMap((id) => {
-      const vpc = elements.get(id);
-      return vpc === undefined ? [] : [vpc];
-    });
-    if (holdsVpc) vpcs.push(element);
-    if (vpcs.length === 0) continue;
-    const place = placed.get(element) ?? { vpcs: new Set(), subnets: new Set(), holdsVpc };
-    if (holdsVpc) place.holdsVpc = true;
-    for (const vpc of vpcs) place.vpcs.add(vpc);
-    for (const id of subnetIds) {
-      const subnet = subnets.get(id);
-      if (subnet !== undefined) place.subnets.add(subnet);
-    }
-    placed.set(element, place);
-  }
-  return [...placed].map(([element, place]) => ({
-    element,
-    vpcs: [...place.vpcs].sort(),
-    // The VPC's own element, with its NAT gateways in public subnets, spans the VPC.
-    subnets: place.holdsVpc ? [] : [...place.subnets].sort(),
-  }));
+    if (element === undefined) return [];
+    if (resource.type === "AWS::EC2::VPC")
+      return [{ element, vpcs: [element], subnets: undefined }];
+    const subnetValues = valuesAt(resource, SUBNETS[resource.type] ?? []);
+    const vpcValues = valuesAt(resource, VPCS[resource.type] ?? []);
+    if (subnetValues.length + vpcValues.length === 0) return [];
+    // A literal id, of a subnet or VPC that no stack makes, names a VPC outside the assembly.
+    const vpcsOf = (value: Json, by: ReadonlyMap<string, ConstructPath>) => {
+      const ids = referencedIds(value);
+      return ids.length === 0 ? [undefined] : ids.map((id) => by.get(id));
+    };
+    const named = [
+      ...subnetValues.flatMap((value) => vpcsOf(value, subnetVpcs)),
+      ...vpcValues.flatMap((value) => vpcsOf(value, vpcs)),
+    ];
+    const subnetIds = referencedIds(subnetValues);
+    return [
+      {
+        element,
+        vpcs: named.includes(undefined) ? undefined : (named as ConstructPath[]),
+        subnets: subnetIds.flatMap((id) => [subnets.get(id) ?? []].flat()),
+      },
+    ];
+  });
 }
 
 const DEFAULT_ROUTES = new Set(["0.0.0.0/0", "::/0"]);
@@ -109,38 +112,29 @@ export function subnetTiers(
   paths: ReadonlyMap<string, ConstructPath>,
 ): Map<ConstructPath, Tier> {
   const typeOf = new Map(template.resources.map(({ logicalId, type }) => [logicalId, type]));
-  const only = (value: Json | undefined) => {
-    const ids = referencedIds(value);
-    return ids.length === 1 ? ids[0] : undefined;
-  };
-  const tableTier = new Map<string, Tier>();
+  const named = (value: Json | undefined) => referencedIds(value)[0] ?? "";
+  const tableTiers = new Map<string, Tier>();
   for (const { type, properties } of template.resources) {
-    if (type !== "AWS::EC2::Route") continue;
     const destination = properties.DestinationCidrBlock ?? properties.DestinationIpv6CidrBlock;
-    const table = only(properties.RouteTableId);
-    if (typeof destination !== "string" || !DEFAULT_ROUTES.has(destination) || table === undefined)
-      continue;
-    const gateway = only(properties.GatewayId);
-    const tier: Tier =
-      gateway !== undefined && typeOf.get(gateway) === "AWS::EC2::InternetGateway"
-        ? "public"
-        : "private";
+    if (type !== "AWS::EC2::Route" || !DEFAULT_ROUTES.has(destination as string)) continue;
+    const table = named(properties.RouteTableId);
+    const viaInternet = typeOf.get(named(properties.GatewayId)) === "AWS::EC2::InternetGateway";
     // A table with routes to both an internet gateway and anything else is public.
-    if (tableTier.get(table) !== "public") tableTier.set(table, tier);
+    if (viaInternet || !tableTiers.has(table))
+      tableTiers.set(table, viaInternet ? "public" : "private");
   }
   const tiers = new Map<ConstructPath, Tier>();
   for (const { logicalId, type } of template.resources)
-    if (type === "AWS::EC2::Subnet") {
-      const path = paths.get(logicalId);
-      if (path !== undefined) tiers.set(path, "isolated");
-    }
+    if (type === "AWS::EC2::Subnet") tiers.set(paths.get(logicalId) as ConstructPath, "isolated");
   for (const { type, properties } of template.resources) {
-    if (type !== "AWS::EC2::SubnetRouteTableAssociation") continue;
-    const subnet = only(properties.SubnetId);
-    const table = only(properties.RouteTableId);
-    const path = subnet === undefined ? undefined : paths.get(subnet);
-    if (path === undefined || table === undefined || !tiers.has(path)) continue;
-    tiers.set(path, tableTier.get(table) ?? "isolated");
+    const subnet = named(properties.SubnetId);
+    if (
+      type !== "AWS::EC2::SubnetRouteTableAssociation" ||
+      typeOf.get(subnet) !== "AWS::EC2::Subnet"
+    )
+      continue;
+    const tier = tableTiers.get(named(properties.RouteTableId));
+    if (tier !== undefined) tiers.set(paths.get(subnet) as ConstructPath, tier);
   }
   return tiers;
 }

@@ -342,12 +342,15 @@ function build(
       ]),
     ),
   );
-  const placed = resolved.flatMap(({ template, absorbedBy, hidden }, index) =>
+  const subnetVpcs = resolve(isSubnet);
+  const vpcs = resolve((node) => node.cfnType === "AWS::EC2::VPC");
+  const placed = resolved.flatMap(({ template, absorbedBy }, index) =>
     inferPlacement(
       template,
       absorbedBy,
       (subnets[index] as (typeof subnets)[number]).absorbedBy,
-      hidden,
+      (subnetVpcs[index] as (typeof subnetVpcs)[number]).absorbedBy,
+      (vpcs[index] as (typeof vpcs)[number]).absorbedBy,
     ),
   );
   const stackOfTemplate = new Map(
@@ -449,30 +452,26 @@ function build(
         merged.logical.get(constructPath(`${folded.stackPath}/${element.path}`)) as ConstructPath,
     ),
   }));
+  // An element is in a VPC when every placing reference of every resource it holds, in every
+  // Stage, names that VPC; in a tier when the subnets they name are all of that tier.
   const placedLogically = new Map<
     ConstructPath,
-    { vpcs: Set<ConstructPath>; tiers: Set<Tier | undefined> }
+    { vpcs: Set<ConstructPath | undefined>; tiers: Set<Tier | undefined> }
   >();
   for (const { element, vpcs, subnets: inSubnets } of placed) {
     const logical = merged.logical.get(element) as ConstructPath;
     const place = placedLogically.get(logical) ?? { vpcs: new Set(), tiers: new Set() };
-    for (const vpc of vpcs) place.vpcs.add(merged.logical.get(vpc) as ConstructPath);
-    for (const subnet of inSubnets) place.tiers.add(tiers.get(subnet));
+    for (const vpc of vpcs ?? [undefined]) place.vpcs.add(vpc && merged.logical.get(vpc));
+    for (const subnet of inSubnets ?? [undefined]) place.tiers.add(subnet && tiers.get(subnet));
     placedLogically.set(logical, place);
   }
-  // An element in two VPCs, or in subnets of two tiers, gets the frame they share, if any.
   const vpcPlaces = new Map(
-    [...placedLogically].flatMap(([element, { vpcs, tiers: inTiers }]) => {
-      const [vpc, ...others] = vpcs;
-      const [tier, ...otherTiers] = inTiers;
+    [...placedLogically].flatMap(([element, place]) => {
+      const [vpc, ...others] = place.vpcs;
+      const [tier, ...otherTiers] = place.tiers;
       return vpc === undefined || others.length > 0
         ? []
-        : [
-            [
-              element,
-              tier === undefined || otherTiers.length > 0 ? { vpc } : { vpc, tier },
-            ] as const,
-          ];
+        : [[element, { vpc, tier: otherTiers.length === 0 ? tier : undefined }] as const];
     }),
   );
   const naming = names(merged.stacks, config);
