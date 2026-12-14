@@ -381,6 +381,19 @@ describe("fold rule 1: a construct with a Resource/Default child is a leaf eleme
   });
 });
 
+describe("fold element order", () => {
+  it("lists elements by construct path in code unit order", () => {
+    const paths = (resources: Record<string, TestResource>) =>
+      folded(resources).elements.map(({ path }) => path);
+    expect(
+      paths({
+        A: { type: "AWS::SQS::Queue", path: "A/Resource" },
+        B: { type: "AWS::SQS::Queue", path: "A-x/Resource" },
+      }),
+    ).toEqual(["A", "A-x"]);
+  });
+});
+
 describe("fold rule 3: auxiliary resources never become elements on their own", () => {
   it("drops auxiliary resources outside any element", () => {
     expect(
