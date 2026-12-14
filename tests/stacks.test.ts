@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
+import { BUILD_THE_ARN } from "../src/core/infer-iam.js";
 import { InputError } from "../src/core/errors.js";
 import { generate } from "../src/core/index.js";
 import type { Json } from "../src/core/ir.js";
@@ -46,7 +47,7 @@ const data: TestStack = {
 const crossArrows = (model: string) => model.match(/^ {2}\S+ -\[\w+\]-> \S+ \{$/gm) ?? [];
 const innerArrows = (model: string) => model.match(/^ {4}\S+ -\[\w+\]-> \S+ \{$/gm) ?? [];
 const notInStack = (resource: Json) =>
-  `IAM policy HandlerPolicy: resource ${JSON.stringify(resource)} is not in this stack; no relation inferred.`;
+  `IAM policy HandlerPolicy: resource ${JSON.stringify(resource)} is not in this stack; no relation inferred. ${BUILD_THE_ARN}`;
 
 describe("generate with several stacks", () => {
   it("writes one module per stack in stack path order with an overview and a view per stack", () => {

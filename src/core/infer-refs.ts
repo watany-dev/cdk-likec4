@@ -4,6 +4,7 @@ import type { End, Ends } from "./infer-ends.js";
 import type { InferResult } from "./infer-iam.js";
 import { isJsonObject } from "./ir.js";
 import type { ConstructPath, EdgeKind } from "./ir.js";
+import type { NameLookup } from "./names.js";
 
 const alarmActions: Ends = (r) => [
   self(r),
@@ -156,6 +157,7 @@ export function inferRefs(
   template: Template,
   absorbedBy: ReadonlyMap<string, ConstructPath>,
   hidden: ReadonlySet<string> = new Set(),
+  named?: NameLookup,
 ): InferResult {
   const results = [
     ...REFS.map(([kind, table]) =>
@@ -165,6 +167,7 @@ export function inferRefs(
         template,
         absorbedBy,
         hidden,
+        named,
       ),
     ),
     inferFromEnds(

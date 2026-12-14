@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { BUILD_THE_ARN } from "../src/core/infer-iam.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import fc from "fast-check";
@@ -6,7 +7,7 @@ import { LikeC4 } from "likec4";
 import { describe, expect, inject, it } from "vite-plus/test";
 import { FIXTURE_NAMES } from "../fixtures/fixtures.js";
 import { loadAssembly } from "../src/cli/load.js";
-import { RESERVED_IDS, toId } from "../src/core/emit.js";
+import { RESERVED_IDS, toId } from "../src/core/naming.js";
 import { InputError } from "../src/core/errors.js";
 import { inferEvents } from "../src/core/infer-events.js";
 import { inferIntegrations } from "../src/core/infer-integrations.js";
@@ -102,6 +103,7 @@ describe("generator invariants", () => {
     "AWS::IAM::Policy",
     "AWS::Logs::LogGroup",
     "AWS::Lambda::Permission",
+    "AWS::LakeFormation::PrincipalPermissions",
     "AWS::CDK::Metadata",
     "Custom::Thing",
   );
@@ -924,7 +926,7 @@ describe("generator invariants", () => {
             const element = only && EXPORT_VALUES[only.value]?.[1];
             if (only === undefined || element === undefined) {
               expectedWarnings.push(
-                `IAM policy P${g}: resource ${JSON.stringify(resource)} is not in this stack; no relation inferred.`,
+                `IAM policy P${g}: resource ${JSON.stringify(resource)} is not in this stack; no relation inferred. ${BUILD_THE_ARN}`,
               );
               return;
             }
@@ -2147,6 +2149,18 @@ describe("generator invariants", () => {
     "AWS::AutoScaling::ScalingPolicy",
     "AWS::EC2::LaunchTemplate",
     "AWS::EC2::Instance",
+    "AWS::ElasticLoadBalancingV2::LoadBalancer",
+    "AWS::ElasticLoadBalancingV2::Listener",
+    "AWS::ElasticLoadBalancingV2::TargetGroup",
+    "AWS::CodeDeploy::DeploymentGroup",
+    "AWS::RDS::DBCluster",
+    "AWS::RDS::DBInstance",
+    "AWS::RDS::DBClusterParameterGroup",
+    "AWS::RDS::DBParameterGroup",
+    "AWS::FSx::FileSystem",
+    "AWS::FSx::StorageVirtualMachine",
+    "AWS::FSx::Volume",
+    "AWS::FSx::S3AccessPointAttachment",
   ];
   const ATTACH_KEYS = [
     "TopicArn",
@@ -2160,6 +2174,12 @@ describe("generator invariants", () => {
     "LaunchConfigurationName",
     "AutoScalingGroupName",
     "LaunchTemplateId",
+    "TargetGroupArn",
+    "DBClusterParameterGroupName",
+    "DBParameterGroupName",
+    "FileSystemId",
+    "StorageVirtualMachineId",
+    "VolumeId",
     "Other",
   ];
   const asgChain = (shared: boolean) => [
@@ -2249,6 +2269,8 @@ describe("generator invariants", () => {
         const elementAt = new Map<string, Original>(before.elements.map((e) => [e.path, e]));
         // Users: anything naming the accessory through an `incoming` property, and owner-typed
         // elements the accessory names through an `outgoing` property.
+        const counts = (rule: AttachRule, from: string) =>
+          rule.incomingFrom?.some((pattern) => matches(pattern, typeOf(from))) ?? true;
         const usersOf = (accessory: Original, rule: AttachRule) => {
           const mine = new Set(idsOf(accessory.path));
           return before.elements.filter((other) => {
@@ -2257,6 +2279,7 @@ describe("generator invariants", () => {
             return refs.some(
               (ref) =>
                 (rule.incoming?.includes(ref.key) === true &&
+                  counts(rule, ref.from) &&
                   theirs.has(ref.from) &&
                   mine.has(ref.to)) ||
                 (rule.outgoing?.includes(ref.key) === true &&
@@ -2268,7 +2291,14 @@ describe("generator invariants", () => {
         };
         const ruled = before.elements.flatMap((accessory) => {
           const rule = attachRuleOf(accessory.primaryType);
-          return rule === undefined ? [] : [{ accessory, rule, users: usersOf(accessory, rule) }];
+          const only = rule?.foldsOnlyWith;
+          if (
+            rule === undefined ||
+            (only !== undefined &&
+              !accessory.cfnTypes.every((type) => isAuxiliary(type) || only.includes(type)))
+          )
+            return [];
+          return [{ accessory, rule, users: usersOf(accessory, rule) }];
         });
         // Users count at the element they end up in; repeat until nothing more folds. An
         // accessory whose owners lead into a cycle stays.
@@ -2411,7 +2441,7 @@ describe("generator invariants", () => {
               },
             };
             if (part.role) into[`R${i}`] = { type: "AWS::IAM::Role", path: `${at}/Role/Resource` };
-            if (part.domainMapping)
+            if (part.domainMapping && rule.domainMappings.length > 0)
               into[`M${i}`] = {
                 type: rule.domainMappings[0] as string,
                 path: `${at}/Mapping/Resource`,
@@ -2440,6 +2470,111 @@ describe("generator invariants", () => {
           );
         };
         expect(draw(true)).toEqual(draw(false));
+      }),
+    );
+  });
+
+  it("INV-44: a target group or parameter group that exactly one owner names draws byte for byte as inside the owner's construct, and one that two owners, another stack's owner or a traffic swap name stays its own element", () => {
+    const ref = (id: string): Json => ({ Ref: id });
+    const families = [
+      {
+        accessory: "AWS::ElasticLoadBalancingV2::TargetGroup",
+        owner: "AWS::ElasticLoadBalancingV2::LoadBalancer",
+        user: (owner: string, target: Json): Record<string, TestResource> => ({
+          [owner]: { type: "AWS::ElasticLoadBalancingV2::LoadBalancer", path: `${owner}/Resource` },
+          [`${owner}Listener`]: {
+            type: "AWS::ElasticLoadBalancingV2::Listener",
+            path: `${owner}/Listener/Resource`,
+            properties: {
+              LoadBalancerArn: ref(owner),
+              DefaultActions: [{ Type: "forward", TargetGroupArn: target }],
+            },
+          },
+        }),
+        registrations: (swap: "none" | "codedeploy" | "ecs"): Record<string, TestResource> => ({
+          Green: { type: "AWS::ElasticLoadBalancingV2::TargetGroup", path: "Green/Resource" },
+          Service: {
+            type: "AWS::ECS::Service",
+            path: "Service/Resource",
+            properties: {
+              LoadBalancers: [
+                {
+                  TargetGroupArn: ref("Group"),
+                  ...(swap === "ecs"
+                    ? { AdvancedConfiguration: { AlternateTargetGroupArn: ref("Green") } }
+                    : {}),
+                },
+              ],
+            },
+          },
+          ...(swap === "codedeploy"
+            ? {
+                Deploy: {
+                  type: "AWS::CodeDeploy::DeploymentGroup",
+                  path: "Deploy/Resource",
+                  properties: {
+                    LoadBalancerInfo: {
+                      TargetGroupPairInfoList: [
+                        {
+                          TargetGroups: [{ Name: { "Fn::GetAtt": ["Group", "TargetGroupName"] } }],
+                        },
+                      ],
+                    },
+                  },
+                },
+              }
+            : {}),
+        }),
+      },
+      ...(
+        [
+          [
+            "AWS::RDS::DBClusterParameterGroup",
+            "AWS::RDS::DBCluster",
+            "DBClusterParameterGroupName",
+          ],
+          ["AWS::RDS::DBParameterGroup", "AWS::RDS::DBInstance", "DBParameterGroupName"],
+        ] as const
+      ).map(([accessory, owner, key]) => ({
+        accessory,
+        owner,
+        user: (name: string, target: Json): Record<string, TestResource> => ({
+          [`${name}Db`]: { type: owner, path: `${name}/Resource`, properties: { [key]: target } },
+        }),
+        registrations: (): Record<string, TestResource> => ({}),
+      })),
+    ];
+    const specArb = fc.record({
+      family: fc.constantFrom(...families),
+      users: fc.integer({ min: 0, max: 3 }),
+      swap: fc.constantFrom("none" as const, "codedeploy" as const, "ecs" as const),
+      elsewhere: fc.boolean(),
+    });
+    fc.assert(
+      fc.property(specArb, ({ family, users, swap, elsewhere }) => {
+        const draw = (inside: boolean) => {
+          const resources: Record<string, TestResource> = {
+            Group: { type: family.accessory, path: inside ? "A/Group/Resource" : "Group/Resource" },
+            ...family.registrations(swap),
+          };
+          for (const name of ["A", "B", "C"].slice(0, users))
+            Object.assign(resources, family.user(name, ref("Group")));
+          return generate(
+            multiStackAssembly({
+              S: {
+                resources,
+                outputs: { Group: { Value: ref("Group"), Export: { Name: "S:Group" } } },
+              },
+              T: {
+                resources: elsewhere ? family.user("D", { "Fn::ImportValue": "S:Group" }) : {},
+              },
+            }),
+          );
+        };
+        const swapped = swap !== "none" && family.accessory.includes("TargetGroup");
+        const beside = draw(false);
+        if (users === 1 && !swapped && !elsewhere) expect(beside).toEqual(draw(true));
+        else expect(beside.model).toContain("cdkPath 'S/Group'");
       }),
     );
   });

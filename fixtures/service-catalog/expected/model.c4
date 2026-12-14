@@ -153,9 +153,9 @@ deployment {
         cdkPath 'Catalog'
         stackName 'Catalog'
       }
-      instanceOf catalog.baseline.alerts
-      instanceOf catalog.baseline.reporter
-      instanceOf catalog.baseline.reports
+      baseline_alerts = instanceOf catalog.baseline.alerts
+      baseline_reporter = instanceOf catalog.baseline.reporter
+      baseline_reports = instanceOf catalog.baseline.reports
       instanceOf catalog.portfolio
       instanceOf catalog.product
     }

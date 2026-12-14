@@ -14,8 +14,12 @@ import { Bucket } from "aws-cdk-lib/aws-s3";
 import { Topic } from "aws-cdk-lib/aws-sns";
 import { afterAll, describe, expect, it } from "vite-plus/test";
 import { loadAssembly } from "../src/cli/load.js";
-import { missingFiles } from "../src/core/assembly.js";
+import { missingFiles, parseTree, readAssembly } from "../src/core/assembly.js";
+import type { StackInput } from "../src/core/assembly.js";
 import { InputError } from "../src/core/errors.js";
+import { LikeC4 } from "likec4";
+import { parseConfig } from "../src/core/config.js";
+import { withProducts } from "../src/core/extract.js";
 import { explainAssembly, generate } from "../src/core/index.js";
 import type { Json } from "../src/core/ir.js";
 import { multiStackAssembly } from "./helpers.js";
@@ -53,6 +57,72 @@ describe("Service Catalog products", () => {
     expect(result.model).toContain("        cdkPath 'S/Baseline/Bucket'\n");
     expect(result.model).toContain("        cdkPath 'S/Baseline/Topic'\n");
     expect(result.model).toContain("        cdkPath 'S/Product'\n");
+  });
+
+  it("names the deployment instance of a ProductStack's element, which shares its last id with an element of the stack", async () => {
+    const { model, warnings } = generate(
+      multiStackAssembly({
+        S: {
+          resources: { Topic: { type: "AWS::SNS::Topic", path: "Topic/Resource" } },
+          productStacks: { Baseline: baseline },
+          products: product([{ productStack: "Baseline" }]),
+        },
+      }),
+    );
+    expect(warnings).toEqual([]);
+    expect(model.match(/^ {6}.*instanceOf .*$/gm)).toEqual([
+      "      baseline_bucket = instanceOf s.baseline.bucket",
+      "      baseline_topic = instanceOf s.baseline.topic",
+      "      instanceOf s.product",
+      "      instanceOf s.topic",
+    ]);
+    const likec4 = await LikeC4.fromSource(model);
+    try {
+      expect(likec4.getErrors()).toEqual([]);
+    } finally {
+      await likec4.dispose();
+    }
+  });
+
+  it("stops when a ProductStack element's instance name is the id of another element", () => {
+    const assembly = multiStackAssembly({
+      S: {
+        resources: { Topic: { type: "AWS::SNS::Topic", path: "Topic/Resource" } },
+        productStacks: { Baseline: baseline },
+        products: product([{ productStack: "Baseline" }]),
+      },
+    });
+    expect(() =>
+      generate(assembly, parseConfig({ rename: { "S/Topic": "baseline_topic" } }, "c.ts")),
+    ).toThrow("both normalize to the LikeC4 id baseline_topic.");
+  });
+
+  it("renames, titles and describes a ProductStack's box like an element, and keeps the elements in it", () => {
+    const { model } = generate(
+      multiStackAssembly({
+        S: {
+          resources: {},
+          productStacks: { Baseline: baseline },
+          products: product([{ productStack: "Baseline" }]),
+        },
+      }),
+      parseConfig(
+        {
+          rename: { "S/Baseline": "shared", "S/Baseline/Topic": "s.alerts" },
+          title: { "s.shared": "Shared" },
+          describe: { "s.shared": "Deployed by the product", "s.shared.alerts": "Alerts" },
+        },
+        "c.ts",
+      ),
+    );
+    expect(model).toContain(
+      "    shared = module 'Shared' {\n      #generated\n      description 'Deployed by the product'\n",
+    );
+    expect(model).toContain(
+      "      alerts = topic 'Topic' {\n        #generated\n        description 'Alerts'\n",
+    );
+    expect(model).toContain("    product -[deploy]-> shared {");
+    expect(model).toContain("      shared_alerts = instanceOf s.shared.alerts");
   });
 
   it("draws the product depending on each portfolio it is in, and deploying the ProductStack it loads, with no box for the association", () => {
@@ -231,19 +301,20 @@ describe("Service Catalog products", () => {
       },
     };
     // `S.template.Baseline.product.template.json` sorts before `asset.<hash>.json`.
-    const result = generate(
-      multiStackAssembly({
-        S: {
-          resources: {},
-          productStacks: { Baseline: logs },
-          products: product([{ asset: logged }, { productStack: "Baseline" }]),
-        },
-      }),
-    );
-    expect(result.warnings).toEqual([]);
-    expect(result.model).toContain("cdkPath 'S/Baseline/Logs'");
-    // The current template's bucket logs nowhere: only the product's deploy relation is drawn.
-    expect(result.model.match(/-\[\w+\]->.*/g)).toEqual(["-[deploy]-> baseline {"]);
+    for (const versions of [
+      [{ asset: logged }, { productStack: "Baseline" }],
+      [{ productStack: "Baseline" }, { asset: logged }],
+    ]) {
+      const result = generate(
+        multiStackAssembly({
+          S: { resources: {}, productStacks: { Baseline: logs }, products: product(versions) },
+        }),
+      );
+      expect(result.warnings).toEqual([]);
+      expect(result.model).toContain("cdkPath 'S/Baseline/Logs'");
+      // The current template's bucket logs nowhere: only the product's deploy relation is drawn.
+      expect(result.model.match(/-\[\w+\]->.*/g)).toEqual(["-[deploy]-> baseline {"]);
+    }
   });
 
   it("does not warn for a version whose template has the current resources of a ProductStack", () => {
@@ -445,6 +516,27 @@ describe("Service Catalog products", () => {
     expect(() => generate(input)).toThrow(
       /^S\.template\.json resource Bucket has no aws:cdk:path metadata, and no construct in tree\.json has its logical id\.\n/,
     );
+  });
+
+  it("hands on a ProductStack's template without its exports", () => {
+    const { files } = multiStackAssembly({
+      S: {
+        resources: {},
+        productStacks: {
+          Baseline: {
+            resources: { Q: { type: "AWS::SQS::Queue", path: "Q/Resource" } },
+            outputs: { O: { Value: { Ref: "Q" }, Export: { Name: "shared" } } },
+          },
+        },
+        products: product([{ productStack: "Baseline" }]),
+      },
+    });
+    const { stacks, tree } = readAssembly(files);
+    const { templates } = withProducts(parseTree(tree), stacks[0] as StackInput);
+    expect(templates.map(({ file, template }) => [file, template.exports])).toEqual([
+      ["S.template.json", []],
+      ["S.template.Baseline.product.template.json", []],
+    ]);
   });
 
   it("does not count a product template's exports as exports of the assembly", () => {

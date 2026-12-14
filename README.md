@@ -35,11 +35,12 @@ npx cdk-likec4 check   # CI 向け。差分か LikeC4 のエラーがあれば�
 ## 使い方
 
 ```text
-cdk-likec4 <gen|check> [--assembly <dir>] [--out <dir>] [--verbose]
-cdk-likec4 explain <id> [<to>] [--assembly <dir>]
+cdk-likec4 <gen|check> [--assembly <dir>] [--out <dir>] [--config <file>] [--verbose]
+cdk-likec4 explain <id> [<to>] [--assembly <dir>] [--config <file>]
 
   --assembly <dir>  読み込む cloud assembly（既定: cdk.out）
   --out <dir>       model.c4 を置くディレクトリ（既定: architecture/generated）
+  --config <file>   読み込む設定ファイル（既定: cdk-likec4.config.ts があればそれ）
   --verbose         まとめの行が数えた警告も 1 件ずつ出す
   -h, --help        使い方を表示
 ```
@@ -125,6 +126,32 @@ ID は `model.c4` のビューで使う `<module>.<要素>` のほか、1 つの
 どれにも一致しなければ、近い候補を添えて終了コード 2 で止まります。
 根拠として出すのは生成器が持っている情報だけです。プロパティの参照から推論した関係の根拠は、参照を持つリソースの logicalId と型で、どのプロパティかは出ません。
 
+### 設定ファイル `cdk-likec4.config.ts`
+
+作業ディレクトリに `cdk-likec4.config.ts` を置くと、`gen`・`check`・`explain` が読みます（別の名前なら `--config` で指定）。
+ID の付け替え（`rename`）、タイトル（`title`）と説明文（`describe`）、描く関係の確度（`relations.minConfidence`）を指定できます。
+
+```ts
+import { defineConfig } from "cdk-likec4";
+
+export default defineConfig({
+  rename: { ApiStack: "api", "ApiStack/Handler": "api.orderHandler" },
+  title: { "api.orderHandler": "注文ハンドラ" },
+  describe: { "api.orderHandler": "注文を受け付ける", api: "注文 API" },
+  relations: { minConfidence: "medium" },
+});
+```
+
+- `rename` のキーはスタックか要素の `cdkPath`、値は新しい ID です（要素なら `<module>.<id>` か `<id>`）。変わるのは ID だけで、construct の名前を変えても ID を保てます。
+- `title`・`describe` のキーは rename した後の ID（`<module>` か `<module>.<要素>`。Service Catalog の製品テンプレートの箱とその中の要素は `<module>.<箱>`・`<module>.<箱>.<要素>`）です。LikeC4 の `extend` ではタイトルと説明文を変えられないので、ここで与えます。
+  `describe` は要素の `description`（既定は親の construct path）を置き換えます。
+- `relations.minConfidence`（`low`・`medium`・`high`、既定 `medium`）より確度の低い関係は `model.c4` に描きません。`explain <元> <先>` では理由とともに見られます。
+- 何も指さないキー、知らないキー、まだ対応していないキー（`fold`・`kinds` など）があれば、終了コード 2 で止まります。何も指さないキーと知らないキーには近い候補を添えます。
+- 設定ファイルは Node.js が型を取り除いて ES module として実行します。`cdk synth` が CDK アプリを実行するのと同じく、あなたの権限で動くコードです。
+  CI で信頼できない PR に `check` を実行すると、その PR の設定ファイルも実行されます。
+
+詳しい規則は [docs/spec.md の 8 章](docs/spec.md#8-インターフェース) にあります。
+
 ### 他の形式に変換する
 
 cdk-likec4 が出力するのは `model.c4` だけですが、LikeC4 の CLI を通せば他の形式に変換できます。
@@ -150,11 +177,11 @@ likec4 1.61.1 で確かめたコマンドです。オプションの詳細は [L
 
 ### 終了コード
 
-| コード | 意味                                                                                                                                    |
-| ------ | --------------------------------------------------------------------------------------------------------------------------------------- |
-| 0      | 成功。`check` では生成結果と一致し、LikeC4 のエラーもない                                                                               |
-| 1      | `check` で、`model.c4` に差分がある・`model.c4` がない・LikeC4 のエラーがある                                                           |
-| 2      | 入力か引数のエラー。対応していない `cdk.out`、`likec4` を読み込めない、`explain` の ID に一致するものがないなど。原因と直し方を表示する |
+| コード | 意味                                                                                                                                                                                    |
+| ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0      | 成功。`check` では生成結果と一致し、LikeC4 のエラーもない                                                                                                                               |
+| 1      | `check` で、`model.c4` に差分がある・`model.c4` がない・LikeC4 のエラーがある                                                                                                           |
+| 2      | 入力・引数・設定ファイルのエラー。対応していない `cdk.out`、`likec4` を読み込めない、`explain` の ID に一致するものがない、設定ファイルのキーが何も指さないなど。原因と直し方を表示する |
 
 警告とエラーは stderr に出し、生成物には含めません。利用者のコードでは消せない警告は、種類ごとに件数だけの 1 行にまとめます。`--verbose` を付けると、まとめた警告も 1 件ずつ出します（生成物は同じ）。
 
@@ -293,7 +320,7 @@ Service Catalog の製品（`CloudFormationProduct`）のテンプレートが `
 `ProductStackHistory` の古いバージョン、`CloudFormationTemplate.fromAsset` のファイル、`fromUrl` の URL は中身を描けないので、バージョンごとに警告します。
 
 要素の ID は、スタックからの construct path を lowerCamelCase にしたものです（`Artifacts/Bucket` → `artifactsBucket`）。
-construct の名前を変えると ID も変わり、`check` が手書きファイルの参照切れとして知らせます。
+construct の名前を変えると ID も変わり、`check` が手書きファイルの参照切れとして知らせます。設定ファイルの `rename` で ID を指定することもできます。
 
 12 桁の account ID は、`model.c4`・警告・エラーのどれでも `************` にマスクします。環境変数の値は出力しません。
 
@@ -304,7 +331,7 @@ construct の名前を変えると ID も変わり、`check` が手書きファ�
 - `instanceOf` は `_` と数字で始まる ID（`_1abc`）を参照できないので、そのような要素はデプロイモデルに置かず、警告します。Stage の ID が既定のビューの名前（`index`・`alarms`・`encryption`、スタックが 2 つ以上なら module の ID）や別の Stage の ID と重なると、終了コード 2 で止まります。
 - 同じ両端の関係を Stage ごとに推論すると、Stage の construct path 順で最初の Stage の関係を残します。根拠の logicalId が Stage 名を含む場合（`WorkerSqsEventSourceDevApiJobs...`）、その Stage 名が出ます。
 - 要素には LikeC4 同梱の AWS アイコン（`icon aws:lambda` など）を付けます。セキュリティグループは AWS のアイコンが LikeC4 に同梱されていないため、盾のアイコン（`icon bootstrap:shield-lock`）にします。合うアイコンがない種別には付けません。アイコンは LikeC4 の UI（`likec4 start`）で描かれ、Graphviz の SVG には描かれません。
-- 推論できない関係（IAM の `Resource: "*"`、スタック外の ARN や外部 URL など）は警告して飛ばします。CDK Pipelines（`pipelines.CodePipeline`）が自分で作るロールの警告は、パイプラインごとに件数だけの 1 行にまとめます。Lambda の `ServiceRole` などライブラリの construct が作るロールで、特定のリソースを指さない文（リソースタイプのないアクション `xray:PutTraceSegments` などへの `Resource: "*"`、`key/*` のようにリソース名がワイルドカードの ARN）の警告と、AWS 管理キー（`alias/aws/*`、名前でも ARN でも）を指す参照の警告も、それぞれ件数だけの 1 行にまとめます。利用者が書いたロールとポリシーの警告は今までどおり 1 件ずつ出します。環境変数の参照から推論するのは Synthetics Canary の `RunConfig.EnvironmentVariables`（確度 medium）だけです。
+- 推論できない関係（IAM の `Resource: "*"`、スタック外の ARN や外部 URL など）は警告して飛ばします。CDK Pipelines（`pipelines.CodePipeline`）が自分で作るロールの警告は、パイプラインごとに件数だけの 1 行にまとめます。特定のリソースを指さない文（リソースタイプのないアクション `xray:PutTraceSegments` などへの `Resource: "*"` はどのロールでも、`key/*` のようにリソース名がワイルドカードの ARN は Lambda の `ServiceRole` などライブラリの construct が作るロールだけ）の警告と、AWS 管理キー（`alias/aws/*`、名前でも ARN でも）を指す参照の警告も、それぞれ件数だけの 1 行にまとめます。IAM のグループ・ユーザー（人）と、スタックのどこからも参照されないロールにだけ付くポリシーは、図に出ない相手への権限なので警告しません。環境変数の参照から推論するのは Synthetics Canary の `RunConfig.EnvironmentVariables`（確度 medium）だけです。
 - CodePipeline の CloudFormation デプロイアクションの `TemplatePath` が同じ cloud assembly のスタックのテンプレートを指すとき、Pipeline → そのスタックに `deploys` の矢印を出します（CDK Pipelines の Stage のスタックが、別のアカウントやリージョンでもつながります）。ECS（`ServiceName`）・S3（`BucketName`）のデプロイアクションはその先へ、CodeDeploy のデプロイアクションはデプロイグループの先の ECS サービスか Auto Scaling グループへ `deploys` を、CodeBuild のアクションはプロジェクトへ `uses` を出します。名前の文字列だけで指す先やタグで選ぶ先には矢印を出しません。パイプラインに畳まれたアーティファクト bucket・キーへの権限は、パイプラインへの逆向きの矢印になるので出しません。
 
 今後の予定は [docs/spec.md のロードマップ](docs/spec.md#10-ロードマップ) にあります。仕様の詳細も同じ文書を参照してください。

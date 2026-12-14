@@ -1,9 +1,18 @@
 import { describe, expect, it } from "vite-plus/test";
+import { BUILD_THE_ARN } from "../src/core/infer-iam.js";
+import type { TreeNode } from "../src/core/assembly.js";
 import { generate as generateAll, InputError } from "../src/core/index.js";
 import type { GenerateInput } from "../src/core/index.js";
+import { hideInternal } from "../src/core/internal.js";
 import type { Json } from "../src/core/ir.js";
 import { CDK_PROVIDER_FQN, isInternalConstruct } from "../src/core/registry.js";
-import { assembly, multiStackAssembly, stagedAssembly, withoutInternals } from "./helpers.js";
+import {
+  assembly,
+  multiStackAssembly,
+  onlyStack,
+  stagedAssembly,
+  withoutInternals,
+} from "./helpers.js";
 import type { TestNestedStack, TestResource } from "./helpers.js";
 
 const HEX = "aae0aa3c5b4d4f87b02d85b201efdd8a";
@@ -72,6 +81,8 @@ describe("internal construct ids", () => {
     [EKS_KUBECTL_PROVIDER, NESTED_STACK],
     [`${EKS_KUBECTL_PROVIDER}2`, KUBECTL_PROVIDER],
     [`X${EKS_CLUSTER_PROVIDER}`, NESTED_STACK],
+    [`${EKS_CLUSTER_PROVIDER}2`, NESTED_STACK],
+    [`X${EKS_KUBECTL_PROVIDER}`, KUBECTL_PROVIDER],
     ["@aws-cdk--aws-eksXClusterResourceProvider", NESTED_STACK],
   ])("keeps %s (%s)", (id, fqn) => expect(isInternalConstruct(id, fqn)).toBe(false));
 });
@@ -107,7 +118,7 @@ describe("hiding CDK internal handlers", () => {
     [`${prefix}Role`]: { type: "AWS::IAM::Role", path: `${id}/Role` },
     [`${prefix}Policy`]: policy(`${id}/Role/DefaultPolicy/Resource`, [`${prefix}Role`], "*"),
   });
-  const baseline = generate(asm(user));
+  const baseline = () => generate(asm(user));
 
   it("leaves no element, relation or warning from the handlers and their policies", () => {
     const input = asm({
@@ -118,7 +129,7 @@ describe("hiding CDK internal handlers", () => {
         "ProvRole",
       ]),
     });
-    expect(generate(input)).toEqual(baseline);
+    expect(generate(input)).toEqual(baseline());
   });
 
   it("drops what only a handler uses: a user's role it runs with, and managed policies on its role", () => {
@@ -139,7 +150,7 @@ describe("hiding CDK internal handlers", () => {
     (template.Resources.LrRole as { Properties?: Json }).Properties = {
       ManagedPolicyArns: [{ Ref: "LrRoleExtra" }],
     };
-    expect(generate(input)).toEqual(baseline);
+    expect(generate(input)).toEqual(baseline());
   });
 
   it("drops a managed policy on a handler's role that a user's resource names in another property", () => {
@@ -168,9 +179,9 @@ describe("hiding CDK internal handlers", () => {
     );
   });
 
-  it("keeps the policies of a user's role that a user's resource also runs with, or that nothing runs with", () => {
+  it("keeps the policies of a user's role that a user's resource also runs with", () => {
     const shared = asm({ ...user, ...handler("Lr", `LogRetention${HEX}`, getAtt("FnRole")) });
-    expect(generate(shared).model).toBe(baseline.model);
+    expect(generate(shared).model).toBe(baseline().model);
     const withPolicy = (resources: Record<string, TestResource>) =>
       generate(
         asm({
@@ -181,7 +192,18 @@ describe("hiding CDK internal handlers", () => {
     expect(
       withPolicy({ ...user, ...handler("Lr", `LogRetention${HEX}`, getAtt("FnRole")) }),
     ).toEqual(withPolicy(user));
-    const orphan = { ...user, Orphan: { type: "AWS::IAM::Role", path: "Orphan/Resource" } };
+  });
+
+  it("keeps the policy of a user's role that only a parameter refers to, so it warns", () => {
+    const orphan = {
+      ...user,
+      Orphan: { type: "AWS::IAM::Role", path: "Orphan/Resource" },
+      OrphanArn: {
+        type: "AWS::SSM::Parameter",
+        path: "OrphanArn/Resource",
+        properties: { Value: getAtt("Orphan") },
+      },
+    };
     const orphanPolicy = { OrphanPolicy: policy("Orphan/DefaultPolicy/Resource", ["Orphan"]) };
     expect(
       generate(asm({ ...orphan, ...orphanPolicy, ...handler("Lr", `LogRetention${HEX}`) }))
@@ -247,7 +269,7 @@ describe("hiding CDK internal handlers", () => {
       }
       return asm(resources, { [DEPLOY]: FUNCTION });
     };
-    expect(generate(layered(["BdFn"]))).toEqual(baseline);
+    expect(generate(layered(["BdFn"]))).toEqual(baseline());
     expect(generate(layered(["BdFn", "Fn"])).model).toContain("cdkPath 'S/Deploy/AwsCliLayer'");
     expect(generate(layered([])).model).toContain("cdkPath 'S/Deploy/AwsCliLayer'");
     const nearMiss = layered(["BdFn"]);
@@ -273,9 +295,9 @@ describe("hiding CDK internal handlers", () => {
           "Docs/AwsCliLayer": "aws-cdk-lib.lambda_layer_awscli.AwsCliLayer",
         },
       );
-    expect(generate(input("aws-cdk-lib.aws_s3_deployment.BucketDeployment"))).toEqual(baseline);
+    expect(generate(input("aws-cdk-lib.aws_s3_deployment.BucketDeployment"))).toEqual(baseline());
     expect(generate(input("aws-cdk-lib.aws_s3_deployment.DeployTimeSubstitutedFile"))).toEqual(
-      baseline,
+      baseline(),
     );
     expect(generate(input("constructs.Construct")).model).toContain("cdkPath 'S/Docs/AwsCliLayer'");
     const strays = generate(
@@ -316,7 +338,7 @@ describe("hiding CDK internal handlers", () => {
       };
       return generate(input);
     };
-    expect(withSg({})).toEqual(baseline);
+    expect(withSg({})).toEqual(baseline());
     const ingress = {
       Ingress: {
         type: "AWS::EC2::SecurityGroupIngress",
@@ -346,7 +368,7 @@ describe("hiding CDK internal handlers", () => {
       ...handler("Lr", `LogRetention${HEX}`, getAtt("SeedRole")),
       SeedRole: inline("SeedRole/Resource"),
     });
-    expect(generate(loose)).toEqual(baseline);
+    expect(generate(loose)).toEqual(baseline());
     const owned = asm({
       ...user,
       ...handler("Lr", `LogRetention${HEX}`, getAtt("SeedRole")),
@@ -371,7 +393,7 @@ describe("hiding CDK internal handlers", () => {
         properties: { PolicyDocument: statement(getAtt("Bucket")) },
       },
     });
-    expect(generate(input).model).toBe(baseline.model);
+    expect(generate(input).model).toBe(baseline().model);
     expect(generate(input).warnings).toEqual([
       "IAM policy Loose: no element in this stack uses its roles; no relation inferred.",
     ]);
@@ -408,7 +430,7 @@ describe("hiding CDK internal handlers", () => {
           },
         },
       });
-    expect(generate(withProviders(""))).toEqual(baseline);
+    expect(generate(withProviders(""))).toEqual(baseline());
     const elsewhere = generate(withProviders("Wrapper/")).model;
     expect(elsewhere).toContain(`cdkPath 'S/Wrapper/${EKS_KUBECTL_PROVIDER}/Handler/Handler'`);
     expect(elsewhere).toContain(
@@ -513,7 +535,7 @@ describe("hiding CDK internal handlers", () => {
       }),
     );
     expect(both.warnings).toEqual([
-      'IAM policy grant: resource {"Fn::ImportValue":"Lr:Arn"} is not in this stack; no relation inferred.',
+      `IAM policy grant: resource {"Fn::ImportValue":"Lr:Arn"} is not in this stack; no relation inferred. ${BUILD_THE_ARN}`,
     ]);
   });
 
@@ -528,8 +550,7 @@ describe("hiding CDK internal handlers", () => {
         }),
       },
     };
-    const warning =
-      'IAM policy grant: resource {"Fn::ImportValue":"Lr:Arn"} is not in this stack; no relation inferred.';
+    const warning = `IAM policy grant: resource {"Fn::ImportValue":"Lr:Arn"} is not in this stack; no relation inferred. ${BUILD_THE_ARN}`;
     const consumerB = {
       resources: {
         ...user,
@@ -575,7 +596,7 @@ describe("hiding CDK internal handlers", () => {
     const input = asm({ ...user, ...handler("Lr", `LogRetention${HEX}`), Rule: rule, grant });
     expect(generate(input).warnings).toEqual([
       "Event source Rule (AWS::Events::Rule): Targets is not in this stack; no relation inferred.",
-      `IAM policy grant: resource ${JSON.stringify(join)} is not in this stack; no relation inferred.`,
+      `IAM policy grant: resource ${JSON.stringify(join)} is not in this stack; no relation inferred. ${BUILD_THE_ARN}`,
     ]);
   });
 
@@ -597,7 +618,7 @@ describe("hiding CDK internal handlers", () => {
     ((stack.children.Bucket as Node).children.Resource as Node).attributes = {
       "aws:cdk:cloudformation:logicalId": "Bucket",
     };
-    expect(generate(input).model).toBe(baseline.model);
+    expect(generate(input).model).toBe(baseline().model);
   });
 
   it("keeps a construct of the same name below another construct, and policies that also name a user role", () => {
@@ -610,5 +631,21 @@ describe("hiding CDK internal handlers", () => {
       Shared: policy("Shared/Resource", ["LrRole", "FnRole"]),
     });
     expect(generate(shared).model).toContain("fn -[write]-> bucket");
+  });
+});
+
+describe("hideInternal", () => {
+  it("hides only resources of internal constructs unless told to hide all", () => {
+    const input = asm({
+      Q: { type: "AWS::SQS::Queue", path: "Q/Resource" },
+      Retention: { type: "AWS::Lambda::Function", path: `LogRetention${HEX}/Resource` },
+    });
+    const { tree, template } = onlyStack(input);
+    const stack = tree.children.find((child) => child.id === "S") as TreeNode;
+    expect([...hideInternal(stack, template).reasons.keys()]).toEqual(["Retention"]);
+    expect([...hideInternal(stack, template, { all: true }).reasons.keys()].sort()).toEqual([
+      "Q",
+      "Retention",
+    ]);
   });
 });

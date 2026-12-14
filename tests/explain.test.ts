@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { describe, expect, inject, it } from "vite-plus/test";
 import { loadAssembly } from "../src/cli/load.js";
-import { nearest } from "../src/core/explain.js";
+import { nearest } from "../src/core/nearest.js";
 import { explainAssembly, InputError } from "../src/core/index.js";
 import type { GenerateInput } from "../src/core/index.js";
 import type { Json } from "../src/core/ir.js";
@@ -124,7 +124,47 @@ describe("explain", () => {
       "  cdkPath: S/FnSg/Resource",
       "  template: S.template.json",
       "  drawn in: s.vpcFn, the element of the construct S/VpcFn (INV-7)",
-      "  folded: the fold put it in S/FnSg (AWS::EC2::SecurityGroup), which attaches to the one element that uses it (INV-19, INV-40)",
+      "  folded: the fold put it in S/FnSg (AWS::EC2::SecurityGroup), which attaches to the one element that uses it (INV-19)",
+    ]);
+  });
+
+  it("names the file system or load balancer that an FSx part or a target group beside it folds into", () => {
+    const folds = assembly({
+      Fs: { type: "AWS::FSx::FileSystem", path: "Storage/FileSystem" },
+      Svm: {
+        type: "AWS::FSx::StorageVirtualMachine",
+        path: "Storage/Svm",
+        properties: { FileSystemId: { Ref: "Fs" } },
+      },
+      Volume: {
+        type: "AWS::FSx::Volume",
+        path: "Storage/Volume",
+        properties: { OntapConfiguration: { StorageVirtualMachineId: { Ref: "Svm" } } },
+      },
+      Lb: { type: "AWS::ElasticLoadBalancingV2::LoadBalancer", path: "Lb/Resource" },
+      Listener: {
+        type: "AWS::ElasticLoadBalancingV2::Listener",
+        path: "Lb/Listener/Resource",
+        properties: {
+          LoadBalancerArn: { Ref: "Lb" },
+          DefaultActions: [{ Type: "forward", TargetGroupArn: { Ref: "Tg" } }],
+        },
+      },
+      Tg: { type: "AWS::ElasticLoadBalancingV2::TargetGroup", path: "Tg/Resource" },
+    });
+    expect(explainAssembly(folds, ["Volume"])).toEqual([
+      "resource Volume (AWS::FSx::Volume)",
+      "  cdkPath: S/Storage/Volume",
+      "  template: S.template.json",
+      "  drawn in: s.storageFileSystem, the element of the construct S/Storage/FileSystem (INV-7)",
+      "  folded: the fold put it in S/Storage/Volume (AWS::FSx::Volume), which attaches to the one element that uses it (INV-19, INV-40)",
+    ]);
+    expect(explainAssembly(folds, ["Tg"])).toEqual([
+      "resource Tg (AWS::ElasticLoadBalancingV2::TargetGroup)",
+      "  cdkPath: S/Tg/Resource",
+      "  template: S.template.json",
+      "  drawn in: s.lb, the element of the construct S/Lb (INV-7)",
+      "  folded: the fold put it in S/Tg (AWS::ElasticLoadBalancingV2::TargetGroup), which attaches to the one element that uses it (INV-19, INV-44)",
     ]);
   });
 
@@ -152,6 +192,42 @@ describe("explain", () => {
     expect(explainAssembly(input, ["Loose"]).at(-1)).toBe(
       "  not drawn: an auxiliary type, and no construct above it is an element (INV-7)",
     );
+  });
+
+  it("does not draw a Lake Formation permission, and says where it went", () => {
+    const grant = (path: string, resource: Json): TestResource => ({
+      type: "AWS::LakeFormation::PrincipalPermissions",
+      path,
+      properties: {
+        Permissions: ["ALL"],
+        Principal: { DataLakePrincipalIdentifier: arn("CrawlerRole") },
+        Resource: resource,
+      },
+    });
+    const lake = assembly({
+      Db: {
+        type: "AWS::Glue::Database",
+        path: "Db/Resource",
+        properties: { DatabaseInput: { Name: "db" } },
+      },
+      Crawler: {
+        type: "AWS::Glue::Crawler",
+        path: "Crawler/Resource",
+        properties: { DatabaseName: "db", Role: arn("CrawlerRole") },
+      },
+      CrawlerRole: { type: "AWS::IAM::Role", path: "CrawlerRole/Resource" },
+      DbGrant: grant("DbGrant", { Database: { Name: "db" } }),
+      CrawlerGrant: grant("Crawler/TableGrant", {
+        Table: { DatabaseName: "db", TableWildcard: {} },
+      }),
+    });
+    expect(explainAssembly(lake, ["DbGrant"]).at(-1)).toBe(
+      "  not drawn: an auxiliary type, and no construct above it is an element (INV-7)",
+    );
+    expect(explainAssembly(lake, ["CrawlerGrant"]).at(-1)).toBe(
+      "  drawn in: s.crawler, the element of the construct S/Crawler (INV-7)",
+    );
+    expect(() => explainAssembly(lake, ["s.dbGrant"])).toThrow(InputError);
   });
 
   it("names the hidden users of a role that only hidden resources use, and a layer no handler loads", () => {
@@ -234,7 +310,7 @@ describe("explain", () => {
     const attached = stagedAssembly({ Dev: { Api: { resources: sg } } });
     expect(explainAssembly(attached, ["Sg"]).slice(-2)).toEqual([
       "  drawn in: api.fn, the element of the construct Api/Fn (INV-7)",
-      "  folded: the fold put it in Api/Sg (AWS::EC2::SecurityGroup), which attaches to the one element that uses it (INV-19, INV-40)",
+      "  folded: the fold put it in Api/Sg (AWS::EC2::SecurityGroup), which attaches to the one element that uses it (INV-19)",
     ]);
     expect(explainAssembly(staged, ["Api/Q/Resource"])).toEqual(explainAssembly(staged, ["Q"]));
     expect(explainAssembly(staged, ["Dev/Api"])).toEqual([
@@ -333,6 +409,14 @@ describe("explain", () => {
       "other.handler",
     ]);
     expect(nearest("zzzz", ["app.handler"])).toEqual([]);
+    expect(nearest("kab", ["jka", "kaz"])).toEqual(["kaz", "jka"]);
+    expect(nearest("q", ["q1", "q2", "q3", "q4", "q5", "q6", "q7"])).toEqual([
+      "q1",
+      "q2",
+      "q3",
+      "q4",
+      "q5",
+    ]);
   });
 
   it("explains the fixtures' custom resources and their handlers", () => {

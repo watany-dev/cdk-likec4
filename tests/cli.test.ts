@@ -7,9 +7,11 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, inject, it, vi } from "vite-plus/test";
+import { asEsModule, loadConfig } from "../src/cli/load-config.js";
 import { main, USAGE } from "../src/cli/main.js";
 import { assembly, multiStackAssembly } from "./helpers.js";
 
@@ -173,8 +175,8 @@ describe("cdk-likec4 gen", () => {
   });
   it("documents both commands and all options in the usage text", async () => {
     expect(USAGE.split("\n")).toEqual([
-      "Usage: cdk-likec4 <gen|check> [--assembly <dir>] [--out <dir>] [--verbose]",
-      "       cdk-likec4 explain <id> [<to>] [--assembly <dir>]",
+      "Usage: cdk-likec4 <gen|check> [--assembly <dir>] [--out <dir>] [--config <file>] [--verbose]",
+      "       cdk-likec4 explain <id> [<to>] [--assembly <dir>] [--config <file>]",
       "",
       "  gen               write model.c4 from the cloud assembly",
       "  check             exit 1 if model.c4 differs from what gen would write, or if a .c4 file",
@@ -186,6 +188,7 @@ describe("cdk-likec4 gen", () => {
       "                    to <to>; '<from> -> <to>' as one argument works too",
       "  --assembly <dir>  cloud assembly to read (default: cdk.out)",
       "  --out <dir>       directory for model.c4 (default: architecture/generated)",
+      "  --config <file>   config file to read (default: cdk-likec4.config.ts if it exists)",
       "  --verbose         also list each warning that a summary line counts",
     ]);
   });
@@ -194,6 +197,21 @@ describe("cdk-likec4 gen", () => {
     expect(await main(["gen", "-h"], io)).toBe(0);
     expect(out).toEqual([USAGE, USAGE]);
     expect(err).toEqual([]);
+  });
+  it("writes each line to the process's stdout or stderr when no io is given", async () => {
+    const stdout = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+    const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    try {
+      expect(await main(["--help"])).toBe(0);
+      expect(await main(["deploy"])).toBe(2);
+      expect(stdout.mock.calls).toEqual([[`${USAGE}\n`]]);
+      expect(stderr.mock.calls).toEqual([
+        [`cdk-likec4: error: expected the command gen, check or explain, got "deploy"\n${USAGE}\n`],
+      ]);
+    } finally {
+      stdout.mockRestore();
+      stderr.mockRestore();
+    }
   });
   it("exits 2 with cause and fix when --out is a file", async () => {
     writeFileSync(join(dir, "taken"), "");
@@ -502,5 +520,165 @@ describe("cdk-likec4 check with hand-written files in the parent of --out", () =
         "Fix: Install it next to cdk-likec4 with `npm i -D likec4`.",
     );
     expect(out).toEqual([]);
+  });
+});
+
+describe("cdk-likec4 with a config file", () => {
+  const TITLED = [
+    'const title: Readonly<Record<string, string>> = { "s.b": "Assets" };',
+    'export default { rename: { "S/B": "assets" }, title: { "s.assets": title["s.b"] } };',
+    "",
+  ].join("\n");
+  const writeConfig = (file: string, text: string) => {
+    mkdirSync(dirname(join(dir, file)), { recursive: true });
+    writeFileSync(join(dir, file), text);
+  };
+
+  it("reads cdk-likec4.config.ts in the working directory, a TypeScript file", async () => {
+    writeTestAssembly();
+    writeConfig("cdk-likec4.config.ts", TITLED);
+    expect(await main(["gen"], io, dir)).toBe(0);
+    expect(err).toEqual([]);
+    const model = readFileSync(join(dir, "architecture", "generated", "model.c4"), "utf8");
+    expect(model).toContain("    assets = bucket 'Assets' {");
+    expect(model).toContain("        cdkPath 'S/B'");
+  });
+
+  it("reads the file that --config names, relative to the working directory, instead", async () => {
+    writeTestAssembly();
+    writeConfig("cdk-likec4.config.ts", 'export default { title: { "s.b": "Default" } };\n');
+    writeConfig("conf/other.config.ts", TITLED);
+    expect(await main(["gen", "--config", "conf/other.config.ts"], io, dir)).toBe(0);
+    const model = readFileSync(join(dir, "architecture", "generated", "model.c4"), "utf8");
+    expect(model).toContain("    assets = bucket 'Assets' {");
+    expect(model).not.toContain("Default");
+  });
+
+  it("gives the same output as no config when the file is empty of settings", async () => {
+    writeTestAssembly();
+    expect(await main(["gen", "--out", "none"], io, dir)).toBe(0);
+    writeConfig("cdk-likec4.config.ts", "export default {};\n");
+    expect(await main(["gen", "--out", "empty"], io, dir)).toBe(0);
+    expect(readFileSync(join(dir, "empty", "model.c4"))).toEqual(
+      readFileSync(join(dir, "none", "model.c4")),
+    );
+  });
+
+  it("exits 2 when --config names no file, before reading the assembly", async () => {
+    expect(await main(["gen", "--config", "nope.ts", "--assembly", "missing"], io, dir)).toBe(2);
+    expect(err).toEqual([
+      "cdk-likec4: error: Cannot read the config file nope.ts (ENOENT).\n" +
+        "Fix: Pass an existing file with --config, or leave --config out to read " +
+        "cdk-likec4.config.ts if it exists.",
+    ]);
+    expect(out).toEqual([]);
+  });
+
+  it("exits 2 with the error of a config file that throws, and for one without a default export", async () => {
+    writeTestAssembly();
+    writeConfig("throws.config.ts", 'throw new Error("no settings today");\n');
+    expect(await main(["gen", "--config", "throws.config.ts"], io, dir)).toBe(2);
+    expect(err.at(-1)).toBe(
+      "cdk-likec4: error: Cannot load throws.config.ts: no settings today\n" +
+        "Fix: Fix the config file so that Node.js runs it; Node.js strips its TypeScript types " +
+        "and runs the rest as an ES module.",
+    );
+    writeConfig("string.config.ts", 'throw "plain";\n');
+    expect(await main(["gen", "--config", "string.config.ts"], io, dir)).toBe(2);
+    expect(err.at(-1)).toMatch(/^cdk-likec4: error: Cannot load string\.config\.ts: plain\n/);
+    writeConfig("missing.config.ts", 'import "./gone.ts";\nexport default {};\n');
+    expect(await main(["gen", "--config", "missing.config.ts"], io, dir)).toBe(2);
+    expect(err.at(-1)).toMatch(/^cdk-likec4: error: Cannot load missing\.config\.ts: .*gone\.ts/);
+    expect(err.at(-1)).not.toContain(dir);
+    writeConfig(
+      "where.config.ts",
+      "throw new Error(`${import.meta.url} ${new URL(import.meta.url).pathname}`);\n",
+    );
+    expect(await main(["gen", "--config", "where.config.ts"], io, dir)).toBe(2);
+    expect(err.at(-1)).toMatch(
+      /^cdk-likec4: error: Cannot load where\.config\.ts: where\.config\.ts where\.config\.ts\n/,
+    );
+    writeConfig("named.config.ts", "export const rename = {};\n");
+    expect(await main(["gen", "--config", "named.config.ts"], io, dir)).toBe(2);
+    expect(err.at(-1)).toBe(
+      "cdk-likec4: error: named.config.ts has no default export.\n" +
+        "Fix: Export the settings: export default defineConfig({ ... }).",
+    );
+    expect(existsSync(join(dir, "architecture"))).toBe(false);
+  });
+
+  it("exits 2 for settings that the config file gets wrong, naming the file as given", async () => {
+    writeTestAssembly();
+    writeConfig("cdk-likec4.config.ts", 'export default { title: { "s.c": "C" } };\n');
+    expect(await main(["gen"], io, dir)).toBe(2);
+    expect(err).toEqual([
+      "cdk-likec4: error: cdk-likec4.config.ts has keys that name nothing in the cloud assembly:\n" +
+        '  title "s.c" (did you mean: s, s.b?)\n' +
+        "Fix: Key rename by a cdkPath of model.c4 (a stack or an element), and title and " +
+        "describe by a LikeC4 id after rename: <module> or <module>.<element>.",
+    ]);
+    writeConfig("conf/bad.ts", "export default { fold: {} };\n");
+    expect(await main(["check", "--config", "conf/bad.ts"], io, dir)).toBe(2);
+    expect(err.at(-1)).toMatch(/^cdk-likec4: error: conf\/bad\.ts sets fold, which /);
+    expect(await main(["explain", "s.b", "--config", "conf/bad.ts"], io, dir)).toBe(2);
+    expect(err.at(-1)).toMatch(/^cdk-likec4: error: conf\/bad\.ts sets fold, which /);
+    expect(out).toEqual([]);
+  });
+
+  it("checks against the model that gen writes with the same config, and names --config in the fix", async () => {
+    writeTestAssembly();
+    writeConfig("my.config.ts", TITLED);
+    expect(await main(["gen", "--config", "my.config.ts", "--out", "o"], io, dir)).toBe(0);
+    out = [];
+    expect(await main(["check", "--config", "my.config.ts", "--out", "o"], io, dir)).toBe(0);
+    expect(out).toEqual([`${join("o", "model.c4")} is up to date`]);
+    expect(await main(["check", "--out", "o"], io, dir)).toBe(1);
+    expect(err.at(-1)).toBe(
+      `cdk-likec4: ${join("o", "model.c4")} is out of date (first difference at line 22).\n` +
+        "Fix: Run `cdk-likec4 gen --assembly cdk.out --out o` and commit the result.",
+    );
+    writeConfig("other.config.ts", "export default {};\n");
+    expect(await main(["check", "--config", "other.config.ts", "--out", "o"], io, dir)).toBe(1);
+    expect(err.at(-1)).toMatch(
+      /\nFix: Run `cdk-likec4 gen --assembly cdk\.out --out o --config other\.config\.ts` and commit the result\.$/,
+    );
+  });
+
+  it("has Node.js load the config file, and nothing else, as an ES module in TypeScript", () => {
+    const url = "file:///app/cdk-likec4.config.ts";
+    const context = { conditions: ["node", "import"], format: "commonjs", importAttributes: {} };
+    const loaded: unknown[] = [];
+    const hook = asEsModule(url);
+    for (const each of [url, "file:///app/other.ts", `${url}x`])
+      expect(
+        hook(each, context, (at, given) => {
+          loaded.push([at, given]);
+          return { format: "loaded" };
+        }),
+      ).toEqual({ format: "loaded" });
+    expect(loaded).toEqual([
+      [url, { ...context, format: "module-typescript" }],
+      ["file:///app/other.ts", context],
+      [`${url}x`, context],
+    ]);
+  });
+
+  it("leaves Node.js loading the config file as before once it has read it", async () => {
+    writeConfig("package.json", '{ "type": "commonjs" }\n');
+    writeConfig("cdk-likec4.config.ts", 'export default { title: { "s.b": "B" } };\n');
+    expect((await loadConfig(dir, undefined)).title).toEqual(new Map([["s.b", "B"]]));
+    const load = createRequire(join(dir, "index.js"));
+    expect(() => load("./cdk-likec4.config.ts")).toThrow(SyntaxError);
+  });
+
+  it("explains with the config's ids and titles", async () => {
+    writeTestAssembly();
+    writeConfig("cdk-likec4.config.ts", TITLED);
+    expect(await main(["explain", "s.assets"], io, dir)).toBe(0);
+    expect(out.slice(0, 3)).toEqual(["element s.assets", "  cdkPath: S/B", "  title: Assets"]);
+    expect(await main(["explain", "s.b"], io, dir)).toBe(2);
+    expect(err.at(-1)).toMatch(
+      /^cdk-likec4: error: No element, module or resource matches "s\.b"\./,
+    );
   });
 });

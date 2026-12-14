@@ -1,7 +1,8 @@
 import fc from "fast-check";
 import { emitText } from "./helpers.js";
 import { describe, expect, it } from "vite-plus/test";
-import { HEADER, RESERVED_IDS, toId } from "../src/core/emit.js";
+import { HEADER } from "../src/core/emit.js";
+import { RESERVED_IDS, toId } from "../src/core/naming.js";
 import { InputError } from "../src/core/errors.js";
 import type { Folded } from "../src/core/fold.js";
 import { constructPath } from "../src/core/ir.js";
@@ -22,7 +23,10 @@ describe("toId", () => {
     ["Bucket", "bucket"],
     ["MyAPI", "myAPI"],
     ["AB1", "ab1"],
+    ["SQS2Lambda", "sqs2Lambda"],
+    ["KMS_key", "kms_key"],
     ["ABc", "aBc"],
+    ["ABC1def", "abc1def"],
     ["1st/Queue", "_1stQueue"],
     ["9", "_9"],
     ["Title", "_title"],
@@ -526,6 +530,60 @@ describe("emit", () => {
           "    exclude stack.* where kind is key",
           "  }",
           "",
+        ].join("\n"),
+      );
+    });
+    it("keeps a construct's own elements in its frame when it holds one frame besides them", () => {
+      const text = emitText(
+        [
+          folded([
+            ["Api/Node/Get", "function"],
+            ["Api/Node/Put", "function"],
+            ["Api/RestApi", "api"],
+            ["Data/Table", "database"],
+            ["Data/Stream", "queue"],
+          ]),
+        ],
+        [],
+      );
+      expect(indexView(text)).toContain(
+        [
+          "      group 'Api' {",
+          "        include",
+          "          stack.apiRestApi",
+          "        group 'Node' {",
+          "          include",
+          "            stack.apiNodeGet,",
+          "            stack.apiNodePut",
+          "        }",
+          "      }",
+        ].join("\n"),
+      );
+    });
+    it("puts an element only in the frames of its construct path's ancestors, not in its own construct's frame", () => {
+      const text = emitText(
+        [
+          folded([
+            ["Api", "api"],
+            ["Api/Get", "function"],
+            ["Api/Put", "function"],
+            ["Root", "function"],
+          ]),
+        ],
+        [],
+      );
+      expect(indexView(text)).toContain(
+        [
+          "    group 'Stack' {",
+          "      include",
+          "        stack.api,",
+          "        stack.root",
+          "      group 'Api' {",
+          "        include",
+          "          stack.apiGet,",
+          "          stack.apiPut",
+          "      }",
+          "    }",
         ].join("\n"),
       );
     });

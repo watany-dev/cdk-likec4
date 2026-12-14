@@ -1,6 +1,6 @@
 import type { StackInput, Template } from "./assembly.js";
 import { InputError } from "./errors.js";
-import { compare } from "./emit.js";
+import { compare } from "./compare.js";
 import type { Folded } from "./fold.js";
 import { importKey, outputKey, referencedIds } from "./infer-iam.js";
 import { constructPath } from "./ir.js";
