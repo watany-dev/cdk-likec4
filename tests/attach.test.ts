@@ -1044,6 +1044,45 @@ describe("attach: FSx parts", () => {
   });
 });
 
+describe("attach: OpenZFS volumes and snapshots", () => {
+  const rootVolume = { "Fn::GetAtt": ["Fs", "RootVolumeId"] };
+  const child = (path: string, parent: Json) =>
+    at("AWS::FSx::Volume", path, {
+      VolumeType: "OPENZFS",
+      OpenZFSConfiguration: { ParentVolumeId: parent },
+    });
+
+  it("folds volumes at every depth under the root volume, and their snapshots, into the file system", () => {
+    expect(
+      run({
+        Fs: at("AWS::FSx::FileSystem", "Fs/Resource", { FileSystemType: "OPENZFS" }),
+        Home: child("Home", rootVolume),
+        Users: child("Users", ref("Home")),
+        Alice: child("Alice", { "Fn::GetAtt": ["Users", "VolumeId"] }),
+        RootSnapshot: at("AWS::FSx::Snapshot", "RootSnapshot", { VolumeId: rootVolume }),
+        AliceSnapshot: at("AWS::FSx::Snapshot", "AliceSnapshot", { VolumeId: ref("Alice") }),
+      }).absorbedBy,
+    ).toEqual({
+      Alice: "Fs",
+      AliceSnapshot: "Fs",
+      Fs: "Fs",
+      Home: "Fs",
+      RootSnapshot: "Fs",
+      Users: "Fs",
+    });
+  });
+
+  it("keeps a volume whose parent another stack exports, and folds its children into it", () => {
+    expect(
+      run({
+        Home: child("Home", { "Fn::ImportValue": "Storage:RootVolumeId" }),
+        Users: child("Users", ref("Home")),
+        Snapshot: at("AWS::FSx::Snapshot", "Snapshot", { VolumeId: ref("Users") }),
+      }).absorbedBy,
+    ).toEqual({ Home: "Home", Snapshot: "Home", Users: "Home" });
+  });
+});
+
 describe("attach: accessories that one owner names", () => {
   const cluster = (path: string, group: string) =>
     at("AWS::RDS::DBCluster", path, { DBClusterParameterGroupName: ref(group) });
@@ -1085,6 +1124,58 @@ describe("attach: accessories that one owner names", () => {
         B: cluster("B/Resource", "Group"),
       }),
     ).toEqual(["A", "B", "Group"]);
+  });
+
+  it("folds Neptune and DocumentDB parameter groups and an RDS option group into their one database, and keeps a shared one", () => {
+    expect(
+      run({
+        ClusterGroup: at("AWS::Neptune::DBClusterParameterGroup", "ClusterGroup"),
+        InstanceGroup: at("AWS::Neptune::DBParameterGroup", "InstanceGroup"),
+        Graph: at("AWS::Neptune::DBCluster", "Graph/Resource", {
+          DBClusterParameterGroupName: ref("ClusterGroup"),
+        }),
+        GraphInstance: at("AWS::Neptune::DBInstance", "Graph/Instance1", {
+          DBClusterIdentifier: ref("Graph"),
+          DBParameterGroupName: ref("InstanceGroup"),
+        }),
+        DocGroup: at("AWS::DocDB::DBClusterParameterGroup", "DocGroup"),
+        Docs: at("AWS::DocDB::DBCluster", "Docs/Resource", {
+          DBClusterParameterGroupName: ref("DocGroup"),
+        }),
+        Options: at("AWS::RDS::OptionGroup", "Options/Resource"),
+        Orders: at("AWS::RDS::DBInstance", "Orders/Resource", { OptionGroupName: ref("Options") }),
+      }).absorbedBy,
+    ).toEqual({
+      ClusterGroup: "Graph",
+      DocGroup: "Docs",
+      Docs: "Docs",
+      Graph: "Graph",
+      GraphInstance: "Graph",
+      InstanceGroup: "Graph",
+      Options: "Orders",
+      Orders: "Orders",
+    });
+    expect(
+      paths({
+        Upgrade: at("AWS::Neptune::DBParameterGroup", "Upgrade"),
+        A: at("AWS::Neptune::DBCluster", "A", { DBInstanceParameterGroupName: ref("Upgrade") }),
+        B: at("AWS::Neptune::DBInstance", "B", { DBParameterGroupName: ref("Upgrade") }),
+        Options: at("AWS::RDS::OptionGroup", "Options"),
+        C: at("AWS::RDS::DBInstance", "C", { OptionGroupName: ref("Options") }),
+        D: at("AWS::RDS::DBInstance", "D", { OptionGroupName: ref("Options") }),
+      }),
+    ).toEqual(["A", "B", "C", "D", "Options", "Upgrade"]);
+  });
+
+  it("keeps a group that a database of another service names by the same property", () => {
+    expect(
+      paths({
+        Group: at("AWS::DocDB::DBClusterParameterGroup", "Group"),
+        Graph: at("AWS::Neptune::DBCluster", "Graph", {
+          DBClusterParameterGroupName: ref("Group"),
+        }),
+      }),
+    ).toEqual(["Graph", "Group"]);
   });
 
   const lb = (path: string) => at("AWS::ElasticLoadBalancingV2::LoadBalancer", path);

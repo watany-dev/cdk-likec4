@@ -168,6 +168,44 @@ describe("explain", () => {
     ]);
   });
 
+  it("names the file system that a nested OpenZFS volume folds into, and the cluster that a Neptune parameter group folds into", () => {
+    const folds = assembly({
+      Fs: { type: "AWS::FSx::FileSystem", path: "Fs/Resource" },
+      Home: {
+        type: "AWS::FSx::Volume",
+        path: "Home",
+        properties: {
+          OpenZFSConfiguration: { ParentVolumeId: { "Fn::GetAtt": ["Fs", "RootVolumeId"] } },
+        },
+      },
+      Users: {
+        type: "AWS::FSx::Volume",
+        path: "Users",
+        properties: { OpenZFSConfiguration: { ParentVolumeId: { Ref: "Home" } } },
+      },
+      Params: { type: "AWS::Neptune::DBClusterParameterGroup", path: "Params" },
+      Graph: {
+        type: "AWS::Neptune::DBCluster",
+        path: "Graph/Resource",
+        properties: { DBClusterParameterGroupName: { Ref: "Params" } },
+      },
+    });
+    expect(explainAssembly(folds, ["Users"])).toEqual([
+      "resource Users (AWS::FSx::Volume)",
+      "  cdkPath: S/Users",
+      "  template: S.template.json",
+      "  drawn in: s.fs, the element of the construct S/Fs (INV-7)",
+      "  folded: the fold put it in S/Users (AWS::FSx::Volume), which attaches to the one element that uses it (INV-19, INV-40)",
+    ]);
+    expect(explainAssembly(folds, ["Params"])).toEqual([
+      "resource Params (AWS::Neptune::DBClusterParameterGroup)",
+      "  cdkPath: S/Params",
+      "  template: S.template.json",
+      "  drawn in: s.graph, the element of the construct S/Graph (INV-7)",
+      "  folded: the fold put it in S/Params (AWS::Neptune::DBClusterParameterGroup), which attaches to the one element that uses it (INV-19, INV-44)",
+    ]);
+  });
+
   it("says why a resource is hidden or not drawn, and which internal element draws a hidden handler", () => {
     expect(explainAssembly(input, [`S/${LOG_RETENTION}`])).toEqual([
       `element s.${LOG_RETENTION.charAt(0).toLowerCase()}${LOG_RETENTION.slice(1)}`,

@@ -17,8 +17,10 @@ import { loadAssembly } from "../src/cli/load.js";
 import { missingFiles, parseTree, readAssembly } from "../src/core/assembly.js";
 import type { StackInput } from "../src/core/assembly.js";
 import { InputError } from "../src/core/errors.js";
+import { LikeC4 } from "likec4";
+import { parseConfig } from "../src/core/config.js";
 import { withProducts } from "../src/core/extract.js";
-import { generate } from "../src/core/index.js";
+import { explainAssembly, generate } from "../src/core/index.js";
 import type { Json } from "../src/core/ir.js";
 import { multiStackAssembly } from "./helpers.js";
 import type { TestProduct, TestStack } from "./helpers.js";
@@ -55,6 +57,142 @@ describe("Service Catalog products", () => {
     expect(result.model).toContain("        cdkPath 'S/Baseline/Bucket'\n");
     expect(result.model).toContain("        cdkPath 'S/Baseline/Topic'\n");
     expect(result.model).toContain("        cdkPath 'S/Product'\n");
+  });
+
+  it("names the deployment instance of a ProductStack's element, which shares its last id with an element of the stack", async () => {
+    const { model, warnings } = generate(
+      multiStackAssembly({
+        S: {
+          resources: { Topic: { type: "AWS::SNS::Topic", path: "Topic/Resource" } },
+          productStacks: { Baseline: baseline },
+          products: product([{ productStack: "Baseline" }]),
+        },
+      }),
+    );
+    expect(warnings).toEqual([]);
+    expect(model.match(/^ {6}.*instanceOf .*$/gm)).toEqual([
+      "      baseline_bucket = instanceOf s.baseline.bucket",
+      "      baseline_topic = instanceOf s.baseline.topic",
+      "      instanceOf s.product",
+      "      instanceOf s.topic",
+    ]);
+    const likec4 = await LikeC4.fromSource(model);
+    try {
+      expect(likec4.getErrors()).toEqual([]);
+    } finally {
+      await likec4.dispose();
+    }
+  });
+
+  it("stops when a ProductStack element's instance name is the id of another element", () => {
+    const assembly = multiStackAssembly({
+      S: {
+        resources: { Topic: { type: "AWS::SNS::Topic", path: "Topic/Resource" } },
+        productStacks: { Baseline: baseline },
+        products: product([{ productStack: "Baseline" }]),
+      },
+    });
+    expect(() =>
+      generate(assembly, parseConfig({ rename: { "S/Topic": "baseline_topic" } }, "c.ts")),
+    ).toThrow(
+      "Constructs S/Baseline/Topic and S/Topic both get the deployment instance name baseline_topic.",
+    );
+  });
+
+  it("renames, titles and describes a ProductStack's box like an element, and keeps the elements in it", () => {
+    const { model } = generate(
+      multiStackAssembly({
+        S: {
+          resources: {},
+          productStacks: { Baseline: baseline },
+          products: product([{ productStack: "Baseline" }]),
+        },
+      }),
+      parseConfig(
+        {
+          rename: { "S/Baseline": "shared", "S/Baseline/Topic": "s.alerts" },
+          title: { "s.shared": "Shared" },
+          describe: { "s.shared": "Deployed by the product", "s.shared.alerts": "Alerts" },
+        },
+        "c.ts",
+      ),
+    );
+    expect(model).toContain(
+      "    shared = module 'Shared' {\n      #generated\n      description 'Deployed by the product'\n",
+    );
+    expect(model).toContain(
+      "      alerts = topic 'Topic' {\n        #generated\n        description 'Alerts'\n",
+    );
+    expect(model).toContain("    product -[deploy]-> shared {");
+    expect(model).toContain("      shared_alerts = instanceOf s.shared.alerts");
+  });
+
+  it("draws the product depending on each portfolio it is in, and deploying the ProductStack it loads, with no box for the association", () => {
+    const result = generate(
+      multiStackAssembly({
+        S: {
+          resources: {
+            Portfolio: { type: "AWS::ServiceCatalog::Portfolio", path: "Portfolio/Resource" },
+            Link: {
+              type: "AWS::ServiceCatalog::PortfolioProductAssociation",
+              path: "Link",
+              properties: { PortfolioId: { Ref: "Portfolio" }, ProductId: { Ref: "Product" } },
+            },
+            Principal: {
+              type: "AWS::ServiceCatalog::PortfolioPrincipalAssociation",
+              path: "Principal",
+              properties: { PortfolioId: { Ref: "Portfolio" } },
+            },
+            Tagged: {
+              type: "AWS::ServiceCatalog::TagOptionAssociation",
+              path: "Tagged",
+              properties: { ResourceId: { Ref: "Portfolio" } },
+            },
+          },
+          productStacks: { Baseline: baseline },
+          products: product([{ name: "v1", productStack: "Baseline" }]),
+        },
+      }),
+    );
+    expect(result.warnings).toEqual([]);
+    for (const path of ["Link", "Principal", "Tagged"])
+      expect(result.model).not.toContain(`cdkPath 'S/${path}'`);
+    expect(result.model.match(/^ {4}\S+ -\[\w+\]-> .*$/gm)).toEqual([
+      "    product -[deploy]-> baseline {",
+      "    product -[depends]-> portfolio {",
+    ]);
+    expect(result.model).toContain(
+      "evidence 'Product: AWS::ServiceCatalog::CloudFormationProduct LoadTemplateFromURL S.template.Baseline.product.template.json'",
+    );
+    expect(result.model).toContain(
+      "evidence 'Link: AWS::ServiceCatalog::PortfolioProductAssociation'",
+    );
+    expect(result.model).toContain(
+      "    baseline = module 'Baseline' {\n      #generated\n      metadata {\n        cdkPath 'S/Baseline'\n      }\n\n      bucket = bucket 'Bucket' {",
+    );
+  });
+
+  it("explains a ProductStack's element as a module of the elements below it, and the product's deploy relation", () => {
+    const input = multiStackAssembly({
+      S: {
+        resources: {},
+        productStacks: { Baseline: baseline },
+        products: product([{ name: "v1", productStack: "Baseline" }]),
+      },
+    });
+    expect(explainAssembly(input, ["s.baseline"])).toEqual([
+      "module s.baseline",
+      "  cdkPath: S/Baseline",
+      "  elements (2):",
+      "    s.baseline.bucket",
+      "    s.baseline.topic",
+    ]);
+    expect(explainAssembly(input, ["product", "s.baseline"]).slice(0, 4)).toEqual([
+      "relation s.product -[deploy]-> s.baseline",
+      "  via: product",
+      "  confidence: high",
+      "  evidence:",
+    ]);
   });
 
   it("reads a template that several products and versions load once, and draws it once", () => {
@@ -187,7 +325,9 @@ describe("Service Catalog products", () => {
       );
       expect(result.warnings).toEqual([]);
       expect(result.model).toContain("cdkPath 'S/Baseline/Logs'");
-      expect(result.model).not.toContain("-[");
+      expect(result.model.match(/-\[\w+\]->.*/g)).toEqual(["-[deploy]-> baseline {"]);
+      // Both versions deploy the ProductStack's current resources, so both are the relation's evidence.
+      expect(result.model.match(/LoadTemplateFromURL/g)).toHaveLength(2);
     }
   });
 

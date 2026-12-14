@@ -202,6 +202,70 @@ describe("emitted model.c4 is accepted by the LikeC4 parser", () => {
     ]);
   }, 60000);
 
+  it("for a container holding elements of every split kind, with relations into it from its module and from another module", async () => {
+    const element = (path: string, kind: ElementKind) => ({
+      path: constructPath(path),
+      primaryType: "T",
+      kind,
+      icon: undefined,
+      cfnTypes: [],
+    });
+    const catalog = {
+      stackPath: constructPath("Catalog"),
+      elements: [
+        element("Product", "management"),
+        element("Baseline/Fn", "function"),
+        element("Baseline/Alarm", "alarm"),
+        element("Baseline/Key", "key"),
+        element("Baseline/Handler", "internal"),
+      ],
+      absorbedBy: new Map(),
+      containers: [constructPath("Baseline")],
+    };
+    const other: Folded = {
+      stackPath: constructPath("Other"),
+      elements: [element("Caller", "function")],
+      absorbedBy: new Map(),
+    };
+    const relation = (from: string, to: string, kind: EdgeKind) => ({
+      from: constructPath(from),
+      to: constructPath(to),
+      kind,
+      via: "ref" as const,
+      confidence: "high" as const,
+      evidence: ["R: T"],
+    });
+    const text = emitText(
+      [catalog, other],
+      [
+        relation("Catalog/Product", "Catalog/Baseline", "deploy"),
+        relation("Catalog/Baseline/Fn", "Catalog/Baseline/Key", "uses"),
+        relation("Catalog/Baseline/Alarm", "Catalog/Baseline/Fn", "monitor"),
+        relation("Catalog/Baseline/Handler", "Catalog/Baseline/Fn", "uses"),
+        relation("Other/Caller", "Catalog/Baseline/Fn", "invoke"),
+      ],
+    );
+    expect(await errorsOf(text)).toEqual([]);
+    const likec4 = await LikeC4.fromSource(text);
+    try {
+      const model = await likec4.computedModel();
+      const shown = (id: string) =>
+        [...(model.findView(id)?.nodes() ?? [])].map((node) => String(node.id)).sort();
+      expect(shown("catalog")).toEqual([
+        "catalog",
+        "catalog.baseline",
+        "catalog.baseline.fn",
+        "catalog.product",
+        "other",
+      ]);
+      expect(shown("alarms")).toContain("catalog.baseline.alarm");
+      expect(shown("encryption")).toContain("catalog.baseline.key");
+      expect(shown("internals")).toContain("catalog.baseline.handler");
+    } finally {
+      await likec4.dispose();
+    }
+  }, 60000);
+
   it("for several modules with relations inside and across modules", async () => {
     const stack = (stackPath: string, ...paths: string[]): Folded => ({
       stackPath: constructPath(stackPath),
