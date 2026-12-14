@@ -28,7 +28,8 @@ export interface Place {
 
 export interface NamedTemplate extends Place {
   readonly template: Template;
-  readonly absorbedBy: ReadonlyMap<string, ConstructPath>;
+  /** Reference → full construct path of the element that holds the resource it names. */
+  readonly refs: ReadonlyMap<string, ConstructPath>;
   readonly hidden: ReadonlySet<string>;
 }
 
@@ -93,12 +94,12 @@ function matchesArn(rule: Target["rule"], name: string, resource: string): boole
 }
 
 export function nameLookup(templates: readonly NamedTemplate[]): (referrer: Place) => NameLookup {
-  const targets: Target[] = templates.flatMap(({ template, absorbedBy, hidden, ...place }) =>
+  const targets: Target[] = templates.flatMap(({ template, refs, hidden, ...place }) =>
     template.resources.flatMap(({ logicalId, type, properties }) => {
       const rule = NAMED[type];
       if (rule === undefined || hidden.has(logicalId)) return [];
       const [name] = dig(properties, rule.name.split("."));
-      const element = absorbedBy.get(logicalId);
+      const element = refs.get(logicalId);
       if (typeof name !== "string" || element === undefined) return [];
       if (rule.catalog && !inOwnCatalog(properties.CatalogId, place.account)) return [];
       const evidence = `${logicalId}: ${type} ${rule.name} ${name}`;

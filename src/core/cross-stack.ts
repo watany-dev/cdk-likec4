@@ -16,10 +16,19 @@ export interface FoldedStack {
 export interface ResolvedTemplate {
   readonly file: string;
   readonly template: Template;
-  /** Reference → full construct path of the element that inference attaches relations to. */
-  readonly absorbedBy: ReadonlyMap<string, ConstructPath>;
+  /** Reference → what the resolver's target gives for the resource it names. */
+  readonly refs: ReadonlyMap<string, ConstructPath>;
   readonly hidden: ReadonlySet<string>;
 }
+
+/**
+ * What a reference to `node` resolves to, given the full construct path of the element that holds
+ * it (undefined for a dropped auxiliary resource); undefined leaves the reference unresolved.
+ */
+export type Target = (node: Node, element: ConstructPath | undefined) => ConstructPath | undefined;
+
+/** The element that holds the resource, which inference attaches relations to. */
+const toElement: Target = (_node, element) => element;
 
 type Refs = ReadonlyMap<string, ConstructPath>;
 
@@ -52,12 +61,13 @@ function sameRefs(a: ReadonlyMap<string, Refs>, b: ReadonlyMap<string, Refs>): b
  * Chains, such as one nested stack's output passed to a sibling's parameter, resolve by repeating
  * until nothing changes. Every other reference stays unresolved.
  *
- * Returns a resolver that resolves only to the nodes `resolvable` accepts; the work that does not
- * depend on it, such as finding each template's imports, is done once for every call.
+ * Returns a resolver that resolves each reference to what `target` gives for the resource it names;
+ * the work that does not depend on it, such as finding each template's imports, is done once for
+ * every call.
  */
 export function resolveStacks(
   stacks: readonly FoldedStack[],
-): (resolvable?: (node: Node) => boolean) => ResolvedTemplate[] {
+): (target?: Target) => ResolvedTemplate[] {
   const shared = stacks.flatMap(({ stack, model, folded, hidden }) =>
     stack.templates.map((each) => ({
       ...each,
@@ -92,15 +102,18 @@ export function resolveStacks(
     0,
   );
 
-  return (resolvable = () => true) => {
+  return (target = toElement) => {
     const templates = shared.map(({ model, folded, ...each }) => ({
       ...each,
       local: new Map(
         model.nodes.flatMap((node) => {
+          if (node.templateFile !== each.file) return [];
           const element = folded.absorbedBy.get(node.id);
-          return node.templateFile === each.file && element !== undefined && resolvable(node)
-            ? [[node.logicalId as string, constructPath(`${folded.stackPath}/${element}`)] as const]
-            : [];
+          const resolved = target(
+            node,
+            element === undefined ? undefined : constructPath(`${folded.stackPath}/${element}`),
+          );
+          return resolved === undefined ? [] : [[node.logicalId as string, resolved] as const];
         }),
       ),
     }));
@@ -165,7 +178,7 @@ export function resolveStacks(
     return templates.map(({ file, stage, template, local, hidden }) => ({
       file,
       template,
-      absorbedBy: refsOf(file, local),
+      refs: refsOf(file, local),
       hidden: new Set([
         ...hidden,
         ...[...hiddenNames]

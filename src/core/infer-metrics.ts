@@ -53,21 +53,21 @@ interface Placed {
 }
 
 function placed(templates: readonly ResolvedTemplate[], type: string): Placed[] {
-  return templates.flatMap(({ template, absorbedBy }) =>
+  return templates.flatMap(({ template, refs }) =>
     template.resources.flatMap((resource) => {
-      const element = absorbedBy.get(resource.logicalId);
+      const element = refs.get(resource.logicalId);
       return resource.type === type && element !== undefined ? [{ resource, element }] : [];
     }),
   );
 }
 
 export function inferMetrics(stack: readonly ResolvedTemplate[]): InferResult {
-  const logs = stack.map(({ template, absorbedBy, hidden }) =>
+  const logs = stack.map(({ template, refs, hidden }) =>
     inferFromEnds(
       { "AWS::Logs::MetricFilter": (r) => [quiet(at(r, "LogGroupName")), self(r)] },
       { kind: "write", via: "ref", confidence: "high", warningSubject: "Reference" },
       template,
-      absorbedBy,
+      refs,
       hidden,
     ),
   );

@@ -18,6 +18,7 @@ import type { InferResult, LibraryIam } from "./infer-iam.js";
 import { inferIntegrations } from "./infer-integrations.js";
 import { inferNetwork } from "./infer-network.js";
 import { creditLogGroupsToSoleWriter, inferMetrics } from "./infer-metrics.js";
+import { placeInVpcs, toNetwork } from "./infer-placement.js";
 import { inferRefs } from "./infer-refs.js";
 import { hideInternal, libraryIam, pipelineByDefaultPolicy } from "./internal.js";
 import type { Hidden } from "./internal.js";
@@ -315,25 +316,21 @@ function build(
   });
   const resolve = resolveStacks(stacks);
   const resolved = resolve();
-  const groups = resolve((node) => node.cfnType === "AWS::EC2::SecurityGroup");
-  const logged = resolveStacks(
-    stacks.map((each) => ({
-      ...each,
-      folded: {
-        ...each.folded,
-        absorbedBy: new Map([
-          ...each.folded.absorbedBy,
-          ...each.stack.templates.flatMap(({ file, template }) =>
-            creditLogGroupsToSoleWriter(
-              template,
-              resourcePaths(each.model, file),
-              each.folded.absorbedBy,
-            ),
-          ),
-        ]),
-      },
-    })),
-  )();
+  const groups = resolve((node, element) =>
+    node.cfnType === "AWS::EC2::SecurityGroup" ? element : undefined,
+  );
+  const soleWriters = new Map(
+    stacks.flatMap(({ stack, model, folded }) =>
+      stack.templates.flatMap(({ file, template }) =>
+        creditLogGroupsToSoleWriter(template, resourcePaths(model, file), folded.absorbedBy).map(
+          ([logGroup, writer]) =>
+            [logGroup, constructPath(`${folded.stackPath}/${writer}`)] as const,
+        ),
+      ),
+    ),
+  );
+  const logged = resolve((node, element) => soleWriters.get(node.id) ?? element);
+  const network = resolve(toNetwork);
   const stackOfTemplate = new Map(
     stacks.map(({ stack }) => [stack.layout.templateFile, stack.layout.stackPath]),
   );
@@ -354,18 +351,11 @@ function build(
     resolved.map((each, index) => ({ ...each, ...(places[index] as Place) })),
   );
   const named = places.map(lookup);
-  const iam = resolved.map(({ file, template, absorbedBy, hidden }, index) =>
-    inferIam(
-      template,
-      absorbedBy,
-      hidden,
-      pipelinePolicies.get(file),
-      libraries.get(file),
-      named[index],
-    ),
+  const iam = resolved.map(({ file, template, refs, hidden }, index) =>
+    inferIam(template, refs, hidden, pipelinePolicies.get(file), libraries.get(file), named[index]),
   );
-  const actions = resolved.map(({ template, absorbedBy }) =>
-    inferPipelineActions(template, absorbedBy, stackOfTemplate),
+  const actions = resolved.map(({ template, refs }) =>
+    inferPipelineActions(template, refs, stackOfTemplate),
   );
   let offset = 0;
   const productTemplates = drawn.flatMap(({ templates, deployed }, index) => {
@@ -373,7 +363,7 @@ function build(
     return inferProductTemplates(
       (assembly.stacks[index] as (typeof assembly.stacks)[number]).products,
       deployed,
-      (file, logicalId) => files.find((each) => each.file === file)?.absorbedBy.get(logicalId),
+      (file, logicalId) => files.find((each) => each.file === file)?.refs.get(logicalId),
     );
   });
   const results: InferResult[] = [
@@ -381,21 +371,17 @@ function build(
       edges: [...actions.flat().filter(({ kind }) => kind === "deploy"), ...productTemplates],
       warnings: [],
     },
-    ...resolved.map(({ template, absorbedBy, hidden }) =>
-      inferEvents(template, absorbedBy, hidden),
-    ),
+    ...resolved.map(({ template, refs, hidden }) => inferEvents(template, refs, hidden)),
     // Grants that only feed an event source's poller are evidence of its trigger.
     ...iam.map(({ triggers }) => ({ edges: triggers, warnings: [] })),
-    ...resolved.map(({ template, absorbedBy, hidden }) =>
-      inferIntegrations(template, absorbedBy, hidden),
-    ),
+    ...resolved.map(({ template, refs, hidden }) => inferIntegrations(template, refs, hidden)),
     ...iam,
-    ...resolved.map(({ template, absorbedBy, hidden }, index) =>
-      inferRefs(template, absorbedBy, hidden, named[index]),
+    ...resolved.map(({ template, refs, hidden }, index) =>
+      inferRefs(template, refs, hidden, named[index]),
     ),
     ...stacks.map(({ uses }) => ({ edges: uses, warnings: [] })),
     ...byStack.map(inferMetrics),
-    ...groups.map(({ template, absorbedBy, hidden }) => inferNetwork(template, absorbedBy, hidden)),
+    ...groups.map(({ template, refs, hidden }) => inferNetwork(template, refs, hidden)),
     { edges: actions.flat().filter(({ kind }) => kind !== "deploy"), warnings: [] },
     { edges: stacks.flatMap((each) => each.internals.edges), warnings: [] },
   ];
@@ -433,6 +419,14 @@ function build(
         merged.logical.get(constructPath(`${folded.stackPath}/${element.path}`)) as ConstructPath,
     ),
   }));
+  const vpcPlaces = placeInVpcs(
+    resolved.map(({ template, refs }, index) => ({
+      template,
+      elements: refs,
+      network: (network[index] as (typeof network)[number]).refs,
+    })),
+    (path) => merged.logical.get(path) as ConstructPath,
+  );
   const naming = names(merged.stacks, config);
   const plain = defaultNames(merged.stacks, naming);
   const lowest = CONFIDENCES.indexOf(config.minConfidence);
@@ -440,7 +434,7 @@ function build(
   const undrawn: Edge[] = [];
   for (const relation of onePerDirection(edges))
     (CONFIDENCES.indexOf(relation.confidence) >= lowest ? relations : undrawn).push(relation);
-  const model = emit(merged.stacks, relations, naming, placements);
+  const model = emit(merged.stacks, relations, naming, placements, vpcPlaces);
   const unspecific = iam.flatMap((result) => result.unspecificWarnings);
   const keys = results.flatMap((result) => result.unlisted ?? []);
   const distinct = (list: readonly string[]) => [...new Set(list.map(maskAccountIds))].sort();
