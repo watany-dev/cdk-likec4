@@ -254,7 +254,6 @@ describe("deployment model", () => {
       stagedAssembly({
         "": { Zeta: queue("Q/Resource", "aws://unknown-account/ap-northeast-1") },
         A: { Api: queue("Q/Resource", "aws://unknown-account/ap-northeast-1"), Zed: queue() },
-        B: { Api: queue() },
       }),
     );
     expect(model.match(/^ {2,6}\w+ = (?:environment|region|cfnStack) /gm)).toEqual([
@@ -265,8 +264,14 @@ describe("deployment model", () => {
       "    zed = cfnStack ",
       "    apNortheast1 = region ",
       "      api = cfnStack ",
-      "  b = environment ",
-      "    api = cfnStack ",
+    ]);
+  });
+
+  it("puts default first when its stacks come before a Stage's in construct path order", () => {
+    const { model } = generate(stagedAssembly({ "": { Alpha: queue() }, Beta: { Api: queue() } }));
+    expect(model.match(/^ {2}\w+ = environment /gm)).toEqual([
+      "  default = environment ",
+      "  beta = environment ",
     ]);
   });
 

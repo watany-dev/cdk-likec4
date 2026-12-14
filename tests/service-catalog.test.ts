@@ -59,6 +59,57 @@ describe("Service Catalog products", () => {
     expect(result.model).toContain("        cdkPath 'S/Product'\n");
   });
 
+  it("resolves a name by pseudo parameters only within one product, which deploys wherever it is provisioned", () => {
+    const arn = {
+      "Fn::Sub": "arn:${AWS::Partition}:ecr:${AWS::Region}:${AWS::AccountId}:repository/app/web",
+    };
+    const reader: TestStack["resources"] = {
+      Fn: {
+        type: "AWS::Lambda::Function",
+        path: "Fn/Resource",
+        properties: { Role: { "Fn::GetAtt": ["Role", "Arn"] } },
+      },
+      Role: { type: "AWS::IAM::Role", path: "Fn/Role/Resource" },
+      Policy: {
+        type: "AWS::IAM::Policy",
+        path: "Fn/Role/Policy/Resource",
+        properties: {
+          Roles: [{ Ref: "Role" }],
+          PolicyDocument: {
+            Statement: [{ Effect: "Allow", Action: "ecr:BatchGetImage", Resource: arn }],
+          },
+        },
+      },
+    };
+    const store: TestStack["resources"] = {
+      Repo: {
+        type: "AWS::ECR::Repository",
+        path: "Repo/Resource",
+        properties: { RepositoryName: "app/web" },
+      },
+    };
+    const uses = (productStacks: Record<string, TestStack>) =>
+      generate(
+        multiStackAssembly({
+          S: {
+            environment: "aws://123456789012/ap-northeast-1",
+            resources: {},
+            productStacks,
+            products: Object.fromEntries(
+              Object.keys(productStacks).map((id): [string, TestProduct] => [
+                `${id}Product`,
+                { path: `${id}Product/Resource`, versions: [{ productStack: id }] },
+              ]),
+            ),
+          },
+        }),
+      ).model.match(/^ +\S+ -\[uses\]-> \S+ \{$/gm);
+    expect(uses({ Both: { resources: { ...reader, ...store } } })).toEqual([
+      "    both.fn -[uses]-> both.repo {",
+    ]);
+    expect(uses({ Reader: { resources: reader }, Store: { resources: store } })).toBeNull();
+  });
+
   it("names the deployment instance of a ProductStack's element, which shares its last id with an element of the stack", async () => {
     const { model, warnings } = generate(
       multiStackAssembly({
