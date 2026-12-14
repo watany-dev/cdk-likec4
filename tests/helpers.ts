@@ -365,10 +365,13 @@ export function withoutInternals(model: string): string {
   const lines = model.split("\n");
   const internal = new Set<string>();
   let module = "";
+  let container = "";
   for (const line of lines) {
     module = /^ {2}(\w+) = module /.exec(line)?.[1] ?? module;
-    const id = /^ {4}(\w+) = internal /.exec(line)?.[1];
-    if (id !== undefined) internal.add(`${module}.${id}`);
+    container = /^ {4}(\w+) = module /.exec(line)?.[1] ?? container;
+    const [, indent, id] = /^( {4}| {6})(\w+) = internal /.exec(line) ?? [];
+    if (id !== undefined)
+      internal.add(indent === "    " ? `${module}.${id}` : `${module}.${container}.${id}`);
   }
   const kept: string[] = [];
   let through: string | undefined;
@@ -381,12 +384,13 @@ export function withoutInternals(model: string): string {
     const relation = /^( {2}| {4})(\S+) -\[\w+\]-> (\S+) \{$/.exec(line);
     const qualified = (ref: string) => (relation?.[1] === "    " ? `${module}.${ref}` : ref);
     if (line === "  element internal {" || /^ {2}view internals\b/.test(line)) through = "  }";
-    else if (/^ {4}\w+ = internal /.test(line)) through = "    }";
+    else if (/^( {4}| {6})\w+ = internal /.test(line))
+      through = `${/^ +/.exec(line)?.[0] as string}}`;
     else if (relation?.slice(2).some((ref) => internal.has(qualified(ref))) === true)
       through = `${relation[1]}}`;
-    else if (internal.has(/^ +instanceOf (\S+)$/.exec(line)?.[1] ?? "")) continue;
+    else if (internal.has(/^ +(?:\w+ = )?instanceOf (\S+)$/.exec(line)?.[1] ?? "")) continue;
     else if (!/^ +exclude .* kind is internal$/.test(line))
-      kept.push(line.replace(/^( +include \*) where kind is not internal$/, "$1"));
+      kept.push(line.replace(/^( +include \S+) where kind is not internal$/, "$1"));
   }
   const used = new Set(kept.flatMap((line) => /-\[(\w+)\]->/.exec(line)?.[1] ?? []));
   const rest: string[] = [];
@@ -402,5 +406,5 @@ export function withoutInternals(model: string): string {
   return rest
     .join("\n")
     .replace(/\n{3,}/g, "\n\n")
-    .replace(/\n\n( {0,2}\})/g, "\n$1");
+    .replace(/\n\n( {0,2}\}| {4}\})/g, "\n$1");
 }

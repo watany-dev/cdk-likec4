@@ -143,7 +143,7 @@ export default defineConfig({
 ```
 
 - `rename` のキーはスタックか要素の `cdkPath`、値は新しい ID です（要素なら `<module>.<id>` か `<id>`）。変わるのは ID だけで、construct の名前を変えても ID を保てます。
-- `title`・`describe` のキーは rename した後の ID（`<module>` か `<module>.<要素>`）です。LikeC4 の `extend` ではタイトルと説明文を変えられないので、ここで与えます。
+- `title`・`describe` のキーは rename した後の ID（`<module>` か `<module>.<要素>`。Service Catalog の製品テンプレートの箱とその中の要素は `<module>.<箱>`・`<module>.<箱>.<要素>`）です。LikeC4 の `extend` ではタイトルと説明文を変えられないので、ここで与えます。
   `describe` は要素の `description`（既定は親の construct path）を置き換えます。
 - `relations.minConfidence`（`low`・`medium`・`high`、既定 `medium`）より確度の低い関係は `model.c4` に描きません。`explain <元> <先>` では理由とともに見られます。
 - 何も指さないキー、知らないキー、まだ対応していないキー（`fold`・`kinds` など）があれば、終了コード 2 で止まります。何も指さないキーと知らないキーには近い候補を添えます。
@@ -316,7 +316,7 @@ deployment {
 
 `NestedStack` のリソースは親スタックの `module` に入れます。親が `Parameters` で渡す値と、親が `Fn::GetAtt` で読む `Outputs` をたどるので、親子や兄弟のネストしたスタックをまたぐ関係（`jobs -[trigger]-> workersWorker`）も出ます。
 
-Service Catalog の製品（`CloudFormationProduct`）のテンプレートが `ProductStack` なら、そのリソースも製品を持つスタックの `module` に、`ProductStack` の名前の枠で入れます。
+Service Catalog の製品（`CloudFormationProduct`）のテンプレートが `ProductStack` なら、そのリソースも製品を持つスタックの `module` の中の、`ProductStack` の名前の箱（kind `module`）に入れ、製品からその箱へ `deploy` の矢印を引きます。中の要素の ID は `<module>.<ProductStack>.<要素>` です。製品がポートフォリオに入っていれば（`PortfolioProductAssociation`）、製品 → ポートフォリオの `depends` の矢印も引きます。
 `ProductStackHistory` の古いバージョン、`CloudFormationTemplate.fromAsset` のファイル、`fromUrl` の URL は中身を描けないので、バージョンごとに警告します。
 
 要素の ID は、スタックからの construct path を lowerCamelCase にしたものです（`Artifacts/Bucket` → `artifactsBucket`）。

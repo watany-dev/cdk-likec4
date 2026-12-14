@@ -1,4 +1,4 @@
-import type { CfnResource, Template } from "./assembly.js";
+import type { CfnResource, StackProduct, Template } from "./assembly.js";
 import { dig } from "./infer-ends.js";
 import { referencedIds } from "./infer-iam.js";
 import { isJsonObject } from "./ir.js";
@@ -129,6 +129,31 @@ export function inferPipelineActions(
         });
       }
     }
+  }
+  return [...edges.values()];
+}
+
+export function inferProductTemplates(
+  products: readonly StackProduct[],
+  drawn: ReadonlyMap<string, ConstructPath>,
+  absorbedBy: (file: string, logicalId: string) => ConstructPath | undefined,
+): Edge[] {
+  const edges = new Map<string, Edge>();
+  for (const { declaredIn, logicalId, loads } of products) {
+    if (loads === undefined) continue;
+    const to = drawn.get(loads.file);
+    const from = absorbedBy(declaredIn, logicalId);
+    if (to === undefined || from === undefined) continue;
+    const key = JSON.stringify([from, to]);
+    const evidence = `${logicalId}: AWS::ServiceCatalog::CloudFormationProduct LoadTemplateFromURL ${loads.file}`;
+    edges.set(key, {
+      from,
+      to,
+      kind: "deploy",
+      via: "product",
+      confidence: "high",
+      evidence: [...new Set([...(edges.get(key)?.evidence ?? []), evidence])],
+    });
   }
   return [...edges.values()];
 }

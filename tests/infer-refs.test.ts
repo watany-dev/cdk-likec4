@@ -46,6 +46,40 @@ describe("property reference inference", () => {
     expect(warnings).toEqual([]);
   });
 
+  it("points a Service Catalog product at each portfolio it is associated with, whether or not the association is under the portfolio", () => {
+    const portfolio = (path: string): TestResource => ({
+      type: "AWS::ServiceCatalog::Portfolio",
+      path: `${path}/Resource`,
+    });
+    const link = (path: string, portfolioId: string): TestResource => ({
+      type: "AWS::ServiceCatalog::PortfolioProductAssociation",
+      path,
+      properties: { PortfolioId: { Ref: portfolioId }, ProductId: { Ref: "Product" } },
+    });
+    const { edges, warnings } = infer({
+      Product: { type: "AWS::ServiceCatalog::CloudFormationProduct", path: "Product/Resource" },
+      Mine: portfolio("Mine"),
+      MineLink: link("Mine/Link", "Mine"),
+      Shared: portfolio("Shared"),
+      SharedLink: link("SharedLink", "Shared"),
+    });
+    expect(edges).toEqual([
+      ref(
+        "depends",
+        "Product",
+        "Mine",
+        "MineLink: AWS::ServiceCatalog::PortfolioProductAssociation",
+      ),
+      ref(
+        "depends",
+        "Product",
+        "Shared",
+        "SharedLink: AWS::ServiceCatalog::PortfolioProductAssociation",
+      ),
+    ]);
+    expect(warnings).toEqual([]);
+  });
+
   it("points a topic at the chat channel that subscribes to it", () => {
     const { edges } = infer({
       Topic: topic,
