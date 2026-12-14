@@ -958,6 +958,33 @@ describe("attach: FSx parts", () => {
     ).toEqual(["Api", "Svm", "Volume"]);
   });
 
+  it("keeps an element whose parts name parents in two file systems, and follows a part named inside another part's construct", () => {
+    const twoSystems = {
+      Fs1: at("AWS::FSx::FileSystem", "Fs1"),
+      Fs2: at("AWS::FSx::FileSystem", "Fs2"),
+      Svm2: at("AWS::FSx::StorageVirtualMachine", "Svm2", { FileSystemId: ref("Fs2") }),
+    };
+    expect(
+      run({
+        ...twoSystems,
+        Svm1: at("AWS::FSx::StorageVirtualMachine", "Svm1/Resource", { FileSystemId: ref("Fs1") }),
+        Volume: at("AWS::FSx::Volume", "Svm1/Volume", ontap("StorageVirtualMachineId", "Svm2")),
+      }).absorbedBy,
+    ).toEqual({ Fs1: "Fs1", Fs2: "Fs2", Svm1: "Svm1", Svm2: "Fs2", Volume: "Svm1" });
+    expect(
+      run({
+        Fs: at("AWS::FSx::FileSystem", "Fs"),
+        Svm: at("AWS::FSx::StorageVirtualMachine", "Svm/Resource", { FileSystemId: ref("Fs") }),
+        Volume: at("AWS::FSx::Volume", "Svm/Volume", ontap("StorageVirtualMachineId", "Svm")),
+        Attachment: at(
+          "AWS::FSx::S3AccessPointAttachment",
+          "Attachment",
+          ontap("VolumeId", "Volume"),
+        ),
+      }).absorbedBy,
+    ).toEqual({ Attachment: "Fs", Fs: "Fs", Svm: "Fs", Volume: "Fs" });
+  });
+
   it("folds a volume into its storage VM when the storage VM stays", () => {
     expect(
       run({
@@ -1024,21 +1051,6 @@ describe("attach: accessories that one owner names", () => {
         B: cluster("B/Resource", "Group"),
       }),
     ).toEqual(["A", "B", "Group"]);
-  });
-
-  it("keeps a parameter group that an element of no owner type names, even when that element folds into the owner", () => {
-    expect(
-      run({
-        Group: at("AWS::RDS::DBClusterParameterGroup", "Group/Resource"),
-        Db: at("AWS::RDS::DBCluster", "Db/Resource", {
-          DBClusterParameterGroupName: ref("Group"),
-          VpcSecurityGroupIds: [ref("Sg")],
-        }),
-        Sg: at("AWS::EC2::SecurityGroup", "Sg/Resource", {
-          DBClusterParameterGroupName: ref("Group"),
-        }),
-      }).absorbedBy,
-    ).toEqual({ Db: "Db", Group: "Group", Sg: "Db" });
   });
 
   const lb = (path: string) => at("AWS::ElasticLoadBalancingV2::LoadBalancer", path);
@@ -1120,6 +1132,129 @@ describe("attach: accessories that one owner names", () => {
         }),
       }),
     ).toEqual(["A", "Asg", "B", "Lone", "Tg"]);
+  });
+});
+
+describe("attach: owners in another stack or a traffic swap", () => {
+  const exported = (id: string, attribute?: string): Json => ({
+    Value: attribute === undefined ? ref(id) : { "Fn::GetAtt": [id, attribute] },
+    Export: { Name: `A:${id}${attribute ?? ""}` },
+  });
+  const imported = (id: string, attribute?: string): Json => ({
+    "Fn::ImportValue": `A:${id}${attribute ?? ""}`,
+  });
+  const elementsOf = (model: string) =>
+    [...new Set([...model.matchAll(/cdkPath '([^']+)'/g)].map((match) => match[1] as string))].sort(
+      (a, b) => a.localeCompare(b),
+    );
+  const lbStack = (more: Record<string, TestResource> = {}) => ({
+    Lb: at("AWS::ElasticLoadBalancingV2::LoadBalancer", "Lb/Resource"),
+    Listener: at("AWS::ElasticLoadBalancingV2::Listener", "Lb/Listener/Resource", {
+      LoadBalancerArn: ref("Lb"),
+      DefaultActions: [{ Type: "forward", TargetGroupArn: ref("Tg") }],
+    }),
+    Tg: at("AWS::ElasticLoadBalancingV2::TargetGroup", "Tg/Resource"),
+    ...more,
+  });
+
+  it("keeps a target group that a listener in another stack also forwards to, and folds one that only a service there registers", () => {
+    const draw = (b: Record<string, TestResource>) =>
+      elementsOf(
+        generate(
+          multiStackAssembly({
+            A: { resources: lbStack(), outputs: { TgArn: exported("Tg") } },
+            B: { resources: b },
+          }),
+        ).model,
+      );
+    expect(
+      draw({
+        Other: at("AWS::ElasticLoadBalancingV2::LoadBalancer", "Other/Resource"),
+        OtherListener: at("AWS::ElasticLoadBalancingV2::Listener", "Other/Listener/Resource", {
+          LoadBalancerArn: ref("Other"),
+          DefaultActions: [{ Type: "forward", TargetGroupArn: imported("Tg") }],
+        }),
+      }),
+    ).toEqual(["A", "A/Lb", "A/Tg", "B", "B/Other"]);
+    expect(
+      draw({
+        Service: at("AWS::ECS::Service", "Service/Resource", {
+          LoadBalancers: [{ TargetGroupArn: imported("Tg"), ContainerPort: 80 }],
+        }),
+      }),
+    ).toEqual(["A", "A/Lb", "B", "B/Service"]);
+  });
+
+  it("keeps a target group that CodeDeploy in another stack swaps", () => {
+    const { model } = generate(
+      multiStackAssembly({
+        A: { resources: lbStack(), outputs: { TgName: exported("Tg", "TargetGroupName") } },
+        B: {
+          resources: {
+            Deploy: at("AWS::CodeDeploy::DeploymentGroup", "Deploy/Resource", {
+              LoadBalancerInfo: {
+                TargetGroupPairInfoList: [
+                  { TargetGroups: [{ Name: imported("Tg", "TargetGroupName") }] },
+                ],
+              },
+            }),
+          },
+        },
+      }),
+    );
+    expect(elementsOf(model)).toEqual(["A", "A/Lb", "A/Tg", "B", "B/Deploy"]);
+  });
+
+  it("keeps a parameter group that a cluster in another stack also names", () => {
+    const { model } = generate(
+      multiStackAssembly({
+        A: {
+          resources: {
+            Group: at("AWS::RDS::DBClusterParameterGroup", "Group/Resource"),
+            Db: at("AWS::RDS::DBCluster", "Db/Resource", {
+              DBClusterParameterGroupName: ref("Group"),
+            }),
+          },
+          outputs: { Group: exported("Group") },
+        },
+        B: {
+          resources: {
+            Db: at("AWS::RDS::DBCluster", "Db/Resource", {
+              DBClusterParameterGroupName: imported("Group"),
+            }),
+          },
+        },
+      }),
+    );
+    expect(elementsOf(model)).toEqual(["A", "A/Db", "A/Group", "B", "B/Db"]);
+  });
+
+  it("keeps both target groups of an ECS service's blue/green pair", () => {
+    expect(
+      paths(
+        lbStack({
+          Rule: at("AWS::ElasticLoadBalancingV2::ListenerRule", "Lb/Listener/Rule/Resource", {
+            Actions: [
+              {
+                Type: "forward",
+                ForwardConfig: {
+                  TargetGroups: [{ TargetGroupArn: ref("Tg") }, { TargetGroupArn: ref("Green") }],
+                },
+              },
+            ],
+          }),
+          Green: at("AWS::ElasticLoadBalancingV2::TargetGroup", "Green/Resource"),
+          Service: at("AWS::ECS::Service", "Service/Resource", {
+            LoadBalancers: [
+              {
+                TargetGroupArn: ref("Tg"),
+                AdvancedConfiguration: { AlternateTargetGroupArn: ref("Green") },
+              },
+            ],
+          }),
+        }),
+      ),
+    ).toEqual(["Green", "Lb", "Service", "Tg"]);
   });
 });
 

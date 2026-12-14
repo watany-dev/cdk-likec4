@@ -2173,7 +2173,6 @@ describe("generator invariants", () => {
     "AutoScalingGroupName",
     "LaunchTemplateId",
     "TargetGroupArn",
-    "Name",
     "DBClusterParameterGroupName",
     "DBParameterGroupName",
     "FileSystemId",
@@ -2265,6 +2264,7 @@ describe("generator invariants", () => {
         // Users: anything naming the accessory through an `incoming` property, and owner-typed
         // elements the accessory names through an `outgoing` property.
         type Original = (typeof before.elements)[number];
+        const elementAt = new Map<string, Original>(before.elements.map((e) => [e.path, e]));
         // Users: anything naming the accessory through an `incoming` property, and owner-typed
         // elements the accessory names through an `outgoing` property.
         const counts = (rule: AttachRule, from: string) =>
@@ -2287,7 +2287,6 @@ describe("generator invariants", () => {
             );
           });
         };
-        // A rule with `foldsOnlyWith` skips an element holding any other non-auxiliary type.
         const ruled = before.elements.flatMap((accessory) => {
           const rule = attachRuleOf(accessory.primaryType);
           const only = rule?.foldsOnlyWith;
@@ -2297,9 +2296,7 @@ describe("generator invariants", () => {
               !accessory.cfnTypes.every((type) => isAuxiliary(type) || only.includes(type)))
           )
             return [];
-          const users = usersOf(accessory, rule);
-          // The owner type is checked on the users before they fold anywhere themselves.
-          return [{ accessory, rule, users, owned: users.every((user) => isOwner(rule, user)) }];
+          return [{ accessory, rule, users: usersOf(accessory, rule) }];
         });
         // Users count at the element they end up in; repeat until nothing more folds. An
         // accessory whose owners lead into a cycle stays.
@@ -2307,11 +2304,16 @@ describe("generator invariants", () => {
         for (;;) {
           const current = finalOwners;
           const direct = new Map<string, string>();
-          for (const { accessory, owned, users } of ruled) {
+          for (const { accessory, rule, users } of ruled) {
             const ends = new Set(users.map((user) => current.get(user.path) ?? user.path));
             ends.delete(accessory.path);
             const [only, ...more] = ends;
-            if (owned && only !== undefined && more.length === 0) direct.set(accessory.path, only);
+            if (
+              only !== undefined &&
+              more.length === 0 &&
+              isOwner(rule, elementAt.get(only) as Original)
+            )
+              direct.set(accessory.path, only);
           }
           const next = new Map<string, string>();
           for (const start of direct.keys()) {
@@ -2470,30 +2472,40 @@ describe("generator invariants", () => {
     );
   });
 
-  it("INV-44: a target group or parameter group that exactly one owner names draws byte for byte as inside the owner's construct, and one that two owners or CodeDeploy name stays its own element", () => {
+  it("INV-44: a target group or parameter group that exactly one owner names draws byte for byte as inside the owner's construct, and one that two owners, another stack's owner or a traffic swap name stays its own element", () => {
+    const ref = (id: string): Json => ({ Ref: id });
     const families = [
       {
         accessory: "AWS::ElasticLoadBalancingV2::TargetGroup",
         owner: "AWS::ElasticLoadBalancingV2::LoadBalancer",
-        // A listener of the owner forwards to the target group.
-        user: (owner: string, target: string): Record<string, TestResource> => ({
+        user: (owner: string, target: Json): Record<string, TestResource> => ({
+          [owner]: { type: "AWS::ElasticLoadBalancingV2::LoadBalancer", path: `${owner}/Resource` },
           [`${owner}Listener`]: {
             type: "AWS::ElasticLoadBalancingV2::Listener",
             path: `${owner}/Listener/Resource`,
             properties: {
-              LoadBalancerArn: { Ref: owner },
-              DefaultActions: [{ Type: "forward", TargetGroupArn: { Ref: target } }],
+              LoadBalancerArn: ref(owner),
+              DefaultActions: [{ Type: "forward", TargetGroupArn: target }],
             },
           },
         }),
-        // ECS registers its tasks and CodeDeploy swaps the pair: only CodeDeploy counts as an owner.
-        other: (target: string, swapped: boolean): Record<string, TestResource> => ({
+        registrations: (swap: "none" | "codedeploy" | "ecs"): Record<string, TestResource> => ({
+          Green: { type: "AWS::ElasticLoadBalancingV2::TargetGroup", path: "Green/Resource" },
           Service: {
             type: "AWS::ECS::Service",
             path: "Service/Resource",
-            properties: { LoadBalancers: [{ TargetGroupArn: { Ref: target }, ContainerPort: 80 }] },
+            properties: {
+              LoadBalancers: [
+                {
+                  TargetGroupArn: ref("Group"),
+                  ...(swap === "ecs"
+                    ? { AdvancedConfiguration: { AlternateTargetGroupArn: ref("Green") } }
+                    : {}),
+                },
+              ],
+            },
           },
-          ...(swapped
+          ...(swap === "codedeploy"
             ? {
                 Deploy: {
                   type: "AWS::CodeDeploy::DeploymentGroup",
@@ -2501,7 +2513,9 @@ describe("generator invariants", () => {
                   properties: {
                     LoadBalancerInfo: {
                       TargetGroupPairInfoList: [
-                        { TargetGroups: [{ Name: { "Fn::GetAtt": [target, "TargetGroupName"] } }] },
+                        {
+                          TargetGroups: [{ Name: { "Fn::GetAtt": ["Group", "TargetGroupName"] } }],
+                        },
                       ],
                     },
                   },
@@ -2510,56 +2524,54 @@ describe("generator invariants", () => {
             : {}),
         }),
       },
-      {
-        accessory: "AWS::RDS::DBClusterParameterGroup",
-        owner: "AWS::RDS::DBCluster",
-        user: (owner: string, target: string): Record<string, TestResource> => ({
-          [`${owner}Db`]: {
-            type: "AWS::RDS::DBCluster",
-            path: `${owner}/Resource`,
-            properties: { DBClusterParameterGroupName: { Ref: target } },
-          },
+      ...(
+        [
+          [
+            "AWS::RDS::DBClusterParameterGroup",
+            "AWS::RDS::DBCluster",
+            "DBClusterParameterGroupName",
+          ],
+          ["AWS::RDS::DBParameterGroup", "AWS::RDS::DBInstance", "DBParameterGroupName"],
+        ] as const
+      ).map(([accessory, owner, key]) => ({
+        accessory,
+        owner,
+        user: (name: string, target: Json): Record<string, TestResource> => ({
+          [`${name}Db`]: { type: owner, path: `${name}/Resource`, properties: { [key]: target } },
         }),
-        other: (): Record<string, TestResource> => ({}),
-      },
-      {
-        accessory: "AWS::RDS::DBParameterGroup",
-        owner: "AWS::RDS::DBInstance",
-        user: (owner: string, target: string): Record<string, TestResource> => ({
-          [`${owner}Db`]: {
-            type: "AWS::RDS::DBInstance",
-            path: `${owner}/Resource`,
-            properties: { DBParameterGroupName: { Ref: target } },
-          },
-        }),
-        other: (): Record<string, TestResource> => ({}),
-      },
+        registrations: (): Record<string, TestResource> => ({}),
+      })),
     ];
     const specArb = fc.record({
       family: fc.constantFrom(...families),
-      owners: fc.integer({ min: 1, max: 3 }),
       users: fc.integer({ min: 0, max: 3 }),
-      swapped: fc.boolean(),
+      swap: fc.constantFrom("none" as const, "codedeploy" as const, "ecs" as const),
+      elsewhere: fc.boolean(),
     });
     fc.assert(
-      fc.property(specArb, ({ family, owners, users, swapped }) => {
+      fc.property(specArb, ({ family, users, swap, elsewhere }) => {
         const draw = (inside: boolean) => {
           const resources: Record<string, TestResource> = {
             Group: { type: family.accessory, path: inside ? "A/Group/Resource" : "Group/Resource" },
-            ...family.other("Group", swapped),
+            ...family.registrations(swap),
           };
-          for (const owner of ["A", "B", "C"].slice(0, owners)) {
-            if (family.owner === "AWS::ElasticLoadBalancingV2::LoadBalancer")
-              resources[owner] = { type: family.owner, path: `${owner}/Resource` };
-            if (["A", "B", "C"].indexOf(owner) < users)
-              Object.assign(resources, family.user(owner, "Group"));
-          }
-          return generate(assembly(resources));
+          for (const name of ["A", "B", "C"].slice(0, users))
+            Object.assign(resources, family.user(name, ref("Group")));
+          return generate(
+            multiStackAssembly({
+              S: {
+                resources,
+                outputs: { Group: { Value: ref("Group"), Export: { Name: "S:Group" } } },
+              },
+              T: {
+                resources: elsewhere ? family.user("D", { "Fn::ImportValue": "S:Group" }) : {},
+              },
+            }),
+          );
         };
-        const owned = Math.min(owners, users);
-        const codeDeploy = swapped && family.accessory.includes("TargetGroup");
+        const swapped = swap !== "none" && family.accessory.includes("TargetGroup");
         const beside = draw(false);
-        if (owned === 1 && !codeDeploy) expect(beside).toEqual(draw(true));
+        if (users === 1 && !swapped && !elsewhere) expect(beside).toEqual(draw(true));
         else expect(beside.model).toContain("cdkPath 'S/Group'");
       }),
     );

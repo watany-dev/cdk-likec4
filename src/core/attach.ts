@@ -1,10 +1,10 @@
 import type { StackTemplate, Template } from "./assembly.js";
 import type { Element, Folded } from "./fold.js";
-import { outputKey, referencedIds } from "./infer-iam.js";
+import { importKey, outputKey, referencedIds } from "./infer-iam.js";
 import { isJsonObject } from "./ir.js";
 import { constructPath } from "./ir.js";
 import type { ConstructPath, Edge, Json } from "./ir.js";
-import { attachRuleOf, isAuxiliary, matches } from "./registry.js";
+import { attachRuleOf, isAuxiliary, matches, TRAFFIC_SWAPS } from "./registry.js";
 import type { AttachRule } from "./registry.js";
 
 interface Reference {
@@ -13,7 +13,7 @@ interface Reference {
   readonly to: string;
 }
 
-const LEAF_INTRINSICS = new Set(["Ref", "Fn::GetAtt", "Fn::Sub"]);
+const LEAF_INTRINSICS = new Set(["Ref", "Fn::GetAtt", "Fn::Sub", "Fn::ImportValue"]);
 
 /** A target that runs an ECS task (EventBridge rule, Scheduler schedule) and the task it runs. */
 const RUNS_TASK = "EcsParameters";
@@ -92,6 +92,52 @@ function linkedPaths(templates: readonly TemplatePaths[]): Map<string, Construct
 
 type EvidenceByUser = Map<ConstructPath, Set<string>>;
 
+const resourceKey = (file: string | undefined, logicalId: string) =>
+  JSON.stringify([file ?? "", logicalId]);
+
+/**
+ * The resources, by `resourceKey`, that another stack names through `Fn::ImportValue` in a
+ * `TRAFFIC_SWAPS` setting or in a property a `soleOwner` rule counts. `attach` sees one stack, so
+ * it would miss that owner and fold the resource into the one in its own stack.
+ */
+export function sharedAcrossStacks(
+  templates: readonly { readonly file?: string; readonly template: Template }[],
+): Set<string> {
+  const exported = new Map<string, string[]>();
+  for (const { file, template } of templates)
+    for (const [name, value] of template.exports)
+      for (const id of referencedIds(value))
+        exported.set(importKey(name), [
+          ...(exported.get(importKey(name)) ?? []),
+          resourceKey(file, id),
+        ]);
+  const typeOf = new Map(
+    templates.flatMap(({ file, template }) =>
+      template.resources.map(({ logicalId, type }) => [resourceKey(file, logicalId), type]),
+    ),
+  );
+  const shared = new Set<string>();
+  for (const { template } of templates)
+    for (const resource of template.resources) {
+      for (const value of TRAFFIC_SWAPS[resource.type]?.(resource.properties) ?? [])
+        for (const target of referencedIds(value).flatMap((id) => exported.get(id) ?? []))
+          shared.add(target);
+      const found: Reference[] = [];
+      keyedIds(resource.properties, "", found, resource.logicalId);
+      for (const { key, to } of found)
+        for (const target of exported.get(to) ?? []) {
+          const rule = attachRuleOf(typeOf.get(target) ?? "");
+          if (
+            rule?.soleOwner === true &&
+            rule.incoming?.includes(key) === true &&
+            (rule.incomingFrom?.some((pattern) => matches(pattern, resource.type)) ?? true)
+          )
+            shared.add(target);
+        }
+    }
+  return shared;
+}
+
 export interface Attached {
   readonly folded: Folded;
   readonly uses: readonly Edge[];
@@ -102,10 +148,27 @@ export interface Attached {
  * folded elements as they came in, so the result does not depend on resource order. A reference
  * through a nested stack's `Parameters` or `Outputs` counts as the reference it passes on.
  */
-export function attach(folded: Folded, templates: readonly TemplatePaths[]): Attached {
+export function attach(
+  folded: Folded,
+  templates: readonly TemplatePaths[],
+  shared: ReadonlySet<string> = new Set(),
+): Attached {
   const elementOf = folded.absorbedBy;
-  const references: (Reference & { readonly fromType: string; readonly evidence: string })[] = [];
   const linked = linkedPaths(templates);
+  const sharedPaths = new Set(
+    templates.flatMap(({ file, template }, i) => {
+      const paths = linked[i] as Map<string, ConstructPath>;
+      return template.resources.flatMap(({ logicalId, type, properties }) => [
+        ...(shared.has(resourceKey(file, logicalId)) ? [paths.get(logicalId)] : []),
+        ...(TRAFFIC_SWAPS[type]?.(properties) ?? [])
+          .flatMap(referencedIds)
+          .map((id) => paths.get(id)),
+      ]);
+    }),
+  );
+  const stays = (accessory: Element) =>
+    [...sharedPaths].some((path) => path !== undefined && elementOf.get(path) === accessory.path);
+  const references: (Reference & { readonly fromType: string; readonly evidence: string })[] = [];
   for (const [i, { template }] of templates.entries()) {
     const paths = linked[i] as Map<string, ConstructPath>;
     for (const resource of template.resources) {
@@ -146,8 +209,7 @@ export function attach(folded: Folded, templates: readonly TemplatePaths[]): Att
   const accessories: {
     readonly path: ConstructPath;
     readonly rule: AttachRule;
-    /** Whether every user is of an owner type, before any of them folds. */
-    readonly owned: boolean;
+    readonly stays: boolean;
     readonly users: readonly ConstructPath[];
     readonly evidence: EvidenceByUser;
   }[] = [];
@@ -179,23 +241,22 @@ export function attach(folded: Folded, templates: readonly TemplatePaths[]): Att
     accessories.push({
       path: accessory.path,
       rule,
-      owned: [...users].every((user) => ownsFor(rule, user as Element)),
+      stays: rule.soleOwner === true && stays(accessory),
       users: [...users].map((user) => (user as Element).path),
       evidence,
     });
   }
 
   // Users count at the element they fold into, so decisions repeat until none changes. An
-  // accessory whose owner folds away itself waits for the next round and then follows it there;
-  // on a cycle it stays.
+  // accessory whose owner folds away itself waits for the next round; on a cycle it stays.
   let ownerOf = new Map<ConstructPath, ConstructPath>();
   for (let changed = true; changed;) {
     const settled = ownerOf;
     const chosen = new Map<ConstructPath, ConstructPath>();
-    for (const { path, owned, users } of accessories) {
+    for (const { path, rule, stays, users } of accessories) {
       const [owner, ...others] = new Set(users.map((user) => settled.get(user) ?? user));
-      if (owned && others.length === 0 && owner !== undefined && owner !== path)
-        chosen.set(path, owner);
+      if (!stays && others.length === 0 && owner !== undefined && owner !== path)
+        if (ownsFor(rule, byPath.get(owner) as Element)) chosen.set(path, owner);
     }
     ownerOf = new Map([...chosen].filter(([, owner]) => !chosen.has(owner)));
     changed = JSON.stringify([...ownerOf]) !== JSON.stringify([...settled]);

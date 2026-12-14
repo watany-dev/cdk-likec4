@@ -265,10 +265,10 @@ construct の木で決めた要素のうち、単独では構成を説明しな�
 | `AWS::RDS::DBClusterParameterGroup`・`AWS::RDS::DBParameterGroup` | `AWS::RDS::DBCluster`、`AWS::RDS::DBInstance`                            | `DBClusterParameterGroupName`・`DBParameterGroupName`・`DBInstanceParameterGroupName` でパラメータグループを指す要素(INV-44)                                                                                  |
 | `AWS::ElasticLoadBalancingV2::TargetGroup`                        | `AWS::ElasticLoadBalancingV2::LoadBalancer`                              | Listener・ListenerRule の `TargetGroupArn`(`ForwardConfig.TargetGroups` を含む)と、CodeDeploy の DeploymentGroup の `Name`(`TargetGroupPairInfoList`・`TargetGroupInfoList`)で TargetGroup を指す要素(INV-44) |
 
-- 付属物を指す側のプロパティ(SG、TaskDefinition、LaunchConfiguration、LaunchTemplate、パラメータグループ)では、指す要素を型を問わずすべて数える。TargetGroup だけは、指すリソースが Listener・ListenerRule・DeploymentGroup のときだけ数える(規則の `incomingFrom`)。ECS Service の `LoadBalancers[].TargetGroupArn` と ASG の `TargetGroupARNs` は、ターゲットが自分を登録する参照で、TargetGroup の持ち主を表さないため付属物から指す側のプロパティ(Subscription、NetworkAcl、ScalableTarget、WebACLAssociation、Alias、ScalingPolicy)では、所有者になれる型の要素だけを数える
+- 付属物を指す側のプロパティ(SG、TaskDefinition、LaunchConfiguration、LaunchTemplate、パラメータグループ)では、指す要素を型を問わずすべて数える。TargetGroup では、指すリソースが Listener か ListenerRule のときだけ数える(規則の `incomingFrom`)。ECS Service の `LoadBalancers[].TargetGroupArn` と ASG の `TargetGroupARNs` は、ターゲットが自分を登録する参照で、TargetGroup の持ち主を表さない。付属物から指す側のプロパティ(Subscription、NetworkAcl、ScalableTarget、WebACLAssociation、Alias、ScalingPolicy)では、所有者になれる型の要素だけを数える
 - プロパティ名は `Ref`・`Fn::GetAtt`・`Fn::Sub` のすぐ上の名前で見る(`NetworkConfiguration.AwsvpcConfiguration.SecurityGroups` は `SecurityGroups`)。`Fn::Join`・`Fn::If` などは、それを持つプロパティの名前を引き継ぐ。SG ingress・egress の `SourceSecurityGroupId` などは使う側に数えない
 - ECS タスクを実行するターゲットの `EcsParameters`(EventBridge ルールの `Targets[]`、Scheduler のスケジュールの `Target`)では、`TaskDefinitionArn` 以外の参照(`NetworkConfiguration.AwsVpcConfiguration.SecurityGroups` など)はターゲットではなく実行するタスク定義の要素が使う、と数える。タスクの SG はタスクが通信に使うため。`TaskDefinitionArn` が指すタスク定義がちょうど1つでなければ(リテラルの ARN、`Fn::If` で2つを切り替えるなど)ターゲットを持つ要素が使う、と数える。`TaskDefinitionArn` 自身は今までどおりターゲットを持つ要素が使う
-- 使う要素がちょうど1つで、それが所有者になれる型のときだけ畳む。型は使う要素が畳まれる前のもので見る(FSx の Volume は、使う StorageVirtualMachine が FileSystem に畳まれても、StorageVirtualMachine を指すので畳まれる)。0個か2個以上(SG の共有、サービスとスケジュール実行の両方が使うタスク定義など)なら要素のまま残す。使う要素が付属物で、それ自身も畳まれるなら、畳まれる先をたどった最後の要素に畳む(ASG が自分で作る SG は、使う要素の LaunchConfiguration・LaunchTemplate ごと ASG に入る)。たどる先が輪になる付属物は要素のまま残す。使う要素は畳まれた先の要素に置き換えて数え直し、畳まれる付属物が増えなくなるまで繰り返す(LaunchTemplate とそれを使うインスタンスの両方が指す SG は、使う要素が1つになるのでインスタンスに畳む)
+- 使う要素がちょうど1つで、それが所有者になれる型のときだけ畳む。0個か2個以上(SG の共有、サービスとスケジュール実行の両方が使うタスク定義など)なら要素のまま残す。使う要素が付属物で、それ自身も畳まれるなら、畳まれる先をたどった最後の要素に畳む(ASG が自分で作る SG は、使う要素の LaunchConfiguration・LaunchTemplate ごと ASG に入る)。たどる先が輪になる付属物は要素のまま残す。使う要素は畳まれた先の要素に置き換えて数え直し、畳まれる付属物が増えなくなるまで繰り返す(LaunchTemplate とそれを使うインスタンスの両方が指す SG は、使う要素が1つになるのでインスタンスに畳む)
 - 判定はスタックごとに行う。他スタックが `Fn::ImportValue` で使っていても数えない。NestedStack を含むスタックでは、`Parameters`・`Outputs` を通る参照を、渡した値がちょうど1つの要素を指すときその要素への参照として数える(NestedStack を普通の construct にした図と同じにするため。INV-22)。Stage ごとのスタックは Stage ごとに畳んでから統合する
 - 畳んだ要素の吸収リソースは所有者の要素に移り、関係もそこに付け替わる。所有者の kind・icon は変えない
 - `ApplicationLoadBalancedFargateService` では、タスク定義とサービスの SG がサービスの要素に入り、タスクロールの IAM 関係はサービスから出る
@@ -292,8 +292,9 @@ API の Route・Integration・Stage のように、親リソースの ID を必�
 
 - 表の部品の型は、親のサービスの型のうち CloudFormation が親 ID のプロパティを必須にしている型から、カスタムドメインへの対応づけ(`domainMappings`)を除いたものに一致する。aws-cdk-lib の L1 が constructor で必須を検査している型(FSx の `OntapConfiguration.VolumeId` のように、設定ブロックの中で必須のものを含む)を unit test(`attach.test.ts` の `PART_RULES`)で両方向に照合するので、表の足し忘れも余計な型も検出する。部品の名前の文字列や construct ID では判定しない
 - `domainMappings`(`ApiMapping`・`BasePathMapping`・`BasePathMappingV2`・`DomainNameApiAssociation`、カスタムドメインのルーティング規則 `RoutingRule`)はカスタムドメインと API の2つを結ぶので畳まない。ただし CDK はこれを Stage の construct の下に作るので(`WebSocketStage` の `domainMapping` など)、部品の要素がこれを持っていても畳む。リストの中に親 ID を持つ型(`UsagePlan` の `ApiStages`)も畳まない
-- 部品の要素が同じサービスの部品の型・`domainMappings`・補助型のほかのリソース(利用者が同じ construct に置いた Lambda など)を持つときは畳まない。FSx の Volume の construct が S3AccessPointAttachment も持つときのように、同じサービスの部品どうしなら一緒に畳む
-- 部品の親がそれ自身部品として畳まれるとき(FSx の S3AccessPointAttachment → Volume → StorageVirtualMachine → FileSystem)は、畳まれた先の要素に畳む。BLEA の guest-fsxn-data-analytics-sample では、別の construct に置いた3つの部品がすべて FileSystem に入り、Glue Crawler の `read` は FileSystem へ向く部品と一緒に箱が消えないようにするため
+- 部品の要素が同じサービスの部品の型・`domainMappings`・補助型のほかのリソース(利用者が同じ construct に置いた Lambda など)を持つときは畳まない。部品と一緒に箱が消えないようにするため
+- 同じサービスの表の行は1つの規則として扱う。部品の要素は、サービスのどの行の親 ID のプロパティも数え、サービスのどの行の親の型にも畳む。FSx の Volume の construct が別の Volume の S3AccessPointAttachment も持つときは、指す親が2つになるので畳まない。StorageVirtualMachine の construct が Volume を持つときは、その Volume を指す S3AccessPointAttachment もその要素に畳む
+- 部品の親がそれ自身部品として畳まれるとき(FSx の S3AccessPointAttachment → Volume → StorageVirtualMachine → FileSystem)は、畳まれた先の要素に畳む。BLEA の guest-fsxn-data-analytics-sample では、別の construct に置いた3つの部品がすべて FileSystem に入り、Glue Crawler の `read` は FileSystem を指す
 - 親 ID が他スタックの import やリテラルの ID なら畳まない。NestedStack の `Parameters`・`Outputs` を通る親 ID は、渡した値が指す親への参照として数える(aws-apigateway の README が勧める、Method を NestedStack に分ける構成)。親の型の要素がちょうど1つのときだけ畳む
 - 親の API が、kind を別のリソースが決める要素(利用者の construct が `Resource` という ID の Lambda と API を持つなど)に入っているときは、外に置いた部品は畳まない。中に置いた部品は construct の木で畳まれるので、このときだけ置き場所で図が変わる
 - 畳まれた部品の要素 ID は消え、部品から出ていた関係は親の要素から出る(Integration が指す Lambda への `route` は、もともと API から出ていて変わらない)
@@ -301,14 +302,16 @@ API の Route・Integration・Stage のように、親リソースの ID を必�
 
 **持ち主が1つのときだけ畳む付属物(TargetGroup・パラメータグループ)**
 
-TargetGroup とパラメータグループは、1つを複数の親で共有できる(Blue/Green では CodeDeploy が Listener の向き先を2つの TargetGroup の間で入れ替え、パラメータグループは複数のクラスタが使える)。そこで、指す要素がちょうど1つで所有者になれる型のときだけ畳み、共有されていれば箱のまま残す(INV-44)。
+TargetGroup とパラメータグループは、1つを複数の親で共有できる。Blue/Green では、CodeDeploy や ECS が本番の向き先を2つの TargetGroup の間で入れ替える。パラメータグループは複数のクラスタが使える。そこで、指す要素がちょうど1つで所有者になれる型のときだけ畳み、共有されていれば箱のまま残す(INV-44)。
 
-- TargetGroup は、指す Listener・ListenerRule がすべて1つの LoadBalancer の要素にあり、DeploymentGroup が指さないときだけ、その LoadBalancer に畳む。Listener の `route` は LoadBalancer → TargetGroup の先(ECS Service など)へ付け替わり、L2 の `listener.addTargets` で TargetGroup を ALB の中に作ったときと同じ図になる。同じ向きに SG の規則の `connect` もあれば、優先する `route` を残す(関係の向きごとに1本)
-- DeploymentGroup が指す TargetGroup(Blue/Green の対)は、Listener が今指している側も含めて箱のまま残す。片方だけを畳むと、対の片側だけが図から消えるため
+- TargetGroup は、指す Listener・ListenerRule がすべて1つの LoadBalancer の要素にあり、入れ替えの設定が指さないときだけ、その LoadBalancer に畳む。Listener の `route` は LoadBalancer → TargetGroup の先(ECS Service など)へ付け替わり、L2 の `listener.addTargets` で TargetGroup を ALB の中に作ったときと同じ図になる。同じ向きに SG の規則の `connect` もあれば、優先する `route` を残す(関係の向きごとに1本)
+- 入れ替えの設定は `registry.ts` の `TRAFFIC_SWAPS` で、CodeDeploy の DeploymentGroup の `LoadBalancerInfo` と、ECS Service の `LoadBalancers[]` のうち `AdvancedConfiguration.AlternateTargetGroupArn` を持つ項目の2つ。その項目では `TargetGroupArn` と `AlternateTargetGroupArn` の両方を数える。入れ替えの設定が指す TargetGroup は、Listener が今指している側も含めて箱のまま残す。片方だけを畳むと、対の片側だけが図から消えるため
 - 2つ以上の LoadBalancer の Listener が指すもの、どの Listener も指さないもの(Listener を L1 で別の construct に置いたときを含む)も箱のまま残す
+- 判定はスタックごとに行うが、TargetGroup とパラメータグループに限り、ほかのスタックが `Fn::ImportValue` で指す参照も数える。数えるのは、入れ替えの設定と、規則が数えるプロパティ(TargetGroup なら Listener・ListenerRule の `TargetGroupArn`)。ほかのスタックの Listener やクラスタや DeploymentGroup が指すものは箱のまま残す。ほかのスタックの ECS Service が `TargetGroupArn` で登録するだけなら畳む
+- Stage ごとに畳んでから統合するので、Stage によって入れ替えの設定の有無が違うと、同じ TargetGroup が箱と畳み込みの両方で描かれる。ほかの付属物と同じ既存の制約
 - パラメータグループは、`DBClusterParameterGroupName`・`DBParameterGroupName`・`DBInstanceParameterGroupName` で指す DBCluster・DBInstance の要素がちょうど1つのとき、その要素に畳む。Aurora のクラスタとその中のインスタンスが同じグループを指すときは、インスタンスがクラスタの要素にあるので1つと数える
 - 名前の文字列(`TargetGroupName` のリテラルなど)や construct ID では判定しない。パラメータグループの名前をリテラルで書いたクラスタは数えない
-- Neptune・DocumentDB のパラメータグループ、RDS の `OptionGroup` は同じ形だが、まだ対象にしていない
+- Neptune・DocumentDB のパラメータグループ、RDS の `OptionGroup` は同じ形だが、まだ対象にしていない。OpenZFS の Volume(`ParentVolumeId`)とルートボリュームの Snapshot も、まだ畳まない
 
 **アイコンの既定対応**
 

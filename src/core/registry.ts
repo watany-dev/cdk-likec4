@@ -1,4 +1,5 @@
-import type { EdgeKind } from "./ir.js";
+import { isJsonObject } from "./ir.js";
+import type { EdgeKind, Json, JsonObject } from "./ir.js";
 
 export type ElementKind =
   | "function"
@@ -250,8 +251,8 @@ export interface AttachRule {
   readonly owners: readonly string[];
   readonly outgoing?: readonly string[];
   readonly incoming?: readonly string[];
-  /** The resource types whose `incoming` references count; any type when unset. */
   readonly incomingFrom?: readonly string[];
+  readonly soleOwner?: true;
   readonly drawUsers?: true;
   readonly foldsOnlyWith?: readonly string[];
 }
@@ -334,17 +335,28 @@ export const PART_RULES: readonly PartRule[] = [
 
 const serviceOf = (type: string) => type.split("::")[1];
 
-/** The parts and domain mappings of every rule whose parents are of `rule`'s service. */
-const partsOfService = (rule: PartRule) =>
+const serviceRules = (rule: PartRule) =>
   PART_RULES.filter(
     ({ parents }) => serviceOf(parents[0] as string) === serviceOf(rule.parents[0] as string),
-  ).flatMap(({ parts, domainMappings }) => [...parts, ...domainMappings]);
+  );
 
 const RDS_PARAMETER_GROUPS = ["AWS::RDS::DBClusterParameterGroup", "AWS::RDS::DBParameterGroup"];
 const TARGET_GROUP = "AWS::ElasticLoadBalancingV2::TargetGroup";
 
-/** Accessories that fold only when exactly one owner names them, and stay when shared (INV-44). */
-export const SOLE_OWNER_ACCESSORIES: readonly string[] = [...RDS_PARAMETER_GROUPS, TARGET_GROUP];
+const asList = (value: Json | undefined): readonly Json[] =>
+  Array.isArray(value) ? value : value === undefined ? [] : [value];
+
+/** Blue/Green settings that swap traffic between the target groups they name. */
+export const TRAFFIC_SWAPS: Readonly<Record<string, (properties: JsonObject) => readonly Json[]>> =
+  {
+    "AWS::CodeDeploy::DeploymentGroup": (properties) => asList(properties.LoadBalancerInfo),
+    "AWS::ECS::Service": (properties) =>
+      asList(properties.LoadBalancers).flatMap((entry) => {
+        if (!isJsonObject(entry) || !isJsonObject(entry.AdvancedConfiguration)) return [];
+        const alternate = entry.AdvancedConfiguration.AlternateTargetGroupArn;
+        return alternate === undefined ? [] : [entry.TargetGroupArn ?? null, alternate];
+      }),
+  };
 
 export const ATTACH_RULES: readonly AttachRule[] = [
   {
@@ -392,6 +404,7 @@ export const ATTACH_RULES: readonly AttachRule[] = [
   },
   ...RDS_PARAMETER_GROUPS.map((accessory): AttachRule => ({
     accessory,
+    soleOwner: true,
     owners: ["AWS::RDS::DBCluster", "AWS::RDS::DBInstance"],
     incoming: [
       "DBClusterParameterGroupName",
@@ -402,21 +415,24 @@ export const ATTACH_RULES: readonly AttachRule[] = [
   })),
   {
     accessory: TARGET_GROUP,
+    soleOwner: true,
     owners: ["AWS::ElasticLoadBalancingV2::LoadBalancer"],
-    incoming: ["TargetGroupArn", "Name"],
+    incoming: ["TargetGroupArn"],
     incomingFrom: [
       "AWS::ElasticLoadBalancingV2::Listener",
       "AWS::ElasticLoadBalancingV2::ListenerRule",
-      "AWS::CodeDeploy::DeploymentGroup",
     ],
     foldsOnlyWith: [TARGET_GROUP],
   },
   ...PART_RULES.flatMap((rule) =>
     rule.parts.map((accessory): AttachRule => ({
       accessory,
-      owners: rule.parents,
-      outgoing: [rule.parentId],
-      foldsOnlyWith: partsOfService(rule),
+      owners: serviceRules(rule).flatMap(({ parents }) => parents),
+      outgoing: [...new Set(serviceRules(rule).map(({ parentId }) => parentId))],
+      foldsOnlyWith: serviceRules(rule).flatMap(({ parts, domainMappings }) => [
+        ...parts,
+        ...domainMappings,
+      ]),
     })),
   ),
 ];
