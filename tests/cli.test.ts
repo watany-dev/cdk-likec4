@@ -198,6 +198,21 @@ describe("cdk-likec4 gen", () => {
     expect(out).toEqual([USAGE, USAGE]);
     expect(err).toEqual([]);
   });
+  it("writes each line to the process's stdout or stderr when no io is given", async () => {
+    const stdout = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+    const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    try {
+      expect(await main(["--help"])).toBe(0);
+      expect(await main(["deploy"])).toBe(2);
+      expect(stdout.mock.calls).toEqual([[`${USAGE}\n`]]);
+      expect(stderr.mock.calls).toEqual([
+        [`cdk-likec4: error: expected the command gen, check or explain, got "deploy"\n${USAGE}\n`],
+      ]);
+    } finally {
+      stdout.mockRestore();
+      stderr.mockRestore();
+    }
+  });
   it("exits 2 with cause and fix when --out is a file", async () => {
     writeFileSync(join(dir, "taken"), "");
     expect(await main(["gen", "--assembly", writeTestAssembly(), "--out", "taken"], io, dir)).toBe(

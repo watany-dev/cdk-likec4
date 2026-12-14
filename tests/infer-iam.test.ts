@@ -182,6 +182,63 @@ describe("IAM policy inference", () => {
       ["Fn", "Topic", "publish", ["FnPolicy: sns:Publish"]],
     ]);
   });
+  it("orders edges by principal, then target, and each edge's evidence by policy", () => {
+    const resources = base([allow("sns:Publish", [{ Ref: "Topic" }, { Ref: "Table" }])]);
+    resources.FnPolicy = policy(
+      "Fn/ServiceRole/DefaultPolicy/Resource",
+      allow("sns:Publish", [{ Ref: "Topic" }, arn("Table")]),
+      [{ Ref: "OtherRole" }, { Ref: "FnRole" }],
+    );
+    resources.FnRole = {
+      ...role("Fn/ServiceRole/Resource"),
+      properties: {
+        Policies: [
+          {
+            PolicyName: "Zeta",
+            PolicyDocument: { Statement: [allow("sns:Publish", { Ref: "Topic" })] },
+          },
+          {
+            PolicyName: "Alpha",
+            PolicyDocument: { Statement: [allow("sns:Publish", { Ref: "Topic" })] },
+          },
+        ],
+      },
+    };
+    resources.Other = fn("Other/Resource", "OtherRole");
+    resources.OtherRole = role("Other/ServiceRole/Resource");
+    expect(infer(resources).edges.map((e) => [e.from, e.to, e.evidence])).toEqual([
+      ["Fn", "Table", ["FnPolicy: sns:Publish"]],
+      [
+        "Fn",
+        "Topic",
+        ["FnPolicy: sns:Publish", "FnRole/Alpha: sns:Publish", "FnRole/Zeta: sns:Publish"],
+      ],
+      ["Other", "Table", ["FnPolicy: sns:Publish"]],
+      ["Other", "Topic", ["FnPolicy: sns:Publish"]],
+    ]);
+  });
+  it("turns the grant a function polls its event source with into a trigger with high confidence", () => {
+    const resources = base([allow(["sqs:ReceiveMessage", "sqs:DeleteMessage"], arn("Queue"))]);
+    resources.Queue = { type: "AWS::SQS::Queue", path: "Queue/Resource" };
+    resources.Mapping = {
+      type: "AWS::Lambda::EventSourceMapping",
+      path: "Fn/SqsEventSource/Resource",
+      properties: { FunctionName: { Ref: "Fn" }, EventSourceArn: arn("Queue") },
+    };
+    expect(infer(resources)).toMatchObject({
+      edges: [],
+      triggers: [
+        {
+          from: "Queue",
+          to: "Fn",
+          kind: "trigger",
+          via: "event-source",
+          confidence: "high",
+          evidence: ["FnPolicy: sqs:DeleteMessage, sqs:ReceiveMessage"],
+        },
+      ],
+    });
+  });
   it("draws invoke between functions and uses for unclassified actions", () => {
     const resources = base([
       allow("lambda:InvokeFunction", [arn("Other"), { "Fn::Join": ["", [arn("Other"), ":*"]] }]),
@@ -246,6 +303,61 @@ describe("IAM policy inference", () => {
       "IAM policy FnPolicy: NotAction/NotResource statements are not inferred.",
       "IAM policy FnPolicy: NotAction/NotResource statements are not inferred.",
     ]);
+  });
+  it("draws nothing and warns nothing for an Allow statement without actions or resources", () => {
+    expect(
+      infer(
+        base([
+          { Effect: "Allow", Resource: "*" },
+          { Effect: "Allow", Action: "dynamodb:GetItem" },
+          allow([], "*"),
+          allow([], "arn:aws:s3:::elsewhere/*"),
+        ]),
+      ),
+    ).toEqual({ edges: [], triggers: [], warnings: [], cdkPipelines: [], library: [] });
+  });
+  it("skips null statements and actions that are not text", () => {
+    const writes = { "Fn::If": ["Writes", "dynamodb:PutItem", { Ref: "AWS::NoValue" }] };
+    const { edges, warnings } = infer(
+      base([null, allow(["dynamodb:GetItem", writes], arn("Table"))]),
+    );
+    expect(edges.map((e) => [e.from, e.to, e.kind, e.evidence])).toEqual([
+      ["Fn", "Table", "read", ["FnPolicy: dynamodb:GetItem"]],
+    ]);
+    expect(warnings).toEqual([]);
+  });
+  it("takes no principal from a resource that no element holds", () => {
+    const setup = (roleId: string): TestResource => ({
+      type: "Custom::Setup",
+      path: "Setup/Default",
+      properties: {
+        ServiceToken: "arn:aws:lambda:us-east-1:1:function:setup",
+        RoleArn: arn(roleId),
+      },
+    });
+    const shared = base([allow("dynamodb:GetItem", arn("Table"))]);
+    shared.Setup = setup("FnRole");
+    expect(infer(shared).edges.map((e) => [e.from, e.to])).toEqual([["Fn", "Table"]]);
+    expect(
+      infer({
+        SetupRole: role("SetupRole/Resource"),
+        SetupPolicy: policy(
+          "SetupRole/DefaultPolicy/Resource",
+          [allow("dynamodb:GetItem", arn("Table"))],
+          [{ Ref: "SetupRole" }],
+        ),
+        Setup: setup("SetupRole"),
+        Table: { type: "AWS::DynamoDB::Table", path: "Table/Resource" },
+      }),
+    ).toEqual({
+      edges: [],
+      triggers: [],
+      warnings: [
+        "IAM policy SetupPolicy: no element in this stack uses its roles; no relation inferred.",
+      ],
+      cdkPipelines: [],
+      library: [],
+    });
   });
   it("accepts a single statement object", () => {
     expect(infer(base(allow("dynamodb:GetItem", arn("Table")))).edges.map((e) => e.kind)).toEqual([
@@ -436,6 +548,28 @@ describe("IAM policy inference", () => {
       }).warnings,
     ).toEqual([
       "IAM policy Unused: no element in this stack uses its roles; no relation inferred.",
+    ]);
+  });
+  it("counts only roles' ManagedPolicyArns as attachments, not an IAM user's", () => {
+    // The user sits in the function's construct, so the function's element absorbs it.
+    const { edges, warnings } = infer({
+      Fn: fn("Fn/Resource"),
+      FnRole: role("Fn/ServiceRole/Resource"),
+      Operator: {
+        type: "AWS::IAM::User",
+        path: "Fn/Operator/Resource",
+        properties: { ManagedPolicyArns: [{ Ref: "ForUser" }] },
+      },
+      ForUser: {
+        type: "AWS::IAM::ManagedPolicy",
+        path: "ForUser/Resource",
+        properties: { PolicyDocument: { Statement: [allow("s3:GetObject", arn("Bucket"))] } },
+      },
+      Bucket: { type: "AWS::S3::Bucket", path: "Bucket/Resource" },
+    });
+    expect(edges).toEqual([]);
+    expect(warnings).toEqual([
+      "IAM policy ForUser: no element in this stack uses its roles; no relation inferred.",
     ]);
   });
   it("masks account ids in warnings", () => {

@@ -503,6 +503,40 @@ describe("attach: shared security groups", () => {
     ).toEqual([]);
   });
 
+  it("lists the evidence of a user and what folds into it from a nested stack in sorted order", () => {
+    const groupId: Json = { "Fn::GetAtt": ["Sg", "GroupId"] };
+    const { model } = generate(
+      multiStackAssembly({
+        S: {
+          resources: {
+            Sg: at("AWS::EC2::SecurityGroup", "AppSg/Resource"),
+            Web: instance("Web/Resource"),
+            Vm: at("AWS::EC2::Instance", "Vm/Resource", {
+              SecurityGroupIds: [groupId],
+              LaunchTemplate: {
+                LaunchTemplateId: { "Fn::GetAtt": [nestedStackId("Inner"), "Outputs.Lt"] },
+              },
+            }),
+          },
+          nested: {
+            Inner: {
+              parameters: { SgId: groupId },
+              resources: {
+                Lt: at("AWS::EC2::LaunchTemplate", "Template/Resource", {
+                  LaunchTemplateData: { SecurityGroupIds: [ref("SgId")] },
+                }),
+              },
+              outputs: { Lt: { Value: ref("Lt") } },
+            },
+          },
+        },
+      }),
+    );
+    expect(model).toContain(
+      "        evidence 'Lt: AWS::EC2::LaunchTemplate'\n        evidence 'Vm: AWS::EC2::Instance'\n",
+    );
+  });
+
   it("draws nothing from a user that folds into the group it uses", () => {
     const { after, uses } = attachOnly(
       assembly({
