@@ -485,7 +485,7 @@ function build(
                       : {
                           drawn: "element",
                           element: logicalOf(`${stackPath}/${element}`),
-                          ...(foldedInto === element || foldedInto === undefined
+                          ...(foldedInto === element
                             ? {}
                             : {
                                 attachedFrom: {
@@ -520,7 +520,7 @@ function build(
             title,
             description,
             path: stackPath,
-            fullPaths: fullPaths.get(stackPath) ?? [],
+            fullPaths: fullPaths.get(stackPath) as ConstructPath[],
           },
           ...containers.map((container) => {
             const path = constructPath(`${stackPath}/${container}`);
@@ -547,7 +547,7 @@ function build(
             title,
             description,
             path,
-            fullPaths: fullPaths.get(path) ?? [],
+            fullPaths: fullPaths.get(path) as ConstructPath[],
             module: stackPath,
             kind: element.kind,
             primaryType: element.primaryType,
