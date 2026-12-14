@@ -21,6 +21,7 @@ export interface ExplainModule {
   readonly path: ConstructPath;
   /** The stack path in each Stage that has the module; the logical path outside Stages. */
   readonly fullPaths: readonly ConstructPath[];
+  readonly of?: ConstructPath;
 }
 
 export interface ExplainElement {
@@ -96,7 +97,8 @@ type End = { readonly module: ExplainModule } | { readonly element: ExplainEleme
 
 const pathOf = (end: End) => ("module" in end ? end.module.path : end.element.path);
 const idOf = (end: End) => ("module" in end ? end.module.id : end.element.id);
-const moduleOf = (end: End) => ("module" in end ? end.module.path : end.element.module);
+const moduleOf = (end: End) =>
+  "module" in end ? (end.module.of ?? end.module.path) : end.element.module;
 
 export function explain(index: ExplainIndex, args: readonly string[]): string[] {
   const isRawOrMasked = (name: string, query: string) =>
@@ -199,7 +201,11 @@ export function explain(index: ExplainIndex, args: readonly string[]): string[] 
   ];
 
   const explainModule = (module: ExplainModule): string[] => {
-    const elements = index.elements.filter((element) => element.module === module.path);
+    const elements = index.elements.filter((element) =>
+      module.of === undefined
+        ? element.module === module.path
+        : element.path.startsWith(`${module.path}/`),
+    );
     return [
       `module ${module.id}`,
       `  cdkPath: ${module.path}`,
