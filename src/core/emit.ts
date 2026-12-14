@@ -146,7 +146,6 @@ function quote(value: string): string {
 interface End {
   readonly module: string;
   readonly id?: string;
-  /** `<module>` or `<module>.<container>`. */
   readonly scope: string;
   readonly kind?: ElementKind;
   readonly path: ConstructPath;
@@ -215,10 +214,6 @@ export function emit(
   unmaskedStacks: readonly (Pick<Folded, "stackPath" | "elements"> & {
     /** The CloudFormation stack name, the module's title when its construct id holds an account ID. */
     readonly stackName?: string | undefined;
-    /**
-     * Stack-relative paths of the constructs whose elements are drawn in an element of kind
-     * `module` of their own (the ProductStacks whose templates Service Catalog deploys).
-     */
     readonly containers?: readonly ConstructPath[];
   })[],
   unmaskedEdges: readonly Edge[],
@@ -288,6 +283,7 @@ export function emit(
         };
       })
       .sort((a, b) => compare(a.id, b.id));
+    const instances = new Map<string, ConstructPath>();
     const elements = unmasked.elements.map((element) => {
       const path = mask(element.path);
       const elementName = named.elements.get(
@@ -296,8 +292,15 @@ export function emit(
       const { id } = elementName;
       claim(id, path);
       const container = id.includes(".") ? id.slice(0, id.indexOf(".")) : undefined;
-      // The deployment model names this element's instance, which it cannot leave to the leaf id.
-      if (container !== undefined) claim(instanceName(id), path);
+      const instance = container === undefined ? id : instanceName(id);
+      const other = instances.get(instance);
+      if (other !== undefined)
+        throw new InputError(
+          `Constructs ${stackPath}/${other} and ${stackPath}/${path} both get the deployment ` +
+            `instance name ${instance}.`,
+          "Rename one of the constructs, or give one another id with rename in cdk-likec4.config.ts.",
+        );
+      instances.set(instance, path);
       const cdkPath = constructPath(`${stackPath}/${path}`);
       const scope = container === undefined ? moduleId : `${moduleId}.${container}`;
       ends.set(cdkPath, { module: moduleId, id, scope, kind: element.kind, path: cdkPath });

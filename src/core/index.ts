@@ -94,7 +94,6 @@ function mergeStages(
   stacks: readonly {
     layout: StackLayout;
     folded: Folded;
-    /** Full construct paths of the ProductStacks whose templates are drawn. */
     containers: readonly ConstructPath[];
   }[],
 ) {
@@ -349,13 +348,11 @@ function build(
     inferPipelineActions(template, absorbedBy, stackOfTemplate),
   );
   let offset = 0;
-  const productTemplates = drawn.flatMap(({ templates }, index) => {
+  const productTemplates = drawn.flatMap(({ templates, deployed }, index) => {
     const files = resolved.slice(offset, (offset += templates.length));
     return inferProductTemplates(
       (assembly.stacks[index] as (typeof assembly.stacks)[number]).products,
-      new Map(
-        templates.flatMap(({ file, product }) => (product === undefined ? [] : [[file, product]])),
-      ),
+      deployed,
       (file, logicalId) => files.find((each) => each.file === file)?.absorbedBy.get(logicalId),
     );
   });

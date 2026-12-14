@@ -18,7 +18,6 @@ interface WrittenRelation {
 
 function parseModelC4(model: string): {
   readonly cdkPathById: ReadonlyMap<string, string>;
-  /** Elements of kind `module` inside a module, which hold elements of their own. */
   readonly containers: ReadonlyMap<string, string>;
   readonly relations: readonly WrittenRelation[];
 } {

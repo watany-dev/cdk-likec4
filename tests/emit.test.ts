@@ -1,5 +1,5 @@
 import fc from "fast-check";
-import { emitText } from "./helpers.js";
+import { emitText, withoutInternals } from "./helpers.js";
 import { describe, expect, it } from "vite-plus/test";
 import { HEADER } from "../src/core/emit.js";
 import { RESERVED_IDS, toId } from "../src/core/naming.js";
@@ -1237,6 +1237,23 @@ describe("containers", () => {
       ].join("\n"),
     );
     expect(text).toContain("    include *\n    include s.sharedBaseline.*\n");
+  });
+
+  it("leaves out an internal element in a container like one in the module (INV-18)", () => {
+    const handler = { ...element("Baseline/Handler"), kind: "internal" as const };
+    const edge: Edge = {
+      from: p("S/Baseline/Handler"),
+      to: p("S/Baseline/Fn"),
+      kind: "write",
+      via: "ref",
+      confidence: "high",
+      evidence: ["Handler: Ref Fn"],
+    };
+    const base = stack(["Product", "Baseline/Fn"], ["Baseline"]);
+    const withHandler = emitText([{ ...base, elements: [...base.elements, handler] }], [edge]);
+    expect(withHandler).toContain("      handler = internal 'Handler' {");
+    expect(withHandler).toContain("include s.baseline.* where kind is not internal");
+    expect(withoutInternals(withHandler)).toBe(emitText([base], []));
   });
 
   it("rejects a container whose id is an element's", () => {

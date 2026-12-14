@@ -66,7 +66,6 @@ function parse(model: string): {
       const holds = indent.length === 4 && kind === "module";
       if (!inner) module = id;
       if (holds) container = id;
-      // A module's block ends with its metadata, and a container's before the elements in it.
       const end = inner ? `${indent}}` : "    }";
       const block: string[] = [];
       for (i++; lines[i] !== end && !(holds && lines[i] === ""); i++)
@@ -143,7 +142,6 @@ function shuffled(value: Json, seed: number): Json {
 const renameArb = (input: GenerateInput) => {
   const index = explainIndexOf(input);
   const stacks = index.modules.filter((module) => module.of === undefined);
-  // A ProductStack's container is an element of its module, and holds the elements under it.
   const containers = index.modules.flatMap(({ of, ...rest }) =>
     of === undefined ? [] : [{ ...rest, module: of }],
   );
@@ -244,7 +242,6 @@ describe("config invariants", () => {
         rename[path] = `e${i}`;
         ids.set(id, `${ids.get(id.slice(0, id.lastIndexOf("."))) as string}.e${i}`);
       }
-      // The deployment model names the instance of an element in a container by its dotted id.
       for (const { id } of index.elements.filter((element) => element.id.split(".").length > 2)) {
         const [module, ...rest] = (ids.get(id) as string).split(".");
         ids.set(id.replace(/\.(\w+)\.(\w+)$/, ".$1_$2"), `${module as string}.${rest.join("_")}`);

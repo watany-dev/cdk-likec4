@@ -21,10 +21,6 @@ export interface ExplainModule {
   readonly path: ConstructPath;
   /** The stack path in each Stage that has the module; the logical path outside Stages. */
   readonly fullPaths: readonly ConstructPath[];
-  /**
-   * For an element of kind `module` inside a module (a ProductStack's container), the logical
-   * stack path of that module.
-   */
   readonly of?: ConstructPath;
 }
 

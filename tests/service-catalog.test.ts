@@ -94,7 +94,9 @@ describe("Service Catalog products", () => {
     });
     expect(() =>
       generate(assembly, parseConfig({ rename: { "S/Topic": "baseline_topic" } }, "c.ts")),
-    ).toThrow("both normalize to the LikeC4 id baseline_topic.");
+    ).toThrow(
+      "Constructs S/Baseline/Topic and S/Topic both get the deployment instance name baseline_topic.",
+    );
   });
 
   it("renames, titles and describes a ProductStack's box like an element, and keeps the elements in it", () => {
@@ -312,8 +314,9 @@ describe("Service Catalog products", () => {
       );
       expect(result.warnings).toEqual([]);
       expect(result.model).toContain("cdkPath 'S/Baseline/Logs'");
-      // The current template's bucket logs nowhere: only the product's deploy relation is drawn.
       expect(result.model.match(/-\[\w+\]->.*/g)).toEqual(["-[deploy]-> baseline {"]);
+      // Both versions deploy the ProductStack's current resources, so both are the relation's evidence.
+      expect(result.model.match(/LoadTemplateFromURL/g)).toHaveLength(2);
     }
   });
 

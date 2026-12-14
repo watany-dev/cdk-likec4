@@ -130,11 +130,9 @@ export interface Names {
 export interface NamedStack {
   readonly stackPath: ConstructPath;
   readonly elements: readonly { readonly path: ConstructPath }[];
-  /** Stack-relative paths of the constructs that draw their elements inside a module element. */
   readonly containers?: readonly ConstructPath[];
 }
 
-/** The container of `path` among stack-relative `containers`: the nearest one above it. */
 function containerOf(
   path: string,
   containers: readonly ConstructPath[],

@@ -104,9 +104,6 @@ describe("Service Catalog product invariants", () => {
           const result = generate(input);
           const drawn = explainIndexOf(input);
           const baseline = explainIndexOf(multiStackAssembly({ S: plain }));
-          // The same elements and relations as the plain construct's, apart from the ids that the
-          // ProductStack's element puts its own id in front of, and the product's deploy relations.
-          // Each element in a ProductStack is `<module>.<ProductStack>.<path below it>`.
           const idOf = (path: string) => {
             const relative = path.slice("S/".length);
             const place = PRODUCT_STACKS.find((each) => relative.startsWith(`${each}/`));

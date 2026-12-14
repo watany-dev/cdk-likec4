@@ -133,10 +133,6 @@ export function inferPipelineActions(
   return [...edges.values()];
 }
 
-/**
- * A relation from each Service Catalog product to each ProductStack whose current template one of
- * its versions loads: Service Catalog deploys that template when the product is provisioned.
- */
 export function inferProductTemplates(
   products: readonly StackProduct[],
   drawn: ReadonlyMap<string, ConstructPath>,
