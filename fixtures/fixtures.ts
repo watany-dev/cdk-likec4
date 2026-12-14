@@ -10,6 +10,7 @@ import { defineApp as eventDriven } from "./event-driven/app.js";
 import { defineApp as multiStack } from "./multi-stack/app.js";
 import { defineApp as serviceCatalog } from "./service-catalog/app.js";
 import { defineApp as stageNested } from "./stage-nested/app.js";
+import { defineApp as stageVariants } from "./stage-variants/app.js";
 
 export const FIXTURES = {
   "api-lambda-dynamodb": apiLambdaDynamodb,
@@ -22,6 +23,7 @@ export const FIXTURES = {
   "multi-stack": multiStack,
   "service-catalog": serviceCatalog,
   "stage-nested": stageNested,
+  "stage-variants": stageVariants,
 } as const satisfies Record<string, (app: App) => void>;
 
 export type FixtureName = keyof typeof FIXTURES;

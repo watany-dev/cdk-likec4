@@ -14,7 +14,7 @@ import { inferIntegrations } from "../src/core/infer-integrations.js";
 import { inferNetwork } from "../src/core/infer-network.js";
 import { inferIam, kindFor, POLLERS, referencedIds } from "../src/core/infer-iam.js";
 import { inferRefs } from "../src/core/infer-refs.js";
-import { generate } from "../src/core/index.js";
+import { explainIndexOf, generate } from "../src/core/index.js";
 import type { GenerateInput } from "../src/core/index.js";
 import { constructPath, isJsonObject } from "../src/core/ir.js";
 import {
@@ -1024,7 +1024,7 @@ describe("generator invariants", () => {
             expect(relation.source.kind).toMatch(/^(function|ecs|service)$/);
           } else {
             expect([metadata.via, relation.kind].join(" ")).toMatch(
-              /^(event-source trigger|integration route|ref (trigger|uses|write|monitor|hosts)|metric publish|security-group connect|service-token invoke)$/,
+              /^(event-source trigger|integration route|ref (trigger|uses|write|monitor|hosts|deploy)|metric publish|security-group connect|service-token invoke)$/,
             );
           }
         }
@@ -2216,34 +2216,41 @@ describe("generator invariants", () => {
     { minLength: 3, maxLength: 10 },
   );
 
+  type AttachSpec = (typeof attachStackArb extends fc.Arbitrary<infer T> ? T : never)[number];
+  /** Resources for `specs`: each in its own construct or a part of an earlier one, naming others by `refs`. */
+  const attachResources = (specs: readonly AttachSpec[]): Record<string, TestResource> => {
+    const resources: Record<string, TestResource> = {};
+    specs.forEach((spec, i) => {
+      const host = spec.inside === undefined || i === 0 ? i : spec.inside % i;
+      resources[`R${i}`] = {
+        type: spec.type,
+        path: host === i ? `E${i}/Resource` : `E${host}/Part${i}`,
+        properties: Object.fromEntries(
+          [...new Set(spec.refs.map(({ key }) => key))].map((key) => {
+            const [first, ...rest] = spec.refs
+              .filter((ref) => ref.key === key)
+              .map(({ to }) => ({ Ref: `R${to % specs.length}` }));
+            // A target that runs the first task with the rest as its security groups.
+            return key === "EcsParameters"
+              ? [
+                  key,
+                  {
+                    TaskDefinitionArn: first as Json,
+                    NetworkConfiguration: { AwsVpcConfiguration: { SecurityGroups: rest } },
+                  },
+                ]
+              : [key, [first as Json, ...rest]];
+          }),
+        ),
+      };
+    });
+    return resources;
+  };
+
   it("INV-19, INV-27 and INV-35: each accessory folds into its one owner or where that owner folds, never splitting or dropping an element; an ECS target's settings count as used by the task definition it runs; a security group or launch template that stays is used by each user's element", () => {
     fc.assert(
       fc.property(attachStackArb, (specs) => {
-        const resources: Record<string, TestResource> = {};
-        specs.forEach((spec, i) => {
-          const host = spec.inside === undefined || i === 0 ? i : spec.inside % i;
-          resources[`R${i}`] = {
-            type: spec.type,
-            path: host === i ? `E${i}/Resource` : `E${host}/Part${i}`,
-            properties: Object.fromEntries(
-              [...new Set(spec.refs.map(({ key }) => key))].map((key) => {
-                const [first, ...rest] = spec.refs
-                  .filter((ref) => ref.key === key)
-                  .map(({ to }) => ({ Ref: `R${to % specs.length}` }));
-                // A target that runs the first task with the rest as its security groups.
-                return key === "EcsParameters"
-                  ? [
-                      key,
-                      {
-                        TaskDefinitionArn: first as Json,
-                        NetworkConfiguration: { AwsVpcConfiguration: { SecurityGroups: rest } },
-                      },
-                    ]
-                  : [key, [first as Json, ...rest]];
-              }),
-            ),
-          };
-        });
+        const resources = attachResources(specs);
         const { template, before, after, uses } = attachOnly(assembly(resources));
         const typeOf = (id: string) => resources[id]?.type as string;
         const refs = template.resources.flatMap((resource) =>
@@ -2394,6 +2401,66 @@ describe("generator invariants", () => {
   const sgStackArb = fc.record({
     serviceGroups: fc.array(fc.option(fc.nat({ max: 2 }), { nil: undefined }), { maxLength: 4 }),
     rules: fc.array(sgRuleArb, { maxLength: 6 }),
+  });
+
+  it("INV-50: an accessory folds only where every Stage folds it into the same element, so no element is drawn both as its own box and folded into another", () => {
+    const masksArb = fc.array(
+      fc.array(fc.array(fc.boolean(), { minLength: 4, maxLength: 4 }), {
+        minLength: 10,
+        maxLength: 10,
+      }),
+      { minLength: 2, maxLength: 3 },
+    );
+    // A security group that one function uses in Dev and two use in Prod.
+    const sharedInProd: [AttachSpec[], boolean[][][]] = [
+      [
+        { type: "AWS::EC2::SecurityGroup", inside: undefined, refs: [{ key: "Other", to: 0 }] },
+        {
+          type: "AWS::Lambda::Function",
+          inside: undefined,
+          refs: [{ key: "SecurityGroups", to: 0 }],
+        },
+        {
+          type: "AWS::Lambda::Function",
+          inside: undefined,
+          refs: [{ key: "SecurityGroups", to: 0 }],
+        },
+      ],
+      [
+        [[true], [true], [false]],
+        [[true], [true], [true]],
+      ],
+    ];
+    fc.assert(
+      fc.property(attachStackArb, masksArb, (specs, masks) => {
+        const stages = Object.fromEntries(
+          masks.map((mask, stage): [string, Record<string, TestStack>] => [
+            `S${stage}`,
+            {
+              App: {
+                resources: attachResources(
+                  specs.map((spec, i) => ({
+                    ...spec,
+                    refs: spec.refs.filter((_, j) => mask[i]?.[j] !== false),
+                  })),
+                ),
+              },
+            },
+          ]),
+        );
+        const index = explainIndexOf(stagedAssembly(stages));
+        const elements = new Set(index.elements.map(({ path }) => path));
+        const fates = new Map<string, Set<string>>();
+        for (const { logicalPath, logicalId, fate } of index.resources) {
+          if (fate.drawn === "element" && fate.attachedFrom !== undefined)
+            expect(elements.has(fate.attachedFrom.path)).toBe(false);
+          const key = `${logicalPath} ${logicalId}`;
+          fates.set(key, (fates.get(key) ?? new Set()).add(JSON.stringify(fate)));
+        }
+        for (const seen of fates.values()) expect(seen.size).toBe(1);
+      }),
+      { examples: [sharedInProd] },
+    );
   });
 
   it("INV-40: parts beside their parent or in a nested stack, naming it by its required id property, draw byte for byte the same as parts inside the parent's construct", () => {

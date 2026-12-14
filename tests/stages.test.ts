@@ -2,10 +2,10 @@ import { BUILD_THE_ARN } from "../src/core/infer-iam.js";
 import { describe, expect, it } from "vite-plus/test";
 import { missingFiles } from "../src/core/assembly.js";
 import { InputError } from "../src/core/errors.js";
-import { generate } from "../src/core/index.js";
+import { explainAssembly, generate } from "../src/core/index.js";
 import type { Json } from "../src/core/ir.js";
 import { multiStackAssembly, nestedStackId, stagedAssembly, logicalPart } from "./helpers.js";
-import type { TestNestedStack, TestStack } from "./helpers.js";
+import type { TestNestedStack, TestResource, TestStack } from "./helpers.js";
 
 const queue = (path = "Q/Resource"): TestStack["resources"] => ({
   Q: { type: "AWS::SQS::Queue", path },
@@ -672,5 +672,91 @@ describe("relations of one direction across Stages", () => {
     ).model;
     expect(byKind).toContain("    fn -[read]-> bucket {");
     expect(byKind).not.toContain("s3:PutObject");
+  });
+});
+
+describe("accessories whose Stages disagree (INV-50)", () => {
+  const ref = (id: string): Json => ({ Ref: id });
+  /** A load balancer forwarding to the target group Blue, which the service registers in. */
+  const web = (swap: boolean): Record<string, TestResource> => ({
+    Lb: { type: "AWS::ElasticLoadBalancingV2::LoadBalancer", path: "Lb/Resource" },
+    Http: {
+      type: "AWS::ElasticLoadBalancingV2::Listener",
+      path: "Lb/Http/Resource",
+      properties: {
+        LoadBalancerArn: ref("Lb"),
+        DefaultActions: [{ Type: "forward", TargetGroupArn: ref("Blue") }],
+      },
+    },
+    Blue: { type: "AWS::ElasticLoadBalancingV2::TargetGroup", path: "Blue/Resource" },
+    Svc: {
+      type: "AWS::ECS::Service",
+      path: "Svc/Resource",
+      properties: { LoadBalancers: [{ TargetGroupArn: ref("Blue") }] },
+    },
+    ...(swap
+      ? {
+          Deploy: {
+            type: "AWS::CodeDeploy::DeploymentGroup",
+            path: "Deploy/Resource",
+            properties: {
+              LoadBalancerInfo: {
+                TargetGroupPairInfoList: [
+                  { TargetGroups: [{ Name: { "Fn::GetAtt": ["Blue", "TargetGroupName"] } }] },
+                ],
+              },
+            },
+          },
+        }
+      : {}),
+  });
+
+  it("keeps a target group that only one Stage swaps as its own element in every Stage, the deployment model and explain included", () => {
+    const input = stagedAssembly({
+      Dev: { App: { resources: web(false) } },
+      Prod: { App: { resources: web(true) } },
+    });
+    const { model } = generate(input);
+    expect(model).toContain("    blue = loadbalancer 'Blue' {");
+    expect(model).toContain(
+      "        cfnTypes 'AWS::ElasticLoadBalancingV2::Listener, AWS::ElasticLoadBalancingV2::LoadBalancer'",
+    );
+    expect(model).toContain("    lb -[route]-> blue {");
+    expect(model).not.toContain("    lb -[route]-> svc {");
+    expect(model.match(/^ {6}instanceOf app\.blue$/gmu)).toHaveLength(2);
+    for (const stage of ["Dev", "Prod"])
+      expect(explainAssembly(input, [`${stage}/App/Blue/Resource`])).toContain(
+        "  drawn in: app.blue, the element of the construct App/Blue (INV-7)",
+      );
+  });
+
+  it("keeps an accessory that each Stage folds into a different element", () => {
+    const stage = (key: string): TestStack => ({
+      resources: {
+        [key]: { type: "AWS::KMS::Key", path: `${key}/Resource` },
+        Alias: {
+          type: "AWS::KMS::Alias",
+          path: "Alias/Resource",
+          properties: { TargetKeyId: ref(key) },
+        },
+      },
+    });
+    const { model } = generate(
+      stagedAssembly({ Dev: { App: stage("DevKey") }, Prod: { App: stage("ProdKey") } }),
+    );
+    expect(model).toContain("    alias = resource 'Alias' {");
+    expect(model).not.toContain("AWS::KMS::Alias, AWS::KMS::Key");
+  });
+
+  it("draws Stages that agree as the Stage-less assembly, folding the target group into its load balancer", () => {
+    const staged = generate(
+      stagedAssembly({
+        Dev: { App: { resources: web(false) } },
+        Prod: { App: { resources: web(false) } },
+      }),
+    );
+    const plain = generate(multiStackAssembly({ App: { resources: web(false) } }));
+    expect(logicalPart(staged.model)).toBe(logicalPart(plain.model));
+    expect(staged.model).not.toContain("    blue = ");
   });
 });

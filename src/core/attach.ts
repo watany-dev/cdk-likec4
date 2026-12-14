@@ -141,6 +141,8 @@ export function sharedAcrossStacks(
 export interface Attached {
   readonly folded: Folded;
   readonly uses: readonly Edge[];
+  /** The element each folded accessory went into. */
+  readonly owners: ReadonlyMap<ConstructPath, ConstructPath>;
 }
 
 /**
@@ -152,6 +154,7 @@ export function attach(
   folded: Folded,
   templates: readonly TemplatePaths[],
   shared: ReadonlySet<string> = new Set(),
+  kept: ReadonlySet<ConstructPath> = new Set(),
 ): Attached {
   const elementOf = folded.absorbedBy;
   const linked = linkedPaths(templates);
@@ -241,7 +244,7 @@ export function attach(
     accessories.push({
       path: accessory.path,
       rule,
-      stays: rule.soleOwner === true && stays(accessory),
+      stays: kept.has(accessory.path) || (rule.soleOwner === true && stays(accessory)),
       users: [...users].map((user) => (user as Element).path),
       evidence,
     });
@@ -292,5 +295,45 @@ export function attach(
         evidence: [...sources].sort(),
       }));
     });
-  return { folded: { stackPath: folded.stackPath, elements, absorbedBy }, uses };
+  return { folded: { stackPath: folded.stackPath, elements, absorbedBy }, uses, owners: ownerOf };
+}
+
+export interface StageStack {
+  /** The stack's path in the logical model: without its Stage. */
+  readonly module: ConstructPath;
+  readonly folded: Folded;
+  readonly templates: readonly TemplatePaths[];
+}
+
+/**
+ * `attach` for each stack, where the stacks of one logical module agree: an accessory folds only
+ * when every stack that has it folds it into the same element, and otherwise stays in each.
+ * Keeping one accessory can change where another folds, so this repeats until all agree.
+ */
+export function attachAcrossStages(
+  stacks: readonly StageStack[],
+  shared: ReadonlySet<string> = new Set(),
+): Attached[] {
+  const kept = new Map<ConstructPath, Set<ConstructPath>>();
+  for (;;) {
+    const attached = stacks.map(({ module, folded, templates }) =>
+      attach(folded, templates, shared, kept.get(module)),
+    );
+    const fates = new Map<ConstructPath, Map<ConstructPath, Set<ConstructPath>>>();
+    stacks.forEach(({ module, folded }, i) => {
+      const { owners } = attached[i] as Attached;
+      const byPath = fates.get(module) ?? new Map<ConstructPath, Set<ConstructPath>>();
+      fates.set(module, byPath);
+      for (const { path } of folded.elements)
+        byPath.set(path, (byPath.get(path) ?? new Set()).add(owners.get(path) ?? path));
+    });
+    let added = false;
+    for (const [module, byPath] of fates)
+      for (const [path, seen] of byPath)
+        if (seen.size > 1) {
+          kept.set(module, (kept.get(module) ?? new Set()).add(path));
+          added = true;
+        }
+    if (!added) return attached;
+  }
 }

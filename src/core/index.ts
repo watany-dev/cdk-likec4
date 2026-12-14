@@ -1,6 +1,6 @@
 import { manifestWarnings, parseTree, readAssembly } from "./assembly.js";
 import type { AssemblyFiles, StackLayout, TreeNode } from "./assembly.js";
-import { attach, sharedAcrossStacks } from "./attach.js";
+import { attachAcrossStages, sharedAcrossStacks } from "./attach.js";
 import { resolveStacks } from "./cross-stack.js";
 import { compare } from "./compare.js";
 import { CONFIDENCES, DEFAULT_CONFIG } from "./config.js";
@@ -85,6 +85,9 @@ function onePerDirection(edges: readonly Edge[]): Edge[] {
   return [...taken.values()];
 }
 
+const logicalStackPath = ({ stackPath, stagePath }: StackLayout) =>
+  constructPath(stagePath === undefined ? stackPath : stackPath.slice(stagePath.length + 1));
+
 /**
  * Stacks with the same path below their Stage are one stack of the logical model: its elements are
  * the union over the Stages. Returns the merged stacks by stack path, and each element's logical
@@ -98,9 +101,7 @@ function mergeStages(stacks: readonly { layout: StackLayout; folded: Folded }[])
   const logical = new Map<ConstructPath, ConstructPath>();
   for (const { layout, folded } of stacks) {
     const { stagePath, stackName } = layout;
-    const stackPath = constructPath(
-      stagePath === undefined ? folded.stackPath : folded.stackPath.slice(stagePath.length + 1),
-    );
+    const stackPath = logicalStackPath(layout);
     if (stagePath === undefined && stackName !== undefined) stackNames.set(stackPath, stackName);
     logical.set(folded.stackPath, stackPath);
     const elements = merged.get(stackPath) ?? new Map();
@@ -208,7 +209,7 @@ function build(
     ...withProducts(tree, stack),
   }));
   const shared = sharedAcrossStacks(drawn.flatMap(({ templates }) => templates));
-  const stacks = drawn.map(({ layout, templates }) => {
+  const prepared = drawn.map(({ layout, templates }) => {
     const scoped = scopeTemplates(layout, tree, templates);
     const roots = scoped.map(({ root }) => root);
     const internalNestedStacks = roots.flatMap((root) =>
@@ -243,16 +244,25 @@ function build(
     });
     const model = extract(layout, tree, visible);
     const prefolded = fold(model);
-    const { folded, uses } = attach(
-      prefolded,
-      visible.map(({ file, template, parent }) => ({
+    return { layout, templates, scoped, visible, hiddenByFile, reasonsByFile, model, prefolded };
+  });
+  const attached = attachAcrossStages(
+    prepared.map(({ layout, visible, model, prefolded }) => ({
+      module: logicalStackPath(layout),
+      folded: prefolded,
+      templates: visible.map(({ file, template, parent }) => ({
         file,
         template,
         paths: resourcePaths(model, file),
         parent,
       })),
-      shared,
-    );
+    })),
+    shared,
+  );
+  const stacks = prepared.map((prepare, i) => {
+    const { layout, templates, scoped, visible, hiddenByFile, reasonsByFile, model, prefolded } =
+      prepare;
+    const { folded, uses } = attached[i] as (typeof attached)[number];
     const inside = internals(
       folded,
       templates.map((each, index) => ({
