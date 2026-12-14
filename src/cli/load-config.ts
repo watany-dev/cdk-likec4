@@ -18,12 +18,6 @@ export function asEsModule(url: string): LoadHookSync {
     nextLoad(each, each === url ? { ...context, format: "module-typescript" } : context);
 }
 
-/**
- * Runs the config file `file` (relative to `cwd`, as the user gave it) and parses its default
- * export. Without `file`, reads cdk-likec4.config.ts in `cwd` if it exists, and gives the defaults
- * otherwise. The file is the user's code: it runs with the user's permissions, as `cdk synth` runs
- * the CDK app.
- */
 export async function loadConfig(cwd: string, file: string | undefined): Promise<Config> {
   const shown = file ?? CONFIG_FILE;
   const path = resolve(cwd, shown);

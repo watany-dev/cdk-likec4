@@ -1,8 +1,3 @@
-// Packs cdk-likec4 as npm would publish it, installs the tarball into an empty
-// app outside the repository, and runs `npx cdk-likec4 gen` and `check` there
-// against the cdk.out that `npm run synth` wrote, without a config file and then
-// with a cdk-likec4.config.ts that imports defineConfig from the package, in a
-// package.json that names no type and in a CommonJS one. Run `npm run synth` first.
 import { execFileSync, spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

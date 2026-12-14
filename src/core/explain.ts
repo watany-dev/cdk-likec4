@@ -9,9 +9,7 @@ import type { ElementKind, Icon } from "./registry.js";
 export interface ExplainModule {
   /** LikeC4 id, as in model.c4. */
   readonly id: string;
-  /** The config's title, as in model.c4; `undefined` when the config sets none. */
   readonly title: string | undefined;
-  /** The config's description, as in model.c4; `undefined` when the config sets none. */
   readonly description: string | undefined;
   /** Logical stack path: a Stage's stacks of the same path are one module. */
   readonly path: ConstructPath;
@@ -22,9 +20,7 @@ export interface ExplainModule {
 export interface ExplainElement {
   /** `<module>.<element>`, as a view of model.c4 names it. */
   readonly id: string;
-  /** The config's title, as in model.c4; `undefined` when the config sets none. */
   readonly title: string | undefined;
-  /** The config's description, as in model.c4; `undefined` when the config sets none. */
   readonly description: string | undefined;
   /** Logical construct path, the `cdkPath` of model.c4. */
   readonly path: ConstructPath;
@@ -74,7 +70,6 @@ export interface ExplainIndex {
   readonly elements: readonly ExplainElement[];
   /** The relations of model.c4, between logical construct paths. */
   readonly relations: readonly Edge[];
-  /** The relations that `relations.minConfidence` of the config leaves out of model.c4. */
   readonly undrawn: readonly Edge[];
   readonly minConfidence: Confidence;
   readonly resources: readonly ExplainResource[];
@@ -192,7 +187,6 @@ export function explain(index: ExplainIndex, args: readonly string[]): string[] 
     ];
   };
 
-  /** The config's title and description, when it sets them. */
   const configured = ({ title, description }: ExplainModule | ExplainElement) => [
     ...(title === undefined ? [] : [`  title: ${title}`]),
     ...(description === undefined ? [] : [`  description: ${description}`]),

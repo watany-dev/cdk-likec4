@@ -15,6 +15,7 @@ import {
 } from "../src/core/index.js";
 import type { GenerateInput } from "../src/core/index.js";
 import type { Json } from "../src/core/ir.js";
+import { CONTROL_CHARACTERS } from "../src/core/naming.js";
 import { multiStackAssembly } from "./helpers.js";
 import type { TestResource } from "./helpers.js";
 
@@ -23,25 +24,20 @@ const RANKS = ["low", "medium", "high"] as const;
 
 const unquote = (text: string) => text.slice(1, -1).replaceAll("\\'", "'").replaceAll("\\\\", "\\");
 
-/** A title or description as model.c4 writes it: masked, control characters as spaces, quoted. */
 const quoted = (text: string) =>
   `'${maskAccountIds(text)
-    // oxlint-disable-next-line no-control-regex -- control characters are what this replaces
-    .replace(/[\u0000-\u001f\u007f]/g, " ")
+    .replace(CONTROL_CHARACTERS, " ")
     .replaceAll("\\", "\\\\")
     .replaceAll("'", "\\'")}'`;
 
 interface Written {
-  /** The module's id, or `<module>.<element>`. */
   readonly id: string;
   readonly kind: string;
   readonly title: string;
   readonly description: string | undefined;
-  /** The other lines of the block: icon, metadata. */
   readonly rest: readonly string[];
 }
 
-/** What the `model` block of model.c4 holds, by cdkPath; relations by the cdkPaths of their ends. */
 function parse(model: string): {
   readonly modules: ReadonlyMap<string, Written>;
   readonly elements: ReadonlyMap<string, Written>;
@@ -67,7 +63,6 @@ function parse(model: string): {
       ];
       const inner = indent.length === 4;
       if (!inner) module = id;
-      // A module's own lines end where its metadata does; an element's where its block does.
       const block: string[] = [];
       for (i++; lines[i] !== "    }"; i++) block.push(lines[i] as string);
       const description = block.find((each) => each.startsWith(`${indent}  description `));
@@ -124,7 +119,6 @@ function failure(run: () => unknown): string {
   throw new Error("did not fail");
 }
 
-/** `value` with the keys of each object, the top level included, in the order `seed` picks. */
 function shuffled(value: Json, seed: number): Json {
   let state = seed >>> 0 || 1;
   const visit = (inner: Json): Json => {
@@ -140,7 +134,6 @@ function shuffled(value: Json, seed: number): Json {
   return visit(value);
 }
 
-/** Renames of some modules and elements of a fixture to fresh ids, as the config writes them. */
 const renameArb = (input: GenerateInput) => {
   const index = explainIndexOf(input);
   return fc
@@ -235,7 +228,6 @@ describe("config invariants", () => {
       const renamed = await LikeC4.fromSource(generate(input, parseConfig({ rename }, FILE)).model);
       try {
         expect(renamed.getErrors(), name).toEqual([]);
-        // A deployment node's id ends in its module's or element's id, after its environment and region.
         const mapped = (id: string) => {
           const parts = id.split(".");
           for (let k = 0; k < parts.length; k++) {
@@ -302,8 +294,6 @@ describe("config invariants", () => {
         const lines = generate(input).model.split("\n");
         const titled = (id: string) => Object.hasOwn(title, id);
         const described = (id: string) => Object.hasOwn(describe, id);
-        // Derived from the default model.c4: the named heads take the title, a description line
-        // replaces or follows `#generated`, and each frame titled by a module follows its title.
         const frameTitles = new Map<string, string>();
         const expected: string[] = [];
         let module = "";
@@ -315,7 +305,6 @@ describe("config invariants", () => {
           inModel = line === "model {" || (inModel && line !== "}");
           const moduleHead = /^ {2}(\S+) = module ('.*') \{$/.exec(line);
           const elementHead = inModel ? /^ {4}(\S+) = (\S+) ('.*') \{$/.exec(line) : null;
-          // A stack's deployment node takes the title of its module.
           const stackNode = /^( +)(\S+) = cfnStack ('.*') \{$/.exec(line);
           const frame = views ? /^ {4}group ('.*') \{$/.exec(line) : null;
           if (stackNode !== null) {
@@ -362,7 +351,6 @@ describe("config invariants", () => {
 
   const groupId = (id: string): Json => ({ "Fn::GetAtt": [id, "GroupId"] });
   const arn = (id: string): Json => ({ "Fn::GetAtt": [id, "Arn"] });
-  /** One unit per relation: a security group rule (medium) or an IAM grant (high). */
   const unit = (n: number, kind: "connect" | "write"): Record<string, TestResource> =>
     kind === "connect"
       ? {
@@ -419,7 +407,11 @@ describe("config invariants", () => {
   it("INV-48: relations.minConfidence keeps exactly the relations whose confidence ranks at or above it, changes no element, and explain shows the rest as not drawn", () => {
     const check = (input: GenerateInput) => {
       const all = generate(input, parseConfig({ relations: { minConfidence: "low" } }, FILE));
-      // No inference rule yields low today, so low draws what the default medium draws.
+      const lows = explainIndexOf(
+        input,
+        parseConfig({ relations: { minConfidence: "low" } }, FILE),
+      ).relations.filter(({ confidence }) => confidence === "low");
+      expect(lows, "an inference rule yields low, which the default medium leaves out").toEqual([]);
       expect(all.model).toBe(generate(input).model);
       const everything = parse(all.model);
       const allRelations = explainIndexOf(
@@ -491,7 +483,6 @@ describe("config invariants", () => {
     }
     const arb = fc.constantFrom(...FIXTURE_NAMES).chain((name) =>
       renameArb(inputs.get(name) as GenerateInput).chain(({ rename, expected }) => {
-        // Mostly ids after rename; a key that names nothing makes the outcome an error.
         const ids = fc.constantFrom(...expected.values(), ...expected.values(), "nope.a", "nope");
         return fc.record({
           name: fc.constant(name),
@@ -518,7 +509,6 @@ describe("config invariants", () => {
         expect(outcome(shuffled(value as unknown as Json, seed))).toEqual(outcome(value));
       }),
     );
-    // Raw and masked keys for one construct conflict; the error must not depend on their order.
     const accounts = multiStackAssembly({
       "Support-123456789012": {
         resources: {

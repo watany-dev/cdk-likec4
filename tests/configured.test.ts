@@ -11,7 +11,6 @@ const config = (value: UserConfig) => parseConfig(value, FILE);
 const groupId = (id: string): Json => ({ "Fn::GetAtt": [id, "GroupId"] });
 const arn = (id: string): Json => ({ "Fn::GetAtt": [id, "Arn"] });
 
-/** Api: Handler writes Orders (iam, high); App/Service connects to Db/Cluster (security-group, medium). */
 const API: Record<string, TestResource> = {
   AppSg: { type: "AWS::EC2::SecurityGroup", path: "App/Sg/Resource" },
   Service: {
@@ -68,7 +67,6 @@ function failure(run: () => unknown): string {
   throw new Error("did not fail");
 }
 
-/** The lines of the element or module block that `head` starts, up to its closing brace. */
 function block(model: string, head: string): string[] {
   const lines = model.split("\n");
   const start = lines.indexOf(head);
@@ -83,7 +81,6 @@ describe("rename", () => {
       input,
       config({ rename: { Api: "shop", "Api/Handler": "shop.fn", "Web/Site/Bucket": "site" } }),
     );
-    // fn sorts where handler did, so only the ids change.
     expect(model).toBe(
       plain
         .replace("  api = module 'Api' {", "  shop = module 'Api' {")

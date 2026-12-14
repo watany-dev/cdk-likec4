@@ -6,7 +6,6 @@ import { keyLines } from "./nearest.js";
 
 export type Confidence = Edge["confidence"];
 
-/** Lowest first. */
 export const CONFIDENCES: readonly Confidence[] = ["low", "medium", "high"];
 
 /** The default export of `cdk-likec4.config.ts`, as its author writes it. */
@@ -26,16 +25,13 @@ export interface UserConfig {
   };
 }
 
-/** The new id of a construct: a module id for a stack; an element id, maybe after its module's. */
 export interface Rename {
   readonly module: string | undefined;
   readonly id: string;
 }
 
 export interface Config {
-  /** The config file as the user gave it, for messages. */
   readonly file: string;
-  /** In key order, so that errors come in the same order whatever order the file wrote them. */
   readonly rename: ReadonlyMap<string, Rename>;
   readonly title: ReadonlyMap<string, string>;
   readonly describe: ReadonlyMap<string, string>;
@@ -51,10 +47,8 @@ export const DEFAULT_CONFIG: Config = {
 };
 
 const KEYS = ["rename", "title", "describe", "relations"] as const;
-/** Keys of the spec's config file that this version does not read yet. */
-const NOT_YET = ["assembly", "out", "stages", "fold", "kinds", "maskAccountId"];
+const UNSUPPORTED_SPEC_KEYS = ["assembly", "out", "stages", "fold", "kinds", "maskAccountId"];
 const RELATIONS_KEYS = ["minConfidence"];
-/** `<id>` or `<module>.<id>`, each a LikeC4 id. */
 const RENAME = /^(?:([A-Za-z_][A-Za-z0-9_]*)\.)?([A-Za-z_][A-Za-z0-9_]*)$/;
 
 function what(value: unknown): string {
@@ -143,7 +137,6 @@ function parseMinConfidence(file: string, value: unknown): Confidence {
   return found;
 }
 
-/** Parses the default export of the config file; `file` is the file as the user gave it. */
 export function parseConfig(value: unknown, file: string): Config {
   if (!isPlainObject(value))
     throw new InputError(
@@ -151,13 +144,15 @@ export function parseConfig(value: unknown, file: string): Config {
       "Export the settings as an object: export default defineConfig({ ... }).",
     );
   const notYet = Object.keys(value)
-    .filter((key) => NOT_YET.includes(key))
+    .filter((key) => UNSUPPORTED_SPEC_KEYS.includes(key))
     .sort();
   if (notYet.length > 0)
     throw new InputError(
       `${file} sets ${notYet.join(", ")}, which this version of cdk-likec4 does not support yet.`,
-      `Remove ${notYet.length === 1 ? "it" : "them"}; this version reads only ${KEYS.join(", ")}. ` +
-        "Pass the cloud assembly and the output directory with --assembly and --out.",
+      `Remove ${notYet.length === 1 ? "it" : "them"}; this version reads only ${KEYS.join(", ")}.` +
+        (notYet.some((key) => key === "assembly" || key === "out")
+          ? " Pass the cloud assembly and the output directory with --assembly and --out."
+          : ""),
     );
   unknownKeys(file, "", value, KEYS);
   return {

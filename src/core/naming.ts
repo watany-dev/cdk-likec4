@@ -116,19 +116,14 @@ export function elementIdOf(path: string): string {
 // oxlint-disable-next-line no-control-regex -- control characters are what this matches
 export const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f]/g;
 
-/** What model.c4 calls a module or an element. */
 export interface Name {
   readonly id: string;
-  /** The config's title, masked and on one line; `undefined` keeps the default title. */
   readonly title: string | undefined;
-  /** The config's description, masked and on one line; `undefined` keeps the default. */
   readonly description: string | undefined;
 }
 
 export interface Names {
-  /** By logical stack path. */
   readonly modules: ReadonlyMap<ConstructPath, Name>;
-  /** By logical construct path: the stack path, `/` and the element's path in the stack. */
   readonly elements: ReadonlyMap<ConstructPath, Name>;
 }
 
@@ -140,10 +135,6 @@ export interface NamedStack {
 const shown = (text: string | undefined) =>
   text === undefined ? undefined : maskAccountIds(text).replace(CONTROL_CHARACTERS, " ");
 
-/**
- * The id, and the config's title and description, of each module and element of the logical
- * stacks. Throws `InputError` for config keys that name nothing, with the names near each.
- */
 export function names(stacks: readonly NamedStack[], config: Config): Names {
   const { file } = config;
   const paths = stacks.flatMap(({ stackPath, elements }) => [

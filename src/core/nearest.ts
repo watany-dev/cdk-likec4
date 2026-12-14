@@ -22,10 +22,6 @@ function caseInsensitiveLevenshtein(a: string, b: string): number {
 const tail = (name: string) =>
   name.slice(Math.max(name.lastIndexOf("."), name.lastIndexOf("/")) + 1);
 
-/**
- * Up to five names nearest to `query`: those that contain it, then by edit distance, comparing
- * the whole names and their tails.
- */
 export function nearest(query: string, names: readonly string[]): string[] {
   const lower = query.toLowerCase();
   const limit = Math.max(2, Math.floor(tail(query).length / 3));
@@ -46,7 +42,6 @@ export function nearest(query: string, names: readonly string[]): string[] {
     .map(({ name }) => name);
 }
 
-/** One line per key, sorted, each with up to five of `names` near it. */
 export function keyLines(prefix: string, keys: readonly string[], names: readonly string[]) {
   return [...keys].sort().map((key) => {
     const near = nearest(key, names);

@@ -79,6 +79,8 @@ describe("parseConfig", () => {
       expect(failure({ [key]: 1 })).toMatch(
         new RegExp(`^${FILE} sets ${key}, which .*\\nFix: Remove it; `),
       );
+    expect(failure({ fold: {} })).toMatch(/reads only rename, title, describe, relations\.$/);
+    expect(failure({ out: "o" })).toMatch(/relations\. Pass the cloud assembly/);
   });
 
   it("names unknown keys, sorted, with the keys nearest to each", () => {
