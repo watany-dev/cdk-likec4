@@ -1,5 +1,13 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -45,12 +53,14 @@ try {
     throw new Error(`${model} differs from ${expected}`);
   run(npx, ["--no-install", "cdk-likec4", "check"], app, 0);
 
+  mkdirSync(join(app, "lib"), { recursive: true });
+  writeFileSync(join(app, "lib", "names.ts"), "export const title: string = 'Artifact store';\n");
   writeFileSync(
     join(app, "cdk-likec4.config.ts"),
     [
       'import { defineConfig } from "cdk-likec4";',
+      'import { title } from "./lib/names.ts";',
       "",
-      "const title: string = 'Artifact store';",
       "export default defineConfig({",
       '  rename: { "CdkLikec4Sample/Artifacts/Bucket": "store" },',
       '  title: { "cdkLikec4Sample.store": title },',
@@ -58,7 +68,7 @@ try {
       "",
     ].join("\n"),
   );
-  for (const type of [undefined, "commonjs"]) {
+  for (const type of [undefined, "commonjs", "module"]) {
     writeFileSync(
       join(app, "package.json"),
       `${JSON.stringify({ private: true, ...(type === undefined ? {} : { type }) }, null, 2)}\n`,
