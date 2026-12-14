@@ -254,6 +254,7 @@ describe("deployment model", () => {
       stagedAssembly({
         "": { Zeta: queue("Q/Resource", "aws://unknown-account/ap-northeast-1") },
         A: { Api: queue("Q/Resource", "aws://unknown-account/ap-northeast-1"), Zed: queue() },
+        B: { Api: queue() },
       }),
     );
     expect(model.match(/^ {2,6}\w+ = (?:environment|region|cfnStack) /gm)).toEqual([
@@ -264,6 +265,8 @@ describe("deployment model", () => {
       "    zed = cfnStack ",
       "    apNortheast1 = region ",
       "      api = cfnStack ",
+      "  b = environment ",
+      "    api = cfnStack ",
     ]);
   });
 

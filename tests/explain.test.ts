@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { describe, expect, inject, it } from "vite-plus/test";
 import { loadAssembly } from "../src/cli/load.js";
 import { nearest } from "../src/core/nearest.js";
-import { explainAssembly, InputError } from "../src/core/index.js";
+import { explainAssembly, explainIndexOf, InputError } from "../src/core/index.js";
 import type { GenerateInput } from "../src/core/index.js";
 import type { Json } from "../src/core/ir.js";
 import { assembly, multiStackAssembly, stagedAssembly } from "./helpers.js";
@@ -421,14 +421,244 @@ describe("explain", () => {
 
   it("explains the fixtures' custom resources and their handlers", () => {
     const site = fixture("custom-resources");
-    expect(explainAssembly(site, ["Seed"]).at(-1)).toBe(
+    expect(explainAssembly(site, ["Seed"])).toEqual([
+      "resource Seed (AWS::CloudFormation::CustomResource)",
+      "  cdkPath: Site/Seed/Default",
+      "  template: Site.template.json",
       "  drawn in: site.seed, an internal element that only the internals view draws (INV-42)",
-    );
+    ]);
     expect(explainAssembly(site, ["site.seedProvider"]).slice(0, 4)).toEqual([
       "element site.seedProvider",
       "  cdkPath: Site/SeedProvider",
       "  kind: function, from AWS::Lambda::Function",
       "  icon: aws:lambda",
     ]);
+  });
+
+  it("takes a relation only from one argument that is the whole arrow, and keeps two arguments as the two ends", () => {
+    expect(failure(input, ["\nfn -> t"])).toMatch(
+      /^No element, module or resource matches "\\nfn -> t"\./,
+    );
+    expect(failure(input, ["fn -> t\n"])).toMatch(
+      /^No element, module or resource matches "fn -> t\\n"\./,
+    );
+    expect(failure(input, ["fn -> t", "s.fn"])).toMatch(
+      /^No element or module matches "fn -> t"\./,
+    );
+  });
+
+  it("finds a construct path under the query by its raw or its masked account ID", () => {
+    const masked = assembly(
+      {
+        Q: { type: "AWS::SQS::Queue", path: "Q123456789012/Resource" },
+        Fn: {
+          type: "AWS::Lambda::Function",
+          path: "Fn123456789012/Resource",
+          properties: { Role: arn("FnRole") },
+        },
+        FnRole: { type: "AWS::IAM::Role", path: "Fn123456789012/ServiceRole/Resource" },
+      },
+      "S",
+    );
+    expect(explainAssembly(masked, ["S/Q123456789012"])[1]).toBe("  cdkPath: S/Q************");
+    const role = explainAssembly(masked, ["S/Fn************/ServiceRole"]);
+    expect(role).toEqual([
+      "resource FnRole (AWS::IAM::Role)",
+      "  cdkPath: S/Fn************/ServiceRole/Resource",
+      "  template: S.template.json",
+      "  drawn in: s.fn, the element of the construct S/Fn************ (INV-7)",
+    ]);
+    expect(explainAssembly(masked, ["S/Fn123456789012/ServiceRole"])).toEqual(role);
+  });
+
+  it("separates each resource that a query names with one empty line", () => {
+    const staged = stagedAssembly({
+      Dev: { Api: { resources: { Q: { type: "AWS::SQS::Queue", path: "Q/Resource" } } } },
+      Prod: { Api: { resources: { Q: { type: "AWS::SQS::Queue", path: "Q/Resource" } } } },
+    });
+    expect(explainAssembly(staged, ["Q"])).toEqual([
+      "resource Q (AWS::SQS::Queue)",
+      "  cdkPath: Dev/Api/Q/Resource",
+      "  template: assembly-Dev/Api.template.json",
+      "  drawn in: api.q, the element of the construct Api/Q (INV-7)",
+      "",
+      "resource Q (AWS::SQS::Queue)",
+      "  cdkPath: Prod/Api/Q/Resource",
+      "  template: assembly-Prod/Api.template.json",
+      "  drawn in: api.q, the element of the construct Api/Q (INV-7)",
+    ]);
+  });
+
+  it("shows a relation to a module, as a pipeline's deploy action draws it", () => {
+    const deploy = {
+      Name: "Dev",
+      Actions: [
+        {
+          Name: "Prepare",
+          ActionTypeId: { Category: "Deploy", Owner: "AWS", Provider: "CloudFormation" },
+          Configuration: { TemplatePath: "Out::assembly-Dev/App.template.json" },
+        },
+      ],
+    };
+    const piped = stagedAssembly({
+      "": {
+        Tools: {
+          resources: {
+            P: {
+              type: "AWS::CodePipeline::Pipeline",
+              path: "P/Resource",
+              properties: { Stages: [deploy] },
+            },
+          },
+        },
+      },
+      Dev: { App: { resources: { Q: { type: "AWS::SQS::Queue", path: "Q/Resource" } } } },
+    });
+    expect(explainAssembly(piped, ["tools.p"]).at(-1)).toBe("    -[deploy]-> app (pipeline, high)");
+    expect(explainAssembly(piped, ["tools.p", "app"])).toEqual([
+      "relation tools.p -[deploy]-> app",
+      "  via: pipeline",
+      "  confidence: high",
+      "  evidence:",
+      "    - P: AWS::CodePipeline::Pipeline TemplatePath assembly-Dev/App.template.json",
+      "      AWS::CodePipeline::Pipeline at Tools/P/Resource in Tools.template.json",
+    ]);
+    expect(failure(piped, ["app", "tools.p"])).toMatch(
+      /^No relation from app to tools\.p in model\.c4\. Did you mean: tools\.p app\?\nFix: /,
+    );
+  });
+
+  it("names the evidence's resource even when neither end holds it, and at most five near relations", () => {
+    const shared = assembly({
+      A: { type: "AWS::Lambda::Function", path: "A/Resource", properties: { Role: arn("ARole") } },
+      ARole: { type: "AWS::IAM::Role", path: "A/ServiceRole/Resource" },
+      B: { type: "AWS::Lambda::Function", path: "B/Resource", properties: { Role: arn("BRole") } },
+      BRole: { type: "AWS::IAM::Role", path: "B/ServiceRole/Resource" },
+      Shared: {
+        type: "AWS::IAM::Policy",
+        path: "Shared/Resource",
+        properties: {
+          Roles: [{ Ref: "ARole" }, { Ref: "BRole" }],
+          PolicyDocument: {
+            Statement: [{ Effect: "Allow", Action: "sqs:SendMessage", Resource: arn("Q") }],
+          },
+        },
+      },
+      Q: { type: "AWS::SQS::Queue", path: "Q/Resource" },
+    });
+    expect(explainAssembly(shared, ["s.a", "s.q"]).slice(4)).toEqual([
+      "    - Shared: sqs:SendMessage",
+      "      AWS::IAM::Policy at S/Shared/Resource in S.template.json",
+    ]);
+    const queues = [1, 2, 3, 4, 5, 6].map((n) => `Q${n}`);
+    const many = assembly({
+      Fn: {
+        type: "AWS::Lambda::Function",
+        path: "Fn/Resource",
+        properties: { Role: arn("FnRole") },
+      },
+      FnRole: { type: "AWS::IAM::Role", path: "Fn/ServiceRole/Resource" },
+      FnPolicy: {
+        type: "AWS::IAM::Policy",
+        path: "Fn/ServiceRole/DefaultPolicy/Resource",
+        properties: {
+          Roles: [{ Ref: "FnRole" }],
+          PolicyDocument: {
+            Statement: queues.map((q) => ({
+              Effect: "Allow",
+              Action: "sqs:SendMessage",
+              Resource: arn(q),
+            })),
+          },
+        },
+      },
+      ...Object.fromEntries(
+        queues.map((q): [string, TestResource] => [
+          q,
+          { type: "AWS::SQS::Queue", path: `${q}/Resource` },
+        ]),
+      ),
+    });
+    expect(failure(many, ["s.fn", "s.fn"])).toMatch(
+      /^No relation from s\.fn to s\.fn in model\.c4\. Did you mean: s\.fn s\.q1, s\.fn s\.q2, s\.fn s\.q3, s\.fn s\.q4, s\.fn s\.q5\?\nFix: /,
+    );
+  });
+
+  it("lists every hidden user and every hidden role, separated by commas", () => {
+    const LOG_RETENTION_2 = "LogRetention0000000000000000000000000000000a";
+    const hidden = assembly(
+      {
+        H2: {
+          type: "AWS::Lambda::Function",
+          path: `${LOG_RETENTION_2}/Resource`,
+          properties: { Role: arn("Shared") },
+        },
+        H: {
+          type: "AWS::Lambda::Function",
+          path: `${LOG_RETENTION}/Resource`,
+          properties: { Role: arn("Shared") },
+        },
+        Shared: { type: "AWS::IAM::Role", path: "Shared/Resource" },
+        HRole: { type: "AWS::IAM::Role", path: `${LOG_RETENTION}/ServiceRole/Resource` },
+        HRole2: { type: "AWS::IAM::Role", path: `${LOG_RETENTION_2}/ServiceRole/Resource` },
+        Grant: {
+          type: "AWS::IAM::Policy",
+          path: "Grant/Resource",
+          properties: {
+            Roles: [{ Ref: "HRole2" }, { Ref: "HRole" }],
+            PolicyDocument: {
+              Statement: [{ Effect: "Allow", Action: "sqs:SendMessage", Resource: "*" }],
+            },
+          },
+        },
+      },
+      "S",
+      { [LOG_RETENTION]: "constructs.Construct", [LOG_RETENTION_2]: "constructs.Construct" },
+    );
+    expect(explainAssembly(hidden, ["Shared"]).at(-1)).toBe(
+      "  hidden: only hidden resources or hidden nested stacks use it: H, H2 (INV-18)",
+    );
+    expect(explainAssembly(hidden, ["Grant"]).at(-1)).toBe(
+      "  hidden: attached only to hidden roles: HRole, HRole2 (INV-18)",
+    );
+  });
+
+  it("keeps each Stage's construct path of a module and an element, in construct path order", () => {
+    const queue = { resources: { Q: { type: "AWS::SQS::Queue", path: "Q/Resource" } } };
+    const index = explainIndexOf(stagedAssembly({ Prod: { Api: queue }, Dev: { Api: queue } }));
+    expect(index.modules.map(({ path, fullPaths }) => [path, fullPaths])).toEqual([
+      ["Api", ["Dev/Api", "Prod/Api"]],
+    ]);
+    expect(index.elements.map(({ path, fullPaths }) => [path, fullPaths])).toEqual([
+      ["Api/Q", ["Dev/Api/Q", "Prod/Api/Q"]],
+    ]);
+    const plain = explainIndexOf(assembly({ Q: { type: "AWS::SQS::Queue", path: "Q/Resource" } }));
+    expect(plain.elements.map(({ fullPaths }) => fullPaths)).toEqual([["S/Q"]]);
+  });
+
+  it("orders resources by module, then by construct path, whatever their logical ids", () => {
+    const fn = assembly({
+      A: { type: "AWS::Lambda::Function", path: "Fn/Resource", properties: { Role: arn("B") } },
+      B: { type: "AWS::IAM::Role", path: "Fn/AServiceRole/Resource" },
+    });
+    expect(explainAssembly(fn, ["s.fn"]).slice(4, 7)).toEqual([
+      "  resources (2):",
+      "    B AWS::IAM::Role at S/Fn/AServiceRole/Resource in S.template.json",
+      "    A AWS::Lambda::Function at S/Fn/Resource in S.template.json",
+    ]);
+    const queue = { resources: { Q: { type: "AWS::SQS::Queue", path: "Q/Resource" } } };
+    const staged = stagedAssembly({ Dev: { Api: queue, Edge: queue }, Prod: { Api: queue } });
+    expect(explainAssembly(staged, ["Q"]).filter((line) => line.startsWith("  cdkPath"))).toEqual([
+      "  cdkPath: Dev/Api/Q/Resource",
+      "  cdkPath: Prod/Api/Q/Resource",
+      "  cdkPath: Dev/Edge/Q/Resource",
+    ]);
+  });
+
+  it("gives an internal resource that nothing hides no hide reason", () => {
+    const seed = explainIndexOf(fixture("custom-resources")).resources.find(
+      ({ logicalId }) => logicalId === "Seed",
+    );
+    expect(seed?.fate).toStrictEqual({ drawn: "internal", element: "Site/Seed" });
   });
 });
