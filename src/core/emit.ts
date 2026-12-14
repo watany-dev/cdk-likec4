@@ -292,7 +292,7 @@ export function emit(
       const { id } = elementName;
       claim(id, path);
       const container = id.includes(".") ? id.slice(0, id.indexOf(".")) : undefined;
-      const instance = container === undefined ? id : instanceName(id);
+      const instance = instanceName(id);
       const other = instances.get(instance);
       if (other !== undefined)
         throw new InputError(

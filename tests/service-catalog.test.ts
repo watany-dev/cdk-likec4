@@ -138,6 +138,16 @@ describe("Service Catalog products", () => {
               path: "Link",
               properties: { PortfolioId: { Ref: "Portfolio" }, ProductId: { Ref: "Product" } },
             },
+            Principal: {
+              type: "AWS::ServiceCatalog::PortfolioPrincipalAssociation",
+              path: "Principal",
+              properties: { PortfolioId: { Ref: "Portfolio" } },
+            },
+            Tagged: {
+              type: "AWS::ServiceCatalog::TagOptionAssociation",
+              path: "Tagged",
+              properties: { ResourceId: { Ref: "Portfolio" } },
+            },
           },
           productStacks: { Baseline: baseline },
           products: product([{ name: "v1", productStack: "Baseline" }]),
@@ -145,7 +155,8 @@ describe("Service Catalog products", () => {
       }),
     );
     expect(result.warnings).toEqual([]);
-    expect(result.model).not.toContain("cdkPath 'S/Link'");
+    for (const path of ["Link", "Principal", "Tagged"])
+      expect(result.model).not.toContain(`cdkPath 'S/${path}'`);
     expect(result.model.match(/^ {4}\S+ -\[\w+\]-> .*$/gm)).toEqual([
       "    product -[deploy]-> baseline {",
       "    product -[depends]-> portfolio {",
