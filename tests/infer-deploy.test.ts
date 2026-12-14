@@ -489,6 +489,60 @@ describe("pipeline action relations", () => {
     expect(model).not.toContain("evidence 'P: AWS::CodePipeline::Pipeline CodeBuild ProjectName'");
   });
 
+  it("lets a build action lose even to a medium-confidence relation of the same direction", () => {
+    const { model } = generate(
+      stagedAssembly({
+        "": {
+          Tools: {
+            environment: "aws://123456789012/ap-northeast-1",
+            resources: {
+              P: {
+                type: "AWS::CodePipeline::Pipeline",
+                path: "P/Resource",
+                properties: {
+                  Stages: [
+                    {
+                      Name: "S",
+                      Actions: [act("Build", "CodeBuild", { ProjectName: { Ref: "Build" } })],
+                    },
+                  ],
+                },
+              },
+              Build: { type: "AWS::CodeBuild::Project", path: "Build/Resource" },
+              Cache: {
+                type: "AWS::S3::Bucket",
+                path: "Build/Cache/Resource",
+                properties: { BucketName: "build-cache" },
+              },
+              R: { type: "AWS::IAM::Role", path: "P/Role/Resource" },
+              RPolicy: {
+                type: "AWS::IAM::Policy",
+                path: "P/Role/DefaultPolicy/Resource",
+                properties: {
+                  Roles: [{ Ref: "R" }],
+                  PolicyDocument: {
+                    Statement: [
+                      {
+                        Effect: "Allow",
+                        Action: "s3:GetObject",
+                        Resource: "arn:aws:s3:::build-cache/*",
+                      },
+                    ],
+                  },
+                },
+              },
+            },
+          },
+        },
+      }),
+    );
+    expect(fromPipeline(model)).toEqual(["p -[read]-> build {"]);
+    expect(model).toContain(
+      "        confidence 'medium'\n        evidence 'RPolicy: s3:GetObject'",
+    );
+    expect(model).not.toContain("evidence 'P: AWS::CodePipeline::Pipeline CodeBuild ProjectName'");
+  });
+
   describe("the artifact store", () => {
     const store = (stores: Record<string, TestResource>): Record<string, TestResource> => ({
       Bucket: { type: "AWS::S3::Bucket", path: "P/ArtifactsBucket/Resource" },

@@ -267,6 +267,14 @@ describe("deployment model", () => {
     ]);
   });
 
+  it("puts default first when its stacks come before a Stage's in construct path order", () => {
+    const { model } = generate(stagedAssembly({ "": { Alpha: queue() }, Beta: { Api: queue() } }));
+    expect(model.match(/^ {2}\w+ = environment /gm)).toEqual([
+      "  default = environment ",
+      "  beta = environment ",
+    ]);
+  });
+
   it("places elements in id order and names ids with _ and a digit inside them as any other", () => {
     const { model, warnings } = generate(
       stagedAssembly({
