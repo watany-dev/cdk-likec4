@@ -4,6 +4,8 @@ import { InputError } from "./errors.js";
 import type { Folded } from "./fold.js";
 import { constructPath } from "./ir.js";
 import type { ConstructPath, Edge, EdgeKind } from "./ir.js";
+import { TIERS } from "./infer-placement.js";
+import type { Tier, VpcPlace } from "./infer-placement.js";
 import { maskAccountIds } from "./mask.js";
 import { CONTROL_CHARACTERS, names, toId } from "./naming.js";
 import type { Name, Names } from "./naming.js";
@@ -72,6 +74,21 @@ interface Group {
   readonly groups: readonly Group[];
 }
 
+/** What a frame of a module's view holds: an element or a container, by its id and its construct's path. */
+interface Member {
+  readonly id: string;
+  readonly parents: readonly string[];
+}
+
+/** A member of a VPC's frame, and the tier of the VPC it is in, if one. */
+type InVpc = Member & Pick<VpcPlace, "tier">;
+
+const TIER_TITLES: Readonly<Record<Tier, string>> = {
+  public: "Public subnets",
+  private: "Private subnets",
+  isolated: "Isolated subnets",
+};
+
 /** A group whose own elements are none and whose only frame holds them all gives way to that frame. */
 function merged(group: Group): Group {
   const only = group.groups[0];
@@ -84,11 +101,7 @@ function merged(group: Group): Group {
  * Frames by construct path below the stack: a construct with two or more of the elements gets a frame,
  * an element alone under its construct joins the frame around it.
  */
-function grouped(
-  title: string,
-  members: readonly { readonly id: string; readonly parents: readonly string[] }[],
-  depth: number,
-): Group {
+function grouped(title: string, members: readonly Member[], depth: number): Group {
   const ids: string[] = [];
   const children = new Map<string, (typeof members)[number][]>();
   for (const member of members) {
@@ -104,17 +117,37 @@ function grouped(
   return { title, ids: ids.sort(compare), groups };
 }
 
-/** The stack's frame; a frame around every element of the stack would repeat it, so it gives way. */
-function stackFrame(title: string, members: Parameters<typeof grouped>[1]): Group {
+/**
+ * The stack's frame, with the frames of VPCs after those of constructs. A frame around every element
+ * of the stack would repeat it, so with no VPC's frame beside it, it gives way.
+ */
+function stackFrame(title: string, members: readonly Member[], vpcs: readonly Group[]): Group {
   const root = grouped(title, members, 0);
-  const only = root.ids.length === 0 && root.groups.length === 1 ? root.groups[0] : undefined;
+  const only =
+    root.ids.length === 0 && root.groups.length === 1 && vpcs.length === 0
+      ? root.groups[0]
+      : undefined;
   return only === undefined
-    ? root
+    ? { ...root, groups: [...root.groups, ...vpcs] }
     : {
         ...only,
         title,
         groups: only.groups.map((inner) => ({ ...inner, title: `${only.title}/${inner.title}` })),
       };
+}
+
+/** A VPC's frame: what spans the VPC directly, then a frame for each tier of its subnets. */
+function vpcFrame(title: string, members: readonly InVpc[]): Group {
+  const { ids, groups } = grouped(
+    title,
+    members.filter(({ tier }) => tier === undefined),
+    0,
+  );
+  const tiers = TIERS.flatMap((tier) => {
+    const inTier = members.filter((member) => member.tier === tier);
+    return inTier.length === 0 ? [] : [grouped(TIER_TITLES[tier], inTier, 0)];
+  });
+  return { title, ids, groups: [...tiers, ...groups] };
 }
 
 function groupLines(moduleId: string, group: Group): string[] {
@@ -208,7 +241,8 @@ export interface Emitted {
  * One module per stack, in the given order (stack path order), named by `named`. Edges name full
  * construct paths; relations inside a module use short ids, relations between modules follow the
  * modules. Placements give one environment per Stage, and `default` for stacks outside Stages, each
- * with a deployment view.
+ * with a deployment view. `vpcPlaces` frames elements by the VPCs they are in, by logical construct
+ * path.
  */
 export function emit(
   unmaskedStacks: readonly (Pick<Folded, "stackPath" | "elements"> & {
@@ -219,6 +253,7 @@ export function emit(
   unmaskedEdges: readonly Edge[],
   named: Names = names(unmaskedStacks, DEFAULT_CONFIG),
   placements: readonly Placement[] = [],
+  vpcPlaces: ReadonlyMap<ConstructPath, VpcPlace> = new Map(),
 ): Emitted {
   const mask = (path: string) => constructPath(maskAccountIds(path));
   const several = unmaskedStacks.length > 1;
@@ -307,6 +342,7 @@ export function emit(
       return {
         id,
         container,
+        place: vpcPlaces.get(constructPath(`${unmasked.stackPath}/${element.path}`)),
         kind: element.kind,
         icon: element.icon,
         title: elementName.title,
@@ -502,17 +538,31 @@ export function emit(
   // With several stacks, relations from another module would bring split elements back as module boxes.
   const crossModule = several ? splits.flatMap((split) => split.claimed) : [];
   const moduleView = (name: string, module: (typeof modules)[number]) => {
-    const shown = [
-      ...module.elements
-        .filter((element) => element.container === undefined && !SPLIT_KINDS.has(element.kind))
-        .map((element) => ({ id: element.id, parents: element.path.split("/").slice(0, -1) })),
-      ...module.containers.map((container) => ({
-        id: container.id,
-        parents: container.path.split("/").slice(0, -1),
-      })),
+    const member = ({ id, path }: { id: string; path: string }): Member => ({
+      id,
+      parents: path.split("/").slice(0, -1),
+    });
+    const shown = module.elements.filter(
+      (element) => element.container === undefined && !SPLIT_KINDS.has(element.kind),
+    );
+    const outside = [
+      ...shown.filter(({ place }) => place === undefined).map(member),
+      ...module.containers.map(member),
     ];
+    const byVpc = new Map<ConstructPath, InVpc[]>();
+    for (const element of shown)
+      if (element.place !== undefined)
+        byVpc.set(element.place.vpc, [
+          ...(byVpc.get(element.place.vpc) ?? []),
+          { ...member(element), tier: element.place.tier },
+        ]);
+    // Like the frames of constructs, a VPC's frame is titled by construct path, not by `title`.
+    const local = new Map(module.elements.map(({ cdkPath, path }) => [cdkPath, path]));
+    const vpcs = [...byVpc]
+      .map(([vpc, members]) => vpcFrame(local.get(mask(vpc)) ?? mask(vpc), members))
+      .sort((a, b) => compare(a.title, b.title));
     // The stack becomes a frame too, since LikeC4 draws no frame inside the box of an element.
-    const stack = stackFrame(module.title, shown);
+    const stack = stackFrame(module.title, outside, vpcs);
     const frames = stack.groups.length === 0 ? [] : groupLines(module.id, stack);
     const left = splits.filter((split) => split.owners.includes(module));
     const filtered = left

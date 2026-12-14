@@ -18,6 +18,7 @@ import type { InferResult, LibraryIam } from "./infer-iam.js";
 import { inferIntegrations } from "./infer-integrations.js";
 import { inferNetwork } from "./infer-network.js";
 import { creditLogGroupsToSoleWriter, inferMetrics } from "./infer-metrics.js";
+import { placeInVpcs, toNetwork } from "./infer-placement.js";
 import { inferRefs } from "./infer-refs.js";
 import { hideInternal, libraryIam, pipelineByDefaultPolicy } from "./internal.js";
 import type { Hidden } from "./internal.js";
@@ -329,6 +330,7 @@ function build(
     ),
   );
   const logged = resolve((node, element) => soleWriters.get(node.id) ?? element);
+  const network = resolve(toNetwork);
   const stackOfTemplate = new Map(
     stacks.map(({ stack }) => [stack.layout.templateFile, stack.layout.stackPath]),
   );
@@ -417,6 +419,14 @@ function build(
         merged.logical.get(constructPath(`${folded.stackPath}/${element.path}`)) as ConstructPath,
     ),
   }));
+  const vpcPlaces = placeInVpcs(
+    resolved.map(({ template, refs }, index) => ({
+      template,
+      elements: refs,
+      network: (network[index] as (typeof network)[number]).refs,
+    })),
+    (path) => merged.logical.get(path) as ConstructPath,
+  );
   const naming = names(merged.stacks, config);
   const plain = defaultNames(merged.stacks, naming);
   const lowest = CONFIDENCES.indexOf(config.minConfidence);
@@ -424,7 +434,7 @@ function build(
   const undrawn: Edge[] = [];
   for (const relation of onePerDirection(edges))
     (CONFIDENCES.indexOf(relation.confidence) >= lowest ? relations : undrawn).push(relation);
-  const model = emit(merged.stacks, relations, naming, placements);
+  const model = emit(merged.stacks, relations, naming, placements, vpcPlaces);
   const unspecific = iam.flatMap((result) => result.unspecificWarnings);
   const keys = results.flatMap((result) => result.unlisted ?? []);
   const distinct = (list: readonly string[]) => [...new Set(list.map(maskAccountIds))].sort();

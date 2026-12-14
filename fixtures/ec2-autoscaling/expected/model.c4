@@ -219,7 +219,29 @@ deployment {
 
 views {
   view index of ec2Web {
+    group 'Ec2Web' {
+      group 'Vpc' {
+        include
+          ec2Web.appSg,
+          ec2Web.batchTemplate,
+          ec2Web.vpc
+        group 'Public subnets' {
+          include
+            ec2Web.alb
+        }
+        group 'Private subnets' {
+          include
+            ec2Web.batchAASG,
+            ec2Web.batchBASG,
+            ec2Web.web0,
+            ec2Web.web1,
+            ec2Web.webAsgASG,
+            ec2Web.workerAsgASG
+        }
+      }
+    }
     include *
+    exclude ec2Web
   }
 
   deployment view default {

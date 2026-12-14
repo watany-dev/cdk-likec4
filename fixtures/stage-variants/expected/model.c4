@@ -345,7 +345,29 @@ deployment {
 
 views {
   view index of app {
+    group 'App' {
+      include
+        app.alias,
+        app.cluster,
+        app.deploy,
+        app.taskDef
+      group 'Vpc' {
+        include
+          app.blue,
+          app.green,
+          app.vpc,
+          app.workers
+        group 'Public subnets' {
+          include
+            app.ingest,
+            app.lb,
+            app.replay,
+            app.serviceService
+        }
+      }
+    }
     include *
+    exclude app
     exclude app.* where kind is key
   }
 
