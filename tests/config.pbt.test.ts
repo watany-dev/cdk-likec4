@@ -5,7 +5,7 @@ import { describe, expect, inject, it } from "vite-plus/test";
 import { FIXTURE_NAMES } from "../fixtures/fixtures.js";
 import { loadAssembly } from "../src/cli/load.js";
 import { parseConfig } from "../src/core/config.js";
-import type { UserConfig } from "../src/core/config.js";
+import type { Rename, UserConfig } from "../src/core/config.js";
 import {
   explainAssembly,
   explainIndexOf,
@@ -14,8 +14,9 @@ import {
   maskAccountIds,
 } from "../src/core/index.js";
 import type { GenerateInput } from "../src/core/index.js";
+import { constructPath } from "../src/core/ir.js";
 import type { Json } from "../src/core/ir.js";
-import { CONTROL_CHARACTERS } from "../src/core/naming.js";
+import { CONTROL_CHARACTERS, names } from "../src/core/naming.js";
 import { multiStackAssembly } from "./helpers.js";
 import type { TestResource } from "./helpers.js";
 
@@ -523,7 +524,7 @@ describe("config invariants", () => {
     ]);
     fc.assert(
       fc.property(
-        fc.dictionary(fc.constantFrom(...keys), fc.constantFrom("b1", "b2", "s1")),
+        fc.dictionary(fc.constantFrom(...keys), fc.constantFrom("b1", "b2", "s1", "1b", "and")),
         fc.integer(),
         (rename, seed) => {
           const outcome = (config: unknown) => {
@@ -535,6 +536,33 @@ describe("config invariants", () => {
             }
           };
           expect(outcome(shuffled({ rename }, seed))).toBe(outcome({ rename }));
+        },
+      ),
+    );
+    const stacks = [
+      {
+        stackPath: constructPath("Support-123456789012"),
+        elements: ["B", "Q"].map((path) => ({ path: constructPath(path) })),
+      },
+    ];
+    fc.assert(
+      fc.property(
+        fc.dictionary(fc.constantFrom(...keys), fc.constantFrom("b1", "b2", "s1")),
+        fc.integer(),
+        (rename, seed) => {
+          const outcome = (value: Readonly<Record<string, string>>) => {
+            const config = parseConfig({ rename: value }, FILE);
+            const entries = Object.keys(value).map(
+              (key) => [key, config.rename.get(key) as Rename] as const,
+            );
+            try {
+              return names(stacks, { ...config, rename: new Map(entries) });
+            } catch (error) {
+              if (error instanceof InputError) return error.message;
+              throw error;
+            }
+          };
+          expect(outcome(shuffled(rename, seed) as typeof rename)).toEqual(outcome(rename));
         },
       ),
     );
