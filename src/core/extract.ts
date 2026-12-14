@@ -186,7 +186,12 @@ function isCurrentTemplate(node: TreeNode, template: Template): boolean {
 export function withProducts(
   tree: TreeNode,
   { layout, templates, products }: StackInput,
-): { readonly templates: readonly StackTemplate[]; readonly warnings: readonly string[] } {
+): {
+  readonly templates: readonly StackTemplate[];
+  readonly warnings: readonly string[];
+  /** The ProductStack each loaded template file has the current resources of, by file. */
+  readonly deployed: ReadonlyMap<string, ConstructPath>;
+} {
   const declared = new Map(
     scopeTemplates(layout, tree, templates).map(({ file, paths }) => [file, paths]),
   );
@@ -204,7 +209,9 @@ export function withProducts(
   ].sort(([a], [b]) => (a < b ? -1 : 1));
   const owners = new Map<string, TreeNode>();
   for (const [file, template] of loaded) {
-    const owner = productStacks.find((node) => isCurrentTemplate(node, template));
+    const matching = productStacks.filter((node) => isCurrentTemplate(node, template));
+    const taken = new Set(owners.values());
+    const owner = matching.find((node) => !taken.has(node)) ?? matching[0];
     if (owner !== undefined) owners.set(file, owner);
   }
   const drawn = new Map<ConstructPath, StackTemplate>();
@@ -226,7 +233,11 @@ export function withProducts(
         "its resources are not in the diagram.",
     ];
   });
-  return { templates: [...templates, ...drawn.values()], warnings };
+  return {
+    templates: [...templates, ...drawn.values()],
+    warnings,
+    deployed: new Map([...owners].map(([file, owner]) => [file, owner.path])),
+  };
 }
 
 /**

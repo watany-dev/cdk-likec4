@@ -1024,7 +1024,7 @@ describe("generator invariants", () => {
             expect(relation.source.kind).toMatch(/^(function|ecs|service)$/);
           } else {
             expect([metadata.via, relation.kind].join(" ")).toMatch(
-              /^(event-source trigger|integration route|ref (trigger|uses|write|monitor|hosts)|metric publish|security-group connect|service-token invoke)$/,
+              /^(event-source trigger|integration route|ref (trigger|uses|write|monitor|hosts|depends)|metric publish|security-group connect|service-token invoke|product deploy)$/,
             );
           }
         }
@@ -2474,7 +2474,7 @@ describe("generator invariants", () => {
     );
   });
 
-  it("INV-44: a target group or parameter group that exactly one owner names draws byte for byte as inside the owner's construct, and one that two owners, another stack's owner or a traffic swap name stays its own element", () => {
+  it("INV-44: a target group, parameter group or option group that exactly one owner names draws byte for byte as inside the owner's construct, and one that two owners, another stack's owner or a traffic swap name stays its own element", () => {
     const ref = (id: string): Json => ({ Ref: id });
     const families = [
       {
@@ -2534,6 +2534,18 @@ describe("generator invariants", () => {
             "DBClusterParameterGroupName",
           ],
           ["AWS::RDS::DBParameterGroup", "AWS::RDS::DBInstance", "DBParameterGroupName"],
+          ["AWS::RDS::OptionGroup", "AWS::RDS::DBInstance", "OptionGroupName"],
+          [
+            "AWS::Neptune::DBClusterParameterGroup",
+            "AWS::Neptune::DBCluster",
+            "DBClusterParameterGroupName",
+          ],
+          ["AWS::Neptune::DBParameterGroup", "AWS::Neptune::DBInstance", "DBParameterGroupName"],
+          [
+            "AWS::DocDB::DBClusterParameterGroup",
+            "AWS::DocDB::DBCluster",
+            "DBClusterParameterGroupName",
+          ],
         ] as const
       ).map(([accessory, owner, key]) => ({
         accessory,

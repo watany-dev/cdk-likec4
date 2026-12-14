@@ -1,5 +1,5 @@
 import fc from "fast-check";
-import { emitText } from "./helpers.js";
+import { emitText, withoutInternals } from "./helpers.js";
 import { describe, expect, it } from "vite-plus/test";
 import { HEADER } from "../src/core/emit.js";
 import { RESERVED_IDS, toId } from "../src/core/naming.js";
@@ -1199,5 +1199,82 @@ describe("emit", () => {
       expect(text).toContain("  prod.fn -[read]-> data.logs {");
       expect(text).toContain("  view prod of prod {");
     });
+  });
+});
+
+describe("containers", () => {
+  const element = (path: string) => ({
+    path: p(path),
+    primaryType: "AWS::SNS::Topic",
+    kind: "topic" as const,
+    icon: undefined,
+    cfnTypes: ["AWS::SNS::Topic"],
+  });
+  const stack = (paths: readonly string[], containers: readonly string[]) => ({
+    stackPath: p("S"),
+    elements: paths.map(element),
+    absorbedBy: new Map(),
+    containers: containers.map(p),
+  });
+
+  it("nests the elements below a container under it, titled and described like an element", () => {
+    const text = emitText(
+      [stack(["Top", "Shared/Baseline/A", "Shared/Baseline/B"], ["Shared/Baseline"])],
+      [],
+    );
+    expect(text).toContain(
+      [
+        "    sharedBaseline = module 'Baseline' {",
+        "      #generated",
+        "      description 'Shared'",
+        "      metadata {",
+        "        cdkPath 'S/Shared/Baseline'",
+        "      }",
+        "",
+        "      a = topic 'A' {",
+        "        #generated",
+        "        description 'Shared/Baseline'",
+      ].join("\n"),
+    );
+    expect(text).toContain("    include *\n    include s.sharedBaseline.*\n");
+  });
+
+  it("leaves out an internal element in a container like one in the module (INV-18)", () => {
+    const handler = { ...element("Baseline/Handler"), kind: "internal" as const };
+    const edge: Edge = {
+      from: p("S/Baseline/Handler"),
+      to: p("S/Baseline/Fn"),
+      kind: "write",
+      via: "ref",
+      confidence: "high",
+      evidence: ["Handler: Ref Fn"],
+    };
+    const base = stack(["Product", "Baseline/Fn"], ["Baseline"]);
+    const withHandler = emitText([{ ...base, elements: [...base.elements, handler] }], [edge]);
+    expect(withHandler).toContain("      handler = internal 'Handler' {");
+    expect(withHandler).toContain("include s.baseline.* where kind is not internal");
+    expect(withoutInternals(withHandler)).toBe(emitText([base], []));
+  });
+
+  it("rejects a container whose id is an element's", () => {
+    const run = () => emitText([stack(["baseline", "Baseline/A"], ["Baseline"])], []);
+    expect(run).toThrow(InputError);
+    expect(run).toThrow(
+      /Constructs S\/Baseline and S\/baseline both normalize to the LikeC4 id baseline/,
+    );
+  });
+
+  it("rejects a relation from another module into a contained element whose id starts with _ and a digit", () => {
+    const other = { stackPath: p("O"), elements: [element("Caller")], absorbedBy: new Map() };
+    const edge: Edge = {
+      from: p("O/Caller"),
+      to: p("S/Baseline/1st"),
+      kind: "uses",
+      via: "ref",
+      confidence: "high",
+      evidence: ["R: T"],
+    };
+    const run = () => emitText([stack(["Baseline/1st"], ["Baseline"]), other], [edge]);
+    expect(run).toThrow(/Construct S\/Baseline\/1st has the LikeC4 id baseline\._1st/);
   });
 });
