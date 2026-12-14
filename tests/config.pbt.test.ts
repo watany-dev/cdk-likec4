@@ -49,9 +49,10 @@ function parse(model: string): {
   const pathOf = new Map<string, string>();
   const ends: [from: string, to: string, rest: string[]][] = [];
   let module = "";
+  let container = "";
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i] as string;
-    const head = /^( {2}| {4})(\S+) = (\S+) ('.*') \{$/.exec(line);
+    const head = /^( {2}| {4}| {6})(\S+) = (\S+) ('.*') \{$/.exec(line);
     const relation = /^( {2}| {4})(\S+) (-\[\w+\]->) (\S+) \{$/.exec(line);
     if (head !== null) {
       const [, indent, id, kind, title] = head as unknown as [
@@ -61,16 +62,20 @@ function parse(model: string): {
         string,
         string,
       ];
-      const inner = indent.length === 4;
+      const inner = indent.length > 2;
+      const holds = indent.length === 4 && kind === "module";
       if (!inner) module = id;
+      if (holds) container = id;
+      const end = inner ? `${indent}}` : "    }";
       const block: string[] = [];
-      for (i++; lines[i] !== "    }"; i++) block.push(lines[i] as string);
+      for (i++; lines[i] !== end && !(holds && lines[i] === ""); i++)
+        block.push(lines[i] as string);
       const description = block.find((each) => each.startsWith(`${indent}  description `));
       const path = unquote(
         (block.find((each) => /^ +cdkPath /.test(each)) as string).trim().slice("cdkPath ".length),
       );
       const written = {
-        id: inner ? `${module}.${id}` : id,
+        id: !inner ? id : indent.length === 6 ? `${module}.${container}.${id}` : `${module}.${id}`,
         kind,
         title: unquote(title),
         description:
@@ -136,31 +141,42 @@ function shuffled(value: Json, seed: number): Json {
 
 const renameArb = (input: GenerateInput) => {
   const index = explainIndexOf(input);
+  const stacks = index.modules.filter((module) => module.of === undefined);
+  const containers = index.modules.flatMap(({ of, ...rest }) =>
+    of === undefined ? [] : [{ ...rest, module: of }],
+  );
+  const elements = [...containers, ...index.elements];
   return fc
     .record({
-      modules: fc.subarray(index.modules.map(({ path }) => path)),
-      elements: fc.subarray(index.elements.map(({ path }) => path)),
+      modules: fc.subarray(stacks.map(({ path }) => path)),
+      elements: fc.subarray(elements.map(({ path }) => path)),
       dotted: fc.boolean(),
     })
-    .map(({ modules, elements, dotted }) => {
+    .map(({ modules, elements: renamed, dotted }) => {
       const moduleIds = new Map(
-        index.modules.map(({ path, id }) => [
+        stacks.map(({ path, id }) => [
           path,
           modules.includes(path) ? `mod${modules.indexOf(path)}` : id,
         ]),
       );
       const expected = new Map<string, string>(
-        index.modules.map(({ path }) => [path, moduleIds.get(path) as string]),
+        stacks.map(({ path }) => [path, moduleIds.get(path) as string]),
       );
       const rename: Record<string, string> = Object.fromEntries(
         modules.map((path) => [path, moduleIds.get(path) as string]),
       );
-      for (const element of index.elements) {
+      for (const element of elements) {
         const module = moduleIds.get(element.module) as string;
-        const at = elements.indexOf(element.path);
-        const id = at < 0 ? element.id.slice(element.id.indexOf(".") + 1) : `el${at}`;
+        const at = renamed.indexOf(element.path);
+        const id = at < 0 ? (element.id.split(".").at(-1) as string) : `el${at}`;
         if (at >= 0) rename[element.path] = dotted ? `${module}.${id}` : id;
-        expected.set(element.path, `${module}.${id}`);
+        const container = containers.find(({ path }) => element.path.startsWith(`${path}/`));
+        expected.set(
+          element.path,
+          container === undefined
+            ? `${module}.${id}`
+            : `${expected.get(container.path) as string}.${id}`,
+        );
       }
       return { rename, expected };
     });
@@ -216,13 +232,19 @@ describe("config invariants", () => {
       );
       const ids = new Map<string, string>();
       const rename: Record<string, string> = {};
-      for (const [i, { path, id }] of index.modules.entries()) {
+      const stacks = index.modules.filter((module) => module.of === undefined);
+      const containers = index.modules.filter((module) => module.of !== undefined);
+      for (const [i, { path, id }] of stacks.entries()) {
         rename[path] = `m${i}`;
         ids.set(id, `m${i}`);
       }
-      for (const [i, { path, id }] of index.elements.entries()) {
+      for (const [i, { path, id }] of [...containers, ...index.elements].entries()) {
         rename[path] = `e${i}`;
-        ids.set(id, `${ids.get(id.slice(0, id.indexOf("."))) as string}.e${i}`);
+        ids.set(id, `${ids.get(id.slice(0, id.lastIndexOf("."))) as string}.e${i}`);
+      }
+      for (const { id } of index.elements.filter((element) => element.id.split(".").length > 2)) {
+        const [module, ...rest] = (ids.get(id) as string).split(".");
+        ids.set(id.replace(/\.(\w+)\.(\w+)$/, ".$1_$2"), `${module as string}.${rest.join("_")}`);
       }
       const plain = await LikeC4.fromSource(generate(input).model);
       const renamed = await LikeC4.fromSource(generate(input, parseConfig({ rename }, FILE)).model);
@@ -297,6 +319,8 @@ describe("config invariants", () => {
         const frameTitles = new Map<string, string>();
         const expected: string[] = [];
         let module = "";
+        let container = "";
+        let element = "";
         let views = false;
         let inModel = false;
         for (let i = 0; i < lines.length; i++) {
@@ -304,7 +328,7 @@ describe("config invariants", () => {
           views ||= line === "views {";
           inModel = line === "model {" || (inModel && line !== "}");
           const moduleHead = /^ {2}(\S+) = module ('.*') \{$/.exec(line);
-          const elementHead = inModel ? /^ {4}(\S+) = (\S+) ('.*') \{$/.exec(line) : null;
+          const elementHead = inModel ? /^( {4}| {6})(\S+) = (\S+) ('.*') \{$/.exec(line) : null;
           const stackNode = /^( +)(\S+) = cfnStack ('.*') \{$/.exec(line);
           const frame = views ? /^ {4}group ('.*') \{$/.exec(line) : null;
           if (stackNode !== null) {
@@ -324,20 +348,27 @@ describe("config invariants", () => {
               titled(module) ? `  ${module} = module ${quoted(title[module] as string)} {` : line,
             );
           } else if (elementHead !== null) {
-            const id = `${module}.${elementHead[1] as string}`;
+            const [, indent, name, kind] = elementHead as unknown as [
+              string,
+              string,
+              string,
+              string,
+            ];
+            if (indent.length === 4 && kind === "module") container = name;
+            element = `${indent.length === 4 ? module : `${module}.${container}`}.${name}`;
             expected.push(
-              titled(id)
-                ? `    ${elementHead[1] as string} = ${elementHead[2] as string} ${quoted(title[id] as string)} {`
+              titled(element)
+                ? `${indent}${name} = ${kind} ${quoted(title[element] as string)} {`
                 : line,
             );
           } else if (line === "    #generated" && described(module)) {
             expected.push(line, `    description ${quoted(describe[module] as string)}`);
-          } else if (line === "      #generated") {
-            const id = `${module}.${/^ {4}(\S+) = /.exec(lines[i - 1] as string)?.[1] as string}`;
+          } else if (line === "      #generated" || line === "        #generated") {
+            const indent = line.slice(0, line.indexOf("#"));
             expected.push(line);
-            if (!described(id)) continue;
-            if (lines[i + 1]?.startsWith("      description ") === true) i++;
-            expected.push(`      description ${quoted(describe[id] as string)}`);
+            if (!described(element)) continue;
+            if (lines[i + 1]?.startsWith(`${indent}description `) === true) i++;
+            expected.push(`${indent}description ${quoted(describe[element] as string)}`);
           } else if (frame !== null && frameTitles.has(frame[1] as string)) {
             expected.push(`    group ${frameTitles.get(frame[1] as string) as string} {`);
           } else expected.push(line);

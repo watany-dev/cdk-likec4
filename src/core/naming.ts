@@ -130,6 +130,16 @@ export interface Names {
 export interface NamedStack {
   readonly stackPath: ConstructPath;
   readonly elements: readonly { readonly path: ConstructPath }[];
+  readonly containers?: readonly ConstructPath[];
+}
+
+function containerOf(
+  path: string,
+  containers: readonly ConstructPath[],
+): ConstructPath | undefined {
+  return containers
+    .filter((container) => path.startsWith(`${container}/`))
+    .sort((a, b) => b.length - a.length)[0];
 }
 
 const shown = (text: string | undefined) =>
@@ -137,9 +147,11 @@ const shown = (text: string | undefined) =>
 
 export function names(stacks: readonly NamedStack[], config: Config): Names {
   const { file } = config;
-  const paths = stacks.flatMap(({ stackPath, elements }) => [
+  const paths = stacks.flatMap(({ stackPath, elements, containers = [] }) => [
     stackPath,
-    ...elements.map(({ path }) => constructPath(`${stackPath}/${path}`)),
+    ...[...containers, ...elements.map(({ path }) => path)].map((path) =>
+      constructPath(`${stackPath}/${path}`),
+    ),
   ]);
   const renames = new Map<ConstructPath, readonly [key: string, to: Rename]>();
   const unknown: string[] = [];
@@ -165,7 +177,7 @@ export function names(stacks: readonly NamedStack[], config: Config): Names {
   }
   const moduleIds = new Map<ConstructPath, string>();
   const elementIds = new Map<ConstructPath, readonly [module: string, id: string]>();
-  for (const { stackPath, elements } of stacks) {
+  for (const { stackPath, elements, containers = [] } of stacks) {
     const stack = renames.get(stackPath);
     if (stack?.[1].module !== undefined)
       throw new InputError(
@@ -176,9 +188,8 @@ export function names(stacks: readonly NamedStack[], config: Config): Names {
       );
     const moduleId = stack?.[1].id ?? moduleIdOf(stackPath);
     moduleIds.set(stackPath, moduleId);
-    for (const { path } of elements) {
-      const cdkPath = constructPath(`${stackPath}/${path}`);
-      const renamed = renames.get(cdkPath);
+    const idOf = (path: ConstructPath, relative: string): string => {
+      const renamed = renames.get(constructPath(`${stackPath}/${path}`));
       if (renamed?.[1].module !== undefined && renamed[1].module !== moduleId)
         throw new InputError(
           `${file} renames ${JSON.stringify(renamed[0])} to ` +
@@ -186,7 +197,18 @@ export function names(stacks: readonly NamedStack[], config: Config): Names {
             `but the element is in the module ${moduleId}.`,
           `Write ${moduleId}.${renamed[1].id}, or the element id alone.`,
         );
-      elementIds.set(cdkPath, [moduleId, renamed?.[1].id ?? elementIdOf(path)]);
+      return renamed?.[1].id ?? elementIdOf(relative);
+    };
+    const containerIds = new Map(containers.map((path) => [path, idOf(path, path)]));
+    for (const path of [...containers, ...elements.map((element) => element.path)]) {
+      const own = containerIds.get(path);
+      const container = own === undefined ? containerOf(path, containers) : undefined;
+      const id =
+        own ??
+        (container === undefined
+          ? idOf(path, path)
+          : `${containerIds.get(container) as string}.${idOf(path, path.slice(container.length + 1))}`);
+      elementIds.set(constructPath(`${stackPath}/${path}`), [moduleId, id]);
     }
   }
   const known = new Set([

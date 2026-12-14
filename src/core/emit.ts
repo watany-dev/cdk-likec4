@@ -138,18 +138,29 @@ function quote(value: string): string {
   return `'${escaped}'`;
 }
 
-/** Where a relation end is written: its module, its id there unless it is the module, and its full construct path. */
+/**
+ * Where a relation end is written: its module, its id there unless it is the module (with its
+ * container's id first when it is in one), the module or container it is directly in, and its
+ * full construct path.
+ */
 interface End {
   readonly module: string;
   readonly id?: string;
+  readonly scope: string;
   readonly kind?: ElementKind;
   readonly path: ConstructPath;
 }
 
+/**
+ * The name of the deployment instance of an element in a container. LikeC4 names an unnamed
+ * instance by the element's last id segment, which another element of the stack can share.
+ */
+const instanceName = (id: string) => id.replaceAll(".", "_");
+
 /** `<module>.<id>` for a relation between modules, or for a view naming the end. */
 function dotted(end: End, referrer = "a relation from another stack"): string {
   if (end.id === undefined) return end.module;
-  if (/^_[0-9]/.test(end.id))
+  if (/(?:^|\.)_[0-9]/.test(end.id))
     throw new InputError(
       `Construct ${end.path} has the LikeC4 id ${end.id}, which ${referrer} cannot reference.`,
       "Rename the construct so that its stack-relative path starts with a letter; LikeC4 does not " +
@@ -203,6 +214,7 @@ export function emit(
   unmaskedStacks: readonly (Pick<Folded, "stackPath" | "elements"> & {
     /** The CloudFormation stack name, the module's title when its construct id holds an account ID. */
     readonly stackName?: string | undefined;
+    readonly containers?: readonly ConstructPath[];
   })[],
   unmaskedEdges: readonly Edge[],
   named: Names = names(unmaskedStacks, DEFAULT_CONFIG),
@@ -239,14 +251,9 @@ export function emit(
         "Rename the stack, or give it another module id with rename in cdk-likec4.config.ts.",
       );
     stackOfModule.set(moduleId, stackPath);
-    ends.set(stackPath, { module: moduleId, path: stackPath });
+    ends.set(stackPath, { module: moduleId, scope: moduleId, path: stackPath });
     const ids = new Map<string, ConstructPath>();
-    const elements = unmasked.elements.map((element) => {
-      const path = mask(element.path);
-      const elementName = named.elements.get(
-        constructPath(`${unmasked.stackPath}/${element.path}`),
-      ) as Name;
-      const { id } = elementName;
+    const claim = (id: string, path: ConstructPath) => {
       const clash = ids.get(id);
       if (clash !== undefined)
         throw new InputError(
@@ -255,10 +262,51 @@ export function emit(
             "cdk-likec4.config.ts; ids are never numbered because numbering would change with construct order.",
         );
       ids.set(id, path);
+    };
+    const containers = (unmasked.containers ?? [])
+      .map((unmaskedPath) => {
+        const path = mask(unmaskedPath);
+        const { id, title, description } = named.elements.get(
+          constructPath(`${unmasked.stackPath}/${unmaskedPath}`),
+        ) as Name;
+        claim(id, path);
+        const cdkPath = constructPath(`${stackPath}/${path}`);
+        ends.set(cdkPath, { module: moduleId, id, scope: moduleId, path: cdkPath });
+        const parents = path.split("/");
+        const last = parents.pop() as string;
+        return {
+          id,
+          title: title ?? last,
+          description: description ?? (parents.length === 0 ? undefined : parents.join("/")),
+          path,
+          cdkPath,
+        };
+      })
+      .sort((a, b) => compare(a.id, b.id));
+    const instances = new Map<string, ConstructPath>();
+    const elements = unmasked.elements.map((element) => {
+      const path = mask(element.path);
+      const elementName = named.elements.get(
+        constructPath(`${unmasked.stackPath}/${element.path}`),
+      ) as Name;
+      const { id } = elementName;
+      claim(id, path);
+      const container = id.includes(".") ? id.slice(0, id.indexOf(".")) : undefined;
+      const instance = instanceName(id);
+      const other = instances.get(instance);
+      if (other !== undefined)
+        throw new InputError(
+          `Constructs ${stackPath}/${other} and ${stackPath}/${path} both get the deployment ` +
+            `instance name ${instance}.`,
+          "Rename one of the constructs, or give one another id with rename in cdk-likec4.config.ts.",
+        );
+      instances.set(instance, path);
       const cdkPath = constructPath(`${stackPath}/${path}`);
-      ends.set(cdkPath, { module: moduleId, id, kind: element.kind, path: cdkPath });
+      const scope = container === undefined ? moduleId : `${moduleId}.${container}`;
+      ends.set(cdkPath, { module: moduleId, id, scope, kind: element.kind, path: cdkPath });
       return {
         id,
+        container,
         kind: element.kind,
         icon: element.icon,
         title: elementName.title,
@@ -273,6 +321,8 @@ export function emit(
       title,
       description: name.description,
       stackPath,
+      containers,
+      scopes: [moduleId, ...containers.map((container) => `${moduleId}.${container.id}`)],
       elements: elements.sort((a, b) => compare(a.id, b.id)),
     };
   });
@@ -351,24 +401,48 @@ export function emit(
       `      cdkPath ${quote(module.stackPath)}`,
       "    }",
     );
-    for (const element of module.elements) {
+    const elementLines = (indent: string, element: (typeof module.elements)[number]) => {
       const segments = element.path.split("/");
       const title = segments.pop() as string;
       const description =
         element.description ?? (segments.length === 0 ? undefined : segments.join("/"));
-      lines.push(
+      return [
         "",
-        `    ${element.id} = ${element.kind} ${quote(element.title ?? title)} {`,
-        "      #generated",
-        ...(description === undefined ? [] : [`      description ${quote(description)}`]),
-        ...(element.icon === undefined ? [] : [`      icon ${element.icon}`]),
-        "      metadata {",
-        `        cdkPath ${quote(element.cdkPath)}`,
-        `        cfnTypes ${quote(element.cfnTypes.join(", "))}`,
-        "      }",
-        "    }",
-      );
-    }
+        `${indent}${element.id.split(".").at(-1) as string} = ${element.kind} ${quote(element.title ?? title)} {`,
+        `${indent}  #generated`,
+        ...(description === undefined ? [] : [`${indent}  description ${quote(description)}`]),
+        ...(element.icon === undefined ? [] : [`${indent}  icon ${element.icon}`]),
+        `${indent}  metadata {`,
+        `${indent}    cdkPath ${quote(element.cdkPath)}`,
+        `${indent}    cfnTypes ${quote(element.cfnTypes.join(", "))}`,
+        `${indent}  }`,
+        `${indent}}`,
+      ];
+    };
+    const items = [
+      ...module.elements
+        .filter((element) => element.container === undefined)
+        .map((element) => ({ id: element.id, lines: elementLines("    ", element) })),
+      ...module.containers.map((container) => ({
+        id: container.id,
+        lines: [
+          "",
+          `    ${container.id} = module ${quote(container.title)} {`,
+          "      #generated",
+          ...(container.description === undefined
+            ? []
+            : [`      description ${quote(container.description)}`]),
+          "      metadata {",
+          `        cdkPath ${quote(container.cdkPath)}`,
+          "      }",
+          ...module.elements
+            .filter((element) => element.container === container.id)
+            .flatMap((element) => elementLines("      ", element)),
+          "    }",
+        ],
+      })),
+    ].sort((a, b) => compare(a.id, b.id));
+    for (const item of items) lines.push(...item.lines);
     const inner = relations.filter((relation) => relation.module === module.id);
     if (inner.length > 0) lines.push("");
     for (const relation of inner) lines.push(...relationLines("    ", relation));
@@ -406,7 +480,7 @@ export function emit(
               .filter(({ target }) => feeders.has(target))
               .map(({ source, target }) => ({
                 to: dotted(target, `the ${split.view} view`),
-                from: source.module,
+                from: source.scope,
               }))
               .sort((a, b) => compare(a.to, b.to) || compare(a.from, b.from))
               .map(({ from, to }) => `include ${from}.* -> ${to}`),
@@ -416,7 +490,8 @@ export function emit(
     return {
       ...split,
       feeding,
-      ofModule: (module: { id: string }) => `${module.id}.* where kind is ${split.kind}`,
+      ofModule: (module: { scopes: readonly string[] }) =>
+        module.scopes.map((scope) => `${scope}.* where kind is ${split.kind}`),
       owners,
       claimed:
         owners.length === 0
@@ -427,9 +502,15 @@ export function emit(
   // With several stacks, relations from another module would bring split elements back as module boxes.
   const crossModule = several ? splits.flatMap((split) => split.claimed) : [];
   const moduleView = (name: string, module: (typeof modules)[number]) => {
-    const shown = module.elements
-      .filter((element) => !SPLIT_KINDS.has(element.kind))
-      .map((element) => ({ id: element.id, parents: element.path.split("/").slice(0, -1) }));
+    const shown = [
+      ...module.elements
+        .filter((element) => element.container === undefined && !SPLIT_KINDS.has(element.kind))
+        .map((element) => ({ id: element.id, parents: element.path.split("/").slice(0, -1) })),
+      ...module.containers.map((container) => ({
+        id: container.id,
+        parents: container.path.split("/").slice(0, -1),
+      })),
+    ];
     // The stack becomes a frame too, since LikeC4 draws no frame inside the box of an element.
     const stack = stackFrame(module.title, shown);
     const frames = stack.groups.length === 0 ? [] : groupLines(module.id, stack);
@@ -441,11 +522,15 @@ export function emit(
       head: `${name} of ${module.id}`,
       body: [
         ...frames,
-        filtered.length === 0 ? "include *" : `include * where ${filtered.join(" and ")}`,
+        ...["*", ...module.scopes.slice(1).map((scope) => `${scope}.*`)].map((what) =>
+          filtered.length === 0
+            ? `include ${what}`
+            : `include ${what} where ${filtered.join(" and ")}`,
+        ),
         ...(frames.length === 0 ? [] : [`exclude ${module.id}`]),
         ...left
           .filter((split) => split.leaves === "excluded")
-          .map((split) => `exclude ${split.ofModule(module)}`),
+          .flatMap((split) => split.ofModule(module).map((what) => `exclude ${what}`)),
         ...crossModule,
       ],
     };
@@ -468,11 +553,13 @@ export function emit(
                 `title '${split.title}'`,
                 ...owners.flatMap((module) => {
                   const includes = [
-                    `include ${split.ofModule(module)}`,
-                    ...split.kindAt.map((end) =>
-                      end === "source"
-                        ? `include ${module.id}.* -> * where source.kind is ${split.kind}`
-                        : `include * -> ${module.id}.* where target.kind is ${split.kind}`,
+                    ...split.ofModule(module).map((what) => `include ${what}`),
+                    ...split.kindAt.flatMap((end) =>
+                      module.scopes.map((scope) =>
+                        end === "source"
+                          ? `include ${scope}.* -> * where source.kind is ${split.kind}`
+                          : `include * -> ${scope}.* where target.kind is ${split.kind}`,
+                      ),
                     ),
                   ];
                   return split.modules === "framed"
@@ -589,7 +676,7 @@ function deploymentLines(
           .map((path) => ends.get(mask(path)) as End & { id: string })
           .filter((end) => {
             placed.add(end.kind as ElementKind);
-            if (!/^_[0-9]/.test(end.id)) return true;
+            if (!/(?:^|\.)_[0-9]/.test(end.id)) return true;
             warnings.add(
               `Construct ${end.path} has the LikeC4 id ${end.id}, which instanceOf cannot reference, ` +
                 "so the deployment model leaves it out. Rename the construct so that its " +
@@ -597,8 +684,13 @@ function deploymentLines(
             );
             return false;
           })
-          .map((end) => `${end.module}.${end.id}`)
-          .sort(compare);
+          .map((end) => ({ ref: `${end.module}.${end.id}`, id: end.id }))
+          .sort((a, b) => compare(a.ref, b.ref))
+          .map(({ ref, id: instance }) =>
+            instance.includes(".")
+              ? `${instanceName(instance)} = instanceOf ${ref}`
+              : `instanceOf ${ref}`,
+          );
         model.push(
           "",
           ...[
@@ -611,7 +703,7 @@ function deploymentLines(
               ? []
               : [`    account ${quote(maskAccountIds(stack.account))}`]),
             "  }",
-            ...instances.map((instance) => `  instanceOf ${instance}`),
+            ...instances.map((instance) => `  ${instance}`),
             "}",
           ].map((line) => indent + line),
         );

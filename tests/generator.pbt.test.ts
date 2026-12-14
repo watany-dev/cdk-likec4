@@ -1024,7 +1024,7 @@ describe("generator invariants", () => {
             expect(relation.source.kind).toMatch(/^(function|ecs|service)$/);
           } else {
             expect([metadata.via, relation.kind].join(" ")).toMatch(
-              /^(event-source trigger|integration route|ref (trigger|uses|write|monitor|hosts)|metric publish|security-group connect|service-token invoke)$/,
+              /^(event-source trigger|integration route|ref (trigger|uses|write|monitor|hosts|depends)|metric publish|security-group connect|service-token invoke|product deploy)$/,
             );
           }
         }
