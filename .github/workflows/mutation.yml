@@ -8,8 +8,8 @@ concurrency:
   group: mutation-${{ github.ref }}
   cancel-in-progress: false
 jobs:
-  # src 全体の --force は4414 mutant あり、1 job では2時間を超える。
-  # scripts/mutation-shards.mjs の表で src を mutant 数がほぼ均等な6つに分け、shard ごとに測る。
+  # src 全体の --force は6897 mutant あり、1 job では2時間を超える。
+  # scripts/mutation-shards.mjs の表で src を mutant 数がほぼ均等な12に分け、shard ごとに測る。
   stryker:
     name: stryker (shard ${{ matrix.shard }})
     runs-on: ubuntu-24.04
@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
     env:
       FC_RUNS: "100"
       FC_SEED: "42"
