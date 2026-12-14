@@ -9,13 +9,17 @@ import type { Config } from "../core/index.js";
 export const CONFIG_FILE = "cdk-likec4.config.ts";
 
 /**
- * A load hook that has Node.js run `url` as an ES module in TypeScript, whatever the package.json
- * beside it says: a CDK app's package.json is often CommonJS or names no type, and Node.js would
- * then fail on the config's import and export, or warn.
+ * A load hook that has Node.js run the config file at `config`, and the `.ts` files under `dir`
+ * outside node_modules, as ES modules in TypeScript, whatever the package.json beside them says:
+ * a CDK app's package.json is often CommonJS or names no type, and Node.js would then fail on the
+ * import and export of the config and the files it imports, or warn.
  */
-export function asEsModule(url: string): LoadHookSync {
-  return (each, context, nextLoad) =>
-    nextLoad(each, each === url ? { ...context, format: "module-typescript" } : context);
+export function asEsModule(config: string, dir: string): LoadHookSync {
+  const own = (url: string) =>
+    url === config ||
+    (url.startsWith(dir) && url.endsWith(".ts") && !url.split("/").includes("node_modules"));
+  return (url, context, nextLoad) =>
+    nextLoad(url, own(url) ? { ...context, format: "module-typescript" } : context);
 }
 
 export async function loadConfig(cwd: string, file: string | undefined): Promise<Config> {
@@ -29,7 +33,7 @@ export async function loadConfig(cwd: string, file: string | undefined): Promise
     );
   }
   const url = pathToFileURL(path).href;
-  const hooks = registerHooks({ load: asEsModule(url) });
+  const hooks = registerHooks({ load: asEsModule(url, `${pathToFileURL(cwd).href}/`) });
   let module: { readonly default?: unknown };
   try {
     module = (await import(url)) as typeof module;
@@ -39,8 +43,9 @@ export async function loadConfig(cwd: string, file: string | undefined): Promise
       `Cannot load ${shown}: ${message
         .replaceAll(`${pathToFileURL(cwd).href}/`, "")
         .replaceAll(`${cwd}${sep}`, "")}`,
-      "Fix the config file so that Node.js runs it; Node.js strips its TypeScript types and runs " +
-        "the rest as an ES module.",
+      "Fix the config file so that Node.js runs it; Node.js strips the TypeScript types of the " +
+        "config file and of the .ts files it imports from the working directory, and runs them as " +
+        "ES modules.",
     );
   } finally {
     hooks.deregister();

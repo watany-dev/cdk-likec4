@@ -580,8 +580,9 @@ describe("cdk-likec4 with a config file", () => {
     expect(await main(["gen", "--config", "throws.config.ts"], io, dir)).toBe(2);
     expect(err.at(-1)).toBe(
       "cdk-likec4: error: Cannot load throws.config.ts: no settings today\n" +
-        "Fix: Fix the config file so that Node.js runs it; Node.js strips its TypeScript types " +
-        "and runs the rest as an ES module.",
+        "Fix: Fix the config file so that Node.js runs it; Node.js strips the TypeScript types " +
+        "of the config file and of the .ts files it imports from the working directory, and runs " +
+        "them as ES modules.",
     );
     writeConfig("string.config.ts", 'throw "plain";\n');
     expect(await main(["gen", "--config", "string.config.ts"], io, dir)).toBe(2);
@@ -644,23 +645,31 @@ describe("cdk-likec4 with a config file", () => {
     );
   });
 
-  it("has Node.js load the config file, and nothing else, as an ES module in TypeScript", () => {
-    const url = "file:///app/cdk-likec4.config.ts";
+  it("has Node.js load the config file and the .ts files of the working directory outside node_modules, and nothing else, as ES modules in TypeScript", () => {
+    const url = "file:///elsewhere/my.config.ts";
     const context = { conditions: ["node", "import"], format: "commonjs", importAttributes: {} };
     const loaded: unknown[] = [];
-    const hook = asEsModule(url);
-    for (const each of [url, "file:///app/other.ts", `${url}x`])
+    const hook = asEsModule(url, "file:///app/");
+    const urls = [
+      url,
+      "file:///app/names.ts",
+      "file:///app/lib/node_modules.ts",
+      "file:///app/lib/names.ts",
+      "file:///app/names.cts",
+      "file:///app/names.js",
+      "file:///app/node_modules/pkg/index.ts",
+      "file:///app/lib/node_modules/pkg/index.ts",
+      "file:///application/names.ts",
+      "file:///elsewhere/names.ts",
+    ];
+    for (const each of urls)
       expect(
         hook(each, context, (at, given) => {
-          loaded.push([at, given]);
+          loaded.push([at, given?.format]);
           return { format: "loaded" };
         }),
       ).toEqual({ format: "loaded" });
-    expect(loaded).toEqual([
-      [url, { ...context, format: "module-typescript" }],
-      ["file:///app/other.ts", context],
-      [`${url}x`, context],
-    ]);
+    expect(loaded).toEqual(urls.map((each, i) => [each, i < 4 ? "module-typescript" : "commonjs"]));
   });
 
   it("leaves Node.js loading the config file as before once it has read it", async () => {
