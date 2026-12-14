@@ -635,9 +635,9 @@ views {
 - `<id>` は次の順で探す。module のID、`<module>.<要素>`、construct path(`cdkPath`。Stageの中ならStageから始まるpathも)、1つのmoduleにしかない要素のID、リソースのconstruct path(Stageから始まるpathでも、Stageを除いたpathでもよい。その下のリソースすべて)、logicalId(一致するリソースすべて。ネストしたスタックやStageで同じlogicalIdがあれば複数)。要素のIDが2つ以上のmoduleにあるとき、moduleのIDがほかのmoduleの要素のIDと同じときはエラーにする
 - 関係: `model.c4` の関係と同じ kind・via・confidence・evidence を同じ順で出す。evidenceの先頭のlogicalIdが両端のmoduleのテンプレートにあれば、その型・construct path・テンプレートを添える(両端の要素に入ったリソースがあればそれだけを、なければmoduleの中で一致したものすべて)。同じ向きの関係は `model.c4` と同じく1本だけで、優先順で負けた推論は出さない。設定の `relations.minConfidence` より確度が低く `model.c4` に描かない関係も同じ行で出し、最後に `  not drawn: confidence <確度> is below relations.minConfidence <最小>` を足す(終了コード0)
 - 要素: `cdkPath`、設定の `title`・`describe` があればその `title:`・`description:` の行、kind を決めた型、アイコン、要素に入ったリソース(logicalId・型・construct path・テンプレート。付属物として畳まれたものは畳まれる前の要素)、出入りする関係(kind・via・confidence。`model.c4` に描くものだけ)
-- module: `cdkPath`、設定の `title`・`describe` があればその行、要素のID
+- module: `cdkPath`、設定の `title`・`describe` があればその行、要素のID(`model.c4` と同じく rename の後のIDの辞書順)
 - リソース: 次のどれか1つ。要素に入った(fold で入った要素と、付属物として畳まれたならその前の要素)、CDKが足すハンドラとして隠した(5章「CDK内部リソースを隠す規則」のどの規則か。construct、ネストしたスタック、使うのが隠したリソースだけ、読み込まれないレイヤー、隠したロールにだけ付くポリシー)、要素のない補助型、NestedStack の `AWS::CloudFormation::Stack`。kind `internal` の要素(INV-42)に入ったリソースは、隠した理由があればそれと、入った要素を出す
-- IDは設定の `rename` の後のもの。renameした要素とmoduleは、既定のIDでは見つからない
+- IDは設定の `rename` の後のもの。renameした要素とmoduleは既定のIDでは見つからず、既定のID(`<module>.<要素>` でも要素のIDだけでも)を渡すと、近い候補の代わりに `"<既定のID>" is no id in model.c4: the config renames it to <新しいID>.` を出して終了コード2で止まる
 - 一致するものがなければ、IDの末尾(`.` か `/` の後)も比べた編集距離で近い候補を最大5件添えて終了コード2で止まる
 - 出力は決定的で、account IDをマスクする(マスクした `************` のpathでも探せる)。出すのはIRと生成の途中結果が持つ情報だけで、プロパティの参照からの関係のevidenceはリソースの `<logicalId>: <型>` なので、どのプロパティかは出さない
 - 警告は出さない(`gen --verbose` で見る)
