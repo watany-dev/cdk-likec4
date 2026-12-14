@@ -142,15 +142,16 @@ function cdkPipelinesSummary(
   );
 }
 
-function unlistedSummary(library: number, keys: number): string[] {
+function unlistedSummary(unspecific: number, keys: number): string[] {
   const lines: string[] = [];
-  if (library > 0)
+  if (unspecific > 0)
     lines.push(
-      `IAM warnings on roles that library constructs create are not listed (${library}); ` +
-        'their statements name no specific resource (Resource "*" for actions that take no ' +
-        "resource, or ARNs with a wildcard in the resource name). They come from the constructs, " +
-        "and from any such statement your code adds to those roles (addToRolePolicy, " +
-        "rolePolicyStatements, grants). Run with --verbose to list them.",
+      `IAM warnings on statements that name no specific resource are not listed (${unspecific}); ` +
+        'they are Resource "*" for actions that take no resource, on any role, and ARNs with a ' +
+        "wildcard in the resource name, on roles that library constructs create. Those actions " +
+        'take only Resource "*", and those ARNs come from the constructs and from any such ' +
+        "statement your code adds to their roles (addToRolePolicy, rolePolicyStatements, grants). " +
+        "Run with --verbose to list them.",
     );
   if (keys > 0)
     lines.push(
@@ -367,7 +368,7 @@ function build(input: GenerateInput): {
   }));
   const relations = onePerDirection(edges);
   const model = emit(merged.stacks, relations, placements);
-  const library = iam.flatMap((result) => result.library);
+  const unspecific = iam.flatMap((result) => result.unspecificWarnings);
   const keys = results.flatMap((result) => result.unlisted ?? []);
   const distinct = (list: readonly string[]) => [...new Set(list.map(maskAccountIds))].sort();
   const listed = distinct([
@@ -381,7 +382,7 @@ function build(input: GenerateInput): {
   const unlisted = (list: readonly string[]) =>
     distinct(list).filter((warning) => !isListed.has(warning));
   const pipelines = iam.flatMap((result) => result.cdkPipelines);
-  const libraryUnlisted = unlisted(library);
+  const unspecificUnlisted = unlisted(unspecific);
   const keysUnlisted = unlisted(keys);
   const index = (): ExplainIndex => {
     const fullPaths = new Map<ConstructPath, ConstructPath[]>();
@@ -481,11 +482,11 @@ function build(input: GenerateInput): {
     warnings: distinct([
       ...listed,
       ...cdkPipelinesSummary(pipelines),
-      ...unlistedSummary(libraryUnlisted.length, keysUnlisted.length),
+      ...unlistedSummary(unspecificUnlisted.length, keysUnlisted.length),
     ]),
     unlisted: unlisted([
       ...pipelines.map(([, warning]) => warning),
-      ...libraryUnlisted,
+      ...unspecificUnlisted,
       ...keysUnlisted,
     ]),
   };

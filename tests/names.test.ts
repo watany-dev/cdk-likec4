@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { BUILD_THE_ARN } from "../src/core/infer-iam.js";
 import { generate } from "../src/core/index.js";
 import type { Json } from "../src/core/ir.js";
 import { multiStackAssembly } from "./helpers.js";
@@ -113,7 +114,7 @@ describe("references by name", () => {
       }),
     ]);
     expect(notInStack(warnings)).toEqual([
-      'IAM policy Policy: resource "arn:aws:glue:ap-northeast-1:************:catalog" is not in this stack; no relation inferred.',
+      `IAM policy Policy: resource "arn:aws:glue:ap-northeast-1:************:catalog" is not in this stack; no relation inferred. ${BUILD_THE_ARN}`,
     ]);
   });
 

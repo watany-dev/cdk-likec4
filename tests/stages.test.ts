@@ -1,3 +1,4 @@
+import { BUILD_THE_ARN } from "../src/core/infer-iam.js";
 import { describe, expect, it } from "vite-plus/test";
 import { missingFiles } from "../src/core/assembly.js";
 import { InputError } from "../src/core/errors.js";
@@ -451,7 +452,7 @@ describe("nested stacks", () => {
       },
     });
     expect(generate(input).warnings).toEqual([
-      'IAM policy Policy: resource {"Ref":"QueueArn"} is not in this stack; no relation inferred.',
+      `IAM policy Policy: resource {"Ref":"QueueArn"} is not in this stack; no relation inferred. ${BUILD_THE_ARN}`,
     ]);
   });
   it("draws a security group that the parent passes only to a nested stack that is drawn", () => {

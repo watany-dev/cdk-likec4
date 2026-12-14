@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
+import { BUILD_THE_ARN, NAME_THE_RESOURCE } from "../src/core/infer-iam.js";
 import {
   classify,
   importKey,
@@ -152,7 +153,7 @@ describe("IAM policy inference", () => {
     ).toEqual({
       triggers: [],
       cdkPipelines: [],
-      library: [],
+      unspecificWarnings: [],
       edges: [
         {
           from: "Fn",
@@ -257,18 +258,24 @@ describe("IAM policy inference", () => {
       infer(
         base([
           allow(["xray:PutTraceSegments", "xray:PutTelemetryRecords"], "*"),
+          allow(["xray:PutTraceSegments", "s3:GetObject"], "*"),
           allow("s3:GetObject", ["arn:aws:s3:::elsewhere/*", { Ref: "BootstrapVersion" }]),
         ]),
       ),
     ).toEqual({
       triggers: [],
       cdkPipelines: [],
-      library: [],
+      unspecificWarnings: [
+        'IAM policy FnPolicy: Resource "*" for xray:PutTraceSegments, xray:PutTelemetryRecords; ' +
+          'no relation inferred. If the statement is for a resource in this stack, name that resource in Resource instead of "*".',
+      ],
       edges: [],
       warnings: [
-        'IAM policy FnPolicy: Resource "*" for xray:PutTraceSegments, xray:PutTelemetryRecords; no relation inferred.',
-        'IAM policy FnPolicy: resource "arn:aws:s3:::elsewhere/*" is not in this stack; no relation inferred.',
-        'IAM policy FnPolicy: resource {"Ref":"BootstrapVersion"} is not in this stack; no relation inferred.',
+        'IAM policy FnPolicy: Resource "*" for xray:PutTraceSegments, s3:GetObject; ' +
+          'no relation inferred. If the statement is for a resource in this stack, name that resource in Resource instead of "*".',
+        'IAM policy FnPolicy: resource "arn:aws:s3:::elsewhere/*" is not in this stack; no relation inferred. ' +
+          "If it is in this stack, build the ARN from the resource (Ref or Fn::GetAtt, such as a construct's ARN attribute), or fix the name so that it matches the resource.",
+        `IAM policy FnPolicy: resource {"Ref":"BootstrapVersion"} is not in this stack; no relation inferred. ${BUILD_THE_ARN}`,
       ],
     });
   });
@@ -288,7 +295,7 @@ describe("IAM policy inference", () => {
       triggers: [],
       warnings: [],
       cdkPipelines: [],
-      library: [],
+      unspecificWarnings: [],
     });
   });
   it("warns about NotAction and NotResource statements", () => {
@@ -314,7 +321,7 @@ describe("IAM policy inference", () => {
           allow([], "arn:aws:s3:::elsewhere/*"),
         ]),
       ),
-    ).toEqual({ edges: [], triggers: [], warnings: [], cdkPipelines: [], library: [] });
+    ).toEqual({ edges: [], triggers: [], warnings: [], cdkPipelines: [], unspecificWarnings: [] });
   });
   it("skips null statements and actions that are not text", () => {
     const writes = { "Fn::If": ["Writes", "dynamodb:PutItem", { Ref: "AWS::NoValue" }] };
@@ -356,7 +363,7 @@ describe("IAM policy inference", () => {
         "IAM policy SetupPolicy: no element in this stack uses its roles; no relation inferred.",
       ],
       cdkPipelines: [],
-      library: [],
+      unspecificWarnings: [],
     });
   });
   it("accepts a single statement object", () => {
@@ -437,7 +444,41 @@ describe("IAM policy inference", () => {
       ["Job", "Queue", "write"],
     ]);
   });
-  it("warns when no element uses the policy's roles", () => {
+  it("takes the role a flow log delivers with and the role a Config remediation runs with", () => {
+    const remediation = (Parameters: Json): TestResource => ({
+      type: "AWS::Config::RemediationConfiguration",
+      path: "Remediation/Resource",
+      properties: { Parameters },
+    });
+    const resources = (user: TestResource): Record<string, TestResource> => ({
+      User: user,
+      FnRole: role("Role/Resource"),
+      FnPolicy: policy("Role/DefaultPolicy/Resource", [allow("s3:PutObject", arn("Bucket"))]),
+      Bucket: { type: "AWS::S3::Bucket", path: "Bucket/Resource" },
+    });
+    const drawn = (user: TestResource) =>
+      infer(resources(user)).edges.map((e) => [e.from, e.to, e.kind]);
+    expect(
+      drawn({
+        type: "AWS::EC2::FlowLog",
+        path: "FlowLog/Resource",
+        properties: { DeliverLogsPermissionArn: arn("FnRole") },
+      }),
+    ).toEqual([["FlowLog", "Bucket", "write"]]);
+    expect(
+      drawn(remediation({ AutomationAssumeRole: { StaticValue: { Values: [arn("FnRole")] } } })),
+    ).toEqual([["Remediation", "Bucket", "write"]]);
+    const warning =
+      "IAM policy FnPolicy: no element in this stack uses its roles; no relation inferred.";
+    for (const Parameters of [
+      { GroupId: { StaticValue: { Values: [arn("FnRole")] } } },
+      { AutomationAssumeRole: arn("FnRole") },
+      { AutomationAssumeRole: { ResourceValue: arn("FnRole") } },
+      arn("FnRole"),
+    ])
+      expect(infer(resources(remediation(Parameters))).warnings).toEqual([warning]);
+  });
+  it("warns when a resource here refers to the policy's roles but no element uses them", () => {
     const loose = (roles: Json): Record<string, TestResource> => ({
       LooseRole: role("LooseRole/Resource"),
       LoosePolicy: policy(
@@ -449,20 +490,28 @@ describe("IAM policy inference", () => {
     });
     const warning =
       "IAM policy LoosePolicy: no element in this stack uses its roles; no relation inferred.";
-    expect(infer(loose([{ Ref: "LooseRole" }]))).toEqual({
+    const result = (warnings: string[]) => ({
       edges: [],
-      warnings: [warning],
+      warnings,
       triggers: [],
       cdkPipelines: [],
-      library: [],
+      unspecificWarnings: [],
     });
-    expect(infer(loose(["imported-role-name"]))).toEqual({
-      edges: [],
-      warnings: [warning],
-      triggers: [],
-      cdkPipelines: [],
-      library: [],
-    });
+    const referredTo = loose([{ Ref: "LooseRole" }]);
+    referredTo.Param = {
+      type: "AWS::SSM::Parameter",
+      path: "Param/Resource",
+      properties: { Value: arn("LooseRole") },
+    };
+    expect(infer(referredTo)).toEqual(result([warning]));
+    expect(infer(loose(["imported-role-name"]))).toEqual(result([warning]));
+    expect(infer(loose([{ Ref: "LooseRole" }, "imported-role-name"]))).toEqual(result([warning]));
+    expect(infer(loose([]))).toEqual(result([warning]));
+    const exported = assembly(loose([{ Ref: "LooseRole" }]));
+    const file = exported.files["S.template.json"] as Record<string, Json>;
+    file.Outputs = { RoleArn: { Value: arn("LooseRole") } };
+    const { template, absorbedBy } = foldOnly(exported);
+    expect(inferIam(template, absorbedBy)).toEqual(result([warning]));
     const noDocument = loose([{ Ref: "LooseRole" }]);
     noDocument.User = fn("User/Resource", "LooseRole");
     noDocument.LoosePolicy = {
@@ -475,8 +524,78 @@ describe("IAM policy inference", () => {
       triggers: [],
       warnings: [],
       cdkPipelines: [],
-      library: [],
+      unspecificWarnings: [],
     });
+  });
+  it("does not warn about a policy held only by people and by roles nothing here acts with", () => {
+    const group = (path: string, properties: Record<string, Json> = {}): TestResource => ({
+      type: "AWS::IAM::Group",
+      path,
+      properties,
+    });
+    const managed = (properties: Record<string, Json>): TestResource => ({
+      type: "AWS::IAM::ManagedPolicy",
+      path: "Admin/Resource",
+      properties: {
+        ...properties,
+        PolicyDocument: { Statement: [allow("sqs:SendMessage", arn("Queue"))] },
+      },
+    });
+    const queue: TestResource = { type: "AWS::SQS::Queue", path: "Queue/Resource" };
+    const silent = (resources: Record<string, TestResource>) =>
+      expect(infer({ ...resources, Queue: queue }).warnings).toEqual([]);
+    silent({
+      Ops: group("Ops/Resource", { ManagedPolicyArns: [{ Ref: "Admin" }] }),
+      Ec2Role: {
+        type: "AWS::IAM::Role",
+        path: "Ec2Role/Resource",
+        properties: { ManagedPolicyArns: [{ Ref: "Admin" }] },
+      },
+      Admin: managed({}),
+    });
+    silent({ Ops: group("Ops/Resource"), Admin: managed({ Groups: [{ Ref: "Ops" }] }) });
+    silent({
+      Ops: group("Ops/Resource"),
+      Members: {
+        type: "AWS::IAM::UserToGroupAddition",
+        path: "Members/Resource",
+        properties: { GroupName: { Ref: "Ops" }, Users: ["someone"] },
+      },
+      Admin: managed({ Groups: [{ Ref: "Ops" }] }),
+    });
+    silent({
+      Runner: {
+        type: "AWS::IAM::Role",
+        path: "Runner/Resource",
+        properties: {
+          Policies: [
+            {
+              PolicyName: "PassSelf",
+              PolicyDocument: { Statement: [allow("iam:PassRole", arn("Runner"))] },
+            },
+          ],
+        },
+      },
+    });
+    silent({
+      Dev: { type: "AWS::IAM::User", path: "Dev/Resource" },
+      Admin: managed({ Users: [{ Ref: "Dev" }] }),
+    });
+    silent({
+      LooseRole: role("LooseRole/Resource"),
+      LoosePolicy: policy(
+        "LooseRole/DefaultPolicy/Resource",
+        [allow("sqs:SendMessage", arn("Queue"))],
+        [{ Ref: "LooseRole" }],
+      ),
+    });
+    expect(
+      infer({
+        Ops: group("Ops/Resource"),
+        Admin: managed({ Groups: [{ Ref: "Ops" }, "imported-group"] }),
+        Queue: queue,
+      }).warnings,
+    ).toEqual(["IAM policy Admin: no element in this stack uses its roles; no relation inferred."]);
   });
   it("reads managed policies attached through Roles or ManagedPolicyArns and inline role policies", () => {
     const resources: Record<string, TestResource> = {
@@ -526,7 +645,7 @@ describe("IAM policy inference", () => {
     expect(infer(resources)).toEqual({
       triggers: [],
       cdkPipelines: [],
-      library: [],
+      unspecificWarnings: [],
       edges: [
         edge("Bucket", "write", "ByRoles: s3:PutObject"),
         edge("Queue", "write", "FnRole/Inline: sqs:SendMessage"),
@@ -568,16 +687,14 @@ describe("IAM policy inference", () => {
       Bucket: { type: "AWS::S3::Bucket", path: "Bucket/Resource" },
     });
     expect(edges).toEqual([]);
-    expect(warnings).toEqual([
-      "IAM policy ForUser: no element in this stack uses its roles; no relation inferred.",
-    ]);
+    expect(warnings).toEqual([]);
   });
   it("masks account ids in warnings", () => {
     const { warnings } = generate(
       assembly(base([allow("sqs:SendMessage", "arn:aws:sqs:us-east-1:123456789012:ext")])),
     );
     expect(warnings).toEqual([
-      'IAM policy FnPolicy: resource "arn:aws:sqs:us-east-1:************:ext" is not in this stack; no relation inferred.',
+      `IAM policy FnPolicy: resource "arn:aws:sqs:us-east-1:************:ext" is not in this stack; no relation inferred. ${BUILD_THE_ARN}`,
     ]);
   });
   it("emits inferred relations and sorted, distinct warnings through generate", () => {
@@ -589,8 +706,8 @@ describe("IAM policy inference", () => {
     ]);
     const { model, warnings } = generate(assembly(resources));
     expect(warnings).toEqual([
-      'IAM policy FnPolicy: Resource "*" for xray:Put*; no relation inferred.',
-      'IAM policy FnPolicy: resource "arn:aws:s3:::a" is not in this stack; no relation inferred.',
+      `IAM policy FnPolicy: Resource "*" for xray:Put*; no relation inferred. ${NAME_THE_RESOURCE}`,
+      `IAM policy FnPolicy: resource "arn:aws:s3:::a" is not in this stack; no relation inferred. ${BUILD_THE_ARN}`,
     ]);
     expect(model).toContain("  relationship write {\n");
     expect(model).toContain(

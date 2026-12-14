@@ -1,4 +1,5 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { BUILD_THE_ARN, NAME_THE_RESOURCE } from "../src/core/infer-iam.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { App, Stack, Stage } from "aws-cdk-lib";
@@ -95,23 +96,20 @@ function synthPipelineWithUserRolesPoliciesAndActions(): string {
 describe("roles that CDK Pipelines creates", () => {
   const outdir = synthPipelineWithUserRolesPoliciesAndActions();
   const generated = () => generate(loadAssembly(outdir));
-  const check =
-    'IAM policy PipelineDevCheckRoleDefaultPolicyEFF280E8: Resource "*" for sts:GetCallerIdentity; no relation inferred.';
+  const check = `IAM policy PipelineDevCheckRoleDefaultPolicyEFF280E8: Resource "*" for sts:GetCallerIdentity; no relation inferred. ${NAME_THE_RESOURCE}`;
 
   it("folds the warnings on them into one line, and lists those on the user's roles, policies and actions", () => {
     const outside = (id: string, arn: string) =>
-      `IAM policy ${id}: resource "${arn}" is not in this stack; no relation inferred.`;
+      `IAM policy ${id}: resource "${arn}" is not in this stack; no relation inferred. ${BUILD_THE_ARN}`;
     const ping = "PipelineNotifyPingCodePipelineActionRoleDefaultPolicyBFE4C0B2";
     const fn = "arn:aws:lambda:ap-northeast-1:************:function:ping";
     expect(generated().warnings).toEqual([
       `CDK Pipelines Delivery/Pipeline: IAM warnings on the roles it creates are not listed (14); ${REST}`,
       outside("Extra6C4EAC05", "arn:aws:s3:::mine/*"),
-      `IAM policy ${ping}: Resource "*" for lambda:ListFunctions; no relation inferred.`,
       outside(ping, fn),
       outside(ping, `${fn}:*`),
-      'IAM policy SynthRoleDefaultPolicyE17FAFBF: Resource "*" for ec2:DescribeRegions; no relation inferred.',
       expect.stringMatching(
-        /^IAM warnings on roles that library constructs create are not listed \(1\); /,
+        /^IAM warnings on statements that name no specific resource are not listed \(3\); /,
       ),
     ]);
   });
@@ -120,7 +118,10 @@ describe("roles that CDK Pipelines creates", () => {
     // A CodeBuildStep's project creates its role; the statement from rolePolicyStatements joins its DefaultPolicy.
     const { warnings, unlisted } = generated();
     expect(unlisted).toContain(check);
-    expect(unlisted).toHaveLength(15);
+    expect(unlisted).toContain(
+      `IAM policy SynthRoleDefaultPolicyE17FAFBF: Resource "*" for ec2:DescribeRegions; no relation inferred. ${NAME_THE_RESOURCE}`,
+    );
+    expect(unlisted).toHaveLength(17);
     expect(unlisted.filter((warning) => warnings.includes(warning))).toEqual([]);
   });
 });
@@ -164,7 +165,7 @@ describe("which roles count as CDK Pipelines' own", () => {
     const plain = generate(assembly(resources(rolePath)));
     expect(own.warnings).toEqual([summary(1)]);
     expect(plain.warnings).toEqual([
-      'IAM policy P: Resource "*" for s3:GetObject; no relation inferred.',
+      `IAM policy P: Resource "*" for s3:GetObject; no relation inferred. ${NAME_THE_RESOURCE}`,
     ]);
     expect(own.model).toBe(plain.model);
   });
@@ -225,7 +226,7 @@ describe("which roles count as CDK Pipelines' own", () => {
       assembly(resources(rolePath), "S", { P: pipelineFqn, [rolePath]: roleFqn }),
     );
     expect(warnings).toEqual([
-      'IAM policy P: Resource "*" for s3:GetObject; no relation inferred.',
+      `IAM policy P: Resource "*" for s3:GetObject; no relation inferred. ${NAME_THE_RESOURCE}`,
     ]);
   });
 
@@ -235,7 +236,7 @@ describe("which roles count as CDK Pipelines' own", () => {
       assembly(resources(rolePath, ["R", "Other"]), "S", { P: PIPELINES, [rolePath]: ROLE }),
     );
     expect(warnings).toEqual([
-      'IAM policy P: Resource "*" for s3:GetObject; no relation inferred.',
+      `IAM policy P: Resource "*" for s3:GetObject; no relation inferred. ${NAME_THE_RESOURCE}`,
     ]);
   });
 
@@ -248,7 +249,7 @@ describe("which roles count as CDK Pipelines' own", () => {
     const { warnings } = generate(assembly(two, "S", { P: PIPELINES, [rolePath]: ROLE }));
     expect(warnings).toEqual([
       summary(1),
-      'IAM policy Q: resource "arn:aws:s3:::outside" is not in this stack; no relation inferred.',
+      `IAM policy Q: resource "arn:aws:s3:::outside" is not in this stack; no relation inferred. ${BUILD_THE_ARN}`,
     ]);
   });
 
@@ -262,11 +263,16 @@ describe("which roles count as CDK Pipelines' own", () => {
     expect(warnings).toEqual([summary(2)]);
   });
 
-  it("counts a policy whose role nothing uses", () => {
+  it("counts a policy whose role only an action of the pipeline refers to", () => {
     const rolePath = "P/CodeBuildActionRole";
     const unused = {
       ...resources(rolePath),
       Fn: { type: "AWS::Lambda::Function", path: "Fn/Resource" },
+      Pipeline: {
+        type: "AWS::CodePipeline::Pipeline",
+        path: "P/Pipeline/Resource",
+        properties: { Stages: [{ Actions: [{ RoleArn: arn("R") }] }] },
+      },
     };
     const { warnings } = generate(assembly(unused, "S", { P: PIPELINES, [rolePath]: ROLE }));
     expect(warnings).toEqual([summary(1)]);
