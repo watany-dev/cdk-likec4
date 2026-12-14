@@ -10,19 +10,22 @@ const FRAGMENTS = new Set(["Fn::Join", "Fn::Sub"]);
 
 /**
  * The text of a value built only from literals and pseudo parameters, each pseudo parameter as
- * `pseudo`, else undefined.
+ * what `pseudo` gives for its name, such as `AWS::Region`, else undefined.
  */
-export function literalText(value: Json, pseudo = "*"): string | undefined {
+export function literalText(
+  value: Json,
+  pseudo: (name: string) => string = () => "*",
+): string | undefined {
   if (typeof value === "string") return value;
   if (!isJsonObject(value)) return undefined;
   const entries = Object.entries(value);
   if (entries.length !== 1) return undefined;
   const [[key, inner]] = entries as [[string, Json]];
   if (key === "Ref")
-    return typeof inner === "string" && inner.startsWith("AWS::") ? pseudo : undefined;
+    return typeof inner === "string" && inner.startsWith("AWS::") ? pseudo(inner) : undefined;
   if (key === "Fn::Sub")
     return typeof inner === "string" && /^(?:[^$]|\$\{AWS::[^}]*\})*$/.test(inner)
-      ? inner.replaceAll(/\$\{AWS::[^}]*\}/g, pseudo)
+      ? inner.replaceAll(/\$\{(AWS::[^}]*)\}/g, (_, name: string) => pseudo(name))
       : undefined;
   if (key !== "Fn::Join" || !Array.isArray(inner)) return undefined;
   const [separator, parts] = inner;

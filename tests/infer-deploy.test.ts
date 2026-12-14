@@ -59,6 +59,7 @@ describe("CDK Pipelines", () => {
     const { model } = generate(loadAssembly(synthPipeline()));
     expect(arrows(model)).toEqual([
       "  tools.pipelinePipeline -[deploy]-> api {",
+      "  tools.pipelinePipeline -[readwrite]-> crossRegionStackUsEast1.defaultCrossRegionCodePipelineReplicationBucket {",
       "  tools.pipelinePipeline -[deploy]-> edge {",
     ]);
     expect(model).toMatch(

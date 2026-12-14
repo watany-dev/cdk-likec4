@@ -217,7 +217,7 @@ describe("IAM policy inference", () => {
         'IAM policy FnPolicy: Resource "*" for xray:PutTraceSegments, s3:GetObject; ' +
           'no relation inferred. If the statement is for a resource in this stack, name that resource in Resource instead of "*".',
         'IAM policy FnPolicy: resource "arn:aws:s3:::elsewhere/*" is not in this stack; no relation inferred. ' +
-          "If it is in this stack, build the ARN from the resource (Ref or Fn::GetAtt, such as a construct's ARN attribute) instead of writing its name.",
+          "If it is in this stack, build the ARN from the resource (Ref or Fn::GetAtt, such as a construct's ARN attribute), or fix the name so that it matches the resource.",
         `IAM policy FnPolicy: resource {"Ref":"BootstrapVersion"} is not in this stack; no relation inferred. ${BUILD_THE_ARN}`,
       ],
     });
