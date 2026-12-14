@@ -14,8 +14,10 @@ import { Bucket } from "aws-cdk-lib/aws-s3";
 import { Topic } from "aws-cdk-lib/aws-sns";
 import { afterAll, describe, expect, it } from "vite-plus/test";
 import { loadAssembly } from "../src/cli/load.js";
-import { missingFiles } from "../src/core/assembly.js";
+import { missingFiles, parseTree, readAssembly } from "../src/core/assembly.js";
+import type { StackInput } from "../src/core/assembly.js";
 import { InputError } from "../src/core/errors.js";
+import { withProducts } from "../src/core/extract.js";
 import { generate } from "../src/core/index.js";
 import type { Json } from "../src/core/ir.js";
 import { multiStackAssembly } from "./helpers.js";
@@ -174,18 +176,19 @@ describe("Service Catalog products", () => {
       },
     };
     // `S.template.Baseline.product.template.json` sorts before `asset.<hash>.json`.
-    const result = generate(
-      multiStackAssembly({
-        S: {
-          resources: {},
-          productStacks: { Baseline: logs },
-          products: product([{ asset: logged }, { productStack: "Baseline" }]),
-        },
-      }),
-    );
-    expect(result.warnings).toEqual([]);
-    expect(result.model).toContain("cdkPath 'S/Baseline/Logs'");
-    expect(result.model).not.toContain("-[");
+    for (const versions of [
+      [{ asset: logged }, { productStack: "Baseline" }],
+      [{ productStack: "Baseline" }, { asset: logged }],
+    ]) {
+      const result = generate(
+        multiStackAssembly({
+          S: { resources: {}, productStacks: { Baseline: logs }, products: product(versions) },
+        }),
+      );
+      expect(result.warnings).toEqual([]);
+      expect(result.model).toContain("cdkPath 'S/Baseline/Logs'");
+      expect(result.model).not.toContain("-[");
+    }
   });
 
   it("does not warn for a version whose template has the current resources of a ProductStack", () => {
@@ -387,6 +390,27 @@ describe("Service Catalog products", () => {
     expect(() => generate(input)).toThrow(
       /^S\.template\.json resource Bucket has no aws:cdk:path metadata, and no construct in tree\.json has its logical id\.\n/,
     );
+  });
+
+  it("hands on a ProductStack's template without its exports", () => {
+    const { files } = multiStackAssembly({
+      S: {
+        resources: {},
+        productStacks: {
+          Baseline: {
+            resources: { Q: { type: "AWS::SQS::Queue", path: "Q/Resource" } },
+            outputs: { O: { Value: { Ref: "Q" }, Export: { Name: "shared" } } },
+          },
+        },
+        products: product([{ productStack: "Baseline" }]),
+      },
+    });
+    const { stacks, tree } = readAssembly(files);
+    const { templates } = withProducts(parseTree(tree), stacks[0] as StackInput);
+    expect(templates.map(({ file, template }) => [file, template.exports])).toEqual([
+      ["S.template.json", []],
+      ["S.template.Baseline.product.template.json", []],
+    ]);
   });
 
   it("does not count a product template's exports as exports of the assembly", () => {

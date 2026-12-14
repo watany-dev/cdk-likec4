@@ -59,7 +59,7 @@ describe("kind and auxiliary registry", () => {
     ["AWS::WAFv2::WebACL", "security"],
     ["AWS::GuardDuty::Detector", "security"],
     ["AWS::SecurityHub::Hub", "security"],
-    ["AWS::LakeFormation::PrincipalPermissions", "security"],
+    ["AWS::LakeFormation::Resource", "security"],
     ["AWS::Logs::MetricFilter", "management"],
     ["AWS::Synthetics::Canary", "management"],
     ["AWS::CloudTrail::Trail", "management"],
@@ -157,6 +157,11 @@ describe("kind and auxiliary registry", () => {
     ["AWS::CDK::Metadata", true],
     ["Custom::S3AutoDeleteObjects", true],
     ["AWS::CloudFormation::CustomResource", true],
+    ["AWS::LakeFormation::PrincipalPermissions", true],
+    ["AWS::LakeFormation::Permissions", true],
+    ["AWS::LakeFormation::TagAssociation", true],
+    ["AWS::LakeFormation::Resource", false],
+    ["AWS::LakeFormation::DataLakeSettings", false],
     ["AWS::CloudFormation::WaitCondition", false],
     ["AWS::Logs::SubscriptionFilter", false],
     ["AWS::Lambda::Function", false],
@@ -373,6 +378,19 @@ describe("fold rule 1: a construct with a Resource/Default child is a leaf eleme
       elements: [{ path: "X", kind: "bucket", cfnTypes: ["AWS::S3::Bucket", "AWS::SQS::Queue"] }],
       absorbedBy: { Inner: "X", Outer: "X" },
     });
+  });
+});
+
+describe("fold element order", () => {
+  it("lists elements by construct path in code unit order", () => {
+    const paths = (resources: Record<string, TestResource>) =>
+      folded(resources).elements.map(({ path }) => path);
+    expect(
+      paths({
+        A: { type: "AWS::SQS::Queue", path: "A/Resource" },
+        B: { type: "AWS::SQS::Queue", path: "A-x/Resource" },
+      }),
+    ).toEqual(["A", "A-x"]);
   });
 });
 

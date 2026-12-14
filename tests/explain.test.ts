@@ -194,6 +194,42 @@ describe("explain", () => {
     );
   });
 
+  it("does not draw a Lake Formation permission, and says where it went", () => {
+    const grant = (path: string, resource: Json): TestResource => ({
+      type: "AWS::LakeFormation::PrincipalPermissions",
+      path,
+      properties: {
+        Permissions: ["ALL"],
+        Principal: { DataLakePrincipalIdentifier: arn("CrawlerRole") },
+        Resource: resource,
+      },
+    });
+    const lake = assembly({
+      Db: {
+        type: "AWS::Glue::Database",
+        path: "Db/Resource",
+        properties: { DatabaseInput: { Name: "db" } },
+      },
+      Crawler: {
+        type: "AWS::Glue::Crawler",
+        path: "Crawler/Resource",
+        properties: { DatabaseName: "db", Role: arn("CrawlerRole") },
+      },
+      CrawlerRole: { type: "AWS::IAM::Role", path: "CrawlerRole/Resource" },
+      DbGrant: grant("DbGrant", { Database: { Name: "db" } }),
+      CrawlerGrant: grant("Crawler/TableGrant", {
+        Table: { DatabaseName: "db", TableWildcard: {} },
+      }),
+    });
+    expect(explainAssembly(lake, ["DbGrant"]).at(-1)).toBe(
+      "  not drawn: an auxiliary type, and no construct above it is an element (INV-7)",
+    );
+    expect(explainAssembly(lake, ["CrawlerGrant"]).at(-1)).toBe(
+      "  drawn in: s.crawler, the element of the construct S/Crawler (INV-7)",
+    );
+    expect(() => explainAssembly(lake, ["s.dbGrant"])).toThrow(InputError);
+  });
+
   it("names the hidden users of a role that only hidden resources use, and a layer no handler loads", () => {
     const deploy = "Custom::CDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C";
     const layered = assembly(

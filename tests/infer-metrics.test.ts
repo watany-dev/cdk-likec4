@@ -156,6 +156,30 @@ describe("metric filter inference", () => {
     expect(warnings).toEqual([]);
   });
 
+  it("matches no metric whose name is computed or whose entry is not an object", () => {
+    const joined: Json = { "Fn::Join": ["", ["Ro", "ot"]] };
+    const { model, warnings } = generate(
+      assembly({
+        Filter: {
+          type: "AWS::Logs::MetricFilter",
+          path: "Filter/Resource",
+          properties: {
+            LogGroupName: "/trail",
+            MetricTransformations: [
+              null,
+              "Trail/Root",
+              { MetricNamespace: "Trail", MetricName: joined, MetricValue: "1" },
+            ],
+          },
+        },
+        Computed: alarm("Computed/Resource", { Namespace: "Trail", MetricName: joined }),
+        Odd: alarm("Odd/Resource", { Metrics: [{ Id: "m", MetricStat: { Metric: null } }] }),
+      }),
+    );
+    expect(relations(model)).toEqual([]);
+    expect(warnings).toEqual([]);
+  });
+
   it("draws the same relations when the filter, the alarm or both sit in nested stacks", () => {
     const parent = {
       Logs: logGroup("Logs/Resource"),
