@@ -16,6 +16,7 @@ import {
 import type { GenerateInput } from "../src/core/index.js";
 import type { Json } from "../src/core/ir.js";
 import { CONTROL_CHARACTERS } from "../src/core/naming.js";
+import { explainViolations } from "./explain-contract.js";
 import { multiStackAssembly } from "./helpers.js";
 import type { TestResource } from "./helpers.js";
 
@@ -183,6 +184,30 @@ const renameArb = (input: GenerateInput) => {
 };
 
 describe("config invariants", () => {
+  it("INV-41: with rename, explain lists each module's elements in the order of model.c4 and points an old id to its new one", () => {
+    const inputs = fixtures();
+    const arb = fc
+      .constantFrom(...FIXTURE_NAMES)
+      .chain((name) =>
+        renameArb(inputs.get(name) as GenerateInput).map(({ rename }) => ({ name, rename })),
+      );
+    fc.assert(
+      fc.property(arb, ({ name, rename }) => {
+        const input = inputs.get(name) as GenerateInput;
+        const config = parseConfig({ rename }, FILE);
+        expect(explainViolations(input, config)).toEqual([]);
+        const index = explainIndexOf(input, config);
+        const ids = new Set([...index.modules, ...index.elements].map(({ id }) => id));
+        for (const { id, defaultId } of [...index.modules, ...index.elements])
+          if (id !== defaultId && !ids.has(defaultId))
+            expect(failure(() => explainAssembly(input, [defaultId], config))).toContain(
+              `${JSON.stringify(defaultId)} is no id in model.c4: the config renames it to `,
+            );
+      }),
+      { numRuns: 30 },
+    );
+  });
+
   it("INV-46: rename changes only the ids: every cdkPath keeps its kind, title, description, metadata and relations, and LikeC4 draws each view alike", async () => {
     const inputs = fixtures();
     const arb = fc

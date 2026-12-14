@@ -677,8 +677,9 @@ describe("cdk-likec4 with a config file", () => {
     expect(await main(["explain", "s.assets"], io, dir)).toBe(0);
     expect(out.slice(0, 3)).toEqual(["element s.assets", "  cdkPath: S/B", "  title: Assets"]);
     expect(await main(["explain", "s.b"], io, dir)).toBe(2);
-    expect(err.at(-1)).toMatch(
-      /^cdk-likec4: error: No element, module or resource matches "s\.b"\./,
+    expect(err.at(-1)).toBe(
+      'cdk-likec4: error: "s.b" is no id in model.c4: the config renames it to s.assets.\n' +
+        "Fix: Pass the id after rename: s.assets.",
     );
   });
 });
