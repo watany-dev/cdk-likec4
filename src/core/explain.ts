@@ -1,8 +1,9 @@
-import { compare } from "./emit.js";
 import { InputError } from "./errors.js";
+import type { Confidence } from "./config.js";
 import type { HideReason } from "./internal.js";
 import type { ConstructPath, Edge } from "./ir.js";
 import { maskAccountIds } from "./mask.js";
+import { nearest } from "./nearest.js";
 import { attachRuleOf, PART_RULES } from "./registry.js";
 import type { ElementKind, Icon } from "./registry.js";
 
@@ -14,6 +15,8 @@ function attachInvariants(type: string): string {
 export interface ExplainModule {
   /** LikeC4 id, as in model.c4. */
   readonly id: string;
+  readonly title: string | undefined;
+  readonly description: string | undefined;
   /** Logical stack path: a Stage's stacks of the same path are one module. */
   readonly path: ConstructPath;
   /** The stack path in each Stage that has the module; the logical path outside Stages. */
@@ -23,6 +26,8 @@ export interface ExplainModule {
 export interface ExplainElement {
   /** `<module>.<element>`, as a view of model.c4 names it. */
   readonly id: string;
+  readonly title: string | undefined;
+  readonly description: string | undefined;
   /** Logical construct path, the `cdkPath` of model.c4. */
   readonly path: ConstructPath;
   /** The construct path in each Stage that has the element; the logical path outside Stages. */
@@ -71,6 +76,8 @@ export interface ExplainIndex {
   readonly elements: readonly ExplainElement[];
   /** The relations of model.c4, between logical construct paths. */
   readonly relations: readonly Edge[];
+  readonly undrawn: readonly Edge[];
+  readonly minConfidence: Confidence;
   readonly resources: readonly ExplainResource[];
 }
 
@@ -79,52 +86,6 @@ const EVIDENCE_ID = /^([A-Za-z0-9]+)[/:]/;
 const USAGE_FIX =
   "Pass an id from model.c4 (<module>.<element>, or the element alone when one module has it), a " +
   "construct path or a logical id; for a relation pass its two ends: explain <from> <to>.";
-
-function caseInsensitiveLevenshtein(a: string, b: string): number {
-  const x = a.toLowerCase();
-  const y = b.toLowerCase();
-  let row = Array.from({ length: y.length + 1 }, (_, j) => j);
-  for (let i = 1; i <= x.length; i++) {
-    const next = [i];
-    for (let j = 1; j <= y.length; j++)
-      next.push(
-        Math.min(
-          (row[j] as number) + 1,
-          (next[j - 1] as number) + 1,
-          (row[j - 1] as number) + (x[i - 1] === y[j - 1] ? 0 : 1),
-        ),
-      );
-    row = next;
-  }
-  return row[y.length] as number;
-}
-
-const tail = (name: string) =>
-  name.slice(Math.max(name.lastIndexOf("."), name.lastIndexOf("/")) + 1);
-
-/**
- * Up to five names nearest to `query`: those that contain it, then by edit distance, comparing
- * the whole names and their tails.
- */
-export function nearest(query: string, names: readonly string[]): string[] {
-  const lower = query.toLowerCase();
-  const limit = Math.max(2, Math.floor(tail(query).length / 3));
-  return [...new Set(names)]
-    .map((name) => {
-      const contains = name.toLowerCase().includes(lower);
-      const score = contains
-        ? 0
-        : Math.min(
-            caseInsensitiveLevenshtein(query, name),
-            caseInsensitiveLevenshtein(tail(query), tail(name)),
-          );
-      return { name, score, contains };
-    })
-    .filter(({ score, contains }) => contains || score <= limit)
-    .sort((a, b) => a.score - b.score || compare(a.name, b.name))
-    .slice(0, 5)
-    .map(({ name }) => name);
-}
 
 function notFound(what: string, candidates: readonly string[]): InputError {
   const near = candidates.length === 0 ? "" : ` Did you mean: ${candidates.join(", ")}?`;
@@ -179,8 +140,9 @@ export function explain(index: ExplainIndex, args: readonly string[]): string[] 
     return undefined;
   };
 
+  const known = [...index.relations, ...index.undrawn];
   const relationOf = (from: End, to: End) =>
-    index.relations.find((edge) => edge.from === pathOf(from) && edge.to === pathOf(to));
+    known.find((edge) => edge.from === pathOf(from) && edge.to === pathOf(to));
 
   const endText = (path: ConstructPath) =>
     elementByPath.get(path)?.id ??
@@ -190,7 +152,7 @@ export function explain(index: ExplainIndex, args: readonly string[]): string[] 
     const edge = relationOf(from, to);
     if (edge === undefined) {
       const reverse = relationOf(to, from);
-      const fromHere = index.relations.filter((each) => each.from === pathOf(from));
+      const fromHere = known.filter((each) => each.from === pathOf(from));
       throw notFound(
         `No relation from ${idOf(from)} to ${idOf(to)} in model.c4.`,
         [...(reverse === undefined ? [] : [reverse]), ...fromHere]
@@ -200,6 +162,7 @@ export function explain(index: ExplainIndex, args: readonly string[]): string[] 
     }
     const modules = new Set([moduleOf(from), moduleOf(to)]);
     const ends = new Set([pathOf(from), pathOf(to)]);
+    const drawn = index.relations.includes(edge);
     return [
       `relation ${endText(edge.from)} -[${edge.kind}]-> ${endText(edge.to)}`,
       `  via: ${edge.via}`,
@@ -221,14 +184,26 @@ export function explain(index: ExplainIndex, args: readonly string[]): string[] 
           ),
         ];
       }),
+      ...(drawn
+        ? []
+        : [
+            `  not drawn: confidence ${edge.confidence} is below relations.minConfidence ` +
+              index.minConfidence,
+          ]),
     ];
   };
+
+  const configured = ({ title, description }: ExplainModule | ExplainElement) => [
+    ...(title === undefined ? [] : [`  title: ${title}`]),
+    ...(description === undefined ? [] : [`  description: ${description}`]),
+  ];
 
   const explainModule = (module: ExplainModule): string[] => {
     const elements = index.elements.filter((element) => element.module === module.path);
     return [
       `module ${module.id}`,
       `  cdkPath: ${module.path}`,
+      ...configured(module),
       `  elements (${elements.length}):`,
       ...elements.map((element) => `    ${element.id}`),
     ];
@@ -248,6 +223,7 @@ export function explain(index: ExplainIndex, args: readonly string[]): string[] 
     return [
       `element ${element.id}`,
       `  cdkPath: ${element.path}`,
+      ...configured(element),
       `  kind: ${element.kind}, from ${element.primaryType}`,
       ...(element.icon === undefined ? [] : [`  icon: ${element.icon}`]),
       `  resources (${resources.length}):`,

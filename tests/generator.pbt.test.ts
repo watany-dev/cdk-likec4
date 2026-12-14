@@ -7,7 +7,7 @@ import { LikeC4 } from "likec4";
 import { describe, expect, inject, it } from "vite-plus/test";
 import { FIXTURE_NAMES } from "../fixtures/fixtures.js";
 import { loadAssembly } from "../src/cli/load.js";
-import { RESERVED_IDS, toId } from "../src/core/emit.js";
+import { RESERVED_IDS, toId } from "../src/core/naming.js";
 import { InputError } from "../src/core/errors.js";
 import { inferEvents } from "../src/core/infer-events.js";
 import { inferIntegrations } from "../src/core/infer-integrations.js";

@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { describe, expect, inject, it } from "vite-plus/test";
 import { loadAssembly } from "../src/cli/load.js";
-import { nearest } from "../src/core/explain.js";
+import { nearest } from "../src/core/nearest.js";
 import { explainAssembly, InputError } from "../src/core/index.js";
 import type { GenerateInput } from "../src/core/index.js";
 import type { Json } from "../src/core/ir.js";
@@ -409,6 +409,14 @@ describe("explain", () => {
       "other.handler",
     ]);
     expect(nearest("zzzz", ["app.handler"])).toEqual([]);
+    expect(nearest("kab", ["jka", "kaz"])).toEqual(["kaz", "jka"]);
+    expect(nearest("q", ["q1", "q2", "q3", "q4", "q5", "q6", "q7"])).toEqual([
+      "q1",
+      "q2",
+      "q3",
+      "q4",
+      "q5",
+    ]);
   });
 
   it("explains the fixtures' custom resources and their handlers", () => {

@@ -1,7 +1,8 @@
 import fc from "fast-check";
 import { emitText } from "./helpers.js";
 import { describe, expect, it } from "vite-plus/test";
-import { HEADER, RESERVED_IDS, toId } from "../src/core/emit.js";
+import { HEADER } from "../src/core/emit.js";
+import { RESERVED_IDS, toId } from "../src/core/naming.js";
 import { InputError } from "../src/core/errors.js";
 import type { Folded } from "../src/core/fold.js";
 import { constructPath } from "../src/core/ir.js";
@@ -25,6 +26,7 @@ describe("toId", () => {
     ["SQS2Lambda", "sqs2Lambda"],
     ["KMS_key", "kms_key"],
     ["ABc", "aBc"],
+    ["ABC1def", "abc1def"],
     ["1st/Queue", "_1stQueue"],
     ["9", "_9"],
     ["Title", "_title"],
