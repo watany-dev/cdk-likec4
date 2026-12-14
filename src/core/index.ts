@@ -27,7 +27,7 @@ import type { ConstructPath, Edge } from "./ir.js";
 import { InputError } from "./errors.js";
 import { maskAccountIds } from "./mask.js";
 import { names } from "./naming.js";
-import type { Name } from "./naming.js";
+import type { Name, Names } from "./naming.js";
 import { nameLookup } from "./names.js";
 import type { Place } from "./names.js";
 import { isInternalConstruct } from "./registry.js";
@@ -186,6 +186,16 @@ function unlistedSummary(unspecific: number, keys: number): string[] {
 
 export function generate(input: GenerateInput, config: Config = DEFAULT_CONFIG): GenerateResult {
   return build(input, config).result;
+}
+
+/** The ids without rename; the renamed ids when a construct has no default id, which only rename gives it. */
+function defaultNames(stacks: Parameters<typeof names>[0], naming: Names): Names {
+  try {
+    return names(stacks, DEFAULT_CONFIG);
+  } catch (error) {
+    if (error instanceof InputError) return naming;
+    throw error;
+  }
 }
 
 /**
@@ -424,6 +434,7 @@ function build(
     ),
   }));
   const naming = names(merged.stacks, config);
+  const plain = defaultNames(merged.stacks, naming);
   const lowest = CONFIDENCES.indexOf(config.minConfidence);
   const relations: Edge[] = [];
   const undrawn: Edge[] = [];
@@ -484,7 +495,7 @@ function build(
                       : {
                           drawn: "element",
                           element: logicalOf(`${stackPath}/${element}`),
-                          ...(foldedInto === element || foldedInto === undefined
+                          ...(foldedInto === element
                             ? {}
                             : {
                                 attachedFrom: {
@@ -511,19 +522,22 @@ function build(
     return {
       modules: merged.stacks.flatMap(({ stackPath, containers }) => {
         const { id, title, description } = naming.modules.get(stackPath) as Name;
+        const plainId = (plain.modules.get(stackPath) as Name).id;
         return [
           {
             id,
+            defaultId: plainId,
             title,
             description,
             path: stackPath,
-            fullPaths: fullPaths.get(stackPath) ?? [],
+            fullPaths: fullPaths.get(stackPath) as ConstructPath[],
           },
           ...containers.map((container) => {
             const path = constructPath(`${stackPath}/${container}`);
             const name = naming.elements.get(path) as Name;
             return {
               id: `${id}.${name.id}`,
+              defaultId: `${plainId}.${(plain.elements.get(path) as Name).id}`,
               title: name.title,
               description: name.description,
               path,
@@ -539,10 +553,11 @@ function build(
           const { id, title, description } = naming.elements.get(path) as Name;
           return {
             id: `${(naming.modules.get(stackPath) as Name).id}.${id}`,
+            defaultId: `${(plain.modules.get(stackPath) as Name).id}.${(plain.elements.get(path) as Name).id}`,
             title,
             description,
             path,
-            fullPaths: fullPaths.get(path) ?? [],
+            fullPaths: fullPaths.get(path) as ConstructPath[],
             module: stackPath,
             kind: element.kind,
             primaryType: element.primaryType,

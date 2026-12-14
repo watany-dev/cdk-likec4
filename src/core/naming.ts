@@ -1,4 +1,5 @@
 import type { Config, Rename } from "./config.js";
+import { byKey } from "./compare.js";
 import { InputError } from "./errors.js";
 import { constructPath } from "./ir.js";
 import type { ConstructPath } from "./ir.js";
@@ -155,7 +156,7 @@ export function names(stacks: readonly NamedStack[], config: Config): Names {
   ]);
   const renames = new Map<ConstructPath, readonly [key: string, to: Rename]>();
   const unknown: string[] = [];
-  for (const [key, to] of config.rename) {
+  for (const [key, to] of [...config.rename].sort(byKey)) {
     const named = paths.filter((path) => path === key || maskAccountIds(path) === key);
     const [path] = named;
     if (path === undefined) unknown.push(key);

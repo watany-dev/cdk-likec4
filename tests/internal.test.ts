@@ -639,6 +639,8 @@ describe("hideInternal", () => {
     const input = asm({
       Q: { type: "AWS::SQS::Queue", path: "Q/Resource" },
       Retention: { type: "AWS::Lambda::Function", path: `LogRetention${HEX}/Resource` },
+      // No construct path: generate rejects it later, and hideInternal leaves it alone.
+      Unplaced: { type: "AWS::SQS::Queue" },
     });
     const { tree, template } = onlyStack(input);
     const stack = tree.children.find((child) => child.id === "S") as TreeNode;
@@ -646,6 +648,7 @@ describe("hideInternal", () => {
     expect([...hideInternal(stack, template, { all: true }).reasons.keys()].sort()).toEqual([
       "Q",
       "Retention",
+      "Unplaced",
     ]);
   });
 });

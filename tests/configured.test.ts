@@ -233,6 +233,34 @@ describe("rename", () => {
     expect(generate(symbols, config({ rename: { "S/--": "dashes" } })).model).toContain(
       "    dashes = bucket '--' {",
     );
+    expect(explainAssembly(symbols, ["s"], config({ rename: { "S/--": "dashes" } }))).toEqual([
+      "module s",
+      "  cdkPath: S",
+      "  elements (1):",
+      "    s.dashes",
+    ]);
+  });
+});
+
+describe("explain after rename", () => {
+  it("points the default id of every renamed element and module to its new id", () => {
+    const two = multiStackAssembly({
+      A: { resources: { F: { type: "AWS::SQS::Queue", path: "F/Resource" } } },
+      B: { resources: { F: { type: "AWS::SQS::Queue", path: "F/Resource" } } },
+    });
+    const renamed = config({ rename: { "A/F": "f1", "B/F": "f2", B: "bee" } });
+    expect(failure(() => explainAssembly(two, ["f"], renamed))).toBe(
+      '"f" is no id in model.c4: the config renames it to a.f1, bee.f2.\n' +
+        "Fix: Pass the id after rename: a.f1, bee.f2.",
+    );
+    expect(failure(() => explainAssembly(two, ["b.f"], renamed))).toBe(
+      '"b.f" is no id in model.c4: the config renames it to bee.f2.\n' +
+        "Fix: Pass the id after rename: bee.f2.",
+    );
+    expect(failure(() => explainAssembly(two, ["b", "a.f1"], renamed))).toBe(
+      '"b" is no id in model.c4: the config renames it to bee.\n' +
+        "Fix: Pass the id after rename: bee.",
+    );
   });
 });
 
@@ -348,8 +376,13 @@ describe("explain with a config", () => {
       "  description: 注文 API",
       "  elements (4):",
     ]);
-    expect(failure(() => explainAssembly(input, ["api.handler"], configured))).toMatch(
-      /^No element, module or resource matches "api\.handler"\. Did you mean: Api\/Handler\?\n/,
+    expect(failure(() => explainAssembly(input, ["api.handler"], configured))).toBe(
+      '"api.handler" is no id in model.c4: the config renames it to shop.put.\n' +
+        "Fix: Pass the id after rename: shop.put.",
+    );
+    expect(failure(() => explainAssembly(input, ["api"], configured))).toBe(
+      '"api" is no id in model.c4: the config renames it to shop.\n' +
+        "Fix: Pass the id after rename: shop.",
     );
   });
 

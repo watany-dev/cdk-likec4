@@ -636,9 +636,9 @@ views {
 - `<id>` は次の順で探す。module のID、`<module>.<要素>`、construct path(`cdkPath`。Stageの中ならStageから始まるpathも)、1つのmoduleにしかない要素のID、リソースのconstruct path(Stageから始まるpathでも、Stageを除いたpathでもよい。その下のリソースすべて)、logicalId(一致するリソースすべて。ネストしたスタックやStageで同じlogicalIdがあれば複数)。要素のIDが2つ以上のmoduleにあるとき、moduleのIDがほかのmoduleの要素のIDと同じときはエラーにする
 - 関係: `model.c4` の関係と同じ kind・via・confidence・evidence を同じ順で出す。evidenceの先頭のlogicalIdが両端のmoduleのテンプレートにあれば、その型・construct path・テンプレートを添える(両端の要素に入ったリソースがあればそれだけを、なければmoduleの中で一致したものすべて)。同じ向きの関係は `model.c4` と同じく1本だけで、優先順で負けた推論は出さない。設定の `relations.minConfidence` より確度が低く `model.c4` に描かない関係も同じ行で出し、最後に `  not drawn: confidence <確度> is below relations.minConfidence <最小>` を足す(終了コード0)
 - 要素: `cdkPath`、設定の `title`・`describe` があればその `title:`・`description:` の行、kind を決めた型、アイコン、要素に入ったリソース(logicalId・型・construct path・テンプレート。付属物として畳まれたものは畳まれる前の要素)、出入りする関係(kind・via・confidence。`model.c4` に描くものだけ)
-- module: `cdkPath`、設定の `title`・`describe` があればその行、要素のID
+- module: `cdkPath`、設定の `title`・`describe` があればその行、要素のID(`model.c4` と同じく rename の後のIDの辞書順)
 - リソース: 次のどれか1つ。要素に入った(fold で入った要素と、付属物として畳まれたならその前の要素)、CDKが足すハンドラとして隠した(5章「CDK内部リソースを隠す規則」のどの規則か。construct、ネストしたスタック、使うのが隠したリソースだけ、読み込まれないレイヤー、隠したロールにだけ付くポリシー)、要素のない補助型、NestedStack の `AWS::CloudFormation::Stack`。kind `internal` の要素(INV-42)に入ったリソースは、隠した理由があればそれと、入った要素を出す
-- IDは設定の `rename` の後のもの。renameした要素とmoduleは、既定のIDでは見つからない
+- IDは設定の `rename` の後のもの。renameした要素とmoduleは既定のIDでは見つからず、既定のID(`<module>.<要素>` でも要素のIDだけでも)を渡すと、近い候補の代わりに `"<既定のID>" is no id in model.c4: the config renames it to <新しいID>.` を出して終了コード2で止まる
 - 一致するものがなければ、IDの末尾(`.` か `/` の後)も比べた編集距離で近い候補を最大5件添えて終了コード2で止まる
 - 出力は決定的で、account IDをマスクする(マスクした `************` のpathでも探せる)。出すのはIRと生成の途中結果が持つ情報だけで、プロパティの参照からの関係のevidenceはリソースの `<logicalId>: <型>` なので、どのプロパティかは出さない
 - 警告は出さない(`gen --verbose` で見る)
@@ -661,7 +661,7 @@ export default defineConfig({
 ```
 
 - 読み込み: `gen`・`check`・`explain` は、作業ディレクトリに `cdk-likec4.config.ts` があれば読む。`--config <file>` で別のファイルを指定できる(作業ディレクトリからの相対パス)。指定したファイルがなければ終了コード2。ファイルがなければ既定値を使い、出力は設定ファイルがないときと同じ。設定項目のない設定(`{}`)も同じ(INV-49)
-- 実行: Node.js 24 がファイルの型を取り除き、ES module として実行する。package.json の `type` が `commonjs` でも、`type` がなくても同じ。型を取り除くだけでは動かない構文(`enum`、`namespace` など)は使えない。ES module として読むのは設定ファイル自身だけで、設定ファイルが import するほかの `.ts` は package.json の `type` に従う(`commonjs` なら ES module の構文で書いたファイルを import できない)。`defineConfig` は値をそのまま返す関数で、型を付けるためだけにある。default export だけを読み、値は文字列と plain object に限る(関数、配列、クラスのインスタンスは設定のエラー)
+- 実行: Node.js 24 がファイルの型を取り除き、ES module として実行する。package.json の `type` が `commonjs` でも、`type` がなくても同じ。型を取り除くだけでは動かない構文(`enum`、`namespace` など)は使えない。設定ファイルを複数の `.ts` に分けてもよい。設定ファイル自身と、作業ディレクトリの下にある `node_modules` の外の `.ts` も、`type` によらず ES module として読む(CommonJS の構文で書いた `.ts` は import できない)。`.js`・`.cts`・`.mts` と `node_modules` のファイルは package.json の `type` と拡張子に従う。`defineConfig` は値をそのまま返す関数で、型を付けるためだけにある。default export だけを読み、値は文字列と plain object に限る(関数、配列、クラスのインスタンスは設定のエラー)
 - 任意のコードの実行: 設定ファイルは利用者のコードとして、利用者の権限で実行する。`cdk synth` が CDK アプリを実行するのと同じで、サンドボックスには入れない。実行するのは作業ディレクトリの `cdk-likec4.config.ts` か `--config` で指定したファイルだけで、生成器に渡るのは default export のデータだけなので、出力は cloud assembly とそのデータだけで決まる(9章の決定性)。信頼できない PR に CI で `check` を実行すると、その PR の設定ファイルも実行される。その PR の CDK アプリを `cdk synth` するのと同じ扱いになる
 - `rename`: キーはスタックか要素のconstruct path(`model.c4` の `cdkPath`。account IDは生のままでもマスクしてもよい)。値は、スタックならmoduleのID、要素なら `<module>.<id>` か `<id>`。点の前は、renameした後のその要素のmoduleのIDと同じでなければならない。製品テンプレートの箱も要素と同じくconstruct pathで指し、箱の中の要素の `<id>` は箱の中のIDになる。IDは英字か `_` で始まり、英数字と `_` だけからなり、LikeC4のキーワード(`RESERVED_IDS`)でないもの。変わるのはIDだけ(7章「IDと順序の規則」、INV-46)
 - `title`: キーはrenameした後のLikeC4のID(`<module>` か `<module>.<要素>`。製品テンプレートの箱とその中の要素は `<module>.<箱>` と `<module>.<箱>.<要素>`)。moduleと要素のタイトル(既定はconstruct pathの最後の部分)をその文字列にする。moduleのタイトルは、ビューでmoduleの代わりに描く枠(`group`)のタイトルにもなる。LikeC4の `extend` はタイトルを変えられないため設定で与える

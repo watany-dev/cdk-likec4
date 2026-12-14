@@ -5,7 +5,7 @@ import { describe, expect, inject, it } from "vite-plus/test";
 import { FIXTURE_NAMES } from "../fixtures/fixtures.js";
 import { loadAssembly } from "../src/cli/load.js";
 import { parseConfig } from "../src/core/config.js";
-import type { UserConfig } from "../src/core/config.js";
+import type { Rename, UserConfig } from "../src/core/config.js";
 import {
   explainAssembly,
   explainIndexOf,
@@ -14,8 +14,10 @@ import {
   maskAccountIds,
 } from "../src/core/index.js";
 import type { GenerateInput } from "../src/core/index.js";
+import { constructPath } from "../src/core/ir.js";
 import type { Json } from "../src/core/ir.js";
-import { CONTROL_CHARACTERS } from "../src/core/naming.js";
+import { CONTROL_CHARACTERS, names } from "../src/core/naming.js";
+import { explainViolations } from "./explain-contract.js";
 import { multiStackAssembly } from "./helpers.js";
 import type { TestResource } from "./helpers.js";
 
@@ -183,6 +185,30 @@ const renameArb = (input: GenerateInput) => {
 };
 
 describe("config invariants", () => {
+  it("INV-41: with rename, explain lists each module's elements in the order of model.c4 and points an old id to its new one", () => {
+    const inputs = fixtures();
+    const arb = fc
+      .constantFrom(...FIXTURE_NAMES)
+      .chain((name) =>
+        renameArb(inputs.get(name) as GenerateInput).map(({ rename }) => ({ name, rename })),
+      );
+    fc.assert(
+      fc.property(arb, ({ name, rename }) => {
+        const input = inputs.get(name) as GenerateInput;
+        const config = parseConfig({ rename }, FILE);
+        expect(explainViolations(input, config)).toEqual([]);
+        const index = explainIndexOf(input, config);
+        const ids = new Set([...index.modules, ...index.elements].map(({ id }) => id));
+        for (const { id, defaultId } of [...index.modules, ...index.elements])
+          if (id !== defaultId && !ids.has(defaultId))
+            expect(failure(() => explainAssembly(input, [defaultId], config))).toContain(
+              `${JSON.stringify(defaultId)} is no id in model.c4: the config renames it to `,
+            );
+      }),
+      { numRuns: 30 },
+    );
+  });
+
   it("INV-46: rename changes only the ids: every cdkPath keeps its kind, title, description, metadata and relations, and LikeC4 draws each view alike", async () => {
     const inputs = fixtures();
     const arb = fc
@@ -554,7 +580,7 @@ describe("config invariants", () => {
     ]);
     fc.assert(
       fc.property(
-        fc.dictionary(fc.constantFrom(...keys), fc.constantFrom("b1", "b2", "s1")),
+        fc.dictionary(fc.constantFrom(...keys), fc.constantFrom("b1", "b2", "s1", "1b", "and")),
         fc.integer(),
         (rename, seed) => {
           const outcome = (config: unknown) => {
@@ -566,6 +592,33 @@ describe("config invariants", () => {
             }
           };
           expect(outcome(shuffled({ rename }, seed))).toBe(outcome({ rename }));
+        },
+      ),
+    );
+    const stacks = [
+      {
+        stackPath: constructPath("Support-123456789012"),
+        elements: ["B", "Q"].map((path) => ({ path: constructPath(path) })),
+      },
+    ];
+    fc.assert(
+      fc.property(
+        fc.dictionary(fc.constantFrom(...keys), fc.constantFrom("b1", "b2", "s1")),
+        fc.integer(),
+        (rename, seed) => {
+          const outcome = (value: Readonly<Record<string, string>>) => {
+            const config = parseConfig({ rename: value }, FILE);
+            const entries = Object.keys(value).map(
+              (key) => [key, config.rename.get(key) as Rename] as const,
+            );
+            try {
+              return names(stacks, { ...config, rename: new Map(entries) });
+            } catch (error) {
+              if (error instanceof InputError) return error.message;
+              throw error;
+            }
+          };
+          expect(outcome(shuffled(rename, seed) as typeof rename)).toEqual(outcome(rename));
         },
       ),
     );

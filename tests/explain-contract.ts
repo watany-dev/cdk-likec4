@@ -1,6 +1,12 @@
 import { parseTree, readAssembly } from "../src/core/assembly.js";
 import { withProducts } from "../src/core/extract.js";
-import { explainAssembly, explainIndexOf, generate, maskAccountIds } from "../src/core/index.js";
+import {
+  explainAssembly as explainWith,
+  explainIndexOf,
+  generate,
+  maskAccountIds,
+} from "../src/core/index.js";
+import type { Config } from "../src/core/index.js";
 import type { GenerateInput } from "../src/core/index.js";
 import { isAuxiliary } from "../src/core/registry.js";
 import { logicalPart } from "./helpers.js";
@@ -66,11 +72,13 @@ function parseModelC4(model: string): {
   return { cdkPathById, containers, relations };
 }
 
-export function explainViolations(input: GenerateInput): string[] {
+export function explainViolations(input: GenerateInput, config?: Config): string[] {
   const problems: string[] = [];
-  const { model } = generate(input);
+  const explainAssembly = (input: GenerateInput, args: readonly string[]) =>
+    explainWith(input, args, config);
+  const { model } = generate(input, config);
   const { cdkPathById, containers, relations } = parseModelC4(logicalPart(model));
-  const index = explainIndexOf(input);
+  const index = explainIndexOf(input, config);
   if (index.elements.length !== cdkPathById.size)
     problems.push(`index has ${index.elements.length} elements, model.c4 ${cdkPathById.size}`);
   if (index.relations.length !== relations.length)
@@ -84,6 +92,18 @@ export function explainViolations(input: GenerateInput): string[] {
     const lines = explainAssembly(input, [id]);
     if (lines[0] !== `module ${id}` || lines[1] !== `  cdkPath: ${path}`)
       problems.push(`explain ${id} starts ${JSON.stringify(lines.slice(0, 2))}`);
+  }
+  for (const module of [
+    ...index.modules.filter(({ of }) => of === undefined).map(({ id }) => id),
+    ...containers.keys(),
+  ]) {
+    const written = [...cdkPathById.keys()].filter((id) => id.startsWith(`${module}.`));
+    const lines = explainAssembly(input, [module]);
+    const listed = lines.slice(lines.findIndex((line) => line.startsWith("  elements (")) + 1);
+    if (JSON.stringify(listed) !== JSON.stringify(written.map((id) => `    ${id}`)))
+      problems.push(
+        `explain ${module} lists ${JSON.stringify(listed)}, model.c4 ${JSON.stringify(written)}`,
+      );
   }
   for (const relation of relations) {
     const lines = explainAssembly(input, [relation.from, relation.to]);
