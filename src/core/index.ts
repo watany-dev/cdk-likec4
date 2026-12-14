@@ -17,6 +17,8 @@ import { inferIam } from "./infer-iam.js";
 import type { InferResult, LibraryIam } from "./infer-iam.js";
 import { inferIntegrations } from "./infer-integrations.js";
 import { inferNetwork } from "./infer-network.js";
+import { inferPlacement, subnetTiers } from "./infer-placement.js";
+import type { Tier } from "./infer-placement.js";
 import { creditLogGroupsToSoleWriter, inferMetrics } from "./infer-metrics.js";
 import { inferRefs } from "./infer-refs.js";
 import { hideInternal, libraryIam, pipelineByDefaultPolicy } from "./internal.js";
@@ -314,6 +316,40 @@ function build(
       },
     })),
   )();
+  const isSubnet = (node: { cfnType?: string }) => node.cfnType === "AWS::EC2::Subnet";
+  // Subnets resolve to themselves, not to the VPC's element that holds them, to find their tiers.
+  const subnets = resolveStacks(
+    stacks.map((each) => {
+      const own = new Set(each.model.nodes.filter(isSubnet).map(({ id }) => id));
+      return {
+        ...each,
+        folded: {
+          ...each.folded,
+          absorbedBy: new Map(
+            [...each.folded.absorbedBy].map(([id, element]) => [
+              id,
+              own.has(id) ? constructPath(id.slice(each.folded.stackPath.length + 1)) : element,
+            ]),
+          ),
+        },
+      };
+    }),
+  )(isSubnet);
+  const tiers = new Map(
+    stacks.flatMap(({ model, stack }) =>
+      stack.templates.flatMap(({ file, template }) => [
+        ...subnetTiers(template, resourcePaths(model, file)),
+      ]),
+    ),
+  );
+  const placed = resolved.flatMap(({ template, absorbedBy, hidden }, index) =>
+    inferPlacement(
+      template,
+      absorbedBy,
+      (subnets[index] as (typeof subnets)[number]).absorbedBy,
+      hidden,
+    ),
+  );
   const stackOfTemplate = new Map(
     stacks.map(({ stack }) => [stack.layout.templateFile, stack.layout.stackPath]),
   );
@@ -413,13 +449,39 @@ function build(
         merged.logical.get(constructPath(`${folded.stackPath}/${element.path}`)) as ConstructPath,
     ),
   }));
+  const placedLogically = new Map<
+    ConstructPath,
+    { vpcs: Set<ConstructPath>; tiers: Set<Tier | undefined> }
+  >();
+  for (const { element, vpcs, subnets: inSubnets } of placed) {
+    const logical = merged.logical.get(element) as ConstructPath;
+    const place = placedLogically.get(logical) ?? { vpcs: new Set(), tiers: new Set() };
+    for (const vpc of vpcs) place.vpcs.add(merged.logical.get(vpc) as ConstructPath);
+    for (const subnet of inSubnets) place.tiers.add(tiers.get(subnet));
+    placedLogically.set(logical, place);
+  }
+  // An element in two VPCs, or in subnets of two tiers, gets the frame they share, if any.
+  const vpcPlaces = new Map(
+    [...placedLogically].flatMap(([element, { vpcs, tiers: inTiers }]) => {
+      const [vpc, ...others] = vpcs;
+      const [tier, ...otherTiers] = inTiers;
+      return vpc === undefined || others.length > 0
+        ? []
+        : [
+            [
+              element,
+              tier === undefined || otherTiers.length > 0 ? { vpc } : { vpc, tier },
+            ] as const,
+          ];
+    }),
+  );
   const naming = names(merged.stacks, config);
   const lowest = CONFIDENCES.indexOf(config.minConfidence);
   const relations: Edge[] = [];
   const undrawn: Edge[] = [];
   for (const relation of onePerDirection(edges))
     (CONFIDENCES.indexOf(relation.confidence) >= lowest ? relations : undrawn).push(relation);
-  const model = emit(merged.stacks, relations, naming, placements);
+  const model = emit(merged.stacks, relations, naming, placements, vpcPlaces);
   const unspecific = iam.flatMap((result) => result.unspecificWarnings);
   const keys = results.flatMap((result) => result.unlisted ?? []);
   const distinct = (list: readonly string[]) => [...new Set(list.map(maskAccountIds))].sort();

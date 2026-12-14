@@ -109,7 +109,23 @@ deployment {
 
 views {
   view index of databases {
+    group 'Databases' {
+      include
+        databases.graphInstanceParams
+      group 'Vpc' {
+        include
+          databases.vpc
+        group 'Isolated subnets' {
+          include
+            databases.documents,
+            databases.graph,
+            databases.graphReplica,
+            databases.orders
+        }
+      }
+    }
     include *
+    exclude databases
   }
 
   deployment view default {

@@ -438,7 +438,7 @@ TargetGroup とパラメータグループ・オプショングループは、1�
 
 - VPCへの配置を表す参照(SG・ALB・TargetGroupの `VpcId`、ALB・ASG・Instance・ECS Service・FSx・DBSubnetGroupのサブネット)は、参照の表(`REFS`)に載せず、関係も警告も作らない。配置は呼び出しでもデータの流れでもなく、この章の向き(呼び出す側 → 呼び出される側)に当たらないため。VPCの中の要素すべてからVPCへ矢印を引くと、図がその矢印で埋まるためでもある。付属物の畳み込みがNetworkAclの `VpcId` を読むのは、NetworkAclをVPCに畳むためで、関係は作らない
 - そのためVPCの要素は、ほかの推論の関係(FlowLogの `LogDestination` のbucketへの `write` など)だけでつながり、それもなければ矢印のない箱になる(FlowLogの先が補助型のロググループの場合など)。これは正しい出力とする
-- どの要素がどのVPC・サブネットにあるかの見せ方(ビューの `group` の枠か、Stageごとのデプロイビューか)はまだ決めていない。畳み込みの規則2(#95)とデプロイモデル(#97)の結論を待つ
+- どの要素がどのVPC・サブネットにあるかは、関係ではなくmoduleのビューのVPCの枠とサブネットの層の枠で見せる(7章「VPCの枠」、INV-50)
 
 **セキュリティグループの規則からの推論(P1の実装)**
 
@@ -577,6 +577,13 @@ views {
   - 枠が1つでもあれば、スタック自身も `group '<スタック名>'` の枠にし、スタック直下の要素と、1つだけで枠にならない要素(BLEAのserverless-apiの `Datastore/Table` など)をその中に直接置く。LikeC4は要素の箱の中に `group` を描かないため、moduleの箱をビューから `exclude <module>` で外し、同じタイトルの枠で置き換える。スタック直下の要素を「その他」の枠に入れないのは、名前のない枠が意味を持たないため
   - 枠が1つもできないビュー(すべての要素がスタック直下にある、constructごとに1つずつ、すべてが1つのconstructの下に枠を分けずに並ぶなど)は今までどおり `include *` だけで、moduleの箱を描く
   - 枠の `include` は要素のIDの辞書順、枠はconstructの名前の辞書順に並べ、1要素1行で書く。`alarms`・`encryption`、スタックが2つ以上のときの `index` には枠を作らない(`internals` はmoduleごとの枠だけを作る)
+- VPCの枠(INV-50): moduleのビューでは、VPCに置かれる要素を、construct pathの枠ではなくVPCの枠に入れる。VPCは要素の箱(IGW・NAT・ルートテーブルなどを畳んだもの)としては中身を表さず、中のリソースを囲む境界なので、枠で描く。枠はビューにだけ書き、要素のID・`model` の中身・関係・警告は変えない
+  - 要素がどのVPCにあるかは、置き場所を表すプロパティ(`src/core/infer-placement.ts` の表)がテンプレートの参照(`Ref`・`Fn::GetAtt`・`Fn::ImportValue`、NestedStackの `Parameters`・`Outputs`。ほかの推論と同じ解決)で指すサブネットとVPCだけから決める。サブネットはALB・ASG・Instance・ECS Service・Lambdaの `VpcConfig`・DBSubnetGroup・FSx・EFSのMountTarget・VPCEndpoint・NatGatewayなど、サブネットを持たないものはSG・TargetGroup・VPCEndpointの `VpcId`。SSMパラメータの値や出力にサブネットのIDを渡すだけの参照は数えない。名前やタグからは決めない
+  - 要素の置き場所は、畳み込んだリソース(付属物のSGなど)の置き場所の和。指すサブネットとVPCがすべて1つのVPCの要素に畳まれるときだけ、その要素のVPCの枠に入る。2つ以上のVPCを指す要素は、どのVPCの枠にも入らない。`AWS::EC2::VPC` を持つ要素自身は、自分のVPCの枠の直下に入る
+  - サブネットの層は、ルートテーブルの既定ルート(`0.0.0.0/0`・`::/0`)で決める。インターネットゲートウェイへのルートがあれば `Public subnets`、ほかの先(NAT・Transit Gatewayなど)だけなら `Private subnets`、既定ルートがなければ `Isolated subnets`。要素の指すサブネットがすべて同じ層のときだけ、その層の枠に入る。層の違うサブネットを指す要素(とVPCの要素自身)は、VPCの枠の直下に入る
+  - 枠の入れ子はスタックの枠 → VPCの枠 → 層の枠(Public・Private・Isolatedの順) → construct pathの枠。VPCの外の要素は今までどおりconstruct pathの枠に入る。VPCの枠があれば、スタックの枠はほかの枠1つだけでも残す
+  - VPCの枠のタイトルは、VPCの要素のスタック相対のconstruct path(`Vpc`、`Networking/Vpc`)。設定の `title` で変えない(construct pathの枠と同じ)。ほかのスタックのVPCなら論理モデルのスタックのパスから書く(`Network/Vpc`)
+  - デプロイモデル(`deploymentNode`)にVPCとサブネットを足す案はとらない。VPCを別のスタックから参照すると、`cfnStack` のノードとVPCのノードが木にならないため
 - `ProductStack`(5章)ごとに、`module` の直下に kind `module` の製品テンプレートの箱を置き、配下の要素はその中に書く。箱のIDは `ProductStack` のスタック相対のconstruct pathから、中の要素のIDは `ProductStack` からの相対パスから作る(`baselineProduct = module 'BaselineProduct'` の中の `detectionAlarmTopic`。`<module>.<箱>.<要素>` で参照する)。箱のタイトルは `ProductStack` のconstruct ID、`description` は親のパス(あれば)、metadataは `cdkPath` だけ。中の要素のタイトルと `description` は箱がないときと同じ。要素と箱は module の中でIDの辞書順に並べる。module の中の関係は `<箱>.<要素>` で書く
   - 枠と違ってIDが変わるが、製品から中身への矢印を1本にするには、矢印の先になる要素が要るため。手書きファイルが中身を参照していれば、`check` がIDの変化を検出する
   - LikeC4 は要素の箱の中に `group` を描かないので、箱の中の要素は枠に分けない(construct path は `description` に残る)。moduleのビューは箱を1つの要素として枠に入れ、`include *` の後に `include <module>.<箱>.*` を足して中身を描く(kind `internal` を外す `where` も同じく付ける)。`alarms`・`encryption`・`internals` のビュー、moduleのビューの `exclude` は、`<module>.*` の行ごとに `<module>.<箱>.*` の行を続ける

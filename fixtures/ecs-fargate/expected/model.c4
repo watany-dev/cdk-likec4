@@ -181,13 +181,19 @@ views {
     group 'WebService' {
       include
         webService.cluster,
-        webService.database,
-        webService.uploads,
-        webService.vpc
-      group 'Web' {
+        webService.uploads
+      group 'Vpc' {
         include
-          webService.webLB,
-          webService.webServiceService
+          webService.vpc
+        group 'Public subnets' {
+          include
+            webService.webLB
+        }
+        group 'Private subnets' {
+          include
+            webService.database,
+            webService.webServiceService
+        }
       }
     }
     include *
