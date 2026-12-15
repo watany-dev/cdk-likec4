@@ -68,12 +68,11 @@ export function fold(model: Model): Folded {
   };
   const fqnOf = new Map(model.nodes.map((node) => [node.id, node.fqn]));
   const isUnsplit = (node: Node) =>
-    (node.fqn !== undefined && UNSPLIT_CONSTRUCT_FQNS.includes(node.fqn)) ||
+    UNSPLIT_CONSTRUCT_FQNS.includes(node.fqn as string) ||
     UNSPLIT_CHILDREN.some(
       ([parentFqn, id]) =>
-        node.parent !== undefined &&
         node.id === `${node.parent}/${id}` &&
-        fqnOf.get(node.parent) === parentFqn,
+        fqnOf.get(node.parent as ConstructPath) === parentFqn,
     );
   const unsplit = new Set(
     model.nodes
