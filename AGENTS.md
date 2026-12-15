@@ -141,9 +141,9 @@ S3 の Retain とモデルの削除の意味の違いも [formal/README](formal/
 ## CI/CD・依存更新
 
 [CI の設計](docs/ci.md)。用意した定義は ci（PR/main/手動）、mutation（手動/週次）、
-diagram（PR/main/手動、図の artifact）、release（タグから手動、npm 公開）。デプロイ資格情報が要る処理は入れていません。
+diagram（PR/main/手動、図の artifact）、compat（手動/週次、最新の likec4 での互換テスト）、release（タグから手動、npm 公開）。デプロイ資格情報が要る処理は入れていません。
 release は npm の trusted publishing（OIDC）で公開し、npm のトークンを secret に置きません。手順は [docs/ci.md](docs/ci.md) の「リリース」。
-4つの workflow は `.github/workflows/` にあります。実行結果は GitHub Actions を確認してください。
+5つの workflow は `.github/workflows/` にあります。実行結果は GitHub Actions を確認してください。
 Dependabot の設定は公開し、npm ルート・formal・Actions を週次更新します。
 
 Vite+ は npm の安定版1.9.0を採用し、Vite/Vitest の alias/pin を公式手順に合わせています。
