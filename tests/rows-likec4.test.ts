@@ -152,6 +152,47 @@ describe("rank rules agree with what LikeC4 draws", () => {
       rank: [],
     },
     {
+      rule: "a stack with CDK internals and an alarm draws no stack with a relation to it",
+      stacks: [
+        ...callers.map((c) => stack(c, { Fn: "function" })),
+        stack("Data", { H: "internal", A: "alarm" }),
+      ],
+      edges: callers.map((c) => edge(`${c}/Fn`, "Data")),
+      view: "data",
+      rank: [],
+    },
+    {
+      rule: "a relation of an element of the module to another stack brings that stack in",
+      stacks: [
+        stack("Hub", { Fn: "function" }),
+        ...callers.map((c) => stack(c, { Fn: "function" })),
+      ],
+      edges: callers.map((c) => edge("Hub/Fn", c)),
+      view: "hub",
+      rank: ["rank source {", "  etl,", "  web", "}"],
+    },
+    {
+      rule: "a module's view draws no relation between two other stacks",
+      stacks: [
+        stack("Hub", { Fn: "function" }),
+        ...callers.map((c) => stack(c, { Fn: "function" })),
+      ],
+      edges: [
+        ...callers.map((c) => edge("Hub/Fn", `${c}/Fn`)),
+        edge("Api/Fn", "Batch/Fn"),
+        edge("Batch/Fn", "Cron/Fn"),
+      ],
+      view: "hub",
+      rank: ["rank source {", "  etl,", "  web", "}"],
+    },
+    {
+      rule: "an arrow into a container with an element in the view draws into no box of a row",
+      stacks: [stack("App", { ...functions, "Box/Fn": "function" }, ["Box"])],
+      edges: fives.map((f) => edge(`App/${f}`, "App/Box")),
+      view: "index",
+      rank: [],
+    },
+    {
       rule: "a relation into CDK internals draws as an arrow into what holds them",
       stacks: [stack("App", { ...functions, "Box/H": "internal" }, ["Box"])],
       edges: fives.map((f) => edge(`App/${f}`, "App/Box/H")),
@@ -166,11 +207,36 @@ describe("rank rules agree with what LikeC4 draws", () => {
       rank: [],
     },
     {
-      rule: "the alarms view draws the relations into what feeds an alarm",
-      stacks: [stack("App", { ...functions, Filter: "rule", A: "alarm" })],
-      edges: [...fives.map((f) => edge(`App/${f}`, "App/Filter")), edge("App/Filter", "App/A")],
+      rule: "the alarms view draws the relations into what feeds an alarm, and no other",
+      stacks: [
+        stack("App", {
+          ...functions,
+          Filter: "rule",
+          A: "alarm",
+          ...Object.fromEntries(fives.map((f) => [`X${f}`, "function"])),
+          Y: "bucket",
+        }),
+      ],
+      edges: [
+        ...fives.map((f) => edge(`App/${f}`, "App/Filter")),
+        edge("App/Filter", "App/A"),
+        ...fives.map((f) => edge(`App/X${f}`, "App/Y")),
+      ],
       view: "alarms",
       rank: ["rank sink {", "  app.f3,", "  app.f4", "}"],
+    },
+    {
+      rule: "a split view draws a container that holds an element of the kind as a frame",
+      stacks: [
+        stack(
+          "App",
+          { "Box/K": "key", ...Object.fromEntries(fives.map((f) => [`K${f}`, "key"])) },
+          ["Box"],
+        ),
+      ],
+      edges: fives.map((f) => edge(`App/K${f}`, "App/Box")),
+      view: "encryption",
+      rank: [],
     },
     {
       rule: "a split view of one stack draws the relations of containers",

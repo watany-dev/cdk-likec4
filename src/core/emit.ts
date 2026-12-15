@@ -197,18 +197,20 @@ const fullId = (end: End) => (end.id === undefined ? end.module : `${end.module}
 
 /** The full id of an end for a relation between modules, or for a view naming the end. */
 function dotted(end: End, referrer = "a relation from another stack"): string {
-  if (end.id !== undefined && /(?:^|\.)_[0-9]/.test(end.id))
+  if (end.id === undefined) return end.module;
+  if (/(?:^|\.)_[0-9]/.test(end.id))
     throw new InputError(
       `Construct ${end.path} has the LikeC4 id ${end.id}, which ${referrer} cannot reference.`,
       "Rename the construct so that its stack-relative path starts with a letter; LikeC4 does not " +
         "resolve an id that starts with _ and a digit after a dot.",
     );
-  return fullId(end);
+  return `${end.module}.${end.id}`;
 }
 
 /**
  * The leaves among the elements that LikeC4 draws in a view, those with no drawn element inside,
- * and the arrows between two of them, by full id.
+ * and the arrows of the view by the full ids of their ends; `splitRow` reads only the arrows
+ * between two leaves.
  */
 function leafGraph(
   drawn: readonly string[],
@@ -217,7 +219,7 @@ function leafGraph(
   const nodes = [...new Set(drawn)].filter(
     (id) => !drawn.some((other) => other.startsWith(`${id}.`)),
   );
-  return { nodes, edges: arrows.filter((arrow) => arrow.every((end) => nodes.includes(end))) };
+  return { nodes, edges: arrows };
 }
 
 /** A `rank` rule that moves half of a wide top or bottom row to the other end, if one. */
