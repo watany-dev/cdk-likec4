@@ -123,6 +123,7 @@ interface Edge {
     | "env"
     | "ref"
     | "metric"
+    | "cache"
     | "pipeline"
     | "product"
     | "hint";
@@ -428,13 +429,17 @@ TargetGroup とパラメータグループ・オプショングループは、1�
 - 名前・ARNの文字列で指す参照: `Ref`・`Fn::GetAtt` ではなく、名前やARNの文字列で同じassemblyのリソースを指す値を、そのリソースの要素への参照として解決する(`src/core/names.ts`)。CDKは物理名を与えたリソースや、`crossRegionReferences` を使わないクロスリージョンのsupport stackのbucketを、文字列で書くため
   - 対象の型は、名前を持つプロパティとARNのリソース部分の形とともに表(`NAMED`)に載せたものだけ: `AWS::ECR::Repository` の `RepositoryName`(`repository/<名前>`)、`AWS::Glue::Database` の `DatabaseInput.Name`(`database/<名前>` と、その中のテーブル `table/<名前>/...`)、`AWS::S3::Bucket` の `BucketName`(`<名前>` と、その中のオブジェクト `<名前>/...`)。名前は組み込み関数を含まない文字列のものだけを数える(`${AWS::StackName}` などを含む名前は数えない)
   - 指す側の値は、リテラルと疑似パラメータ(`Ref` の `AWS::*`、それだけを使う `Fn::Join`・`Fn::Sub`)だけでできたもの。IAMのポリシーの `Resource` と参照の表(INV-20)の端点で、ARNだけを照合する。名前だけの文字列(`S3BucketName: "logs"` など)は照合しない。名前だけでは指す型が決まらず、同じ名前の別の型のリソース(同名のECRリポジトリなど)に誤った矢印を引くため。ほかの推論(イベントソース、統合設定、SGの規則など)と、付属物の畳み込みは照合しない
-  - ARNはサービスが一致し、リソース部分が表の形に一致するものだけを照合する。名前は丸ごと一致させ、接頭辞やワイルドカードでは照合しない(`repository/app/*` も、ECRのpull through cacheの `EcrRepositoryPrefix` も一致させない)
+  - ARNはサービスが一致し、リソース部分が表の形に一致するものだけを照合する。名前は丸ごと一致させ、接頭辞やワイルドカードでは照合しない(`repository/app/*` も一致させない。ECRのpull through cacheのルールとリポジトリは、名前の参照ではなくECRの名前空間の規則で別に結ぶ(下のpull through cacheの項))
   - 場所の照合: ARNのリージョンとアカウントは、疑似パラメータなら指す側と同じスタック(ネストしたスタックを含む)か、両方のスタックのmanifestの `environment` が同じ値に決まっているときだけ、リテラルなら指される側のスタックの `environment` の値に等しいときだけ一致とする。どちらかが決まっていない(`unknown-account`・`unknown-region`)なら、同じスタックの疑似パラメータのほかは一致しない。S3のbucketは名前が全体で一意なので、ARNのリージョンとアカウントが空のものを場所によらず照合する。パーティションは、疑似パラメータなら同じスタックか両方のリージョンが同じパーティションに決まっているとき、リテラルなら指される側のリージョンのパーティション(`cn-` は `aws-cn`、`us-gov-` は `aws-us-gov`、ほかは `aws`)に等しいときだけ一致とする。Glueのデータベースは、`CatalogId` が `AWS::AccountId` か、スタックの決まったアカウントに等しいものだけを数える(別のアカウントのカタログに作るものは場所が決まらない)。パイプラインと同じ要素に入ったアーティファクトストアは、名前で指しても `Ref` と同じく関係の先にしない(INV-38)。Service Catalogの製品のテンプレートは、どこに配布されるかが決まらないため、同じテンプレートの中だけで照合する
   - 一致するリソースがassemblyの中でちょうど1つのときだけ解決する。0個(スタック外)か2つ以上なら今までどおり扱い、スタック外の警告を出す。CDK内部として隠したリソースと、要素にならないリソースは数えない
   - 解決した関係は、`Ref` による参照と区別するため、確度をmediumにし、根拠に `<logicalId>: <型> <名前のプロパティ> <名前>` を足す(元の根拠、IAMならポリシーとアクションの後ろ)。同じ両端を `Ref` などでも指す根拠があれば確度はそのまま(high)で、名前の根拠も残す
 - `Fn::ImportValue` の端点はほかの推論と同じ規則でスタックをまたぐ。AWS管理キー(`alias/aws/` で始まるエイリアスのリテラル、またはそのエイリアスのARN。`arn:${Partition}:kms:...:alias/aws/sns` を擬似パラメータで組んだ `Fn::Join` などを含む)はスタックに置けないため関係を作らず、警告は1件ずつ出さずに全体で1行 `References to AWS managed KMS keys (alias/aws/*) are not listed (<件数>); ...` にまとめ、`--verbose` で1件ずつ出す(イベントソース・統合設定・SG規則の端点でも同じ)。それ以外のリテラルはスタック外として警告し、警告には `DistributionConfig.WebACLId` のように点区切りのプロパティのパスを出す
 - 補助リソース(`AWS::Logs::LogGroup` など)は表に載せない。単独のロググループは要素にならず、起点がないため。ただし `AWS::Logs::MetricFilter` の `LogGroupName` → MetricFilter 自身(`write`)だけは、要素に入らないロググループを、それを同じテンプレートで `CloudWatchLogsLogGroupArn` で指すCloudTrailのTrailの要素がちょうど1つならその要素とみなす(`src/core/infer-metrics.ts` の `LOG_WRITERS`)。ほかの表の行、IAM、イベントソースはこのみなしを使わない。NestedStackの `Parameters` で渡るロググループも、このみなしのうえでほかの参照と同じ規則で解決する。CloudTrail → ロググループ → メトリクスフィルタの流れを、ロググループの箱を足さずに1本の矢印で描くため。書く側が0か2つ以上のロググループや、リテラルの名前のロググループからは関係も警告も作らない
 - メトリクスフィルタとAlarmは参照ではなくメトリクスの名前空間と名前でつながる。MetricFilter の `MetricTransformations[]` の `MetricNamespace`・`MetricName` が、同じスタック(NestedStackを含む)のAlarmの `Namespace`・`MetricName`(メトリクス数式なら `Metrics[].MetricStat.Metric` の同じ2つ)とどちらもリテラルで一致するとき、MetricFilter → Alarm を via `metric`・確度medium・kind `publish` で作る(MetricFilterがメトリクスを出し、Alarmがそれを見る向き)。根拠は両方の `<logicalId>: <CloudFormationの型>`。参照ではないため確度はmediumにし、名前を組み込み関数で作るものや、別のスタックのものは照合しない。`AWS/` で始まる名前空間はAWSが予約しているので、メトリクスフィルタのメトリクスとAWSのメトリクスが一致することはない
+- ECRのpull through cacheのルール(`AWS::ECR::PullThroughCacheRule`)とリポジトリは、参照ではなくECRの名前空間でつながる。ECRはルールの `EcrRepositoryPrefix` が `<接頭辞>` なら、名前が `<接頭辞>/` で始まるリポジトリに上流のイメージを取り込む(接頭辞の末尾の `/` は書いても書かなくても同じ)。同じスタック(NestedStackを含む)の `AWS::ECR::Repository` の `RepositoryName` がそう始まるとき、ルール → リポジトリを via `cache`・確度medium・kind `write` で作る。根拠は両方の `<logicalId>: <CloudFormationの型> <名前のプロパティ> <値>`。名前の部分一致ではなくECRが決める規則なので、名前・ARNの参照の「丸ごと一致」の例外ではない。確度をlowにしないのは、既定の `relations.minConfidence`(medium)で外れて箱が孤立したままになるため
+  - 接頭辞もリポジトリ名も、組み込み関数を含まないリテラルだけを照合する。`ROOT`(ほかのルールを持たない全リポジトリ)は名前空間ではないので、文字どおりの接頭辞として扱う。リポジトリ名は小文字なので `ROOT/` で始まる名前はなく、関係はできない。図のすべてのリポジトリに矢印を広げないため、これでよい
+  - リポジトリの名前を名前空間に持つルールがちょうど1つのときだけ作る。`team` と `team/cache` のように入れ子のルールがどちらも当てはまる名前は、どちらのルールが取り込むかをECRの文書が決めていないので関係を作らない
+  - 別のスタックのルールとリポジトリは照合しない。警告は出さない。ルールが取り込むときに作るリポジトリはテンプレートにないので描かない
 
 **VPCへの配置は関係にしない**
 
