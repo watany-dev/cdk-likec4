@@ -1585,7 +1585,7 @@ describe("generator invariants", () => {
     });
   });
 
-  it("INV-15: alarms and their relations stay out of each module's default view and the index, and fill one view of their own with what their actions reach, which exists only when there are alarms", async () => {
+  it("INV-15: alarms, dashboards and their relations stay out of each module's default view and the index, and fill one view of their own with what their actions and metrics reach, which exists only when there are alarms or dashboards", async () => {
     const numRuns = Math.ceil((fc.readConfigureGlobal().numRuns ?? 100) / 10);
     const listArb = fc.uniqueArray(
       fc.record({
@@ -1620,10 +1620,12 @@ describe("generator invariants", () => {
       fc.asyncProperty(listArb, async (list) => {
         const stacks = [...new Set(list.map(({ stack }) => stack))].sort();
         const stackOf = (name: string) => list.find((other) => other.name === name)?.stack;
+        const watches = (type: string) =>
+          type.endsWith("Alarm") || type === "AWS::CloudWatch::Dashboard";
         const isAlarm = (name: string) =>
-          list.find((other) => other.name === name)?.type.endsWith("Alarm") === true;
+          watches(list.find((other) => other.name === name)?.type ?? "");
         const actionOf = ({ name, type, action }: (typeof list)[number]) =>
-          type.endsWith("Alarm") && action !== name && action !== undefined && stackOf(action)
+          watches(type) && action !== name && action !== undefined && stackOf(action)
             ? action
             : undefined;
         const keyOf = ({ name, type, action }: (typeof list)[number]) =>
@@ -1645,7 +1647,13 @@ describe("generator invariants", () => {
                 const key = keyOf(resource);
                 const properties =
                   action !== undefined
-                    ? { AlarmActions: [refTo(action)] }
+                    ? resource.type === "AWS::CloudWatch::Dashboard"
+                      ? {
+                          DashboardBody: {
+                            "Fn::Join": ["", ['{"metrics":["', refTo(action), '"]}']],
+                          },
+                        }
+                      : { AlarmActions: [refTo(action)] }
                     : key !== undefined
                       ? { KmsMasterKeyId: refTo(key) }
                       : undefined;
@@ -1685,7 +1693,7 @@ describe("generator invariants", () => {
           const ids = (alarm: boolean, stack?: string) =>
             list
               .filter((resource) => stack === undefined || resource.stack === stack)
-              .filter(({ type }) => type.endsWith("Alarm") === alarm)
+              .filter(({ type }) => watches(type) === alarm)
               .map(({ name, stack: own }) => `${toId(own)}.${toId(name)}`)
               .sort();
           const keyed = list.flatMap((resource) => {

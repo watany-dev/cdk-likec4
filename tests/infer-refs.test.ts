@@ -391,6 +391,83 @@ describe("property reference inference", () => {
     expect(warnings).toEqual([]);
   });
 
+  it("points a dashboard once at each element its body's metrics and alarm widgets name", () => {
+    const fn: TestResource = { type: "AWS::Lambda::Function", path: "Fn/Resource" };
+    const { edges, warnings } = infer({
+      Fn: fn,
+      Table: { type: "AWS::DynamoDB::Table", path: "Table/Resource" },
+      Errors: {
+        type: "AWS::CloudWatch::Alarm",
+        path: "Errors/Resource",
+        properties: { Dimensions: [{ Name: "FunctionName", Value: { Ref: "Fn" } }] },
+      },
+      Board: {
+        type: "AWS::CloudWatch::Dashboard",
+        path: "Board/Resource",
+        properties: {
+          DashboardBody: {
+            "Fn::Join": [
+              "",
+              [
+                '{"widgets":[{"properties":{"region":"',
+                { Ref: "AWS::Region" },
+                '","metrics":[["AWS/Lambda","Errors","FunctionName","',
+                { Ref: "Fn" },
+                '"],["AWS/Lambda","Duration","FunctionName","',
+                { Ref: "Fn" },
+                '"],["AWS/DynamoDB","ConsumedReadCapacityUnits","TableName","',
+                { Ref: "Table" },
+                '"]]}},{"properties":{"annotations":{"alarms":["',
+                { "Fn::GetAtt": ["Errors", "Arn"] },
+                '"]}}}]}',
+              ],
+            ],
+          },
+        },
+      },
+      Empty: {
+        type: "AWS::CloudWatch::Dashboard",
+        path: "Empty/Resource",
+        properties: { DashboardBody: '{"widgets":[]}' },
+      },
+    });
+    expect(edges).toEqual([
+      ref("monitor", "Board", "Fn", "Board: AWS::CloudWatch::Dashboard"),
+      ref("monitor", "Board", "Table", "Board: AWS::CloudWatch::Dashboard"),
+      ref("monitor", "Board", "Errors", "Board: AWS::CloudWatch::Dashboard"),
+      ref("monitor", "Errors", "Fn", "Errors: AWS::CloudWatch::Alarm"),
+    ]);
+    expect(warnings).toEqual([]);
+  });
+
+  it("points a dashboard at what another stack exports, in the alarms view only", () => {
+    const { model, warnings } = generate(
+      multiStackAssembly({
+        Data: {
+          resources: { Orders: { type: "AWS::DynamoDB::Table", path: "Orders/Resource" } },
+          outputs: { OrdersName: { Value: { Ref: "Orders" }, Export: { Name: "Data:Orders" } } },
+        },
+        Api: {
+          resources: {
+            Board: {
+              type: "AWS::CloudWatch::Dashboard",
+              path: "Board/Resource",
+              properties: {
+                DashboardBody: {
+                  "Fn::Join": ["", ['{"metrics":["', { "Fn::ImportValue": "Data:Orders" }, '"]}']],
+                },
+              },
+            },
+          },
+        },
+      }),
+    );
+    expect(model).toContain("    board = alarm 'Board' {");
+    expect(model).toContain("  api.board -[monitor]-> data.orders {");
+    expect(model).toContain("  view alarms {");
+    expect(warnings).toEqual([]);
+  });
+
   it("points a trail at its bucket and key", () => {
     const { edges, warnings } = infer({
       Key: key,
