@@ -528,3 +528,71 @@ describe("fold: custom_resources.Provider", () => {
     ]);
   });
 });
+
+describe("fold: the Assets of CDK Pipelines", () => {
+  const PIPELINES = "aws-cdk-lib.pipelines.CodePipeline";
+  const project = (path: string): TestResource => ({ type: "AWS::CodeBuild::Project", path });
+  const pipeline = {
+    Pipeline: { type: "AWS::CodePipeline::Pipeline", path: "P/Pipeline/Resource" },
+    SelfMutation: project("P/UpdatePipeline/SelfMutation/Resource"),
+    Docker: project("P/Assets/DockerAsset1/Resource"),
+    File1: project("P/Assets/FileAsset1/Resource"),
+    File2: project("P/Assets/FileAsset2/Resource"),
+    FileRole: { type: "AWS::IAM::Role", path: "P/Assets/FileRole/Resource" },
+  } satisfies Record<string, TestResource>;
+
+  it("folds every asset project into one element and leaves SelfMutation its own", () => {
+    expect(folded(pipeline, { P: PIPELINES })).toEqual({
+      stackPath: "S",
+      elements: [
+        {
+          path: "P/Assets",
+          kind: "devtools",
+          cfnTypes: ["AWS::CodeBuild::Project", "AWS::IAM::Role"],
+        },
+        { path: "P/Pipeline", kind: "devtools", cfnTypes: ["AWS::CodePipeline::Pipeline"] },
+        {
+          path: "P/UpdatePipeline/SelfMutation",
+          kind: "devtools",
+          cfnTypes: ["AWS::CodeBuild::Project"],
+        },
+      ],
+      absorbedBy: {
+        Docker: "P/Assets",
+        File1: "P/Assets",
+        File2: "P/Assets",
+        FileRole: "P/Assets",
+        Pipeline: "P/Pipeline",
+        SelfMutation: "P/UpdatePipeline/SelfMutation",
+      },
+    });
+  });
+
+  it("splits an Assets construct below a construct of another fqn, and the pipeline's other constructs", () => {
+    const paths = (fqns: Record<string, string>) =>
+      folded(pipeline, fqns).elements.map((element) => element.path);
+    const split = [
+      "P/Assets/DockerAsset1",
+      "P/Assets/FileAsset1",
+      "P/Assets/FileAsset2",
+      "P/Pipeline",
+      "P/UpdatePipeline/SelfMutation",
+    ];
+    expect(paths({ P: "constructs.Construct" })).toEqual(split);
+    expect(paths({ "P/Assets": PIPELINES })).toEqual(split);
+  });
+
+  it("is no element when only auxiliary resources are below it, and yields to an outer element", () => {
+    expect(
+      folded(
+        { Role: { type: "AWS::IAM::Role", path: "P/Assets/FileRole/Resource" } },
+        { P: PIPELINES },
+      ),
+    ).toEqual({ stackPath: "S", elements: [], absorbedBy: {} });
+    const outer = folded(
+      { ...pipeline, Main: { type: "AWS::SQS::Queue", path: "P/Resource" } },
+      { P: PIPELINES },
+    );
+    expect(outer.elements.map((element) => [element.path, element.kind])).toEqual([["P", "queue"]]);
+  });
+});

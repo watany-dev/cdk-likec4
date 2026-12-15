@@ -153,6 +153,25 @@ describe("generator invariants", () => {
     );
   });
 
+  it("INV-53: the Assets of CDK Pipelines with a non-auxiliary resource below it are never split", () => {
+    const below = fc.constantFrom("A", "Assets", "Resource", "Default");
+    const pathArb = (max: number) =>
+      fc.array(below, { minLength: 1, maxLength: max }).map((s) => s.join("/"));
+    fc.assert(
+      fc.property(
+        fc.uniqueArray(fc.record({ path: pathArb(4), type }), {
+          selector: (resource) => resource.path,
+          maxLength: 12,
+        }),
+        fc.uniqueArray(pathArb(2), { maxLength: 2 }),
+        (list, pipelines) => {
+          const folded = foldPlaced(list, undefined, [], pipelines);
+          expect(foldViolations(list, folded, [], pipelines)).toEqual([]);
+        },
+      ),
+    );
+  });
+
   it("INV-17: an element's icon comes from the resource that decides its kind, and model.c4 writes exactly that icon", () => {
     fc.assert(
       fc.property(resourcesArb, providersArb, (list, providers) => {

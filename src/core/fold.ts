@@ -1,6 +1,12 @@
 import { constructPath } from "./ir.js";
 import type { ConstructPath, Model, Node } from "./ir.js";
-import { iconOf, isAuxiliary, kindOf, UNSPLIT_CONSTRUCT_FQNS } from "./registry.js";
+import {
+  iconOf,
+  isAuxiliary,
+  kindOf,
+  UNSPLIT_CHILDREN,
+  UNSPLIT_CONSTRUCT_FQNS,
+} from "./registry.js";
 import type { ElementKind, Icon } from "./registry.js";
 
 export const PRIMARY_CHILD_IDS: readonly string[] = ["Resource", "Default"];
@@ -60,9 +66,18 @@ export function fold(model: Model): Folded {
     }
     return undefined;
   };
+  const fqnOf = new Map(model.nodes.map((node) => [node.id, node.fqn]));
+  const isUnsplit = (node: Node) =>
+    (node.fqn !== undefined && UNSPLIT_CONSTRUCT_FQNS.includes(node.fqn)) ||
+    UNSPLIT_CHILDREN.some(
+      ([parentFqn, id]) =>
+        node.parent !== undefined &&
+        node.id === `${node.parent}/${id}` &&
+        fqnOf.get(node.parent) === parentFqn,
+    );
   const unsplit = new Set(
     model.nodes
-      .filter((node) => node.fqn !== undefined && UNSPLIT_CONSTRUCT_FQNS.includes(node.fqn))
+      .filter(isUnsplit)
       .map((node) => node.id.slice(prefix.length))
       .filter((path) =>
         resources.some(
