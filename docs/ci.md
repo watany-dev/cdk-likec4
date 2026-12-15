@@ -14,6 +14,7 @@
 Actions は commit SHA 固定、checkout の資格情報永続化は無効。
 AWS 認証・デプロイ・CloudFormation API 呼び出し・外部クラウドへの図 publish は不要。
 Dependabot は npm ルート、npm formal、github-actions を週次更新する。
+ci.yml と diagram.yml は lock の likec4 で検証するので、新しい LikeC4 の破壊的変更は compat.yml が週次で見つける。失敗はスケジュール実行の失敗として GitHub が cron を最後に変えた人に通知する（issue は作らず、権限は contents:read のまま）。対応範囲（peerDependency の `^1.61.1`）を変えるときは README と spec 9章も直す。
 Vite+ 関連は group 化するが、core alias / Vitest pin の整合性は更新 PR で人間も確認する。
 
 ## ローカルで同じ検証
