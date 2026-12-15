@@ -1,0 +1,43 @@
+name: compat
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "41 3 * * 1"
+permissions: {}
+concurrency:
+  group: compat-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  # lock の likec4 だけを使う ci.yml と diagram.yml では、新しい LikeC4 での破壊的変更に気づけない。
+  # 最新版に差し替え、check が使う LikeC4 の API（npm test の cli・パーステスト）と全 fixture の validate を回す。
+  # 失敗の通知は、スケジュール実行の失敗を cron を最後に変えた人へ送る GitHub の既定に任せる。
+  likec4-latest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      AWS_EC2_METADATA_DISABLED: "true"
+      FC_RUNS: "100"
+      FC_SEED: "42"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Prepare temporary storage
+        run: |
+          echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
+          echo "npm_config_cache=$RUNNER_TEMP/npm-cache" >> "$GITHUB_ENV"
+      - run: npm ci
+      # package.json と lock は変えず、node_modules の likec4 だけを最新版にする
+      - run: npm install --no-save --no-audit --no-fund likec4@latest
+      - name: Show the likec4 version
+        run: |
+          locked=$(node -p "require('./package-lock.json').packages['node_modules/likec4'].version")
+          echo "likec4 ${locked} (lock) -> $(npx --no-install likec4 --version) (latest)" | tee -a "$GITHUB_STEP_SUMMARY"
+      - run: npm test
+      - run: npm run diagram:validate
