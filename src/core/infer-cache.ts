@@ -20,18 +20,20 @@ function literals(stack: readonly ResolvedTemplate[], type: string, property: st
   );
 }
 
-/**
- * A pull through cache rule caches its upstream into every repository named `<prefix>/...` in the
- * registry. Matched within one stack, and only where exactly one rule's namespace holds the name.
- */
+const holds = (prefix: string, name: string) =>
+  name.startsWith(prefix.endsWith("/") ? prefix : `${prefix}/`);
+
+function soleNamespaceOwner(rules: readonly Named[], repository: string): Named | undefined {
+  const [rule, ...others] = rules.filter(({ name }) => holds(name, repository));
+  return others.length === 0 ? rule : undefined;
+}
+
 export function inferPullThroughCache(stack: readonly ResolvedTemplate[]): InferResult {
   const rules = literals(stack, "AWS::ECR::PullThroughCacheRule", "EcrRepositoryPrefix");
   const edges = literals(stack, "AWS::ECR::Repository", "RepositoryName").flatMap(
     (repository): Edge[] => {
-      const [rule, ...others] = rules.filter(({ name }) =>
-        repository.name.startsWith(name.endsWith("/") ? name : `${name}/`),
-      );
-      return rule === undefined || others.length > 0
+      const rule = soleNamespaceOwner(rules, repository.name);
+      return rule === undefined
         ? []
         : [
             {
