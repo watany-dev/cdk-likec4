@@ -62,6 +62,7 @@ export interface Edge {
     | "env"
     | "ref"
     | "metric"
+    | "cache"
     | "pipeline"
     | "product"
     | "service-token"

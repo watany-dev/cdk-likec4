@@ -12,7 +12,7 @@ export interface PlacedResource {
 }
 
 export interface Violation {
-  readonly inv: "INV-7" | "INV-10" | "INV-26" | "INV-53";
+  readonly inv: "INV-7" | "INV-10" | "INV-26" | "INV-54";
   readonly message: string;
 }
 
@@ -66,7 +66,7 @@ export function foldViolations(
   const inv7 = (message: string) => violations.push({ inv: "INV-7", message });
   const inv10 = (message: string) => violations.push({ inv: "INV-10", message });
   const inv26 = (message: string) => violations.push({ inv: "INV-26", message });
-  const inv53 = (message: string) => violations.push({ inv: "INV-53", message });
+  const inv54 = (message: string) => violations.push({ inv: "INV-54", message });
   const name = (resource: PlacedResource, i: number) =>
     `R${i} (${resource.type} at ${resource.path})`;
   const paths: string[] = folded.elements.map((element) => element.path);
@@ -133,7 +133,7 @@ export function foldViolations(
   );
   for (const construct of assets)
     if (!paths.some((path) => covers(path, construct)))
-      inv53(
+      inv54(
         `Assets ${construct} of CDK Pipelines has a non-auxiliary resource, but no element is it or an ancestor`,
       );
   const placed = new Map(resources.map((resource) => [resource.path, resource]));

@@ -71,8 +71,7 @@ export function fold(model: Model): Folded {
     UNSPLIT_CONSTRUCT_FQNS.includes(node.fqn as string) ||
     UNSPLIT_CHILDREN.some(
       ([parentFqn, id]) =>
-        node.id === `${node.parent}/${id}` &&
-        fqnOf.get(node.parent as ConstructPath) === parentFqn,
+        node.id === `${node.parent}/${id}` && fqnOf.get(node.parent as ConstructPath) === parentFqn,
     );
   const unsplit = new Set(
     model.nodes
