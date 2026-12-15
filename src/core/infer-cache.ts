@@ -25,15 +25,13 @@ function literals(stack: readonly ResolvedTemplate[], type: string, property: st
  * registry. Matched within one stack, and only where exactly one rule's namespace holds the name.
  */
 export function inferPullThroughCache(stack: readonly ResolvedTemplate[]): InferResult {
-  const rules = literals(stack, "AWS::ECR::PullThroughCacheRule", "EcrRepositoryPrefix").filter(
-    ({ name }) => name !== "ROOT",
-  );
+  const rules = literals(stack, "AWS::ECR::PullThroughCacheRule", "EcrRepositoryPrefix");
   const edges = literals(stack, "AWS::ECR::Repository", "RepositoryName").flatMap(
     (repository): Edge[] => {
       const [rule, ...others] = rules.filter(({ name }) =>
         repository.name.startsWith(name.endsWith("/") ? name : `${name}/`),
       );
-      return rule === undefined || others.length > 0 || rule.element === repository.element
+      return rule === undefined || others.length > 0
         ? []
         : [
             {

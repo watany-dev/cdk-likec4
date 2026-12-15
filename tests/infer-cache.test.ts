@@ -21,6 +21,11 @@ describe("pull through cache inference", () => {
     const { model, warnings } = generate(
       assembly({
         Rule: rule("Rule", "app-cache"),
+        Public: {
+          type: "AWS::ECR::PublicRepository",
+          path: "Public/Resource",
+          properties: { RepositoryName: "app-cache/public" },
+        },
         Httpd: repository("Httpd/Resource", "app-cache/docker/library/httpd"),
         Nginx: repository("Nginx/Resource", "app-cache/nginx"),
         Other: repository("Other/Resource", "app-cache-2/nginx"),
@@ -57,11 +62,20 @@ describe("pull through cache inference", () => {
   it("reads a trailing slash and a multi-level prefix as ECR does", () => {
     const { model } = generate(
       assembly({
-        Rule: rule("Rule", "team/cache/"),
+        Cache: rule("Cache", "team/cache/"),
         Repo: repository("Repo/Resource", "team/cache/app"),
       }),
     );
-    expect(relations(model).map(({ from, to }) => [from, to])).toEqual([["rule", "repo"]]);
+    expect(relations(model).map(({ from, to, evidence }) => [from, to, evidence])).toEqual([
+      [
+        "cache",
+        "repo",
+        [
+          "Cache: AWS::ECR::PullThroughCacheRule EcrRepositoryPrefix team/cache/",
+          "Repo: AWS::ECR::Repository RepositoryName team/cache/app",
+        ],
+      ],
+    ]);
   });
 
   it("leaves ROOT, intrinsic prefixes and intrinsic names unlinked", () => {
