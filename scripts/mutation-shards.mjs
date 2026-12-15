@@ -1,22 +1,40 @@
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-// mutation.yml の matrix で src を分ける表。mutant 数（2026-12 時点、計4414）がほぼ均等になるように並べる。
+// mutation.yml の matrix で src を分ける表。mutant 数（2026-12-14 時点、計6897）がほぼ均等になるように並べる。
 // 表にないファイルは最後の shard に入るので、src にファイルを足しても測り漏れない。
 // shard を足し引きしたら mutation.yml の matrix.shard も揃える（merge が数の違いを検出する）。
 export const SHARDS = [
   ["src/core/registry.ts"],
-  ["src/core/emit.ts", "src/core/cross-stack.ts"],
-  ["src/core/infer-iam.ts", "src/core/attach.ts", "src/core/iam-actions.ts"],
-  ["src/core/assembly.ts", "src/core/extract.ts", "src/core/unspecific.ts", "src/core/errors.ts"],
+  ["src/core/emit.ts"],
+  ["src/core/infer-iam.ts"],
+  ["src/core/config.ts", "src/core/names.ts", "src/core/fold.ts", "src/core/infer-events.ts"],
+  ["src/core/attach.ts", "src/core/infer-ends.ts", "src/core/infer-network.ts"],
   [
-    "src/core/index.ts",
-    "src/core/internal.ts",
-    "src/core/infer-deploy.ts",
+    "src/core/infer-placement.ts",
     "src/core/infer-refs.ts",
     "src/core/kms-alias.ts",
+    "src/core/infer-integrations.ts",
   ],
-  [],
+  ["src/core/explain.ts", "src/core/nearest.ts", "src/core/one-line.ts", "src/cli/read-model.ts"],
+  ["src/core/index.ts", "src/core/unspecific.ts", "src/cli/load.ts", "src/cli/write.ts"],
+  ["src/core/assembly.ts", "src/core/infer-metrics.ts", "src/core/ir.ts", "src/core/mask.ts"],
+  ["src/core/extract.ts", "src/cli/main.ts", "src/cli/load-config.ts", "src/core/diff.ts"],
+  [
+    "src/core/naming.ts",
+    "src/core/infer-deploy.ts",
+    "src/core/internals.ts",
+    "src/core/compare.ts",
+    "src/core/iam-actions.ts",
+    "src/index.ts",
+  ],
+  [
+    "src/core/internal.ts",
+    "src/core/cross-stack.ts",
+    "src/core/custom-resources.ts",
+    "src/cli/validate-workspace.ts",
+    "src/core/errors.ts",
+  ],
 ];
 
 const UNDETECTED = new Set(["Survived", "NoCoverage"]);
