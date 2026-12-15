@@ -1119,10 +1119,17 @@ describe("generator invariants", () => {
         const model = await workspace.computedModel();
         for (const relation of model.relationships()) {
           const metadata = relation.getMetadata();
+          const evidence = [metadata.evidence].flat();
+          // An EventBridge rule's event pattern names its source by type (INV-53).
+          const byPattern =
+            metadata.via === "event-source" &&
+            evidence.some((each) => / source aws\./.test(String(each)));
           expect(metadata.confidence).toBe(
-            ["security-group", "metric"].includes(metadata.via as string) ? "medium" : "high",
+            ["security-group", "metric"].includes(metadata.via as string) || byPattern
+              ? "medium"
+              : "high",
           );
-          expect([metadata.evidence].flat().length).toBeGreaterThan(0);
+          expect(evidence.length).toBeGreaterThan(0);
           if (metadata.via === "iam") {
             expect(relation.source.kind).toMatch(/^(function|ecs|service)$/);
           } else {

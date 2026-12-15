@@ -3,10 +3,16 @@ import type { App } from "aws-cdk-lib";
 import { Trail } from "aws-cdk-lib/aws-cloudtrail";
 import { Alarm, ComparisonOperator } from "aws-cdk-lib/aws-cloudwatch";
 import { SnsAction } from "aws-cdk-lib/aws-cloudwatch-actions";
+import { Rule } from "aws-cdk-lib/aws-events";
+import { SnsTopic } from "aws-cdk-lib/aws-events-targets";
+import { CfnDetector } from "aws-cdk-lib/aws-guardduty";
 import { FilterPattern, LogGroup, MetricFilter, RetentionDays } from "aws-cdk-lib/aws-logs";
 import { Topic } from "aws-cdk-lib/aws-sns";
 
-/** A trail that writes to a log group, metric filters on it, alarms on their metrics, and a topic. */
+/**
+ * A trail that writes to a log group, metric filters on it, alarms on their metrics, a GuardDuty
+ * detector whose findings a rule sends, and the topic they all notify.
+ */
 export function defineApp(app: App): void {
   const stack = new Stack(app, "AuditDetection");
   const logGroup = new LogGroup(stack, "TrailLogs", { retention: RetentionDays.THREE_MONTHS });
@@ -31,4 +37,9 @@ export function defineApp(app: App): void {
       comparisonOperator: ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
     }).addAlarmAction(new SnsAction(alerts));
   }
+  new CfnDetector(stack, "Detector", { enable: true });
+  new Rule(stack, "FindingsRule", {
+    eventPattern: { source: ["aws.guardduty"], detailType: ["GuardDuty Finding"] },
+    targets: [new SnsTopic(alerts)],
+  });
 }
