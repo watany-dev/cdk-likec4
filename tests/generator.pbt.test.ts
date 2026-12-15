@@ -432,14 +432,13 @@ describe("generator invariants", () => {
         fc.array(patternRuleArb, { minLength: 1, maxLength: 3 }),
         (emitters, rules) => {
           const resources: Record<string, TestResource> = {};
-          // The first emitter of a slot is its element's primary resource; later ones fold into it.
-          const filled = new Set<number>();
+          const primaryTaken = new Set<number>();
           emitters.forEach(({ source, slot }, i) => {
             resources[`Em${i}`] = {
               type: EMITTER_TYPES[source] as string,
-              path: filled.has(slot) ? `E${slot}/Em${i}` : `E${slot}/Resource`,
+              path: primaryTaken.has(slot) ? `E${slot}/Em${i}` : `E${slot}/Resource`,
             };
-            filled.add(slot);
+            primaryTaken.add(slot);
           });
           const expected = new Map<string, string[]>();
           rules.forEach((rule, j) => {
@@ -460,7 +459,7 @@ describe("generator invariants", () => {
             const to =
               rule.slot === undefined
                 ? id
-                : filled.has(rule.slot)
+                : primaryTaken.has(rule.slot)
                   ? `E${rule.slot}`
                   : `E${rule.slot}/${id}`;
             if (rule.bus === "audit") return;
@@ -1182,7 +1181,6 @@ describe("generator invariants", () => {
         for (const relation of model.relationships()) {
           const metadata = relation.getMetadata();
           const evidence = [metadata.evidence].flat();
-          // An EventBridge rule's event pattern names its source by type (INV-55).
           const byPattern =
             metadata.via === "event-source" &&
             evidence.some((each) => / source aws\./.test(String(each)));

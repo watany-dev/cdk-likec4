@@ -59,8 +59,7 @@ export function inferEvents(
   );
 }
 
-/** `EventPattern.source` of an AWS service → the CloudFormation types that emit its events. */
-const EVENT_PATTERN_SOURCES: Readonly<Record<string, readonly string[]>> = {
+const EMITTER_TYPES_BY_SOURCE: Readonly<Record<string, readonly string[]>> = {
   "aws.guardduty": ["AWS::GuardDuty::Detector"],
   "aws.securityhub": ["AWS::SecurityHub::Hub"],
 };
@@ -68,10 +67,6 @@ const EVENT_PATTERN_SOURCES: Readonly<Record<string, readonly string[]>> = {
 /** The `detail-type` of the events that CloudTrail, not the resource, sends for API calls. */
 const CLOUDTRAIL_API_CALL = "AWS API Call via CloudTrail";
 
-/**
- * Relations to each rule on the default bus from the one element of the stack (its nested stacks
- * included) that emits the events of a service its `EventPattern.source` names.
- */
 export function inferEventPatterns(stack: readonly ResolvedTemplate[]): InferResult {
   const edges = new Map<string, Edge>();
   for (const { resource: rule, element: to } of placed(stack, "AWS::Events::Rule")) {
@@ -81,7 +76,7 @@ export function inferEventPatterns(stack: readonly ResolvedTemplate[]): InferRes
     if (detailTypes.length > 0 && detailTypes.every((each) => each === CLOUDTRAIL_API_CALL))
       continue;
     const sources = at(rule, "EventPattern.source").values;
-    for (const [source, types] of Object.entries(EVENT_PATTERN_SOURCES)) {
+    for (const [source, types] of Object.entries(EMITTER_TYPES_BY_SOURCE)) {
       if (!sources.includes(source)) continue;
       const emitters = types.flatMap((type) => placed(stack, type));
       const [from, ...others] = new Set(emitters.map(({ element }) => element));

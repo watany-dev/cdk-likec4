@@ -392,7 +392,7 @@ TargetGroup とパラメータグループ・オプショングループは、1�
   - `AWS::Events::Rule`: ルール自身 → `Targets[].Arn`。`DeadLetterConfig` と `RoleArn` は端点にしない
 - 根拠は `<logicalId>: <CloudFormationの型>`。同じ両端の根拠は1本の関係にまとめる
 - 端点がスタック外なら警告して飛ばす。警告にはプロパティ名だけを出し、値(メールアドレスやARN)は出さない。宛先を書いていないバケットとルールは警告しない
-- `AWS::Events::Rule` の `EventPattern.source` がAWSのサービスを指すときは、そのサービスのイベントを出す要素 → ルールの関係も作る。表は `src/core/infer-events.ts` の `EVENT_PATTERN_SOURCES` で、`aws.guardduty` → `AWS::GuardDuty::Detector`、`aws.securityhub` → `AWS::SecurityHub::Hub` の2行。ルールと同じスタック(NestedStackを含む)で表の型のリソースが入る要素がちょうど1つで、ルール自身の要素でないときだけ、その要素 → ルールの要素を kind `trigger`、via `event-source` で結ぶ。テンプレートの参照でなく型の対応から決めるので、確度はmedium
+- `AWS::Events::Rule` の `EventPattern.source` がAWSのサービスを指すときは、そのサービスのイベントを出す要素 → ルールの関係も作る。表は `src/core/infer-events.ts` の `EMITTER_TYPES_BY_SOURCE` で、`aws.guardduty` → `AWS::GuardDuty::Detector`、`aws.securityhub` → `AWS::SecurityHub::Hub` の2行。ルールと同じスタック(NestedStackを含む)で表の型のリソースが入る要素がちょうど1つで、ルール自身の要素でないときだけ、その要素 → ルールの要素を kind `trigger`、via `event-source` で結ぶ。テンプレートの参照でなく型の対応から決めるので、確度はmedium
   - `source` はリテラルの文字列(1つの文字列か、配列の要素)だけを読む。`prefix`・`anything-but` などの条件は読まない
   - 根拠は `<ルールのlogicalId>: AWS::Events::Rule` と、合ったリソースごとの `<logicalId>: <型> source <source>`。同じ両端の根拠は1本の関係にまとめて辞書順に並べる
   - `EventBusName` が `default` 以外のルール(AWSのサービスのイベントは既定のバスにだけ届く)、`detail-type` がすべて `AWS API Call via CloudTrail` のルール(そのイベントはCloudTrailが出し、DetectorやHubは出さない)、表にない `source`(`aws.ec2`・`aws.health` など)、表の型の要素が0か2つ以上のときは、関係も警告も作らない
