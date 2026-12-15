@@ -589,6 +589,11 @@ views {
 - `ProductStack`(5章)ごとに、`module` の直下に kind `module` の製品テンプレートの箱を置き、配下の要素はその中に書く。箱のIDは `ProductStack` のスタック相対のconstruct pathから、中の要素のIDは `ProductStack` からの相対パスから作る(`baselineProduct = module 'BaselineProduct'` の中の `detectionAlarmTopic`。`<module>.<箱>.<要素>` で参照する)。箱のタイトルは `ProductStack` のconstruct ID、`description` は親のパス(あれば)、metadataは `cdkPath` だけ。中の要素のタイトルと `description` は箱がないときと同じ。要素と箱は module の中でIDの辞書順に並べる。module の中の関係は `<箱>.<要素>` で書く
   - 枠と違ってIDが変わるが、製品から中身への矢印を1本にするには、矢印の先になる要素が要るため。手書きファイルが中身を参照していれば、`check` がIDの変化を検出する
   - LikeC4 は要素の箱の中に `group` を描かないので、箱の中の要素は枠に分けない(construct path は `description` に残る)。moduleのビューは箱を1つの要素として枠に入れ、`include *` の後に `include <module>.<箱>.*` を足して中身を描く(kind `internal` を外す `where` も同じく付ける)。`alarms`・`encryption`・`internals` のビュー、moduleのビューの `exclude` は、`<module>.*` の行ごとに `<module>.<箱>.*` の行を続ける
+- 要素のビュー(`index`、moduleのビュー、`alarms`・`encryption`・`internals`)の最後に `autoLayout TopBottom 90 50` を書く(行の間隔90px、箱の間隔50px。LikeC4の既定は120pxと110px)。CDKの図は矢印が2〜3段と浅く、箱が増えても行は増えずに横1行が伸びるため(#147)。デプロイビューは変えない
+  - その前に、横に長い行を2行に分ける `rank` を書く(INV-52)。LikeC4がそのビューに描く葉の箱(中に箱を描かない箱)と、その間の矢印から、矢印のある箱を矢印をたどる最長の段数で行に分ける(循環する箱は同じ行)。最上行か、最上行より下の最下行が5箱以上なら、多い方(同数なら最上行)の行のIDの辞書順で後半を、最上行なら `rank sink`、最下行なら `rank source` で反対の端へ移す。IDは `<module>.<要素>` の形で1行1つ書く。生成時にレイアウトは計算しない
+  - どの箱を描くかは、生成時にLikeC4の規則をなぞって決める。別のmoduleの要素はそのmoduleの箱として描き、そのmoduleはビューのmoduleの要素の関係でだけ入る(ビューのmoduleに要素が残らないときはスタック自身の関係でも入る)。`exclude` で外した要素の関係は描かず、`where` で外した要素(`internal`)の関係は、それを入れた箱への矢印として描く。fixtureの期待図とランダムなモデルで、LikeC4が計算したビューの箱と矢印に当てた結果と照合する
+  - `_` と数字で始まる段を含むIDはLikeC4が `rank` の中で解決できないので、移す箱から外す。3行以上には分けない(LikeC4のDSLでは見えない辺を書けない)
+  - LikeC4 1.61のレイアウトは、moduleの箱や枠(`group`)の中の箱には `rank` を効かせない。moduleのビューと `internals` では箱は移らない(`rank` があると配置は変わる)
 - `module.child` のような点区切りの参照は、`_` と数字で始まるID(`_1abc`)を解決できない。手書きファイルからそのような要素を参照する場合はconstructの名前を変える。スタックをまたぐ関係の端点がそのようなIDになる場合は、生成時に原因と直し方を示して終了コード2で止める
 - 環境変数の値、account ID、時刻、絶対パスは出力しない。construct IDやARNに含まれる12桁の数字はaccount IDとみなしてマスクする
 
