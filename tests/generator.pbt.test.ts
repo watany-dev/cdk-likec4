@@ -9,7 +9,7 @@ import { FIXTURE_NAMES } from "../fixtures/fixtures.js";
 import { loadAssembly } from "../src/cli/load.js";
 import { RESERVED_IDS, toId } from "../src/core/naming.js";
 import { InputError } from "../src/core/errors.js";
-import { inferEvents } from "../src/core/infer-events.js";
+import { inferEventPatterns, inferEvents } from "../src/core/infer-events.js";
 import { inferIntegrations } from "../src/core/infer-integrations.js";
 import { inferNetwork } from "../src/core/infer-network.js";
 import { inferIam, kindFor, POLLERS, referencedIds } from "../src/core/infer-iam.js";
@@ -405,6 +405,108 @@ describe("generator invariants", () => {
         expect(warnings).toHaveLength(outside);
         for (const warning of warnings) expect(warning).not.toMatch(/arn:|\d{12}/);
       }),
+    );
+  });
+
+  const EMITTER_TYPES: Readonly<Record<string, string>> = {
+    "aws.guardduty": "AWS::GuardDuty::Detector",
+    "aws.securityhub": "AWS::SecurityHub::Hub",
+  };
+  const CLOUDTRAIL_API_CALL = "AWS API Call via CloudTrail";
+  const emitterArb = fc.record({
+    source: fc.constantFrom(...Object.keys(EMITTER_TYPES)),
+    slot: fc.nat(2),
+  });
+  const patternRuleArb = fc.record({
+    sources: fc.subarray<Json>([...Object.keys(EMITTER_TYPES), "aws.health", { prefix: "aws." }]),
+    oneString: fc.boolean(),
+    bus: fc.constantFrom(undefined, "default", "audit"),
+    detailTypes: fc.subarray(["GuardDuty Finding", CLOUDTRAIL_API_CALL]),
+    slot: fc.option(fc.nat(2), { nil: undefined }),
+  });
+
+  it("INV-55: a rule on the default bus whose EventPattern.source names GuardDuty or Security Hub starts at the stack's one element of that service's type, with trigger, medium confidence, evidence and no warning", () => {
+    fc.assert(
+      fc.property(
+        fc.array(emitterArb, { maxLength: 3 }),
+        fc.array(patternRuleArb, { minLength: 1, maxLength: 3 }),
+        (emitters, rules) => {
+          const resources: Record<string, TestResource> = {};
+          const primaryTaken = new Set<number>();
+          emitters.forEach(({ source, slot }, i) => {
+            resources[`Em${i}`] = {
+              type: EMITTER_TYPES[source] as string,
+              path: primaryTaken.has(slot) ? `E${slot}/Em${i}` : `E${slot}/Resource`,
+            };
+            primaryTaken.add(slot);
+          });
+          const expected = new Map<string, string[]>();
+          rules.forEach((rule, j) => {
+            const id = `Rule${j}`;
+            const [only] = rule.sources;
+            resources[id] = {
+              type: "AWS::Events::Rule",
+              path: rule.slot === undefined ? `${id}/Resource` : `E${rule.slot}/${id}/Resource`,
+              properties: {
+                EventPattern: {
+                  source:
+                    rule.oneString && rule.sources.length === 1 ? (only as Json) : rule.sources,
+                  ...(rule.detailTypes.length > 0 ? { "detail-type": rule.detailTypes } : {}),
+                },
+                ...(rule.bus === undefined ? {} : { EventBusName: rule.bus }),
+              },
+            };
+            const to =
+              rule.slot === undefined
+                ? id
+                : primaryTaken.has(rule.slot)
+                  ? `E${rule.slot}`
+                  : `E${rule.slot}/${id}`;
+            if (rule.bus === "audit") return;
+            if (
+              rule.detailTypes.length > 0 &&
+              rule.detailTypes.every((t) => t === CLOUDTRAIL_API_CALL)
+            )
+              return;
+            for (const source of Object.keys(EMITTER_TYPES)) {
+              if (!rule.sources.includes(source)) continue;
+              const matched = emitters.flatMap((each, i) => (each.source === source ? [i] : []));
+              const slots = new Set(matched.map((i) => emitters[i]?.slot));
+              if (slots.size !== 1) continue;
+              const from = `E${[...slots][0]}`;
+              if (from === to) continue;
+              const key = `${from}->${to}`;
+              expected.set(
+                key,
+                [
+                  ...new Set([
+                    ...(expected.get(key) ?? []),
+                    `${id}: AWS::Events::Rule`,
+                    ...matched.map((i) => `Em${i}: ${EMITTER_TYPES[source]} source ${source}`),
+                  ]),
+                ].sort(),
+              );
+            }
+          });
+          const input = assembly(resources);
+          const { template, absorbedBy } = foldOnly(input);
+          const { edges, warnings } = inferEventPatterns([
+            { file: "S.template.json", template, refs: absorbedBy, hidden: new Set() },
+          ]);
+          expect(new Map(edges.map((e) => [`${e.from}->${e.to}`, [...e.evidence]]))).toEqual(
+            expected,
+          );
+          expect(edges).toHaveLength(expected.size);
+          for (const edge of edges)
+            expect(edge).toMatchObject({
+              kind: "trigger",
+              via: "event-source",
+              confidence: "medium",
+            });
+          expect(warnings).toEqual([]);
+          expect(generate(input).warnings).toEqual([]);
+        },
+      ),
     );
   });
 
@@ -1078,10 +1180,16 @@ describe("generator invariants", () => {
         const model = await workspace.computedModel();
         for (const relation of model.relationships()) {
           const metadata = relation.getMetadata();
+          const evidence = [metadata.evidence].flat();
+          const byPattern =
+            metadata.via === "event-source" &&
+            evidence.some((each) => / source aws\./.test(String(each)));
           expect(metadata.confidence).toBe(
-            ["security-group", "metric"].includes(metadata.via as string) ? "medium" : "high",
+            ["security-group", "metric"].includes(metadata.via as string) || byPattern
+              ? "medium"
+              : "high",
           );
-          expect([metadata.evidence].flat().length).toBeGreaterThan(0);
+          expect(evidence.length).toBeGreaterThan(0);
           if (metadata.via === "iam") {
             expect(relation.source.kind).toMatch(/^(function|ecs|service)$/);
           } else {
