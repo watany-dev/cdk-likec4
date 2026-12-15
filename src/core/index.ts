@@ -12,6 +12,7 @@ import { extract, resourcePaths, scopeTemplates, withProducts } from "./extract.
 import { fold } from "./fold.js";
 import type { Element, Folded } from "./fold.js";
 import { inferPipelineActions, inferProductTemplates } from "./infer-deploy.js";
+import { inferPullThroughCache } from "./infer-cache.js";
 import { inferEventPatterns, inferEvents } from "./infer-events.js";
 import { inferIam } from "./infer-iam.js";
 import type { InferResult, LibraryIam } from "./infer-iam.js";
@@ -382,6 +383,7 @@ function build(
     ),
     ...stacks.map(({ uses }) => ({ edges: uses, warnings: [] })),
     ...byStack.map(inferMetrics),
+    ...byStack.map(inferPullThroughCache),
     ...groups.map(({ template, refs, hidden }) => inferNetwork(template, refs, hidden)),
     { edges: actions.flat().filter(({ kind }) => kind !== "deploy"), warnings: [] },
     { edges: stacks.flatMap((each) => each.internals.edges), warnings: [] },

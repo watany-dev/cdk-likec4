@@ -19,6 +19,7 @@ npm i -D cdk-likec4
 ```
 
 `check` が手書きのファイルを読むのに使う [likec4](https://www.npmjs.com/package/likec4) は peerDependency です。npm 7 以降は自動で一緒に入ります。
+対応する likec4 は `^1.61.1`（1.61.1 以上 2 未満）です。生成する `model.c4` は 1.61.1 で確かめ、npm の最新版でも毎週確かめています。
 `--omit=peer` などで入れなかった場合、`gen` は動き、`check` は `npm i -D likec4` を促して終了コード 2 で止まります。
 cdk-likec4 自身は実行時の依存を持たず、`aws-cdk-lib` も読み込みません。
 

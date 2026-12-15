@@ -425,7 +425,7 @@ describe("generator invariants", () => {
     slot: fc.option(fc.nat(2), { nil: undefined }),
   });
 
-  it("INV-53: a rule on the default bus whose EventPattern.source names GuardDuty or Security Hub starts at the stack's one element of that service's type, with trigger, medium confidence, evidence and no warning", () => {
+  it("INV-55: a rule on the default bus whose EventPattern.source names GuardDuty or Security Hub starts at the stack's one element of that service's type, with trigger, medium confidence, evidence and no warning", () => {
     fc.assert(
       fc.property(
         fc.array(emitterArb, { maxLength: 3 }),
@@ -954,6 +954,68 @@ describe("generator invariants", () => {
     );
   });
 
+  it("INV-53: a pull through cache rule writes to each repository that only its literal namespace holds; nothing else, and no warnings", () => {
+    const intrinsic: Json = { "Fn::Join": ["", ["a/", "x"]] };
+    fc.assert(
+      fc.property(
+        fc.array(fc.constantFrom("a", "a/", "a/b", "ab", "ROOT", undefined), { maxLength: 3 }),
+        fc.array(fc.constantFrom("a/x", "a/b/x", "a/b", "a", "ab/x", "b/x", undefined), {
+          maxLength: 4,
+        }),
+        (prefixes, names) => {
+          const segments = (name: string) => name.split("/").filter((part) => part !== "");
+          const holds = (prefix: string, name: string) =>
+            prefix !== "ROOT" &&
+            segments(name).length > segments(prefix).length &&
+            segments(prefix).every((part, index) => segments(name)[index] === part);
+          const resources: Record<string, TestResource> = {};
+          prefixes.forEach((prefix, r) => {
+            resources[`Rule${r}`] = {
+              type: "AWS::ECR::PullThroughCacheRule",
+              path: `Rule${r}`,
+              properties: { EcrRepositoryPrefix: prefix ?? intrinsic },
+            };
+          });
+          const expected = new Map<
+            string,
+            Omit<ReturnType<typeof relations>[number], "from" | "to">
+          >();
+          names.forEach((name, n) => {
+            const id = `Repo${n}`;
+            resources[id] = {
+              type: "AWS::ECR::Repository",
+              path: `${id}/Resource`,
+              properties: { RepositoryName: name ?? intrinsic },
+            };
+            const owners = prefixes.flatMap((prefix, r) =>
+              prefix !== undefined && name !== undefined && holds(prefix, name)
+                ? [{ rule: `Rule${r}`, prefix }]
+                : [],
+            );
+            const [owner, ...others] = owners;
+            if (owner === undefined || others.length > 0 || name === undefined) return;
+            expected.set(`${toId(owner.rule)}->${toId(id)}`, {
+              kind: "write",
+              via: "cache",
+              confidence: "medium",
+              evidence: [
+                `${id}: AWS::ECR::Repository RepositoryName ${name}`,
+                `${owner.rule}: AWS::ECR::PullThroughCacheRule EcrRepositoryPrefix ${owner.prefix}`,
+              ],
+            });
+          });
+          const { model, warnings } = generate(assembly(resources));
+          const found = relations(model);
+          expect(new Map(found.map(({ from, to, ...rest }) => [`${from}->${to}`, rest]))).toEqual(
+            expected,
+          );
+          expect(found).toHaveLength(expected.size);
+          expect(warnings).toEqual([]);
+        },
+      ),
+    );
+  });
+
   /**
    * INV-16 with `Outputs` exports and `Fn::ImportValue`; INV-23 with the same specs written as
    * `crossRegionReferences` writer exports and reader attributes, named by SSM parameter path.
@@ -1120,7 +1182,7 @@ describe("generator invariants", () => {
         for (const relation of model.relationships()) {
           const metadata = relation.getMetadata();
           const evidence = [metadata.evidence].flat();
-          // An EventBridge rule's event pattern names its source by type (INV-53).
+          // An EventBridge rule's event pattern names its source by type (INV-55).
           const byPattern =
             metadata.via === "event-source" &&
             evidence.some((each) => / source aws\./.test(String(each)));
