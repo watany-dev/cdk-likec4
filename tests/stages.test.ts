@@ -1,6 +1,7 @@
 import { BUILD_THE_ARN } from "../src/core/infer-iam.js";
 import { describe, expect, it } from "vite-plus/test";
 import { missingFiles } from "../src/core/assembly.js";
+import { parseConfig } from "../src/core/config.js";
 import { InputError } from "../src/core/errors.js";
 import { explainAssembly, generate } from "../src/core/index.js";
 import type { Json } from "../src/core/ir.js";
@@ -777,6 +778,43 @@ describe("accessories whose Stages disagree (INV-50)", () => {
     expect(staged.model).toContain(
       "        cfnTypes 'AWS::EC2::LaunchTemplate, AWS::EC2::SecurityGroup'",
     );
+  });
+
+  it("stops on an id clash with an accessory that each Stage folds into a different element, until rename separates them", () => {
+    // Each Stage alone folds Sg into its one instance and draws no sg box; together, Sg stays a box
+    // in both, and its id sg is the id of the queue SG that only Dev has (issue #142).
+    const app = (user: string, queue: boolean): TestStack => ({
+      resources: {
+        Sg: { type: "AWS::EC2::SecurityGroup", path: "Sg/Resource" },
+        ...Object.fromEntries(
+          ["A", "B"].map((name): [string, TestResource] => [
+            name,
+            {
+              type: "AWS::EC2::Instance",
+              path: `${name}/Resource`,
+              properties:
+                name === user ? { SecurityGroupIds: [{ "Fn::GetAtt": ["Sg", "GroupId"] }] } : {},
+            },
+          ]),
+        ),
+        ...(queue ? { Q: { type: "AWS::SQS::Queue", path: "SG/Resource" } } : {}),
+      },
+    });
+    const input = stagedAssembly({ Dev: { App: app("A", true) }, Prod: { App: app("B", false) } });
+    for (const [stage, alone] of [
+      ["Dev", app("A", true)],
+      ["Prod", app("B", false)],
+    ] as const)
+      expect(generate(stagedAssembly({ [stage]: { App: alone } })).model).not.toContain(
+        "    sg = security",
+      );
+    expect(() => generate(input)).toThrow(InputError);
+    expect(() => generate(input)).toThrow(
+      /^Constructs App\/SG and App\/Sg both normalize to the LikeC4 id sg\./,
+    );
+    const { model } = generate(input, parseConfig({ rename: { "App/SG": "sgQueue" } }, "config"));
+    expect(model).toContain("    sg = security 'Sg' {");
+    expect(model).toContain("    sgQueue = queue 'SG' {");
   });
 
   it("draws Stages that agree as the Stage-less assembly, folding the target group into its load balancer", () => {

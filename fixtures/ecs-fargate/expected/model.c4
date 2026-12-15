@@ -198,6 +198,7 @@ views {
     }
     include *
     exclude webService
+    autoLayout TopBottom 90 50
   }
 
   deployment view default {

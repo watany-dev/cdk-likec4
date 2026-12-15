@@ -42,6 +42,7 @@ describe("VPC frames", () => {
         "    }",
         "    include *",
         "    exclude s",
+        "    autoLayout TopBottom 90 50",
       ].join("\n"),
     );
   });
@@ -78,6 +79,7 @@ describe("VPC frames", () => {
         "    }",
         "    include *",
         "    exclude s",
+        "    autoLayout TopBottom 90 50",
       ].join("\n"),
     );
   });
@@ -200,6 +202,7 @@ describe("VPC frames", () => {
         "    }",
         "    include *",
         "    exclude s",
+        "    autoLayout TopBottom 90 50",
       ].join("\n"),
     );
   });

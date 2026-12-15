@@ -851,7 +851,7 @@ describe("generator invariants", () => {
     );
   });
 
-  it("INV-52: a pull through cache rule writes to each repository that only its literal namespace holds; nothing else, and no warnings", () => {
+  it("INV-53: a pull through cache rule writes to each repository that only its literal namespace holds; nothing else, and no warnings", () => {
     const intrinsic: Json = { "Fn::Join": ["", ["a/", "x"]] };
     fc.assert(
       fc.property(

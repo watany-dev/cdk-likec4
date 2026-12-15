@@ -60,8 +60,9 @@ describe("generate with several stacks", () => {
       "  data = module 'Data' {",
     ]);
     expect(logicalPart(model)).toContain(
-      "views {\n  view index {\n    include *\n  }\n\n  view api of api {\n    include *\n  }\n\n" +
-        "  view data of data {\n    include *\n  }\n}\n",
+      "views {\n  view index {\n    include *\n    autoLayout TopBottom 90 50\n  }\n\n" +
+        "  view api of api {\n    include *\n    autoLayout TopBottom 90 50\n  }\n\n" +
+        "  view data of data {\n    include *\n    autoLayout TopBottom 90 50\n  }\n}\n",
     );
     expect(crossArrows(model)).toEqual([]);
   });

@@ -242,6 +242,12 @@ views {
     }
     include *
     exclude ec2Web
+    rank sink {
+      ec2Web.web0,
+      ec2Web.web1,
+      ec2Web.webAsgASG
+    }
+    autoLayout TopBottom 90 50
   }
 
   deployment view default {

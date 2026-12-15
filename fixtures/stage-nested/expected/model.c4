@@ -242,6 +242,7 @@ views {
     include *
     exclude * -> * where source.kind is alarm
     exclude * -> * where target.kind is alarm
+    autoLayout TopBottom 90 50
   }
 
   view api of api {
@@ -261,12 +262,14 @@ views {
     exclude api.* where kind is alarm
     exclude * -> * where source.kind is alarm
     exclude * -> * where target.kind is alarm
+    autoLayout TopBottom 90 50
   }
 
   view data of data {
     include *
     exclude * -> * where source.kind is alarm
     exclude * -> * where target.kind is alarm
+    autoLayout TopBottom 90 50
   }
 
   view alarms {
@@ -274,6 +277,7 @@ views {
     include api.* where kind is alarm
     include api.* -> * where source.kind is alarm
     include * -> api.* where target.kind is alarm
+    autoLayout TopBottom 90 50
   }
 
   deployment view dev {
