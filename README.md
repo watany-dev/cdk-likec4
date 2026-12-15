@@ -217,6 +217,7 @@ CDK が自分のために足す Lambda（`logRetention`、`addEventNotification`
 
 IAM の `Describe*`・`GetQueueUrl`・`GetQueueAttributes` はメタデータの取得なので read に数えません。書き込み用の grant は `write` に、KMS キーだけへの権限は `uses` になります。
 プロパティの参照は、型ごとに「このプロパティは別のリソースを指す」と決めた表に載ったものだけを読みます。SSM パラメータの値のような、表にない `Ref` からは矢印を出しません。
+EventBridge ルールの `EventPattern.source` が `aws.guardduty`・`aws.securityhub` なら、同じスタックに GuardDuty の Detector・Security Hub の Hub の箱がちょうど 1 つのときだけ、その箱 → ルールに `trigger` の矢印（確度 medium）を引きます。CloudTrail 経由の API 呼び出しだけを見るルールと、既定でないバスのルールには引きません。
 セキュリティグループは、相手が別の SG のルールだけを読み、CIDR やプレフィックスリストのルールからは矢印を出しません。SG を使う要素が 1 つなら SG はその要素に畳まれているので、矢印は使う要素どうしを結びます。複数の要素が使う SG は畳まれずに盾のアイコンの箱で残り、矢印はその SG の箱に付きます。SG を使う各要素からは、その箱へ `uses` の矢印（確度 high）が出ます。
 Auto Scaling グループの LaunchConfiguration・ScalingPolicy と、1 つのグループだけが使う LaunchTemplate はグループの箱に畳まれます。複数のグループが共有する LaunchTemplate は箱で残り、各グループから `uses` の矢印が出ます。
 API Gateway（REST・HTTP・WebSocket）と AppSync の Route・Integration・Stage・Authorizer・Resolver などの部品は、construct の中でなく横に L1 で並べても、必須の親 ID（`RestApiId`・`ApiId`）が指す API の箱に畳まれます。
