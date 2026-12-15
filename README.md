@@ -149,6 +149,15 @@ export default defineConfig({
 - 何も指さないキー、知らないキー、まだ対応していないキー（`fold`・`kinds` など）があれば、終了コード 2 で止まります。何も指さないキーと知らないキーには近い候補を添えます。
 - 設定ファイルは Node.js が型を取り除いて ES module として実行します。`cdk synth` が CDK アプリを実行するのと同じく、あなたの権限で動くコードです。
   CI で信頼できない PR に `check` を実行すると、その PR の設定ファイルも実行されます。
+- 設定ファイルから import する作業ディレクトリの `.ts`（`node_modules` の外）も、その先も、package.json の `type` によらず同じく型を取り除いて ES module として読みます。
+  CDK アプリの定数や環境の定義（`lib/constants.ts` など）を import するときは、そのファイルとその先に次の書き方があると読み込めず、終了コード 2 で止まります。
+  - 拡張子のない相対 import（`./other`、ディレクトリの `./config`）と `.js` の相対 import。`./other.ts` のように `.ts` まで書きます。
+  - 型だけのものを `type` なしで import すること（`import { StackProps } from "aws-cdk-lib"`）。`import type` か `import { type StackProps }` と書きます。
+  - `enum`、値を持つ `namespace`、constructor の引数プロパティ（`constructor(private readonly name: string)`）。
+  - `with { type: "json" }` のない JSON の import。
+  - CommonJS の書き方（`require()`、`module.exports`、`export =`、`import x = require()`）と、読み込むときに評価される `__dirname`・`__filename`。関数の中で使うだけなら読めます。
+
+  当たるときは、設定ファイルに値を直接書くか、使う値だけを上の書き方を避けたファイルに分けて、CDK アプリと設定ファイルの両方からそれを import してください。
 
 詳しい規則は [docs/spec.md の 8 章](docs/spec.md#8-インターフェース) にあります。
 
