@@ -2,8 +2,9 @@ import { describe, expect, it } from "vite-plus/test";
 import { inferEvents } from "../src/core/infer-events.js";
 import { generate } from "../src/core/index.js";
 import type { Json } from "../src/core/ir.js";
-import { assembly, foldOnly } from "./helpers.js";
+import { assembly, foldOnly, multiStackAssembly } from "./helpers.js";
 import type { TestResource } from "./helpers.js";
+import { relations } from "./relations.js";
 
 const arn = (id: string): Json => ({ "Fn::GetAtt": [id, "Arn"] });
 const fn = (path: string): TestResource => ({ type: "AWS::Lambda::Function", path });
@@ -240,6 +241,212 @@ describe("event-source inference", () => {
     });
     expect(edges).toEqual([]);
     expect(warnings).toEqual([]);
+  });
+});
+
+describe("event pattern inference", () => {
+  const detector = (path: string): TestResource => ({
+    type: "AWS::GuardDuty::Detector",
+    path,
+    properties: { Enable: true },
+  });
+  const hub = (path: string): TestResource => ({ type: "AWS::SecurityHub::Hub", path });
+  const rule = (pattern: Json, more: Record<string, Json> = {}): TestResource => ({
+    type: "AWS::Events::Rule",
+    path: "Findings/Resource",
+    properties: { EventPattern: pattern, ...more },
+  });
+  const findings = { source: ["aws.guardduty"], "detail-type": ["GuardDuty Finding"] };
+  const toRule = (from: string, ...evidence: string[]) => ({
+    from,
+    to: "findings",
+    kind: "trigger",
+    via: "event-source",
+    confidence: "medium",
+    evidence,
+  });
+  const fromDetector = toRule(
+    "detector",
+    "Detector: AWS::GuardDuty::Detector source aws.guardduty",
+    "Findings: AWS::Events::Rule",
+  );
+  const inferred = (resources: Record<string, TestResource>) => {
+    const { model, warnings } = generate(assembly(resources));
+    return { relations: relations(model), warnings };
+  };
+
+  it.each([
+    ["the source in an array", findings],
+    ["the source in one string", { source: "aws.guardduty" }],
+    ["a prefix filter beside the source", { source: [{ prefix: "aws." }, "aws.guardduty"] }],
+    [
+      "CloudTrail API calls beside findings in detail-type",
+      { ...findings, "detail-type": ["GuardDuty Finding", "AWS API Call via CloudTrail"] },
+    ],
+  ])(
+    "starts a GuardDuty rule at the stack's one detector when its pattern has %s",
+    (_, pattern) => {
+      expect(
+        inferred({ Detector: detector("Detector/Resource"), Findings: rule(pattern) }),
+      ).toEqual({
+        relations: [fromDetector],
+        warnings: [],
+      });
+    },
+  );
+
+  it("reads the default bus named by its name as the default bus", () => {
+    const { relations } = inferred({
+      Detector: detector("Detector/Resource"),
+      Findings: rule(findings, { EventBusName: "default" }),
+    });
+    expect(relations).toEqual([fromDetector]);
+  });
+
+  it("starts a rule whose source names Security Hub at the stack's one hub", () => {
+    const { relations } = inferred({
+      Hub: hub("Hub/Resource"),
+      Findings: rule({ source: ["aws.securityhub"] }),
+    });
+    expect(relations).toEqual([
+      toRule(
+        "hub",
+        "Findings: AWS::Events::Rule",
+        "Hub: AWS::SecurityHub::Hub source aws.securityhub",
+      ),
+    ]);
+  });
+
+  it("credits every emitter of the one element, from each source the rule names, in one relation", () => {
+    const { relations } = inferred({
+      Sec: detector("Sec/Resource"),
+      Backup: detector("Sec/Backup"),
+      Hub: hub("Sec/Hub"),
+      Findings: rule({ source: ["aws.securityhub", "aws.guardduty"] }),
+    });
+    expect(relations).toEqual([
+      toRule(
+        "sec",
+        "Backup: AWS::GuardDuty::Detector source aws.guardduty",
+        "Findings: AWS::Events::Rule",
+        "Hub: AWS::SecurityHub::Hub source aws.securityhub",
+        "Sec: AWS::GuardDuty::Detector source aws.guardduty",
+      ),
+    ]);
+  });
+
+  it("starts each rule at the emitter of the source it names", () => {
+    const { model } = generate(
+      assembly({
+        Detector: detector("Detector/Resource"),
+        Hub: hub("Hub/Resource"),
+        Guard: { ...rule({ source: ["aws.guardduty"] }), path: "Guard/Resource" },
+        Both: { ...rule({ source: ["aws.guardduty", "aws.securityhub"] }), path: "Both/Resource" },
+      }),
+    );
+    expect(relations(model).map(({ from, to, evidence }) => [from, to, evidence])).toEqual([
+      [
+        "detector",
+        "both",
+        ["Both: AWS::Events::Rule", "Detector: AWS::GuardDuty::Detector source aws.guardduty"],
+      ],
+      [
+        "detector",
+        "guard",
+        ["Detector: AWS::GuardDuty::Detector source aws.guardduty", "Guard: AWS::Events::Rule"],
+      ],
+      [
+        "hub",
+        "both",
+        ["Both: AWS::Events::Rule", "Hub: AWS::SecurityHub::Hub source aws.securityhub"],
+      ],
+    ]);
+  });
+
+  it.each<[string, Record<string, TestResource>, Json, Record<string, Json>?]>([
+    ["two detectors in two elements", { Other: detector("Other/Resource") }, findings],
+    ["a custom event bus", {}, findings, { EventBusName: "audit" }],
+    ["a custom event bus by Ref", {}, findings, { EventBusName: { Ref: "Bus" } }],
+    [
+      "only CloudTrail API calls",
+      {},
+      { ...findings, "detail-type": ["AWS API Call via CloudTrail"] },
+    ],
+    [
+      "only CloudTrail API calls in one string",
+      {},
+      { ...findings, "detail-type": "AWS API Call via CloudTrail" },
+    ],
+    ["a source with no emitter type", {}, { source: ["aws.health", "aws.config", "aws.ec2"] }],
+    ["a prefix filter alone", {}, { source: [{ prefix: "aws.guardduty" }] }],
+    ["no source", {}, { "detail-type": ["GuardDuty Finding"] }],
+    ["a pattern that is not an object", {}, "aws.guardduty"],
+  ])("draws no relation and warns of nothing for %s", (_, more, pattern, props = {}) => {
+    expect(
+      inferred({
+        Detector: detector("Detector/Resource"),
+        ...more,
+        Findings: rule(pattern, props),
+      }),
+    ).toEqual({ relations: [], warnings: [] });
+  });
+
+  it("draws nothing to a rule without a pattern, or from a detector no rule names", () => {
+    expect(
+      inferred({
+        Detector: detector("Detector/Resource"),
+        Findings: {
+          type: "AWS::Events::Rule",
+          path: "Findings/Resource",
+          properties: { ScheduleExpression: "rate(1 hour)" },
+        },
+        Hub: hub("Hub/Resource"),
+        Health: { ...rule({ source: ["aws.health"] }), path: "Health/Resource" },
+      }),
+    ).toEqual({ relations: [], warnings: [] });
+  });
+
+  it("leaves a rule that its detector's element holds without a relation to itself", () => {
+    expect(
+      inferred({
+        Detector: detector("Detector/Resource"),
+        Findings: { ...rule(findings), path: "Detector/Findings/Resource" },
+      }),
+    ).toEqual({ relations: [], warnings: [] });
+  });
+
+  it("counts no detector that CDK's internals hold", () => {
+    const internal = { Internal: detector("AWS679f53fac002430cb0da5b7982bd2287/Detector") };
+    expect(inferred({ ...internal, Findings: rule(findings) }).relations).toEqual([]);
+    expect(
+      inferred({ ...internal, Detector: detector("Detector/Resource"), Findings: rule(findings) })
+        .relations,
+    ).toEqual([fromDetector]);
+  });
+
+  it.each([
+    ["the detector", { Detector: detector("Detector/Resource") }, { Findings: rule(findings) }, 1],
+    ["the rule", { Findings: rule(findings) }, { Detector: detector("Detector/Resource") }, 1],
+    [
+      "one of two detectors",
+      { Detector: detector("Detector/Resource") },
+      { Findings: rule(findings), Other: detector("Other/Resource") },
+      0,
+    ],
+  ])("draws the same model when %s sits in a nested stack", (_, inner, outer, drawn) => {
+    const flat = generate(
+      assembly({
+        ...outer,
+        ...Object.fromEntries(
+          Object.entries(inner).map(([id, each]) => [id, { ...each, path: `Guard/${each.path}` }]),
+        ),
+      }),
+    );
+    const nested = generate(
+      multiStackAssembly({ S: { resources: outer, nested: { Guard: { resources: inner } } } }),
+    );
+    expect(relations(flat.model)).toHaveLength(drawn);
+    expect(nested).toEqual(flat);
   });
 });
 

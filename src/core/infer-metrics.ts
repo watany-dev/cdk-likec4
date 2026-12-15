@@ -52,7 +52,7 @@ interface Placed {
   readonly element: ConstructPath;
 }
 
-function placed(templates: readonly ResolvedTemplate[], type: string): Placed[] {
+export function placed(templates: readonly ResolvedTemplate[], type: string): Placed[] {
   return templates.flatMap(({ template, refs }) =>
     template.resources.flatMap((resource) => {
       const element = refs.get(resource.logicalId);
