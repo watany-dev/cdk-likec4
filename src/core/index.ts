@@ -13,7 +13,7 @@ import { fold } from "./fold.js";
 import type { Element, Folded } from "./fold.js";
 import { inferPipelineActions, inferProductTemplates } from "./infer-deploy.js";
 import { inferPullThroughCache } from "./infer-cache.js";
-import { inferEvents } from "./infer-events.js";
+import { inferEventPatterns, inferEvents } from "./infer-events.js";
 import { inferIam } from "./infer-iam.js";
 import type { InferResult, LibraryIam } from "./infer-iam.js";
 import { inferIntegrations } from "./infer-integrations.js";
@@ -373,6 +373,7 @@ function build(
       warnings: [],
     },
     ...resolved.map(({ template, refs, hidden }) => inferEvents(template, refs, hidden)),
+    ...byStack.map(inferEventPatterns),
     // Grants that only feed an event source's poller are evidence of its trigger.
     ...iam.map(({ triggers }) => ({ edges: triggers, warnings: [] })),
     ...resolved.map(({ template, refs, hidden }) => inferIntegrations(template, refs, hidden)),

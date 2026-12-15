@@ -46,7 +46,7 @@ describe("kind and auxiliary registry", () => {
     ["AWS::StepFunctions::StateMachine", "workflow"],
     ["AWS::CloudWatch::Alarm", "alarm"],
     ["AWS::CloudWatch::CompositeAlarm", "alarm"],
-    ["AWS::CloudWatch::Dashboard", "management"],
+    ["AWS::CloudWatch::Dashboard", "alarm"],
     ["AWS::ECR::PullThroughCacheRule", "registry"],
     ["AWS::EC2::VPC", "network"],
     ["AWS::EC2::Subnet", "network"],

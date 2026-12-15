@@ -13,6 +13,18 @@ specification {
     }
   }
   element module
+  element rule {
+    style {
+      color secondary
+      shape rectangle
+    }
+  }
+  element security {
+    style {
+      color red
+      shape rectangle
+    }
+  }
   element topic {
     style {
       color secondary
@@ -51,7 +63,25 @@ model {
       icon aws:simple-notification-service
       metadata {
         cdkPath 'AuditDetection/Alerts'
-        cfnTypes 'AWS::SNS::Topic'
+        cfnTypes 'AWS::SNS::Topic, AWS::SNS::TopicPolicy'
+      }
+    }
+
+    detector = security 'Detector' {
+      #generated
+      icon aws:guard-duty
+      metadata {
+        cdkPath 'AuditDetection/Detector'
+        cfnTypes 'AWS::GuardDuty::Detector'
+      }
+    }
+
+    findingsRule = rule 'FindingsRule' {
+      #generated
+      icon aws:event-bridge
+      metadata {
+        cdkPath 'AuditDetection/FindingsRule'
+        cfnTypes 'AWS::Events::Rule'
       }
     }
 
@@ -100,6 +130,21 @@ model {
       }
     }
 
+    detector -[trigger]-> findingsRule {
+      metadata {
+        via 'event-source'
+        confidence 'medium'
+        evidence 'Detector: AWS::GuardDuty::Detector source aws.guardduty'
+        evidence 'FindingsRuleA07B560A: AWS::Events::Rule'
+      }
+    }
+    findingsRule -[trigger]-> alerts {
+      metadata {
+        via 'event-source'
+        confidence 'high'
+        evidence 'FindingsRuleA07B560A: AWS::Events::Rule'
+      }
+    }
     newAccessKeyCreatedAlarm -[trigger]-> alerts {
       metadata {
         via 'ref'
@@ -158,6 +203,8 @@ deployment {
         stackName 'AuditDetection'
       }
       instanceOf auditDetection.alerts
+      instanceOf auditDetection.detector
+      instanceOf auditDetection.findingsRule
       instanceOf auditDetection.newAccessKeyCreatedAlarm
       instanceOf auditDetection.newAccessKeyCreatedFilter
       instanceOf auditDetection.rootUserActivityAlarm

@@ -43,6 +43,7 @@ export const KIND_RULES: readonly Rule<ElementKind>[] = [
   ["AWS::Events::EventBus", "topic"],
   ["AWS::CloudWatch::Alarm", "alarm"],
   ["AWS::CloudWatch::CompositeAlarm", "alarm"],
+  ["AWS::CloudWatch::Dashboard", "alarm"],
   ["AWS::EC2::VPC", "network"],
   ["AWS::EC2::Subnet", "network"],
   ["AWS::EC2::NatGateway", "network"],
