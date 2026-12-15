@@ -114,6 +114,22 @@ describe("roles that CDK Pipelines creates", () => {
     ]);
   });
 
+  it("draws the asset projects as one box with one arrow, and keeps SelfMutation its own box", () => {
+    const { model } = generated();
+    const boxes = model.match(/^ {4}pipeline\w+ = \w+ '[^']+'/gm);
+    expect(boxes).toEqual([
+      "    pipelineAssets = devtools 'Assets'",
+      "    pipelinePipeline = devtools 'Pipeline'",
+      "    pipelineUpdatePipelineSelfMutation = devtools 'SelfMutation'",
+    ]);
+    const assets = model.slice(model.indexOf("    pipelineAssets = ")).split("\n    }\n")[0];
+    expect(assets).toMatch(/icon aws:code-build/);
+    expect(model.match(/^ {4}pipelinePipeline -\[uses\]-> \S+/gm)).toEqual([
+      "    pipelinePipeline -[uses]-> pipelineAssets",
+      "    pipelinePipeline -[uses]-> pipelineUpdatePipelineSelfMutation",
+    ]);
+  });
+
   it("lists the summed-up warnings for --verbose, the step's own role included", () => {
     // A CodeBuildStep's project creates its role; the statement from rolePolicyStatements joins its DefaultPolicy.
     const { warnings, unlisted } = generated();

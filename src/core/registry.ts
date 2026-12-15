@@ -515,6 +515,15 @@ export const CDK_PIPELINES_ROLES = {
 
 export const UNSPLIT_CONSTRUCT_FQNS: readonly string[] = ["aws-cdk-lib.custom_resources.Provider"];
 
+/**
+ * Constructs that fold like `UNSPLIT_CONSTRUCT_FQNS`, by their id below a construct of an fqn:
+ * CDK Pipelines adds one CodeBuild project to `Assets` per asset, so the box count would follow
+ * the asset count.
+ */
+export const UNSPLIT_CHILDREN: readonly (readonly [parentFqn: string, id: string])[] = [
+  [CDK_PIPELINES_FQN, "Assets"],
+];
+
 export function matches(pattern: string, type: string): boolean {
   return pattern.endsWith("*") ? type.startsWith(pattern.slice(0, -1)) : type === pattern;
 }

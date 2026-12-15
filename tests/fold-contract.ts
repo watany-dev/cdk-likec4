@@ -1,7 +1,7 @@
 import { extract } from "../src/core/extract.js";
 import { fold } from "../src/core/fold.js";
 import type { Folded } from "../src/core/fold.js";
-import { isAuxiliary, UNSPLIT_CONSTRUCT_FQNS } from "../src/core/registry.js";
+import { CDK_PIPELINES_FQN, isAuxiliary, UNSPLIT_CONSTRUCT_FQNS } from "../src/core/registry.js";
 import type { ConstructPath } from "../src/core/ir.js";
 import { assembly, byLogicalId, onlyStack } from "./helpers.js";
 
@@ -12,7 +12,7 @@ export interface PlacedResource {
 }
 
 export interface Violation {
-  readonly inv: "INV-7" | "INV-10" | "INV-26";
+  readonly inv: "INV-7" | "INV-10" | "INV-26" | "INV-54";
   readonly message: string;
 }
 
@@ -28,12 +28,16 @@ export function foldPlaced(
   resources: readonly PlacedResource[],
   foldImpl = fold,
   providers: readonly string[] = [],
+  pipelines: readonly string[] = [],
 ): Omit<Folded, "absorbedBy"> & { readonly absorbedBy: ReadonlyMap<string, ConstructPath> } {
   const { layout, tree, templates } = onlyStack(
     assembly(
       Object.fromEntries(resources.map((resource, i) => [`R${i}`, resource])),
       "S",
-      Object.fromEntries(providers.map((path) => [path, PROVIDER_FQN])),
+      Object.fromEntries([
+        ...providers.map((path) => [path, PROVIDER_FQN]),
+        ...pipelines.map((path) => [path, CDK_PIPELINES_FQN]),
+      ]),
     ),
   );
   const model = extract(layout, tree, templates);
@@ -56,11 +60,13 @@ export function foldViolations(
   resources: readonly PlacedResource[],
   folded: ReturnType<typeof foldPlaced>,
   providers: readonly string[] = [],
+  pipelines: readonly string[] = [],
 ): Violation[] {
   const violations: Violation[] = [];
   const inv7 = (message: string) => violations.push({ inv: "INV-7", message });
   const inv10 = (message: string) => violations.push({ inv: "INV-10", message });
   const inv26 = (message: string) => violations.push({ inv: "INV-26", message });
+  const inv54 = (message: string) => violations.push({ inv: "INV-54", message });
   const name = (resource: PlacedResource, i: number) =>
     `R${i} (${resource.type} at ${resource.path})`;
   const paths: string[] = folded.elements.map((element) => element.path);
@@ -121,17 +127,28 @@ export function foldViolations(
       inv26(
         `Provider ${construct} has a non-auxiliary resource, but no element is it or an ancestor`,
       );
+  const assets = unsplitOf(
+    resources,
+    pipelines.map((path) => `${path}/Assets`),
+  );
+  for (const construct of assets)
+    if (!paths.some((path) => covers(path, construct)))
+      inv54(
+        `Assets ${construct} of CDK Pipelines has a non-auxiliary resource, but no element is it or an ancestor`,
+      );
   const placed = new Map(resources.map((resource) => [resource.path, resource]));
   for (const path of paths) {
     const own = placed.get(path);
     if (
       !owners.has(path) &&
       !unsplit.includes(path) &&
+      !assets.includes(path) &&
       (own === undefined || isAuxiliary(own.type))
     )
       inv10(
         `element ${path} is neither a construct with a non-auxiliary Resource or Default child, ` +
-          "a Provider with a non-auxiliary resource below it, nor a non-auxiliary resource",
+          "a Provider or the Assets of CDK Pipelines with a non-auxiliary resource below it, " +
+          "nor a non-auxiliary resource",
       );
   }
   return violations;
