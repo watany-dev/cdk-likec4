@@ -47,7 +47,13 @@ const REFS: readonly (readonly [EdgeKind, Readonly<Record<string, Ends | readonl
       "AWS::Config::RemediationConfiguration": (r) => [at(r, "ConfigRuleName"), self(r)],
     },
   ],
-  ["monitor", { "AWS::CloudWatch::Alarm": alarmDimensions }],
+  [
+    "monitor",
+    {
+      "AWS::CloudWatch::Alarm": alarmDimensions,
+      "AWS::CloudWatch::Dashboard": (r) => [self(r), quiet(at(r, "DashboardBody"))],
+    },
+  ],
   [
     "deploy",
     {
