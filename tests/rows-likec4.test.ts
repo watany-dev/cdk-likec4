@@ -11,9 +11,14 @@ import { drawnViews } from "./likec4-rows.js";
 
 const TIGHT = { direction: "TB", rankSep: 90, nodeSep: 50 };
 
-function stack(path: string, elements: Record<string, ElementKind>): Folded {
+function stack(
+  path: string,
+  elements: Record<string, ElementKind>,
+  containers: readonly string[] = [],
+): Folded & { containers: readonly ReturnType<typeof constructPath>[] } {
   return {
     stackPath: constructPath(path),
+    containers: containers.map((container) => constructPath(container)),
     elements: Object.entries(elements).map(([element, kind]) => ({
       path: constructPath(element),
       primaryType: "T",
@@ -124,6 +129,87 @@ describe("rank rules agree with what LikeC4 draws", () => {
     expect(index?.ranks).toEqual([{ type: "sink", nodes: ["etl", "web"] }]);
     expect(index?.ranks).toEqual(index?.expected);
   }, 60000);
+
+  const callers = ["Api", "Batch", "Cron", "Etl", "Web"];
+  const fives = ["F0", "F1", "F2", "F3", "F4"];
+  const functions = Object.fromEntries(fives.map((f) => [f, "function" as const]));
+  it.each([
+    {
+      rule: "a stack with only CDK internals draws the stacks with a relation to it",
+      stacks: [
+        ...callers.map((c) => stack(c, { Fn: "function" })),
+        stack("Data", { H: "internal" }),
+      ],
+      edges: callers.map((c) => edge(`${c}/Fn`, "Data")),
+      view: "data",
+      rank: ["rank sink {", "  etl,", "  web", "}"],
+    },
+    {
+      rule: "a stack with only alarms draws no stack with a relation to it",
+      stacks: [...callers.map((c) => stack(c, { Fn: "function" })), stack("Data", { A: "alarm" })],
+      edges: callers.map((c) => edge(`${c}/Fn`, "Data")),
+      view: "data",
+      rank: [],
+    },
+    {
+      rule: "a relation into CDK internals draws as an arrow into what holds them",
+      stacks: [stack("App", { ...functions, "Box/H": "internal" }, ["Box"])],
+      edges: fives.map((f) => edge(`App/${f}`, "App/Box/H")),
+      view: "index",
+      rank: ["rank sink {", "  app.f3,", "  app.f4", "}"],
+    },
+    {
+      rule: "an alarm takes its relations out of the module's view",
+      stacks: [stack("App", { ...functions, "Box/A": "alarm" }, ["Box"])],
+      edges: fives.map((f) => edge("App/Box/A", `App/${f}`)),
+      view: "index",
+      rank: [],
+    },
+    {
+      rule: "the alarms view draws the relations into what feeds an alarm",
+      stacks: [stack("App", { ...functions, Filter: "rule", A: "alarm" })],
+      edges: [...fives.map((f) => edge(`App/${f}`, "App/Filter")), edge("App/Filter", "App/A")],
+      view: "alarms",
+      rank: ["rank sink {", "  app.f3,", "  app.f4", "}"],
+    },
+    {
+      rule: "a split view of one stack draws the relations of containers",
+      stacks: [
+        stack(
+          "App",
+          { Key: "key", ...Object.fromEntries(fives.map((f) => [`${f}/Fn`, "function"])) },
+          fives,
+        ),
+      ],
+      edges: fives.map((f) => edge(`App/${f}`, "App/Key")),
+      view: "encryption",
+      rank: ["rank sink {", "  app.f3,", "  app.f4", "}"],
+    },
+    {
+      rule: "a split view of several stacks hides containers and their relations",
+      stacks: [
+        stack("App", Object.fromEntries(fives.map((f) => [`${f}/Fn`, "function"])), fives),
+        stack("Keys", { Key: "key" }),
+      ],
+      edges: fives.map((f) => edge(`App/${f}`, "Keys/Key")),
+      view: "encryption",
+      rank: [],
+    },
+  ])(
+    "follows LikeC4: $rule",
+    async ({ stacks, edges, view, rank }) => {
+      const text = emitText(stacks, edges);
+      const lines = text.split("\n");
+      const start = lines.findIndex((line) => new RegExp(`^ {2}view ${view}\\b`).test(line));
+      const body = lines.slice(start + 1, lines.indexOf("    autoLayout TopBottom 90 50", start));
+      const at = body.findIndex((line) => line.startsWith("    rank "));
+      expect(at === -1 ? [] : body.slice(at)).toEqual(rank.map((line) => `    ${line}`));
+      const { errors, views } = await drawn(text);
+      expect(errors).toEqual([]);
+      for (const each of views) expect([each.id, each.ranks]).toEqual([each.id, each.expected]);
+    },
+    60000,
+  );
 
   it("leaves out ids that LikeC4 cannot resolve in a rank rule", async () => {
     const buckets = ["1", "2", "3", "4", "5", "6"];
