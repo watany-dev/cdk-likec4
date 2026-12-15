@@ -369,6 +369,11 @@ views {
     include *
     exclude app
     exclude app.* where kind is key
+    rank sink {
+      app.lb,
+      app.replay
+    }
+    autoLayout TopBottom 90 50
   }
 
   view encryption of app {
@@ -376,6 +381,7 @@ views {
     include app.* where kind is key
     include * -> app.* where target.kind is key
     include app.* -> * where source.kind is key
+    autoLayout TopBottom 90 50
   }
 
   deployment view dev {

@@ -66,6 +66,7 @@ deployment {
 views {
   view index of cdkLikec4Sample {
     include *
+    autoLayout TopBottom 90 50
   }
 
   deployment view default {

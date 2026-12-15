@@ -245,6 +245,7 @@ deployment {
 views {
   view index of site {
     include * where kind is not internal
+    autoLayout TopBottom 90 50
   }
 
   view internals of site {
@@ -254,6 +255,11 @@ views {
       include site.* -> * where source.kind is internal
       include * -> site.* where target.kind is internal
     }
+    rank sink {
+      site.legacy,
+      site.seed
+    }
+    autoLayout TopBottom 90 50
   }
 
   deployment view default {

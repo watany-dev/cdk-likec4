@@ -168,14 +168,17 @@ deployment {
 views {
   view index {
     include *
+    autoLayout TopBottom 90 50
   }
 
   view api of api {
     include *
+    autoLayout TopBottom 90 50
   }
 
   view data of data {
     include *
+    autoLayout TopBottom 90 50
   }
 
   deployment view default {

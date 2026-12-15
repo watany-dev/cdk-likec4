@@ -232,6 +232,8 @@ API Gateway（REST・HTTP・WebSocket）と AppSync の Route・Integration・St
 スタックごとのビューでは、要素を construct ごとに LikeC4 の `group` の枠にまとめます。BLEA の ECS アプリなら `EcsApp`・`Datastore`・`Monitoring`・`Networking` の 4 つの枠に、サーバーレス API なら同じ名前の Lambda が `Api` の中の `LambdaNodejs` と `LambdaPython` の枠に分かれます。
 枠はビューにだけ書くので、要素の ID は変わらず、手書きのビューや関係はそのまま使えます。要素が 1 つしかない construct には枠を作らず、スタック直下の要素はスタックの枠に直接置きます。枠が 1 つもできないスタックは、今までどおり module の箱で描きます。
 
+CDK の図は矢印が 2〜3 段と浅く、箱が増えると横 1 行が伸びます。そこで各ビューの最後に `autoLayout TopBottom 90 50` を書き、行と箱の間隔を LikeC4 の既定（120px と 110px）より詰めます。矢印のある箱を矢印の段数で行に分け、最上行か最下行に 5 箱以上並ぶときは、その行の ID 順の後半を `rank sink`（最上行）か `rank source`（最下行）で反対の端に移し、2 行にします（例: トピックを指す 10 個のアラームは、トピックの上に 5 個、下に 5 個）。生成時にレイアウトは計算しません。LikeC4 1.61 のレイアウトは module の箱や枠の中の箱には `rank` を効かせないので、箱が移るのは `index`（スタックが 2 つ以上）・`alarms`・`encryption` のように箱が枠の外に並ぶビューです。
+
 KMS キーの箱は、キーへの関係を `index` から外すと矢印のない孤立した箱になるので、箱ごと `index` から外します。Alarm からキーへの関係は `alarms` にだけ描きます。手書きのビューには `index`・`internals`・`alarms`・`encryption` の名前を使えません。
 
 出力の例（API Gateway + Lambda + DynamoDB、抜粋）:
@@ -274,6 +276,7 @@ views {
     include *
     exclude ordersApi.* where kind is alarm
     exclude ordersApi.* where kind is key
+    autoLayout TopBottom 90 50
   }
 
   view alarms of ordersApi {
@@ -281,6 +284,7 @@ views {
     include ordersApi.* where kind is alarm
     include ordersApi.* -> * where source.kind is alarm
     include * -> ordersApi.* where target.kind is alarm
+    autoLayout TopBottom 90 50
   }
 
   view encryption of ordersApi {
@@ -290,6 +294,7 @@ views {
     include ordersApi.* -> * where source.kind is key
     exclude * -> * where source.kind is alarm
     exclude * -> * where target.kind is alarm
+    autoLayout TopBottom 90 50
   }
 }
 ```

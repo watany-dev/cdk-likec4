@@ -171,6 +171,7 @@ views {
   view index of auditDetection {
     include *
     exclude auditDetection.* where kind is alarm
+    autoLayout TopBottom 90 50
   }
 
   view alarms of auditDetection {
@@ -180,6 +181,7 @@ views {
     include * -> auditDetection.* where target.kind is alarm
     include auditDetection.* -> auditDetection.newAccessKeyCreatedFilter
     include auditDetection.* -> auditDetection.rootUserActivityFilter
+    autoLayout TopBottom 90 50
   }
 
   deployment view default {

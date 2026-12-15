@@ -166,6 +166,7 @@ views {
   view index of catalog {
     include *
     include catalog.baseline.*
+    autoLayout TopBottom 90 50
   }
 
   deployment view default {
