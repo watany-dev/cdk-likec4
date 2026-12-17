@@ -164,18 +164,28 @@ describe("generator invariants", () => {
         fc.constantFrom("", "-", "_", ".", " "),
         fc.constantFrom("", "1", "9Role"),
       )
-      .map(
-        ([head, digits, at, sep, tail]) =>
-          `${head}${digits.slice(0, at)}${sep}${digits.slice(at)}${tail}`,
-      );
+      .map(([head, digits, at, sep, tail]) => ({
+        name: `${head}${digits.slice(0, at)}${sep}${digits.slice(at)}${tail}`,
+        // Separators keep the digits from being masked in the path, so the id drops them instead.
+        // Next to other digits, which 12 digits go is a choice, so compare only between letters.
+        // An id keeps `_`, so the digits around it never join.
+        without:
+          sep === "" || sep === "_" || /[0-9]$/.test(head) || /^[0-9]/.test(tail)
+            ? undefined
+            : `${head}${sep}${tail}`,
+      }));
+    const ids = (model: string) =>
+      [...model.matchAll(/^ *(\w+) = (?:module|queue) /gm)].map(([, i]) => i);
     fc.assert(
-      fc.property(id, fc.boolean(), fc.boolean(), (name, asStack, nestUnder) => {
-        const path = nestUnder ? `Group/${name}/Resource` : `${name}/Resource`;
-        const queue = { Q: { type: "AWS::SQS::Queue", path: asStack ? "Q/Resource" : path } };
-        const { model, warnings } = generate(
-          multiStackAssembly({ [asStack ? name : "S"]: { resources: queue } }),
-        );
+      fc.property(id, fc.boolean(), fc.boolean(), ({ name, without }, asStack, nestUnder) => {
+        const run = (each: string) => {
+          const path = nestUnder ? `Group/${each}/Resource` : `${each}/Resource`;
+          const queue = { Q: { type: "AWS::SQS::Queue", path: asStack ? "Q/Resource" : path } };
+          return generate(multiStackAssembly({ [asStack ? each : "S"]: { resources: queue } }));
+        };
+        const { model, warnings } = run(name);
         expect([model, ...warnings].join("\n")).not.toMatch(/[0-9]{12}/);
+        if (without !== undefined) expect(ids(model)).toEqual(ids(run(without).model));
       }),
     );
   });
