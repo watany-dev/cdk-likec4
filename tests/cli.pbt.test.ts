@@ -6,6 +6,7 @@ import fc from "fast-check";
 import { afterAll, describe, expect, inject, it } from "vite-plus/test";
 import { FIXTURE_NAMES } from "../fixtures/fixtures.js";
 import { main } from "../src/cli/main.js";
+import { compare } from "../src/core/compare.js";
 
 const dir = mkdtempSync(join(tmpdir(), "cdk-likec4-check-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -106,6 +107,38 @@ describe("check command invariants", () => {
           ).toBe(1);
           expect(err.join("\n")).toContain(`cdk-likec4: ${join(root, "views.c4")}:3: `);
           expect(readdirSync(root).sort()).toEqual(["generated", "views.c4"]);
+        },
+      ),
+      { numRuns },
+    );
+  });
+
+  it("INV-12: the error lines that check prints are in order and each once, as printed with account IDs masked", async () => {
+    const root = join(dir, "masked");
+    const args = [
+      "--assembly",
+      join(inject("assemblies"), "artifact-store"),
+      "--out",
+      join(root, "generated"),
+    ];
+    expect(await main(["gen", ...args], quiet)).toBe(0);
+    const numRuns = Math.ceil((fc.readConfigureGlobal().numRuns ?? 100) / LIKEC4_RUNS_DIVISOR);
+    await fc.assert(
+      fc.asyncProperty(
+        fc.uniqueArray(fc.oneof(fc.stringMatching(/^[0-9]{12}$/), fc.stringMatching(/^[0-9]$/)), {
+          minLength: 2,
+          maxLength: 4,
+        }),
+        async (suffixes) => {
+          writeFileSync(join(root, "views.c4"), view(suffixes.map((s) => `gone${s}`).join(", ")));
+          const err: string[] = [];
+          expect(
+            await main(["check", ...args], { ...quiet, stderr: (line) => err.push(line) }),
+          ).toBe(1);
+          const errors = err.join("\n").split("\n").slice(0, -1);
+          expect(errors.length).toBeGreaterThan(0);
+          for (const error of errors) expect(error).toMatch(/^cdk-likec4: \S+views\.c4:3: /);
+          expect(errors).toEqual([...new Set(errors)].sort(compare));
         },
       ),
       { numRuns },
