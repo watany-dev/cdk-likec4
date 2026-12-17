@@ -88,8 +88,8 @@ function sameField(
 function matchesArn(rule: Target["rule"], name: string, resource: string): boolean {
   return rule.arns.some((arn) =>
     arn.endsWith("/*")
-      ? resource.startsWith(arn.slice(0, -1).replace("{}", name))
-      : resource === arn.replace("{}", name),
+      ? resource.startsWith(arn.slice(0, -1).replace("{}", () => name))
+      : resource === arn.replace("{}", () => name),
   );
 }
 
