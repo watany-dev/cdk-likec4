@@ -137,7 +137,7 @@ export function explain(index: ExplainIndex, args: readonly string[]): string[] 
         id === query || [path, ...fullPaths].some((each) => isRawOrMasked(each, query)),
     );
     const short = index.elements.filter((element) => shortIds(element) === query);
-    if (module !== undefined && short.length > 0)
+    if (module !== undefined && short.some((element) => element.module !== moduleOf({ module })))
       throw new InputError(
         `${JSON.stringify(query)} is a module and an element: ${[module.id, ...short.map(({ id }) => id)].join(", ")}.`,
         "Pass the element with its module, <module>.<element>, or the module's construct path.",

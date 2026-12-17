@@ -5,7 +5,7 @@ import { FIXTURE_NAMES } from "../fixtures/fixtures.js";
 import { loadAssembly } from "../src/cli/load.js";
 import type { Json } from "../src/core/ir.js";
 import { explainViolations } from "./explain-contract.js";
-import { stagedAssembly } from "./helpers.js";
+import { multiStackAssembly, stagedAssembly } from "./helpers.js";
 import type { TestResource, TestStack } from "./helpers.js";
 
 const arn = (id: string): Json => ({ "Fn::GetAtt": [id, "Arn"] });
@@ -108,6 +108,34 @@ describe("explain invariants", () => {
           expect(explainViolations(input)).toEqual([]);
         },
       ),
+    );
+  });
+
+  it("INV-41: explain <module> lists the module's elements when one of them has the module's id", () => {
+    const stackArb = fc.record({
+      named: fc.boolean(),
+      others: fc.subarray(["Queue", "Topic"]),
+    });
+    fc.assert(
+      fc.property(fc.tuple(stackArb, stackArb), (choices) => {
+        const input = multiStackAssembly(
+          Object.fromEntries(
+            ["Api", "Data"].map((stack, k) => {
+              const { named, others } = choices[k] as (typeof choices)[number];
+              const ids = [...(named ? [stack] : []), ...others];
+              return [
+                stack,
+                {
+                  resources: Object.fromEntries(
+                    ids.map((id) => [id, { type: "AWS::SQS::Queue", path: `${id}/Resource` }]),
+                  ),
+                },
+              ];
+            }),
+          ),
+        );
+        expect(explainViolations(input)).toEqual([]);
+      }),
     );
   });
 });
