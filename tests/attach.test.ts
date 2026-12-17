@@ -583,9 +583,11 @@ describe("attach: shared security groups", () => {
         }),
       }),
     );
-    expect(uses.map(({ from, evidence }) => ({ from, evidence }))).toEqual([
-      { from: "Task", evidence: ["Rule: AWS::Events::Rule"] },
-      { from: "Web", evidence: ["Web: AWS::EC2::Instance"] },
+    expect(uses.map(({ from, to, evidence }) => ({ from, to, evidence }))).toEqual([
+      // The rule runs a task definition that no service owns, so the task stays and is drawn.
+      { from: "Nightly", to: "Task", evidence: ["Rule: AWS::Events::Rule"] },
+      { from: "Task", to: "AppSg", evidence: ["Rule: AWS::Events::Rule"] },
+      { from: "Web", to: "AppSg", evidence: ["Web: AWS::EC2::Instance"] },
     ]);
   });
 

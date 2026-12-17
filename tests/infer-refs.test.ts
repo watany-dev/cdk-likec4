@@ -485,13 +485,30 @@ describe("property reference inference", () => {
     expect(warnings).toEqual([]);
   });
 
-  it("ignores properties that the table does not list, such as an SSM parameter's value", () => {
+  it("points an SSM parameter to the element its value names, and stays quiet on anything else", () => {
+    const parameter = (path: string, value: Json): TestResource => ({
+      type: "AWS::SSM::Parameter",
+      path,
+      properties: { Type: "String", Value: value },
+    });
+    const { edges, warnings } = infer({
+      Data: bucket("Data/Resource"),
+      Name: parameter("Name/Resource", { Ref: "Data" }),
+      Role: { type: "AWS::IAM::Role", path: "Role/Resource" },
+      RoleArn: parameter("RoleArn/Resource", arn("Role")),
+      Literal: parameter("Literal/Resource", "v1"),
+    });
+    expect(edges).toEqual([ref("uses", "Name", "Data", "Name: AWS::SSM::Parameter")]);
+    expect(warnings).toEqual([]);
+  });
+
+  it("ignores properties that the table does not list, such as a parameter's description", () => {
     const { edges, warnings } = infer({
       Data: bucket("Data/Resource"),
       Name: {
         type: "AWS::SSM::Parameter",
         path: "Name/Resource",
-        properties: { Type: "String", Value: { Ref: "Data" } },
+        properties: { Type: "String", Value: "v1", Description: { Ref: "Data" } },
       },
     });
     expect(edges).toEqual([]);

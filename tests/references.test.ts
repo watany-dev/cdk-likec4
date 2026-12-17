@@ -36,18 +36,20 @@ const isPlacement = (property: string, toType: string) =>
   toType === "AWS::EC2::Subnet" || (property === "VpcId" && toType === "AWS::EC2::VPC");
 
 /**
+ * `docs/spec.md` 5章「CodeDeploy の配置先は関係にしない」: the deployment group draws `deploy`
+ * to the service it deploys, which already sits on its cluster behind its load balancer.
+ */
+const DEPLOY_TARGET: ReadonlySet<string> = new Set([
+  "AWS::CodeDeploy::DeploymentGroup.ECSServices -> AWS::ECS::Cluster",
+  "AWS::CodeDeploy::DeploymentGroup.LoadBalancerInfo -> AWS::ElasticLoadBalancingV2::Listener",
+]);
+
+/**
  * References that draw no arrow and that no spec rule explains yet: the REFS table does not list
  * them (INV-20). Each is a decision to make. Drawing one, or writing the rule that it draws
  * nothing, removes its row; a row that no fixture still needs fails the test below.
  */
-const OPEN: ReadonlySet<string> = new Set([
-  "AWS::CodeDeploy::DeploymentGroup.ECSServices -> AWS::ECS::Cluster",
-  "AWS::CodeDeploy::DeploymentGroup.LoadBalancerInfo -> AWS::ElasticLoadBalancingV2::Listener",
-  "AWS::ECS::Service.TaskDefinition -> AWS::ECS::TaskDefinition",
-  "AWS::KMS::Alias.TargetKeyId -> AWS::KMS::Key",
-  "AWS::Neptune::DBInstance.DBParameterGroupName -> AWS::Neptune::DBParameterGroup",
-  "AWS::SSM::Parameter.Value -> AWS::S3::Bucket",
-]);
+const OPEN: ReadonlySet<string> = new Set<string>();
 
 interface Unlinked {
   readonly fixture: string;
@@ -85,6 +87,7 @@ function unlinked(fixture: string): Unlinked[] {
         const toType = resources[id]!.Type;
         if (isPlacement(property, toType)) continue;
         const reference = `${type}.${property} -> ${toType}`;
+        if (DEPLOY_TARGET.has(reference)) continue;
         found.set(`${reference}|${from}|${to}`, { fixture, reference, from, to });
       }
   }

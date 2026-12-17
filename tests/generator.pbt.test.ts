@@ -796,7 +796,7 @@ describe("generator invariants", () => {
     Logs: "AWS::S3::Bucket",
     T: "AWS::SNS::Topic",
   };
-  const namesOnlyStackResources = new Set(["canary", "dimension"]);
+  const namesOnlyStackResources = new Set(["canary", "dimension", "ssm"]);
   const referrerArb = fc.record({
     type: fc.constantFrom(
       "alarm",
@@ -805,6 +805,7 @@ describe("generator invariants", () => {
       "bucket",
       "chat",
       "ssm",
+      "described",
       "canary",
       "dimension",
       "trail",
@@ -838,7 +839,12 @@ describe("generator invariants", () => {
               "write",
             ],
             chat: ["AWS::Chatbot::SlackChannelConfiguration", { SnsTopicArns: [value] }, "trigger"],
-            ssm: ["AWS::SSM::Parameter", { Type: "String", Value: value }, undefined],
+            ssm: ["AWS::SSM::Parameter", { Type: "String", Value: value }, "uses"],
+            described: [
+              "AWS::SSM::Parameter",
+              { Type: "String", Value: "v1", Description: value },
+              undefined,
+            ],
             dimension: [
               "AWS::CloudWatch::Alarm",
               { Namespace: "AWS/X", MetricName: "Y", Dimensions: [{ Name: "Id", Value: value }] },
@@ -2397,6 +2403,19 @@ describe("generator invariants", () => {
       refs: [shared ? { key: "SecurityGroups", to: 0 } : { key: "AutoScalingGroupName", to: 2 }],
     },
   ];
+  /** An alias that names two keys stays, and is drawn → each key. */
+  const aliasOfTwoKeys = [
+    { type: "AWS::KMS::Key", inside: undefined, refs: [{ key: "Other", to: 0 }] },
+    { type: "AWS::KMS::Key", inside: undefined, refs: [{ key: "Other", to: 1 }] },
+    {
+      type: "AWS::KMS::Alias",
+      inside: undefined,
+      refs: [
+        { key: "TargetKeyId", to: 0 },
+        { key: "TargetKeyId", to: 1 },
+      ],
+    },
+  ];
   const attachStackArb = fc.array(
     fc.record({
       type: fc.constantFrom(...ATTACH_TYPES),
@@ -2554,29 +2573,40 @@ describe("generator invariants", () => {
         expect(new Set(after.absorbedBy.values())).toEqual(
           new Set(after.elements.map((element) => element.path)),
         );
+        // A drawn accessory that stays: each user naming it → it, and it → each owner it names.
         const expected = ruled.flatMap(({ accessory, rule: found }) => {
           if (found.drawUsers !== true || ownerAfterAttach(accessory) !== accessory.path) return [];
-          const mine = new Set(idsOf(accessory.path));
+          const names = (from: string, to: string, keys: readonly string[] | undefined) =>
+            refs.some(
+              (ref) =>
+                keys?.includes(ref.key) === true &&
+                idsOf(from).includes(ref.from) &&
+                new Set(idsOf(to)).has(ref.to),
+            );
           const users = before.elements.filter(
+            (other) => other !== accessory && names(other.path, accessory.path, found.incoming),
+          );
+          const owners = before.elements.filter(
             (other) =>
               other !== accessory &&
-              refs.some(
-                (ref) =>
-                  found.incoming?.includes(ref.key) === true &&
-                  idsOf(other.path).includes(ref.from) &&
-                  mine.has(ref.to),
-              ),
+              isOwner(found, other) &&
+              names(accessory.path, other.path, found.outgoing),
           );
           return [
-            ...new Set(users.map((user) => `${ownerAfterAttach(user)} -> ${accessory.path}`)),
-          ].filter((edge) => !edge.startsWith(`${accessory.path} -> `));
+            ...new Set([
+              ...users.map((user) => `${ownerAfterAttach(user)} -> ${accessory.path}`),
+              ...owners.map((owner) => `${accessory.path} -> ${ownerAfterAttach(owner)}`),
+            ]),
+          ].filter((edge) => edge !== `${accessory.path} -> ${accessory.path}`);
         });
         expect(uses.map(({ from, to }) => `${from} -> ${to}`).sort()).toEqual(expected.sort());
         for (const edge of uses) {
           expect([edge.kind, edge.via, edge.confidence]).toEqual(["uses", "ref", "high"]);
           expect(edge.evidence.length).toBeGreaterThan(0);
-          // Evidence names the resource whose own properties reference the accessory.
-          const mine = new Set(idsOf(edge.to));
+          // Evidence names a resource of the `from` end whose own properties name the `to` end.
+          const mine = new Set(
+            [...after.absorbedBy].filter(([, owner]) => owner === edge.to).map(([id]) => id),
+          );
           for (const line of edge.evidence) {
             const [id, type] = line.split(": ");
             expect(type).toBe(typeOf(id as string));
@@ -2585,7 +2615,7 @@ describe("generator invariants", () => {
           }
         }
       }),
-      { examples: [[asgChain(false)], [asgChain(true)]] },
+      { examples: [[asgChain(false)], [asgChain(true)], [aliasOfTwoKeys]] },
     );
   });
   const sgRuleArb = fc.record({
