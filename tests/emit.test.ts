@@ -37,8 +37,11 @@ describe("toId", () => {
   ])("%s → %s", (path, id) => {
     expect(toId(path)).toBe(id);
   });
-  it("prefixes every reserved word", () => {
-    for (const word of RESERVED_IDS) expect(toId(word)).toBe(`_${word}`);
+  it("gives no reserved word, and prefixes each one that it can produce", () => {
+    for (const word of RESERVED_IDS) {
+      expect(RESERVED_IDS.has(toId(word))).toBe(false);
+      if (/^[a-z]/.test(word)) expect(toId(word)).toBe(`_${word}`);
+    }
   });
   it.each(["", "---", "_", "/_/"])("rejects %j, which has no letters or digits", (path) => {
     expect(() => toId(path)).toThrow(InputError);
@@ -640,6 +643,21 @@ describe("emit", () => {
           "",
         ].join("\n"),
       );
+    });
+    it("draws no frame when a frame would include an id that starts with _ and a digit, which LikeC4 cannot resolve after a dot", () => {
+      const view = [
+        "  view index of stack {",
+        "    include *",
+        "    autoLayout TopBottom 90 50",
+        "  }",
+        "",
+      ].join("\n");
+      const api: [string, string][] = [
+        ["Api/Get", "function"],
+        ["Api/Put", "function"],
+      ];
+      expect(indexView(emitText([folded([["2nd/Bucket", "bucket"], ...api])], []))).toBe(view);
+      expect(indexView(emitText([folded([["Task_1", "bucket"], ...api])], []))).not.toBe(view);
     });
     it("lets a frame give way to the stack's frame or to its only frame when they hold the same elements", () => {
       const text = emitText(

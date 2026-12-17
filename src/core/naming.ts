@@ -7,10 +7,14 @@ import { maskAccountIds } from "./mask.js";
 import { keyLines } from "./nearest.js";
 
 /**
- * Words that LikeC4 1.61 rejects as element ids (checked with `likec4 validate`).
- * Only words that a lowerCamelCase id can produce are listed.
+ * Words that LikeC4 1.61 rejects as element ids (checked with `likec4 validate`): those that a
+ * lowerCamelCase id can produce, and the capitalized ones, which only `rename` can give.
  */
 export const RESERVED_IDS: ReadonlySet<string> = new Set([
+  "BottomTop",
+  "LeftRight",
+  "RightLeft",
+  "TopBottom",
   "and",
   "autoLayout",
   "border",

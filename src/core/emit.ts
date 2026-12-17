@@ -195,16 +195,20 @@ const instanceName = (id: string) => id.replaceAll(".", "_");
 /** `<module>.<id>`, or the module for the stack: the id of the end in LikeC4's model. */
 const fullId = (end: End) => (end.id === undefined ? end.module : `${end.module}.${end.id}`);
 
-/** The full id of an end for a relation between modules, or for a view naming the end. */
-function dotted(end: End, referrer = "a relation from another stack"): string {
+/**
+ * The full id of an end for a relation between modules, or for a view naming the end; with
+ * `inModule`, its id in its module, for a relation inside the module.
+ */
+function dotted(end: End, referrer = "a relation from another stack", inModule = false): string {
   if (end.id === undefined) return end.module;
-  if (/(?:^|\.)_[0-9]/.test(end.id))
+  const ref = inModule ? end.id : `${end.module}.${end.id}`;
+  if (/\._[0-9]/.test(ref))
     throw new InputError(
       `Construct ${end.path} has the LikeC4 id ${end.id}, which ${referrer} cannot reference.`,
       "Rename the construct so that its stack-relative path starts with a letter; LikeC4 does not " +
         "resolve an id that starts with _ and a digit after a dot.",
     );
-  return `${end.module}.${end.id}`;
+  return ref;
 }
 
 /**
@@ -341,7 +345,10 @@ export function emit(
         ) as Name;
         claim(id, path);
         const cdkPath = constructPath(`${stackPath}/${path}`);
-        ends.set(cdkPath, { module: moduleId, id, scope: moduleId, path: cdkPath });
+        const end = { module: moduleId, id, scope: moduleId, path: cdkPath };
+        // The module's views draw what the container holds with `include <module>.<container>.*`.
+        dotted(end, "the views of its module");
+        ends.set(cdkPath, end);
         const parents = path.split("/");
         const last = parents.pop() as string;
         return {
@@ -402,14 +409,16 @@ export function emit(
       const from = ends.get(mask(edge.from)) as End;
       const to = ends.get(mask(edge.to)) as End;
       const inner = from.module === to.module;
+      const ref = (end: End) =>
+        inner ? dotted(end, "a relation in its module", true) : dotted(end);
       return {
         ...edge,
         source: from,
         target: to,
         evidence: edge.evidence.map(maskAccountIds),
         module: inner ? from.module : undefined,
-        fromRef: inner ? (from.id ?? from.module) : dotted(from),
-        toRef: inner ? (to.id ?? to.module) : dotted(to),
+        fromRef: ref(from),
+        toRef: ref(to),
       };
     })
     .sort(
@@ -630,7 +639,10 @@ export function emit(
       .sort((a, b) => compare(a.title, b.title));
     // The stack becomes a frame too, since LikeC4 draws no frame inside the box of an element.
     const stack = stackFrame(module.title, outside, vpcs);
-    const frames = stack.groups.length === 0 ? [] : groupLines(module.id, stack);
+    // A frame's `include` names each element after a dot, where LikeC4 cannot resolve an id that
+    // starts with _ and a digit; a view with one keeps the module's box.
+    const framed = stack.groups.length > 0 && !shown.some(({ id }) => /^_[0-9]/.test(id));
+    const frames = framed ? groupLines(module.id, stack) : [];
     const left = splits.filter((split) => split.owners.includes(module));
     const filtered = left
       .filter((split) => split.leaves === "filtered")

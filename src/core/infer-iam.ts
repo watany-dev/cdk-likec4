@@ -148,10 +148,16 @@ function getAttIds(logicalId: string, attribute: Json | undefined): string[] {
   return attribute.startsWith("Outputs.") ? [logicalId, `${logicalId}.${attribute}`] : [logicalId];
 }
 
+/** `getAttIds` of `<logicalId>.<attribute>`, the string form of `Fn::GetAtt` and of `${...}` in `Fn::Sub`. */
+function dottedIds(text: string): string[] {
+  const dot = text.indexOf(".");
+  return dot === -1 ? [text] : getAttIds(text.slice(0, dot), text.slice(dot + 1));
+}
+
 /**
  * Logical ids named by `Ref`, `Fn::GetAtt` and `${...}` in `Fn::Sub`, the `importKey` of each
  * literal `Fn::ImportValue` and each cross-region reader attribute, and the `outputKey` of each
- * `Fn::GetAtt` of a stack output, anywhere inside a value.
+ * `Fn::GetAtt` or `${...}` of a stack output, anywhere inside a value.
  */
 export function referencedIds(value: Json | undefined): string[] {
   if (Array.isArray(value)) return value.flatMap(referencedIds);
@@ -160,19 +166,19 @@ export function referencedIds(value: Json | undefined): string[] {
     if (key === "Ref" && typeof inner === "string") return [inner];
     if (key === "Fn::ImportValue" && typeof inner === "string") return [importKey(inner)];
     if (key === "Fn::GetAtt") {
-      if (typeof inner === "string") {
-        const dot = inner.indexOf(".");
-        return dot === -1 ? [inner] : getAttIds(inner.slice(0, dot), inner.slice(dot + 1));
-      }
+      if (typeof inner === "string") return dottedIds(inner);
       if (Array.isArray(inner) && typeof inner[0] === "string")
         return getAttIds(inner[0], inner[1]);
     }
     if (key === "Fn::Sub") {
       const [text, variables] = Array.isArray(inner) ? inner : [inner];
       const local = new Set(isJsonObject(variables) ? Object.keys(variables) : []);
-      const names = typeof text === "string" ? [...text.matchAll(/\$\{([^!}][^}.]*)/g)] : [];
+      const names = typeof text === "string" ? [...text.matchAll(/\$\{([^!}][^}]*)/g)] : [];
       return [
-        ...names.map((match) => match[1] as string).filter((name) => !local.has(name)),
+        ...names
+          .map((match) => match[1] as string)
+          .filter((name) => !local.has(name.split(".")[0] as string))
+          .flatMap(dottedIds),
         ...referencedIds(variables),
       ];
     }

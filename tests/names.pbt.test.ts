@@ -154,4 +154,78 @@ describe("references by name", () => {
       }),
     );
   });
+
+  it("INV-45: a name matches only as a whole, whatever characters a Glue database's name holds", () => {
+    // CloudFormation lets a Glue database's name hold any character, `$` included.
+    const nameArb = fc.string({
+      unit: fc.constantFrom("a", "$", "&", "'", "`", "{", "}"),
+      minLength: 1,
+      maxLength: 4,
+    });
+    const caseArb = fc.record({
+      name: nameArb,
+      other: fc.option(nameArb, { nil: undefined }),
+      table: fc.boolean(),
+    });
+    fc.assert(
+      fc.property(caseArb, ({ name, other, table }) => {
+        const named = other ?? name;
+        const resource = table ? `table/${named}/t` : `database/${named}`;
+        const { model, warnings } = generate(
+          multiStackAssembly({
+            S: {
+              resources: {
+                Db: {
+                  type: "AWS::Glue::Database",
+                  path: "Db/Resource",
+                  properties: {
+                    CatalogId: { Ref: "AWS::AccountId" },
+                    DatabaseInput: { Name: name },
+                  },
+                },
+                Fn: {
+                  type: "AWS::Lambda::Function",
+                  path: "Fn/Resource",
+                  properties: { Role: { "Fn::GetAtt": ["Role", "Arn"] } },
+                },
+                Role: { type: "AWS::IAM::Role", path: "Fn/Role/Resource" },
+                Policy: {
+                  type: "AWS::IAM::Policy",
+                  path: "Fn/Role/Policy/Resource",
+                  properties: {
+                    Roles: [{ Ref: "Role" }],
+                    PolicyDocument: {
+                      Statement: [
+                        {
+                          Effect: "Allow",
+                          Action: "glue:GetTable",
+                          Resource: {
+                            "Fn::Join": [
+                              "",
+                              [
+                                "arn:",
+                                { Ref: "AWS::Partition" },
+                                ":glue:",
+                                { Ref: "AWS::Region" },
+                                ":",
+                                { Ref: "AWS::AccountId" },
+                                `:${resource}`,
+                              ],
+                            ],
+                          },
+                        },
+                      ],
+                    },
+                  },
+                },
+              },
+            },
+          }),
+        );
+        const matches = named === name;
+        expect(relationsTo(model)).toEqual(matches ? ["fn -> db"] : []);
+        expect(warnings.some((w) => w.includes("not in this stack"))).toBe(!matches);
+      }),
+    );
+  });
 });
