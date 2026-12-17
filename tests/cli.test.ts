@@ -441,6 +441,14 @@ describe("cdk-likec4 check with hand-written files in the parent of --out", () =
       "Fix: Update the listed lines so the hand-written files reference only ids in architecture/generated/model.c4.",
     ]);
   });
+  it("prints each error on one line when LikeC4 quotes a string with a lone carriage return", async () => {
+    await workspace({ "hand.c4": "model {\n  'first\rlast'\n}\n" });
+    expect(await main(["check"], io, dir)).toBe(1);
+    expect(err.join("\n").split(/\r\n?|\n/)).toEqual([
+      "cdk-likec4: architecture/hand.c4:2: Expecting token of type '}' but found `'first ... last'`.",
+      "Fix: Update the listed lines so the hand-written files reference only ids in architecture/generated/model.c4.",
+    ]);
+  });
   it("shows file paths relative to the working directory, never absolute", async () => {
     await workspace({ "views.c4": "views {\n  view v {\n    include s.gone\n  }\n}\n" });
     const cwd = join(dir, generated);
