@@ -92,6 +92,48 @@ describe("generator invariants", () => {
     );
   });
 
+  it("INV-6: an account ID in a construct id is masked everywhere, also where CDK appends the logical id hash", () => {
+    const assemblies = inject("assemblies");
+    const texts = new Map(
+      FIXTURE_NAMES.map((name) => [
+        name,
+        JSON.stringify(loadAssembly(join(assemblies, name)).files),
+      ]),
+    );
+    const idsOf = (text: string) =>
+      [
+        ...new Set(
+          [...text.matchAll(/"path":"([^"]+)"/g)]
+            .flatMap((match) => (match[1] as string).split("/"))
+            .filter((id) => /^[A-Za-z][A-Za-z0-9]*[A-Za-z]$/.test(id)),
+        ),
+      ].sort();
+    const input = fc
+      .constantFrom(...FIXTURE_NAMES)
+      .chain((name) =>
+        fc.tuple(fc.constant(name), fc.constantFrom(...idsOf(texts.get(name) as string))),
+      );
+    const account = fc.stringMatching(/^[1-9][0-9]{11}$/);
+    fc.assert(
+      fc.property(input, account, ([name, id], digits) => {
+        const text = texts.get(name) as string;
+        // CDK keeps the construct id in every logical id below it, followed by an 8-digit hex hash.
+        const files = JSON.parse(
+          text.replace(new RegExp(`(?<![A-Za-z0-9])${id}`, "g"), `${id}${digits}`),
+        ) as GenerateInput["files"];
+        let shown: string;
+        try {
+          const { model, warnings } = generate({ files });
+          shown = [model, ...warnings].join("\n");
+        } catch (error) {
+          if (!(error instanceof InputError)) throw error;
+          shown = error.message;
+        }
+        expect(shown).not.toContain(digits);
+      }),
+    );
+  });
+
   const segment = fc.constantFrom("A", "B", "Resource", "Default", "Svc");
   const type = fc.constantFrom(
     "AWS::Lambda::Function",
