@@ -102,6 +102,14 @@ describe("parseConfig", () => {
     );
   });
 
+  it("rejects a title or description that LikeC4 would not show", () => {
+    expect(failure({ title: { "s.q": "", s: "ok", t: " \u0085\t" } })).toBe(
+      `${FILE} sets title "s.q", "t" to a blank string, which LikeC4 does not show.\n` +
+        "Fix: Give each key of title text with a visible character, or leave the key out.",
+    );
+    expect(failure({ describe: { s: "  " } })).toMatch(/sets describe "s" to a blank string/);
+  });
+
   it("rejects sections that are not objects of strings", () => {
     expect(failure({ title: "x" })).toBe(
       `${FILE} sets title to a string.\n` +
