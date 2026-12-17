@@ -630,7 +630,10 @@ export function emit(
       .sort((a, b) => compare(a.title, b.title));
     // The stack becomes a frame too, since LikeC4 draws no frame inside the box of an element.
     const stack = stackFrame(module.title, outside, vpcs);
-    const frames = stack.groups.length === 0 ? [] : groupLines(module.id, stack);
+    // A frame's `include` names each element after a dot, where LikeC4 cannot resolve an id that
+    // starts with _ and a digit; a view with one keeps the module's box.
+    const framed = stack.groups.length > 0 && !shown.some(({ id }) => /^_[0-9]/.test(id));
+    const frames = framed ? groupLines(module.id, stack) : [];
     const left = splits.filter((split) => split.owners.includes(module));
     const filtered = left
       .filter((split) => split.leaves === "filtered")

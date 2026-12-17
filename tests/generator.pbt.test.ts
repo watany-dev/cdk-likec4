@@ -2119,7 +2119,7 @@ describe("generator invariants", () => {
       fc.record({
         name: fc.constantFrom(...names),
         stack: fc.constantFrom("S", "T"),
-        parents: fc.array(fc.constantFrom("G", "H"), { maxLength: 3 }),
+        parents: fc.array(fc.constantFrom("G", "H", "2G"), { maxLength: 3 }),
         type: fc.constantFrom(
           "AWS::S3::Bucket",
           "AWS::S3::Bucket",
@@ -2162,6 +2162,7 @@ describe("generator invariants", () => {
         { ...bucket("E", ["G"]), stack: "T", ref: "A" },
       ],
     ];
+    const digitFirst: [List] = [[bucket("A", ["2G"]), bucket("B", ["H"]), bucket("C", ["H"])]];
     await fc.assert(
       fc.asyncProperty(listArb, async (list) => {
         const stacks = [...new Set(list.map(({ stack }) => stack))].sort();
@@ -2220,6 +2221,20 @@ describe("generator invariants", () => {
             ]),
           ),
         );
+        const digitLed = ({ parents, name }: Resource) => /^[0-9]/.test(parents[0] ?? name);
+        const crossesDigitLed = list.some((resource) => {
+          const target = resource.ref === undefined ? undefined : byName(resource.ref);
+          return (
+            target !== undefined &&
+            target.stack !== resource.stack &&
+            property(resource) !== undefined &&
+            (digitLed(resource) || digitLed(target))
+          );
+        });
+        if (crossesDigitLed) {
+          expect(() => generate(input)).toThrow(InputError);
+          return;
+        }
         const { model: text } = generate(input);
         // The same file with every frame and the `exclude <module>` that goes with them taken out.
         const unframed: string[] = [];
@@ -2298,7 +2313,11 @@ describe("generator invariants", () => {
               });
               return titles;
             };
-            const anyFrame = shown.some((resource) => framesOf(resource).length > 0);
+            // LikeC4 does not resolve an id that starts with _ and a digit after a dot, which the
+            // `include` of a frame needs, so a view with an element whose path starts with a digit
+            // draws the module's box.
+            const referable = !shown.some(digitLed);
+            const anyFrame = referable && shown.some((resource) => framesOf(resource).length > 0);
             expect(nodes.has(own)).toBe(!anyFrame);
             for (const resource of shown) {
               const titles: string[] = [];
@@ -2322,7 +2341,7 @@ describe("generator invariants", () => {
           await plain.dispose();
         }
       }),
-      { numRuns, examples: [likeBleaEcsApp, oneConstructHoldsAll] },
+      { numRuns, examples: [likeBleaEcsApp, oneConstructHoldsAll, digitFirst] },
     );
   }, 120000);
 
