@@ -183,6 +183,8 @@ export function referencedIds(value: Json | undefined): string[] {
 interface PolicySource {
   readonly logicalId: string;
   readonly roles: readonly string[];
+  /** Roles of another template, named through a nested stack's Parameters or an import. */
+  readonly passed: readonly string[];
   readonly groupsAndUsers: readonly string[];
   readonly namesOutsideTemplate: boolean;
   readonly document: Json | undefined;
@@ -217,8 +219,10 @@ function policySources(
         ...(holdersByManagedPolicy.get(logicalId) ?? []),
       ]),
     ];
+    const own = new Set(resolve(properties.Roles));
     return {
       roles: holders.filter((id) => roleIds.has(id)),
+      passed: [...new Set(referencedIds(properties.Roles))].filter((id) => !own.has(id)),
       groupsAndUsers: holders.filter((id) => !roleIds.has(id)),
       namesOutsideTemplate: [properties.Roles, properties.Groups, properties.Users]
         .flatMap(list)
@@ -242,6 +246,7 @@ function policySources(
           .map((inline) => ({
             logicalId: `${resource.logicalId}/${typeof inline.PolicyName === "string" ? inline.PolicyName : "inline"}`,
             roles: [resource.logicalId],
+            passed: [],
             groupsAndUsers: [],
             namesOutsideTemplate: false,
             document: inline.PolicyDocument,
@@ -275,6 +280,40 @@ export interface LibraryIam {
   readonly policies: ReadonlySet<string>;
 }
 
+/**
+ * The elements that act with each role of the template: those of the resources that name it in a
+ * `*Role`/`*RoleArn` property, else the role's own element.
+ */
+export function principalsOfRoles(
+  template: Template,
+  absorbedBy: ReadonlyMap<string, ConstructPath>,
+): (role: string) => ConstructPath[] {
+  const ids = new Set(template.resources.map((resource) => resource.logicalId));
+  const resolve = (value: Json | undefined) =>
+    [...new Set(referencedIds(value))].filter((id) => ids.has(id));
+  const usersByRole = new Map<string, string[]>();
+  for (const { logicalId, type, properties } of template.resources) {
+    const roles = [
+      ...Object.entries(properties)
+        .filter(([key]) => PRINCIPAL_PROPERTY.test(key))
+        .flatMap(([, value]) => resolve(value)),
+      ...resolve(NESTED_ROLE_PROPERTIES[type]?.(properties)),
+    ];
+    for (const role of new Set(roles)) {
+      const users = usersByRole.get(role) ?? [];
+      users.push(logicalId);
+      usersByRole.set(role, users);
+    }
+  }
+  return (role) => {
+    const users = (usersByRole.get(role) ?? [])
+      .map((user) => absorbedBy.get(user))
+      .filter((element) => element !== undefined);
+    const own = absorbedBy.get(role);
+    return users.length > 0 ? users : own === undefined ? [] : [own];
+  };
+}
+
 function newGrant(from: ConstructPath, to: ConstructPath): Grant {
   return { from, to, actionsByPolicy: new Map(), nameEvidence: new Set(), byRef: false };
 }
@@ -286,6 +325,7 @@ export function inferIam(
   pipelineByDefaultPolicy: ReadonlyMap<string, ConstructPath | undefined> = new Map(),
   libraryIam: LibraryIam = { roles: new Set(), policies: new Set() },
   named: NameLookup = () => undefined,
+  actors: ReadonlyMap<string, readonly ConstructPath[]> = new Map(),
 ): IamResult {
   const ids = new Set(template.resources.map((resource) => resource.logicalId));
   const resolve = (value: Json | undefined) =>
@@ -315,27 +355,7 @@ export function inferIam(
       ),
     ...template.outputs.flatMap(([, value]) => referencedIds(value)),
   ]);
-  const usersByRole = new Map<string, string[]>();
-  for (const { logicalId, type, properties } of template.resources) {
-    const roles = [
-      ...Object.entries(properties)
-        .filter(([key]) => PRINCIPAL_PROPERTY.test(key))
-        .flatMap(([, value]) => resolve(value)),
-      ...resolve(NESTED_ROLE_PROPERTIES[type]?.(properties)),
-    ];
-    for (const role of new Set(roles)) {
-      const users = usersByRole.get(role) ?? [];
-      users.push(logicalId);
-      usersByRole.set(role, users);
-    }
-  }
-  const principalsOf = (role: string): ConstructPath[] => {
-    const users = (usersByRole.get(role) ?? [])
-      .map((user) => absorbedBy.get(user))
-      .filter((element) => element !== undefined);
-    const own = absorbedBy.get(role);
-    return users.length > 0 ? users : own === undefined ? [] : [own];
-  };
+  const principalsOf = principalsOfRoles(template, absorbedBy);
 
   const polls = template.resources.flatMap(({ type, properties }) => {
     const poller = POLLERS[type];
@@ -374,7 +394,12 @@ export function inferIam(
         unspecificWarnings.push(warning);
       else warnings.push(warning);
     };
-    const principals = [...new Set(policy.roles.flatMap(principalsOf))];
+    const principals = [
+      ...new Set([
+        ...policy.roles.flatMap(principalsOf),
+        ...policy.passed.flatMap((id) => actors.get(id) ?? []),
+      ]),
+    ];
     if (principals.length === 0) {
       if (!heldOnlyOutsideTheDiagram(policy))
         warn(
