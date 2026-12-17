@@ -1449,7 +1449,7 @@ describe("generator invariants", () => {
 
   describe("INV-42", () => {
     const HANDLERS = [
-      `LogRetention${"0".repeat(32)}`,
+      "LogRetentionaae0aa3c5b4d4f87b02d85b201efdd8a",
       "Custom::S3AutoDeleteObjectsCustomResourceProvider",
       BUCKET_DEPLOYMENT_HANDLER,
     ] as const;

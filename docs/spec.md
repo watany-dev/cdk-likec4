@@ -609,12 +609,12 @@ views {
   - `_` と数字で始まる段を含むIDはLikeC4が `rank` の中で解決できないので、移す箱から外す。3行以上には分けない(LikeC4のDSLでは見えない辺を書けない)
   - LikeC4 1.61のレイアウトは、moduleの箱や枠(`group`)の中の箱には `rank` を効かせない。moduleのビューと `internals` では箱は移らない(`rank` があると配置は変わる)
 - `module.child` のような点区切りの参照は、`_` と数字で始まるID(`_1abc`)を解決できない。手書きファイルからそのような要素を参照する場合はconstructの名前を変える。スタックをまたぐ関係の端点がそのようなIDになる場合は、生成時に原因と直し方を示して終了コード2で止める。製品テンプレートの箱のIDがそのようなIDになる場合(moduleのビューが箱の中身を `include <module>.<箱>.*` で描くため)と、同じmoduleの中の関係の端点が `<箱>.<要素>` の `<要素>` でそのようなIDになる場合も同じく止める
-- 環境変数の値、account ID、時刻、絶対パスは出力しない。construct IDやARNに含まれる12桁の数字はaccount IDとみなしてマスクする。CDKのlogical IDではconstruct IDの後に8桁の16進のハッシュが続き、ハッシュが数字で始まると12桁の数字が隣の数字とつながるため、logical IDの末尾のハッシュの前にある12桁の数字もマスクする
+- 環境変数の値、account ID、時刻、絶対パスは出力しない。construct IDやARNに含まれる12桁の数字はaccount IDとみなしてマスクする。数字が12桁より長く続くときも、左から12桁ずつマスクする。account IDの隣には、数字で終わるconstruct ID(`Ec2`)、子のlogical IDの続き、数字で始まるCDKのlogical IDのハッシュが来て、どこまでがaccount IDか決まらないため
 
 **IDと順序の規則**
 
 - 葉要素のIDは、スタック相対のconstruct path全体をlowerCamelCaseに正規化したもの(`Artifacts/Bucket` → `artifactsBucket`)。moduleのIDはスタックのconstruct ID(construct pathの最後の部分)から作る
-- 英数字と `_` 以外は単語の区切りとして除く。先頭の大文字の並びは小文字にする(`APIHandler` → `apiHandler`)
+- 英数字と `_` 以外は単語の区切りとして除く。先頭の大文字の並びは小文字にする(`APIHandler` → `apiHandler`)。区切りを除いてつないだ結果にできた12桁の数字の並び(`Workload-1234-5678-9012` の `123456789012`)は、マスクしたaccount IDと同じくIDから除く
 - 先頭が数字のID、またはLikeC4がIDとして受け付けないキーワード(`title`、`view`、`metadata`、`include` など。一覧は `src/core/naming.ts` の `RESERVED_IDS`)には `_` を付ける
 - 正規化後にIDが衝突したらエラーにする。葉要素のIDはmoduleごとに、moduleのIDはスタックどうしで比べる。スタックが2つ以上のとき、moduleのIDが `index` になるスタックも概観ビューの名前と衝突するためエラーにする。連番は付けない(連番は追加順で変わり、IDが不安定になるため)。設定の `rename` で解決する
 - 設定の `rename`(8章)は、construct pathで指したスタックと要素のIDを、この規則で作るIDの代わりに使う。変わるのはIDだけで、タイトル・`description`・`cdkPath`・関係は変わらない。要素はIDの辞書順に並ぶので、IDが変われば並びも変わる。rename後のIDも、衝突・ビュー名との重なり・`_` と数字で始まるIDの参照について上の規則で検査する(INV-46)
@@ -693,9 +693,9 @@ export default defineConfig({
 - `rename`: キーはスタックか要素のconstruct path(`model.c4` の `cdkPath`。account IDは生のままでもマスクしてもよい)。値は、スタックならmoduleのID、要素なら `<module>.<id>` か `<id>`。点の前は、renameした後のその要素のmoduleのIDと同じでなければならない。製品テンプレートの箱も要素と同じくconstruct pathで指し、箱の中の要素の `<id>` は箱の中のIDになる。IDは英字か、`_` の並びの後の英数字で始まり(LikeC4は `_` だけのIDを読まない)、英数字と `_` だけからなり、LikeC4のキーワード(`RESERVED_IDS`。`TopBottom` などの大文字で始まるものを含む)でないもの。変わるのはIDだけ(7章「IDと順序の規則」、INV-46)
 - `title`: キーはrenameした後のLikeC4のID(`<module>` か `<module>.<要素>`。製品テンプレートの箱とその中の要素は `<module>.<箱>` と `<module>.<箱>.<要素>`)。moduleと要素のタイトル(既定はconstruct pathの最後の部分)をその文字列にする。moduleのタイトルは、ビューでmoduleの代わりに描く枠(`group`)のタイトルにもなる。LikeC4の `extend` はタイトルを変えられないため設定で与える
 - `describe`: キーは `title` と同じ。要素の `description`(既定は親のconstruct path)をその文字列にし、moduleには `description` を足す(INV-47)
-- `title`・`describe` の文字列はaccount IDをマスクし、制御文字を空白にする
+- `title`・`describe` の文字列はaccount IDをマスクし、制御文字(U+0000〜U+001F、U+007F〜U+009F)を空白にする。そのあと空白しか残らない文字列はLikeC4が表示せずIDに戻すため、設定のエラーにする
 - `relations.minConfidence`: `"low"`・`"medium"`・`"high"` のどれか。既定は `"medium"`。向きごとに1本に決めた後の関係のうち、確度がこれより低いものを `model.c4` に描かない。今の推論規則は `low` を出さないので、既定では何も外れない。外した関係は `explain <from> <to>` で見られる(INV-48)
-- エラー(終了コード2、メッセージは指定したとおりのファイル名を示す): 読み込み中の例外、default export がない、知らないキー(近いキーを添える)、まだ読まないキー、文字列の対応でない値、`relations` の知らないキー、確度でない値、IDにならない値。キーが何も指さないとき(`rename` のキーがどのスタックと要素の `cdkPath` でもない、`title`・`describe` のキーがrenameした後のどのIDでもない)は、そうしたキーをすべて辞書順に、近い候補を最大5件ずつ添えて1つのエラーにする。renameした後のIDが衝突したら、7章の衝突のエラーになる
+- エラー(終了コード2、メッセージは指定したとおりのファイル名を示す): 読み込み中の例外、default export がない、知らないキー(近いキーを添える)、まだ読まないキー、文字列の対応でない値、`relations` の知らないキー、確度でない値、IDにならない値、空白しか残らない `title`・`describe`。キーが何も指さないとき(`rename` のキーがどのスタックと要素の `cdkPath` でもない、`title`・`describe` のキーがrenameした後のどのIDでもない)は、そうしたキーをすべて辞書順に、近い候補を最大5件ずつ添えて1つのエラーにする。renameした後のIDが衝突したら、7章の衝突のエラーになる
 - まだ読まないキー(設定のエラーになる): `assembly`・`out`(CLIの `--assembly`・`--out` を使う)、`stages`、`fold`、`kinds`、`maskAccountId`。`type()`・`fqn()` もまだない。予定の形は次のとおり
 
 ```ts

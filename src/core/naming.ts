@@ -95,11 +95,13 @@ function lowerLeadingAcronym(word: string): string {
  */
 export function toId(path: string): string {
   const words = path.split(/[^A-Za-z0-9_]+/).filter((word) => word !== "");
+  // Joining words can put an account ID written with separators (`1234-5678-9012`) back together.
   const id = words
     .map((word, index) =>
       index === 0 ? lowerLeadingAcronym(word) : word.charAt(0).toUpperCase() + word.slice(1),
     )
-    .join("");
+    .join("")
+    .replace(/[0-9]{12}/g, "");
   if (!/[A-Za-z0-9]/.test(id))
     throw new InputError(
       `Construct path ${JSON.stringify(path)} has no letters or digits to build a LikeC4 id from.`,
@@ -119,7 +121,7 @@ export function elementIdOf(path: string): string {
 }
 
 // oxlint-disable-next-line no-control-regex -- control characters are what this matches
-export const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f]/g;
+export const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f-\u009f]/g;
 
 export interface Name {
   readonly id: string;
