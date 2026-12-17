@@ -111,6 +111,7 @@ describe("Stage and nested stack invariants", () => {
       table: fc.constantFrom(...PLACES),
       custom: fc.constantFrom(...PLACES),
       subclass: fc.boolean(),
+      sub: fc.boolean(),
     });
     fc.assert(
       fc.property(placesArb, (places) => {
@@ -127,12 +128,24 @@ describe("Stage and nested stack invariants", () => {
         const at = (place: Place) =>
           stacks.get(place) as NonNullable<ReturnType<typeof stacks.get>>;
         const relative = (place: Place) => place.slice(place.lastIndexOf("/") + 1);
-        /** `value` written in `from`, as `to` must write it: up through Outputs, then down through Parameters. */
-        const route = (value: Json, from: Place, to: Place, name: string): Json => {
+        /**
+         * `value` written in `from`, as `to` must write it: up through Outputs, then down through
+         * Parameters, each read with `Fn::GetAtt` and `Ref`, or with `sub` the same `${...}` of `Fn::Sub`.
+         */
+        const route = (
+          value: Json,
+          from: Place,
+          to: Place,
+          name: string,
+          sub = places.sub,
+        ): Json => {
           let place = from;
           while (!covers(place, to)) {
             at(place).outputs[name] = { Value: value };
-            value = { "Fn::GetAtt": [nestedStackId(relative(place)), `Outputs.${name}`] };
+            const stack = nestedStackId(relative(place));
+            value = sub
+              ? { "Fn::Sub": `\${${stack}.Outputs.${name}}` }
+              : { "Fn::GetAtt": [stack, `Outputs.${name}`] };
             place = parentOf(place);
           }
           const down = PLACES.filter(
@@ -140,7 +153,7 @@ describe("Stage and nested stack invariants", () => {
           ).sort((a, b) => a.length - b.length);
           for (const each of down) {
             at(each).parameters[name] = value;
-            value = { Ref: name };
+            value = sub ? { "Fn::Sub": `\${${name}}` } : { Ref: name };
           }
           return value;
         };
@@ -152,7 +165,8 @@ describe("Stage and nested stack invariants", () => {
           properties: { TableName: name },
         });
         at(places.table).resources.T = table(
-          route({ Ref: "C" }, places.custom, places.table, "ThingName"),
+          // INV-39 makes an element only of a custom resource named by `Ref`.
+          route({ Ref: "C" }, places.custom, places.table, "ThingName", false),
         );
         const fn = (table: Json, queue: Json): Record<string, TestResource> => ({
           Fn: {

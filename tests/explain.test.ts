@@ -429,6 +429,26 @@ describe("explain", () => {
     expect(explainAssembly(both, ["Db"])[0]).toBe("module db");
   });
 
+  it("finds a module by its id when only an element of that module shares the id", () => {
+    const named = multiStackAssembly({
+      Db: { resources: { T: { type: "AWS::DynamoDB::Table", path: "Db/Resource" } } },
+    });
+    expect(explainAssembly(named, ["db"])).toEqual([
+      "module db",
+      "  cdkPath: Db",
+      "  elements (1):",
+      "    db.db",
+    ]);
+    expect(explainAssembly(named, ["db.db"])[0]).toBe("element db.db");
+    const alsoElsewhere = multiStackAssembly({
+      Db: { resources: { T: { type: "AWS::DynamoDB::Table", path: "Db/Resource" } } },
+      Web: { resources: { Db: { type: "AWS::S3::Bucket", path: "Db/Resource" } } },
+    });
+    expect(failure(alsoElsewhere, ["db"])).toMatch(
+      /^"db" is a module and an element: db, db\.db, web\.db\./,
+    );
+  });
+
   it("masks account IDs in what it prints and finds paths by their masked text", () => {
     const masked = assembly(
       { Q: { type: "AWS::SQS::Queue", path: "Q123456789012/Resource" } },

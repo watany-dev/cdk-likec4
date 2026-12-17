@@ -1,10 +1,13 @@
 import { readFileSync } from "node:fs";
-import { emitText } from "./helpers.js";
+import { emitText, multiStackAssembly } from "./helpers.js";
+import type { TestStack } from "./helpers.js";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { LikeC4 } from "likec4";
 import { describe, expect, it } from "vite-plus/test";
+import { parseConfig } from "../src/core/config.js";
 import type { Folded } from "../src/core/fold.js";
+import { generate, InputError } from "../src/core/index.js";
 import { constructPath } from "../src/core/ir.js";
 import type { EdgeKind } from "../src/core/ir.js";
 import { ICON_RULES, KIND_STYLES, RELATION_STYLES } from "../src/core/registry.js";
@@ -373,4 +376,67 @@ describe("emitted model.c4 is accepted by the LikeC4 parser", () => {
       await likec4.dispose();
     }
   }, 60000);
+
+  it("INV-46: for every rename value that the config accepts, as a module id, the view it names and an element id: each id of up to three of a, A, _ and 1, and each keyword as written and capitalized", async () => {
+    const small: string[] = [];
+    const grow = (id: string): void => {
+      small.push(id);
+      if (id.length < 3) for (const next of ["a", "A", "_", "1"]) grow(`${id}${next}`);
+    };
+    for (const first of ["a", "A", "_", "1"]) grow(first);
+    const capitalized = keywords.map((word) => `${word.charAt(0).toUpperCase()}${word.slice(1)}`);
+    const accepted = [...new Set([...small, ...keywords, ...capitalized])].filter((id) => {
+      try {
+        parseConfig({ rename: { S: id } }, "cdk-likec4.config.ts");
+        return true;
+      } catch (error) {
+        if (error instanceof InputError) return false;
+        throw error;
+      }
+    });
+    // LikeC4 reads these, so the config takes them.
+    expect(accepted).toEqual(expect.arrayContaining(["_1", "__a", "a_1", "A", "Model"]));
+    const stack: TestStack = {
+      resources: {
+        Fn: {
+          type: "AWS::Lambda::Function",
+          path: "Fn/Resource",
+          properties: { Role: { "Fn::GetAtt": ["Role", "Arn"] } },
+        },
+        Role: { type: "AWS::IAM::Role", path: "Fn/Role/Resource" },
+        Policy: {
+          type: "AWS::IAM::Policy",
+          path: "Fn/Role/Policy/Resource",
+          properties: {
+            Roles: [{ Ref: "Role" }],
+            PolicyDocument: {
+              Statement: [
+                {
+                  Effect: "Allow",
+                  Action: "sqs:SendMessage",
+                  Resource: { "Fn::GetAtt": ["Q", "Arn"] },
+                },
+              ],
+            },
+          },
+        },
+        Q: { type: "AWS::SQS::Queue", path: "Q/Resource" },
+      },
+    };
+    const { model } = generate(
+      multiStackAssembly(Object.fromEntries(accepted.map((_, index) => [`S${index}`, stack]))),
+      parseConfig(
+        {
+          rename: Object.fromEntries(
+            accepted.flatMap((id, index) => [
+              [`S${index}`, id],
+              [`S${index}/Fn`, id],
+            ]),
+          ),
+        },
+        "cdk-likec4.config.ts",
+      ),
+    );
+    expect(await errorsOf(model)).toEqual([]);
+  }, 120000);
 });
