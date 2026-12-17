@@ -255,6 +255,7 @@ views {
     include
       default,
       default.ec2Web,
+      default.ec2Web.*,
       default.**
   }
 }

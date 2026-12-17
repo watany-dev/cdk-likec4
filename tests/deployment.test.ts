@@ -184,8 +184,10 @@ describe("deployment model", () => {
         "      default,",
         "      default.apNortheast1,",
         "      default.apNortheast1.tools,",
+        "      default.apNortheast1.tools.*,",
         "      default.usEast1,",
         "      default.usEast1.crossRegionStackUsEast1,",
+        "      default.usEast1.crossRegionStackUsEast1.*,",
         "      default.**",
         "  }",
         "",
@@ -194,6 +196,7 @@ describe("deployment model", () => {
         "    include",
         "      toolsDev,",
         "      toolsDev.api,",
+        "      toolsDev.api.*,",
         "      toolsDev.**",
         "  }",
         "",
@@ -203,6 +206,7 @@ describe("deployment model", () => {
         "      toolsProdEu,",
         "      toolsProdEu.euWest1,",
         "      toolsProdEu.euWest1.api,",
+        "      toolsProdEu.euWest1.api.*,",
         "      toolsProdEu.**",
         "  }",
         "}",
@@ -232,7 +236,7 @@ describe("deployment model", () => {
       }),
     );
     expect(model).toContain(
-      "  deployment view dev {\n    title 'Dev'\n    include\n      dev,\n      dev.api,\n      dev.**\n" +
+      "  deployment view dev {\n    title 'Dev'\n    include\n      dev,\n      dev.api,\n      dev.api.*,\n      dev.**\n" +
         "    exclude * where kind is alarm\n    exclude * where kind is key\n  }\n",
     );
     expect(model).toContain("      instanceOf api.a\n      instanceOf api.k\n");
@@ -305,7 +309,7 @@ describe("deployment model", () => {
 
   it("names no stack whose id starts with _ and a digit in a deployment view, which LikeC4 cannot resolve", async () => {
     const { model } = generate(stagedAssembly({ S: { "1Api": queue(), Data: queue() } }));
-    expect(model).toContain("    include\n      s,\n      s.data,\n      s.**\n");
+    expect(model).toContain("    include\n      s,\n      s.data,\n      s.data.*,\n      s.**\n");
     expect(model).toContain("      instanceOf _1Api.q\n");
     expect(await errorsOf(model)).toEqual([]);
   }, 60000);
@@ -352,6 +356,8 @@ describe("deployment model", () => {
     );
     expect(warnings).toEqual([]);
     expect(model).toContain("      instanceOf data_1.a_1\n      instanceOf data_1.zed\n");
-    expect(model).toContain("    include\n      s,\n      s.api,\n      s.data_1,\n      s.**\n");
+    expect(model).toContain(
+      "    include\n      s,\n      s.api,\n      s.api.*,\n      s.data_1,\n      s.data_1.*,\n      s.**\n",
+    );
   });
 });

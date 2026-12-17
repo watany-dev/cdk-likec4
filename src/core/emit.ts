@@ -829,9 +829,13 @@ function deploymentLines(
       }
       for (const stack of inRegion) {
         const module = moduleOf.get(mask(stack.stackPath)) as { id: string; title: string };
-        // LikeC4 cannot resolve an id that starts with _ and a digit after a dot; `.**` still draws it.
-        if (!/^_[0-9]/.test(module.id))
-          nodes.push(`${id}.${region === undefined ? "" : `${toId(region)}.`}${module.id}`);
+        // `.*` draws every instance of the stack; `.**` draws only those with a relation in the
+        // view, and is all a stack gets whose id starts with _ and a digit, which LikeC4 cannot
+        // resolve after a dot.
+        if (!/^_[0-9]/.test(module.id)) {
+          const node = `${id}.${region === undefined ? "" : `${toId(region)}.`}${module.id}`;
+          nodes.push(node, `${node}.*`);
+        }
         const instances = stack.elements
           .map((path) => ends.get(mask(path)) as End & { id: string })
           .filter((end) => {
