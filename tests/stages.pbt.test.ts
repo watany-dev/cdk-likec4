@@ -110,6 +110,9 @@ describe("Stage and nested stack invariants", () => {
       queue: fc.constantFrom(...PLACES),
       table: fc.constantFrom(...PLACES),
       custom: fc.constantFrom(...PLACES),
+      policy: fc.constantFrom(...PLACES),
+      sharedRole: fc.boolean(),
+      secondUser: fc.boolean(),
       subclass: fc.boolean(),
     });
     fc.assert(
@@ -160,7 +163,10 @@ describe("Stage and nested stack invariants", () => {
             path: "Fn/Resource",
             properties: { Role: arn("FnRole") },
           },
-          FnRole: { type: "AWS::IAM::Role", path: "Fn/Role/Resource" },
+          FnRole: {
+            type: "AWS::IAM::Role",
+            path: places.sharedRole ? "Role/Resource" : "Fn/Role/Resource",
+          },
           FnPolicy: {
             type: "AWS::IAM::Policy",
             path: "Fn/Role/Policy/Resource",
@@ -184,9 +190,32 @@ describe("Stage and nested stack invariants", () => {
             route(arn("Q"), places.queue, places.fn, "QueueArn"),
           ),
         );
+        // A policy of its own that names the role and the queue across stacks, as
+        // `new iam.Policy(nestedStack, "Extra", { roles: [role] })` writes it.
+        const extra = (role: Json, queue: Json): TestResource => ({
+          type: "AWS::IAM::Policy",
+          path: "Extra/Resource",
+          properties: {
+            Roles: [role],
+            PolicyDocument: {
+              Statement: [{ Effect: "Allow", Action: "sqs:SendMessage", Resource: queue }],
+            },
+          },
+        });
+        at(places.policy).resources.Extra = extra(
+          route({ Ref: "FnRole" }, places.fn, places.policy, "RoleName"),
+          route(arn("Q"), places.queue, places.policy, "ExtraQueueArn"),
+        );
+        if (places.secondUser)
+          at(places.fn).resources.Fn2 = {
+            type: "AWS::Lambda::Function",
+            path: "Fn2/Resource",
+            properties: { Role: arn("FnRole") },
+          };
         const direct: Record<string, TestResource> = {
           ...fn(arn("T"), arn("Q")),
           T: table({ Ref: "C" }),
+          Extra: extra({ Ref: "FnRole" }, arn("Q")),
         };
 
         const nestedBelow = (outer: Place): Record<string, TestNestedStack> =>
@@ -223,6 +252,7 @@ describe("Stage and nested stack invariants", () => {
         expect(result).toEqual(generate(multiStackAssembly({ S: flat })));
         expect(result.model).toContain("-[trigger]->");
         expect(result.model).toContain("-[read]->");
+        expect(result.model).toContain("evidence 'Extra: sqs:SendMessage'");
         expect(result.model).toContain("cfnTypes 'Custom::Thing'");
       }),
     );
