@@ -205,6 +205,54 @@ describe("emitted model.c4 is accepted by the LikeC4 parser", () => {
     ]);
   }, 60000);
 
+  it("for a container or an element in it whose id starts with _ and a digit, or stops with an error when a view or relation would reference it after a dot", async () => {
+    const element = (path: string, kind: ElementKind) => ({
+      path: constructPath(path),
+      primaryType: "T",
+      kind,
+      icon: undefined,
+      cfnTypes: [],
+    });
+    const relation = (from: string, to: string) => ({
+      from: constructPath(`S/${from}`),
+      to: constructPath(`S/${to}`),
+      kind: "uses" as const,
+      via: "ref" as const,
+      confidence: "high" as const,
+      evidence: ["R: T"],
+    });
+    for (const box of ["Baseline", "1Baseline"])
+      for (const fn of ["Fn", "1Fn"])
+        for (const inner of [false, true]) {
+          const folded = {
+            stackPath: constructPath("S"),
+            elements: [
+              element("Product", "management"),
+              element(`${box}/${fn}`, "function"),
+              element(`${box}/Alarm`, "alarm"),
+              element(`${box}/Key`, "key"),
+              element(`${box}/Handler`, "internal"),
+            ],
+            absorbedBy: new Map(),
+            containers: [constructPath(box)],
+          };
+          const edges = [
+            relation("Product", box),
+            ...(inner ? [relation(`${box}/${fn}`, `${box}/Key`)] : []),
+          ];
+          const run = () => emitText([folded], edges);
+          if (box === "1Baseline")
+            expect(run).toThrow(
+              /^Construct S\/1Baseline has the LikeC4 id _1Baseline, which the views of its module/,
+            );
+          else if (fn === "1Fn" && inner)
+            expect(run).toThrow(
+              /^Construct S\/Baseline\/1Fn has the LikeC4 id baseline\._1Fn, which a relation in its module/,
+            );
+          else expect(await errorsOf(run())).toEqual([]);
+        }
+  }, 60000);
+
   it("for a container holding elements of every split kind, with relations into it from its module and from another module", async () => {
     const element = (path: string, kind: ElementKind) => ({
       path: constructPath(path),
