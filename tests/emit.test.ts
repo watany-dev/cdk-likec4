@@ -37,8 +37,11 @@ describe("toId", () => {
   ])("%s → %s", (path, id) => {
     expect(toId(path)).toBe(id);
   });
-  it("prefixes every reserved word", () => {
-    for (const word of RESERVED_IDS) expect(toId(word)).toBe(`_${word}`);
+  it("gives no reserved word, and prefixes each one that it can produce", () => {
+    for (const word of RESERVED_IDS) {
+      expect(RESERVED_IDS.has(toId(word))).toBe(false);
+      if (/^[a-z]/.test(word)) expect(toId(word)).toBe(`_${word}`);
+    }
   });
   it.each(["", "---", "_", "/_/"])("rejects %j, which has no letters or digits", (path) => {
     expect(() => toId(path)).toThrow(InputError);
