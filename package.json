@@ -76,7 +76,7 @@
     "fast-check": "4.11.0",
     "likec4": "1.61.1",
     "playwright": "1.65.2",
-    "tsx": "4.23.15",
+    "tsx": "4.23.16",
     "typescript": "6.0.3",
     "vite-plus": "1.9.0"
   },
