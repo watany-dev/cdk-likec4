@@ -1,5 +1,6 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
+import { joinKinds, kindFor } from "../src/core/infer-iam.js";
 import { generate } from "./output-contract.js";
 import type { Json } from "../src/core/ir.js";
 import { multiStackAssembly, nestedStackId, stagedAssembly, logicalPart } from "./helpers.js";
@@ -189,6 +190,23 @@ describe("Stage and nested stack invariants", () => {
           for (const stage of stages) expect(shown).not.toMatch(new RegExp(`\\b${stage}/`));
         },
       ),
+    );
+  });
+
+  it("INV-21: IAM relations of one direction from two Stages join into the kind of all their actions", () => {
+    const actions = fc.subarray([
+      "lambda:InvokeFunction",
+      "lambda:GetFunction",
+      "sns:Publish",
+      "sns:GetTopicAttributes",
+      "s3:GetObject",
+      "s3:PutObject",
+      "kms:Decrypt",
+    ]);
+    fc.assert(
+      fc.property(actions, actions, (a, b) => {
+        expect(joinKinds(kindFor(a), kindFor(b))).toBe(kindFor([...a, ...b]));
+      }),
     );
   });
 

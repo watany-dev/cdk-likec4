@@ -679,6 +679,103 @@ describe("relations of one direction across Stages", () => {
   });
 });
 
+describe("joining relations of one direction from Stages", () => {
+  const fn = {
+    type: "AWS::Lambda::Function",
+    path: "Fn/Resource",
+    properties: { Role: { "Fn::GetAtt": ["Role", "Arn"] } },
+  };
+  const role = { type: "AWS::IAM::Role", path: "Fn/Role/Resource" };
+  const bucket = {
+    type: "AWS::S3::Bucket",
+    path: "Bucket/Resource",
+    properties: { BucketName: "site-bucket" },
+  };
+  const grant = (id: string, action: string, resource: Json): Record<string, TestResource> => ({
+    [id]: {
+      type: "AWS::IAM::Policy",
+      path: `Fn/Role/${id}/Resource`,
+      properties: {
+        Roles: [{ Ref: "Role" }],
+        PolicyDocument: { Statement: [{ Effect: "Allow", Action: action, Resource: resource }] },
+      },
+    },
+  });
+  const action = (category: string, provider: string, configuration: Json): Json => ({
+    Name: `${category}${provider}`,
+    ActionTypeId: { Category: category, Owner: "AWS", Provider: provider, Version: "1" },
+    Configuration: configuration,
+  });
+  const pipeline = (stage: Json): Record<string, TestResource> => ({
+    SiteBucket: { type: "AWS::S3::Bucket", path: "Site/Resource" },
+    SiteTests: { type: "AWS::CodeBuild::Project", path: "Site/Tests/Resource" },
+    Pipeline: {
+      type: "AWS::CodePipeline::Pipeline",
+      path: "Pipeline/Resource",
+      properties: { Stages: [stage] },
+    },
+  });
+
+  it("keeps an IAM relation of higher confidence as it is when another Stage grants other actions by name", () => {
+    const prod: TestStack = {
+      resources: {
+        Fn: fn,
+        Role: role,
+        Bucket: bucket,
+        ...grant("ByName", "s3:PutObject", {
+          "Fn::Join": ["", ["arn:", { Ref: "AWS::Partition" }, ":s3:::site-bucket/*"]],
+        }),
+      },
+    };
+    const { model } = generate(
+      stagedAssembly({
+        Dev: {
+          S: {
+            resources: {
+              Fn: fn,
+              Role: role,
+              Bucket: bucket,
+              ...grant("ByRef", "s3:GetObject", { "Fn::GetAtt": ["Bucket", "Arn"] }),
+            },
+          },
+        },
+        Prod: { S: prod },
+      }),
+    );
+    expect(model).toContain("    fn -[read]-> bucket {");
+    expect(model).not.toContain("s3:PutObject");
+    // The medium relation by name does exist; it only loses to the one by reference.
+    expect(generate(stagedAssembly({ Prod: { S: prod } })).model).toContain(
+      "    fn -[write]-> bucket {",
+    );
+  });
+
+  it("keeps a pipeline's deploy when another Stage's pipeline only builds the target", () => {
+    const { model } = generate(
+      stagedAssembly({
+        Dev: {
+          S: {
+            resources: pipeline({
+              Name: "Deploy",
+              Actions: [action("Deploy", "S3", { BucketName: { Ref: "SiteBucket" } })],
+            }),
+          },
+        },
+        Prod: {
+          S: {
+            resources: pipeline({
+              Name: "Test",
+              Actions: [action("Test", "CodeBuild", { ProjectName: { Ref: "SiteTests" } })],
+            }),
+          },
+        },
+      }),
+    );
+    expect(model).toContain("    pipeline -[deploy]-> site {");
+    expect(model).not.toContain("CodeBuild ProjectName");
+  });
+});
+
 describe("accessories whose Stages disagree (INV-50)", () => {
   const ref = (id: string): Json => ({ Ref: id });
   const web = (swap: boolean): Record<string, TestResource> => ({
