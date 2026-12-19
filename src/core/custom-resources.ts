@@ -1,4 +1,5 @@
 import type { CfnResource, StackTemplate } from "./assembly.js";
+import { subParts } from "./cfn-values.js";
 import { isJsonObject } from "./ir.js";
 import type { Json } from "./ir.js";
 import { isAuxiliary } from "./registry.js";
@@ -9,13 +10,27 @@ export const isCustomResource = (type: string) =>
 type Name = { readonly ref: string } | { readonly stack: string; readonly output: string };
 
 /**
- * The `Ref`s and the `Fn::GetAtt`s of a nested stack's `Outputs.<key>` inside `value`; with
- * `attributes`, the resource of every other `Fn::GetAtt` too.
+ * The `Ref`s and the `Fn::GetAtt`s of a nested stack's `Outputs.<key>` inside `value`, with the
+ * `${...}` of `Fn::Sub` read as either; with `attributes`, the resource of every other `Fn::GetAtt`
+ * too.
  */
 function names(value: Json | undefined, attributes: boolean): Name[] {
   if (Array.isArray(value)) return value.flatMap((item) => names(item, attributes));
   if (!isJsonObject(value)) return [];
   if (typeof value.Ref === "string") return [{ ref: value.Ref }];
+  if ("Fn::Sub" in value) {
+    const { placeholders, variables } = subParts(value["Fn::Sub"] as Json);
+    return [
+      ...placeholders.flatMap((name) => {
+        const dot = name.indexOf(".");
+        return names(
+          dot === -1 ? { Ref: name } : { "Fn::GetAtt": [name.slice(0, dot), name.slice(dot + 1)] },
+          attributes,
+        );
+      }),
+      ...names(variables, attributes),
+    ];
+  }
   const [stack, attribute] = Array.isArray(value["Fn::GetAtt"]) ? value["Fn::GetAtt"] : [];
   if (typeof stack === "string" && typeof attribute === "string")
     return attribute.startsWith("Outputs.")
