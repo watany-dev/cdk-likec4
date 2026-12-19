@@ -258,7 +258,7 @@ describe("custom resources named by Ref", () => {
     expect(model).not.toContain("cfnTypes 'AWS::IAM::Role'");
   });
 
-  it("stops following names that loop through a nested stack's Parameters and Outputs", () => {
+  it("stops following names that loop through a nested stack's Parameters and Outputs, and the loop stops gen as a cycle", () => {
     const loop: TestStack = {
       resources: {
         C: cluster,
@@ -272,6 +272,9 @@ describe("custom resources named by Ref", () => {
         },
       },
     };
-    expect(generate(multiStackAssembly({ S: loop })).model).not.toContain(element);
+    // Extract follows the names before the cycle is found, so reaching the error shows it stops.
+    expect(() => generate(multiStackAssembly({ S: loop }))).toThrow(
+      /^Parameters, Outputs or exports reference each other in a cycle\./,
+    );
   });
 });
