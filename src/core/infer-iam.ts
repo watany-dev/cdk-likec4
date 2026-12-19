@@ -109,7 +109,26 @@ export function classify(action: string): readonly ActionClass[] {
 }
 
 export function kindFor(actions: Iterable<string>): EdgeKind {
-  const classes = new Set([...actions].flatMap(classify));
+  return kindOfClasses(new Set([...actions].flatMap(classify)));
+}
+
+const CLASSES_OF_KIND: Readonly<Partial<Record<EdgeKind, readonly ActionClass[]>>> = {
+  invoke: ["invoke"],
+  publish: ["publish"],
+  readwrite: ["read", "write"],
+  read: ["read"],
+  write: ["write"],
+};
+
+/**
+ * The kind of one IAM relation whose actions are those of both, the same as `kindFor` of all their
+ * actions: Stages that grant the same principal different actions on one target.
+ */
+export function joinKinds(a: EdgeKind, b: EdgeKind): EdgeKind {
+  return kindOfClasses(new Set([a, b].flatMap((kind) => CLASSES_OF_KIND[kind] ?? [])));
+}
+
+function kindOfClasses(classes: ReadonlySet<ActionClass>): EdgeKind {
   if (classes.has("invoke")) return "invoke";
   if (classes.has("publish")) return "publish";
   if (classes.has("read") && classes.has("write")) return "readwrite";

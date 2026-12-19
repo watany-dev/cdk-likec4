@@ -625,7 +625,7 @@ describe("relations of one direction across Stages", () => {
     );
   });
 
-  it("keeps only the first relation's evidence when the kind or the via differs", () => {
+  it("keeps only the first relation's evidence when the via differs, and joins the kinds of IAM relations", () => {
     const key = { type: "AWS::KMS::Key", path: "Key/Resource" };
     const bucket = { type: "AWS::S3::Bucket", path: "Bucket/Resource" };
     const byVia = generate(
@@ -671,8 +671,11 @@ describe("relations of one direction across Stages", () => {
         },
       }),
     ).model;
-    expect(byKind).toContain("    fn -[read]-> bucket {");
-    expect(byKind).not.toContain("s3:PutObject");
+    // As the Stage-free union of both policies draws it (INV-21).
+    expect(byKind).toContain("    fn -[readwrite]-> bucket {");
+    expect(byKind).toContain(
+      "        evidence 'P: s3:GetObject'\n        evidence 'Q: s3:PutObject'\n",
+    );
   });
 });
 

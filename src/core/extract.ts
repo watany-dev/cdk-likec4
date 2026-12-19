@@ -222,7 +222,9 @@ export function withProducts(
   }
   const warnings = products.flatMap(({ declaredIn, logicalId, version, loads }) => {
     if (loads !== undefined && owners.has(loads.file)) return [];
-    const path = declared.get(declaredIn)?.get(logicalId) as ConstructPath;
+    const full = declared.get(declaredIn)?.get(logicalId) as ConstructPath;
+    // Without the Stage, like every other path the output shows, so Stages give one warning.
+    const path = layout.stagePath === undefined ? full : full.slice(layout.stagePath.length + 1);
     const reason =
       loads === undefined
         ? "it loads no template file of the assembly"

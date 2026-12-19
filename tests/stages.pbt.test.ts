@@ -366,6 +366,7 @@ describe("Stage and nested stack invariants", () => {
       queue: ["q"],
       alarm: ["a"],
       writer: ["w", "wt"],
+      reader: ["w", "wt"],
     };
     const stackArb = fc.record({
       units: fc.subarray(UNIT_NAMES),
@@ -449,9 +450,13 @@ describe("Stage and nested stack invariants", () => {
                   <Placed>[
                     named,
                     account === undefined ? undefined : "************",
-                    units
-                      .flatMap((unit) => (ELEMENTS[unit] as string[]).map((e) => `${id}.${e}`))
-                      .sort(),
+                    [
+                      ...new Set(
+                        units.flatMap((unit) =>
+                          (ELEMENTS[unit] as string[]).map((e) => `${id}.${e}`),
+                        ),
+                      ),
+                    ].sort(),
                   ],
                 ];
               }),
