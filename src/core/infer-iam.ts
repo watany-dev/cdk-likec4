@@ -1,4 +1,5 @@
 import type { CfnResource, Template } from "./assembly.js";
+import { byKey, compare } from "./compare.js";
 import { isJsonObject } from "./ir.js";
 import type { ConstructPath, Edge, EdgeKind, Json, JsonObject } from "./ir.js";
 import type { NameLookup } from "./names.js";
@@ -484,7 +485,7 @@ export function inferIam(
 
   const edges = [...grants.values()].map(
     ({ from, to, actionsByPolicy, nameEvidence, byRef }): Edge => {
-      const policies = [...actionsByPolicy].sort(([a], [b]) => (a < b ? -1 : 1));
+      const policies = [...actionsByPolicy].sort(byKey);
       return {
         from,
         to,
@@ -498,7 +499,7 @@ export function inferIam(
       };
     },
   );
-  edges.sort((a, b) => (a.from < b.from || (a.from === b.from && a.to < b.to) ? -1 : 1));
+  edges.sort((a, b) => compare(a.from, b.from) || compare(a.to, b.to));
   // Each joins the event source relation of its mapping, which sorts the evidence.
   const triggerEdges = [...triggers.values()].map(({ from, to, actionsByPolicy }): Edge => ({
     from,
