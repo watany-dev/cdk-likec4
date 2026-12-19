@@ -986,9 +986,10 @@ describe("generator invariants", () => {
     );
   });
 
+  // CloudWatch allows "/" in both parts, so Trail + Root/Keys and Trail/Root + Keys must differ.
   const metricArb = fc.record({
-    namespace: fc.constantFrom("Trail", "Other", undefined),
-    name: fc.constantFrom("Root", "Keys"),
+    namespace: fc.constantFrom("Trail", "Trail/Root", "Other", undefined),
+    name: fc.constantFrom("Root", "Keys", "Root/Keys"),
   });
   const filterArb = fc.record({
     metrics: fc.array(metricArb, { minLength: 1, maxLength: 2 }),
@@ -1003,8 +1004,6 @@ describe("generator invariants", () => {
         fc.array(alarmArb, { maxLength: 4 }),
         fc.array(fc.constantFrom("G0", "G1", "G2"), { maxLength: 3 }),
         (filters, alarms, trailGroups) => {
-          const literal = ({ namespace, name }: { namespace: string | undefined; name: string }) =>
-            namespace === undefined ? undefined : `${namespace}/${name}`;
           const namespaceOf = (namespace: string | undefined): Json =>
             namespace ?? { "Fn::Join": ["", ["Tr", "ail"]] };
           const resources: Record<string, TestResource> = {};
@@ -1056,8 +1055,12 @@ describe("generator invariants", () => {
             };
             filters.forEach(({ metrics }, f) => {
               const filter = `Filter${f}`;
-              const name = literal(metric);
-              if (name !== undefined && metrics.some((each) => literal(each) === name))
+              if (
+                metric.namespace !== undefined &&
+                metrics.some(
+                  (each) => each.namespace === metric.namespace && each.name === metric.name,
+                )
+              )
                 expected.set(`${toId(filter)}->${toId(id)}`, {
                   kind: "publish",
                   via: "metric",
