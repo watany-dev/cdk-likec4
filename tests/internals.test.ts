@@ -180,6 +180,7 @@ describe("CDK internals", () => {
             "Fn::Join": ["", [{ Ref: "UserFn" }]],
           }),
           Seed2: custom("Custom::Seed", "Seed/Again/Default", getAtt("UserFn")),
+          Seed3: custom("Custom::Seed", "Seed/Sub/Default", { "Fn::Sub": "${UserFn.Arn}" }),
           // Both ends drawn in the other views: no relation is added there.
           Notify: custom("Custom::Notify", "Bucket/Notify/Resource", getAtt("UserFn")),
           // A ServiceToken into its own element, or to nothing drawn.
@@ -204,7 +205,7 @@ describe("CDK internals", () => {
       "deploy -[invoke]-> customCDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C | high | Deploy: Custom::CDKBucketDeployment",
       "docs -[invoke]-> customCDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C | high | Docs: Custom::CDKBucketDeployment",
       `fn -[invoke]-> logRetention${HEX} | high | Retention: Custom::LogRetention`,
-      "seed -[invoke]-> provider | high | Seed2: Custom::Seed | Seed: AWS::CloudFormation::CustomResource",
+      "seed -[invoke]-> provider | high | Seed2: Custom::Seed | Seed3: Custom::Seed | Seed: AWS::CloudFormation::CustomResource",
     ]);
     expect(result.internals).toContain(
       `s.logRetention${HEX} S/${LOG_RETENTION} [AWS::IAM::Policy, AWS::IAM::Role, AWS::Lambda::Function, Custom::Self] aws:lambda`,

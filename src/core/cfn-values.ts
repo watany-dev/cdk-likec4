@@ -34,6 +34,22 @@ function dottedIds(text: string): string[] {
 }
 
 /**
+ * The `${...}` of `Fn::Sub`'s text that name a logical id or `<logicalId>.<attribute>`, leaving out
+ * `${!...}` literals and the names of its own variable map, and that map.
+ */
+export function subParts(sub: Json): { placeholders: string[]; variables: Json | undefined } {
+  const [text, variables] = Array.isArray(sub) ? sub : [sub];
+  const local = new Set(isJsonObject(variables) ? Object.keys(variables) : []);
+  const matches = typeof text === "string" ? [...text.matchAll(/\$\{([^!}][^}]*)/g)] : [];
+  return {
+    placeholders: matches
+      .map((match) => match[1] as string)
+      .filter((name) => !local.has(name.split(".")[0] as string)),
+    variables,
+  };
+}
+
+/**
  * Logical ids named by `Ref`, `Fn::GetAtt` and `${...}` in `Fn::Sub`, the `importKey` of each
  * literal `Fn::ImportValue` and each cross-region reader attribute, and the `outputKey` of each
  * `Fn::GetAtt` or `${...}` of a stack output, anywhere inside a value.
@@ -50,16 +66,8 @@ export function referencedIds(value: Json | undefined): string[] {
         return getAttIds(inner[0], inner[1]);
     }
     if (key === "Fn::Sub") {
-      const [text, variables] = Array.isArray(inner) ? inner : [inner];
-      const local = new Set(isJsonObject(variables) ? Object.keys(variables) : []);
-      const names = typeof text === "string" ? [...text.matchAll(/\$\{([^!}][^}]*)/g)] : [];
-      return [
-        ...names
-          .map((match) => match[1] as string)
-          .filter((name) => !local.has(name.split(".")[0] as string))
-          .flatMap(dottedIds),
-        ...referencedIds(variables),
-      ];
+      const { placeholders, variables } = subParts(inner);
+      return [...placeholders.flatMap(dottedIds), ...referencedIds(variables)];
     }
     return referencedIds(inner);
   });
