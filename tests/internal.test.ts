@@ -654,9 +654,14 @@ describe("hideInternal", () => {
       Unplaced: { type: "AWS::SQS::Queue" },
     });
     const { tree, template } = onlyStack(input);
-    const stack = tree.children.find((child) => child.id === "S") as TreeNode;
-    expect([...hideInternal(stack, template).reasons.keys()]).toEqual(["Retention"]);
-    expect([...hideInternal(stack, template, { all: true }).reasons.keys()].sort()).toEqual([
+    const scope = {
+      root: tree.children.find((child) => child.id === "S") as TreeNode,
+      paths: new Map(
+        template.resources.flatMap(({ logicalId, path }) => (path ? [[logicalId, path]] : [])),
+      ),
+    };
+    expect([...hideInternal(scope, template).reasons.keys()]).toEqual(["Retention"]);
+    expect([...hideInternal(scope, template, { all: true }).reasons.keys()].sort()).toEqual([
       "Q",
       "Retention",
       "Unplaced",
