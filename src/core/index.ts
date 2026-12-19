@@ -14,7 +14,7 @@ import type { Element, Folded } from "./fold.js";
 import { inferPipelineActions, inferProductTemplates } from "./infer-deploy.js";
 import { inferPullThroughCache } from "./infer-cache.js";
 import { inferEventPatterns, inferEvents } from "./infer-events.js";
-import { inferIam } from "./infer-iam.js";
+import { inferIam, principalsOfRoles } from "./infer-iam.js";
 import type { InferResult, LibraryIam } from "./infer-iam.js";
 import { inferIntegrations } from "./infer-integrations.js";
 import { inferNetwork } from "./infer-network.js";
@@ -352,8 +352,60 @@ function build(
     resolved.map((each, index) => ({ ...each, ...(places[index] as Place) })),
   );
   const named = places.map(lookup);
+  // The elements that act with each role, for a policy in another template of its stack that
+  // names the role through a nested stack's Parameters or Outputs (INV-22).
+  const rolePrincipals = new Map(
+    stacks.flatMap(({ stack, model, folded }) =>
+      stack.templates.flatMap(({ file, template }) => {
+        const paths = resourcePaths(model, file);
+        const principalsOf = principalsOfRoles(
+          template,
+          new Map(
+            [...paths].flatMap(([logicalId, path]) => {
+              const element = folded.absorbedBy.get(path);
+              return element === undefined
+                ? []
+                : [[logicalId, constructPath(`${folded.stackPath}/${element}`)] as const];
+            }),
+          ),
+        );
+        return template.resources
+          .filter(({ type }) => type === "AWS::IAM::Role")
+          .map(
+            ({ logicalId }) =>
+              [
+                paths.get(logicalId) as ConstructPath,
+                { stackPath: folded.stackPath, principals: principalsOf(logicalId) },
+              ] as const,
+          );
+      }),
+    ),
+  );
+  // Only the stack's own roles act for its policies, not ones it imports from another stack.
+  const stackOfFile = stacks.flatMap(({ stack, folded }) =>
+    stack.templates.map(() => folded.stackPath),
+  );
+  const actors = resolve((node) => (rolePrincipals.has(node.id) ? node.id : undefined)).map(
+    ({ refs }, index) =>
+      new Map(
+        [...refs].flatMap(([id, role]) => {
+          const { stackPath, principals } = rolePrincipals.get(role) as NonNullable<
+            ReturnType<typeof rolePrincipals.get>
+          >;
+          return stackPath === stackOfFile[index] ? [[id, principals] as const] : [];
+        }),
+      ),
+  );
   const iam = resolved.map(({ file, template, refs, hidden }, index) =>
-    inferIam(template, refs, hidden, pipelinePolicies.get(file), libraries.get(file), named[index]),
+    inferIam(
+      template,
+      refs,
+      hidden,
+      pipelinePolicies.get(file),
+      libraries.get(file),
+      named[index],
+      actors[index],
+    ),
   );
   const actions = resolved.map(({ template, refs }) =>
     inferPipelineActions(template, refs, stackOfTemplate),
