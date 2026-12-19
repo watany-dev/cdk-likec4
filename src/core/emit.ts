@@ -196,13 +196,19 @@ const instanceName = (id: string) => id.replaceAll(".", "_");
 const fullId = (end: End) => (end.id === undefined ? end.module : `${end.module}.${end.id}`);
 
 /**
+ * Whether LikeC4 can resolve a dotted reference: it cannot when a segment after a dot starts with
+ * _ and a digit.
+ */
+const resolvable = (ref: string) => !/\._[0-9]/.test(ref);
+
+/**
  * The full id of an end for a relation between modules, or for a view naming the end; with
  * `inModule`, its id in its module, for a relation inside the module.
  */
 function dotted(end: End, referrer = "a relation from another stack", inModule = false): string {
   if (end.id === undefined) return end.module;
   const ref = inModule ? end.id : `${end.module}.${end.id}`;
-  if (/\._[0-9]/.test(ref))
+  if (!resolvable(ref))
     throw new InputError(
       `Construct ${end.path} has the LikeC4 id ${end.id}, which ${referrer} cannot reference.`,
       "Rename the construct so that its stack-relative path starts with a letter; LikeC4 does not " +
@@ -230,8 +236,7 @@ function leafGraph(
 function rankLines(graph: ViewGraph): string[] {
   const split = splitRow(graph);
   if (split === undefined) return [];
-  // LikeC4 cannot resolve an id with a segment that starts with _ and a digit after a dot.
-  const ids = split.ids.filter((id) => !/\._[0-9]/.test(id));
+  const ids = split.ids.filter(resolvable);
   return ids.length === 0
     ? []
     : [
@@ -648,9 +653,9 @@ export function emit(
       .sort((a, b) => compare(a.title, b.title));
     // The stack becomes a frame too, since LikeC4 draws no frame inside the box of an element.
     const stack = stackFrame(module.title, outside, vpcs);
-    // A frame's `include` names each element after a dot, where LikeC4 cannot resolve an id that
-    // starts with _ and a digit; a view with one keeps the module's box.
-    const framed = stack.groups.length > 0 && !shown.some(({ id }) => /^_[0-9]/.test(id));
+    // A view whose frames would name an element that LikeC4 cannot resolve keeps the module's box.
+    const framed =
+      stack.groups.length > 0 && shown.every(({ id }) => resolvable(`${module.id}.${id}`));
     const frames = framed ? groupLines(module.id, stack) : [];
     const left = splits.filter((split) => split.owners.includes(module));
     const filtered = left
@@ -850,14 +855,14 @@ function deploymentLines(
       }
       for (const stack of inRegion) {
         const module = moduleOf.get(stack.stackPath) as { id: string; title: string };
-        // LikeC4 cannot resolve an id that starts with _ and a digit after a dot; `.**` still draws it.
-        if (!/^_[0-9]/.test(module.id))
-          nodes.push(`${id}.${region === undefined ? "" : `${toId(region)}.`}${module.id}`);
+        // `.**` still draws a node that the view cannot name.
+        const node = `${id}.${region === undefined ? "" : `${toId(region)}.`}${module.id}`;
+        if (resolvable(node)) nodes.push(node);
         const instances = stack.elements
           .map((path) => ends.get(path) as End & { id: string })
           .filter((end) => {
             placed.add(end.kind as ElementKind);
-            if (!/(?:^|\.)_[0-9]/.test(end.id)) return true;
+            if (resolvable(`${end.module}.${end.id}`)) return true;
             warnings.add(
               `Construct ${end.path} has the LikeC4 id ${end.id}, which instanceOf cannot reference, ` +
                 "so the deployment model leaves it out. Rename the construct so that its " +
