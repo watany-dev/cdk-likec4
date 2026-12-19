@@ -1,6 +1,6 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
-import { generate } from "../src/core/index.js";
+import { generate } from "./output-contract.js";
 import type { Json } from "../src/core/ir.js";
 import { multiStackAssembly, nestedStackId, stagedAssembly, logicalPart } from "./helpers.js";
 import type { TestNestedStack, TestResource, TestStack } from "./helpers.js";

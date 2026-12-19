@@ -139,11 +139,27 @@ describe("parseConfig", () => {
   });
 
   it("rejects a rename to something that is no LikeC4 id, or to a LikeC4 keyword", () => {
-    for (const to of ["", "1st", "a-b", "a.b.c", ".a", "a.", "a b", "a.1", "_", "__", "s._", "_.a"])
+    for (const to of [
+      "",
+      "1st",
+      "a-b",
+      "a.b.c",
+      ".a",
+      "a.",
+      "a b",
+      "a.1",
+      "_",
+      "__",
+      "s._",
+      "_.a",
+      "_1q",
+      "s.__1",
+    ])
       expect(failure({ rename: { "S/A": to } })).toBe(
-        `${FILE} renames "S/A" to ${JSON.stringify(to)}, which is no LikeC4 id.\n` +
+        `${FILE} renames "S/A" to ${JSON.stringify(to)}, which is no LikeC4 id that relations ` +
+          "and instanceOf can reference.\n" +
           "Fix: Give an id of letters, digits and _ that starts with a letter, or with _ before " +
-          "a letter or digit, or <module>.<id> for an element.",
+          "a letter, or <module>.<id> for an element.",
       );
     expect(failure({ rename: { "S/A": "s.title" } })).toBe(
       `${FILE} renames "S/A" to "s.title", but LikeC4 reserves title.\n` +

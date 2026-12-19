@@ -297,6 +297,7 @@ export function emit(
   const mask = (path: string) => constructPath(maskAccountIds(path));
   const several = unmaskedStacks.length > 1;
   const stackOfModule = new Map<string, ConstructPath>();
+  // By unmasked construct path: paths that differ only in an account ID are still two ends.
   const ends = new Map<ConstructPath, End>();
   const modules = unmaskedStacks.map((unmasked) => {
     const stackPath = mask(unmasked.stackPath);
@@ -325,7 +326,7 @@ export function emit(
         "Rename the stack, or give it another module id with rename in cdk-likec4.config.ts.",
       );
     stackOfModule.set(moduleId, stackPath);
-    ends.set(stackPath, { module: moduleId, scope: moduleId, path: stackPath });
+    ends.set(unmasked.stackPath, { module: moduleId, scope: moduleId, path: stackPath });
     const ids = new Map<string, ConstructPath>();
     const claim = (id: string, path: ConstructPath) => {
       const clash = ids.get(id);
@@ -348,7 +349,7 @@ export function emit(
         const end = { module: moduleId, id, scope: moduleId, path: cdkPath };
         // The module's views draw what the container holds with `include <module>.<container>.*`.
         dotted(end, "the views of its module");
-        ends.set(cdkPath, end);
+        ends.set(constructPath(`${unmasked.stackPath}/${unmaskedPath}`), end);
         const parents = path.split("/");
         const last = parents.pop() as string;
         return {
@@ -380,7 +381,13 @@ export function emit(
       instances.set(instance, path);
       const cdkPath = constructPath(`${stackPath}/${path}`);
       const scope = container === undefined ? moduleId : `${moduleId}.${container}`;
-      ends.set(cdkPath, { module: moduleId, id, scope, kind: element.kind, path: cdkPath });
+      ends.set(constructPath(`${unmasked.stackPath}/${element.path}`), {
+        module: moduleId,
+        id,
+        scope,
+        kind: element.kind,
+        path: cdkPath,
+      });
       return {
         id,
         container,
@@ -406,8 +413,8 @@ export function emit(
   });
   const relations = unmaskedEdges
     .map((edge) => {
-      const from = ends.get(mask(edge.from)) as End;
-      const to = ends.get(mask(edge.to)) as End;
+      const from = ends.get(edge.from) as End;
+      const to = ends.get(edge.to) as End;
       const inner = from.module === to.module;
       const ref = (end: End) =>
         inner ? dotted(end, "a relation in its module", true) : dotted(end);
@@ -456,7 +463,9 @@ export function emit(
   };
   const deployment = deploymentLines(
     placements,
-    new Map(modules.map((module) => [module.stackPath, module])),
+    new Map(
+      unmaskedStacks.map(({ stackPath }, i) => [stackPath, modules[i] as (typeof modules)[number]]),
+    ),
     ends,
     new Set([...SEVERAL_STACK_VIEWS, ...(several ? modules.map(({ id }) => id) : [])]),
   );
@@ -826,7 +835,7 @@ function deploymentLines(
       const clash = (byRegion.get(undefined) ?? []).find(
         (stack) =>
           region !== undefined &&
-          (moduleOf.get(mask(stack.stackPath)) as { id: string }).id === toId(region),
+          (moduleOf.get(stack.stackPath) as { id: string }).id === toId(region),
       );
       if (clash !== undefined)
         throw new InputError(
@@ -840,12 +849,12 @@ function deploymentLines(
         model.push("", `    ${toId(region)} = region ${quote(region)} {`, "      #generated");
       }
       for (const stack of inRegion) {
-        const module = moduleOf.get(mask(stack.stackPath)) as { id: string; title: string };
+        const module = moduleOf.get(stack.stackPath) as { id: string; title: string };
         // LikeC4 cannot resolve an id that starts with _ and a digit after a dot; `.**` still draws it.
         if (!/^_[0-9]/.test(module.id))
           nodes.push(`${id}.${region === undefined ? "" : `${toId(region)}.`}${module.id}`);
         const instances = stack.elements
-          .map((path) => ends.get(mask(path)) as End & { id: string })
+          .map((path) => ends.get(path) as End & { id: string })
           .filter((end) => {
             placed.add(end.kind as ElementKind);
             if (!/(?:^|\.)_[0-9]/.test(end.id)) return true;

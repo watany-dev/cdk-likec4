@@ -6,7 +6,8 @@ import { FIXTURE_NAMES } from "../fixtures/fixtures.js";
 import { loadAssembly } from "../src/cli/load.js";
 import { parseConfig } from "../src/core/config.js";
 import type { Rename, UserConfig } from "../src/core/config.js";
-import { explainAssembly, explainIndexOf, generate, InputError } from "../src/core/index.js";
+import { explainAssembly, explainIndexOf, InputError } from "../src/core/index.js";
+import { generate } from "./output-contract.js";
 import type { GenerateInput } from "../src/core/index.js";
 import { constructPath } from "../src/core/ir.js";
 import type { Json } from "../src/core/ir.js";
@@ -643,6 +644,131 @@ describe("config invariants", () => {
             }
           };
           expect(outcome(shuffled(rename, seed) as typeof rename)).toEqual(outcome(rename));
+        },
+      ),
+    );
+  });
+
+  it("INV-46: every rename the config accepts generates, with the warnings of no rename and an instanceOf for the renamed module and element", () => {
+    const arn = (id: string): Json => ({ "Fn::GetAtt": [id, "Arn"] });
+    // Api/Fn sends to Data/Q through an import, a relation between modules.
+    const input = multiStackAssembly({
+      Data: {
+        resources: { Q: { type: "AWS::SQS::Queue", path: "Q/Resource" } },
+        outputs: { QArn: { Value: arn("Q"), Export: { Name: "QArn" } } },
+      },
+      Api: {
+        resources: {
+          Fn: {
+            type: "AWS::Lambda::Function",
+            path: "Fn/Resource",
+            properties: { Role: arn("Role") },
+          },
+          Role: { type: "AWS::IAM::Role", path: "Fn/Role/Resource" },
+          Policy: {
+            type: "AWS::IAM::Policy",
+            path: "Fn/Role/Policy/Resource",
+            properties: {
+              Roles: [{ Ref: "Role" }],
+              PolicyDocument: {
+                Statement: [
+                  {
+                    Effect: "Allow",
+                    Action: "sqs:SendMessage",
+                    Resource: { "Fn::ImportValue": "QArn" },
+                  },
+                ],
+              },
+            },
+          },
+        },
+      },
+    });
+    const plain = generate(input);
+    const id = fc.stringMatching(/^_{0,2}[A-Za-z0-9][A-Za-z0-9_]{0,3}$/);
+    fc.assert(
+      fc.property(id, id, fc.boolean(), (module, element, dotted) => {
+        fc.pre(!["api", "index"].includes(module));
+        let config;
+        try {
+          config = parseConfig(
+            { rename: { Data: module, "Data/Q": dotted ? `${module}.${element}` : element } },
+            FILE,
+          );
+        } catch (error) {
+          if (error instanceof InputError) return;
+          throw error;
+        }
+        const { model, warnings } = generate(input, config);
+        expect(warnings).toEqual(plain.warnings);
+        expect(model).toContain(`\n      instanceOf ${module}.${element}\n`);
+        expect(model).toContain(`-[write]-> ${module}.${element} {`);
+      }),
+    );
+  });
+
+  it("INV-46: constructs that differ only in an account ID, renamed apart, draw what the same app with plain names draws", () => {
+    const esm = (queue: string): TestResource => ({
+      type: "AWS::Lambda::EventSourceMapping",
+      path: "Fn/Esm/Resource",
+      properties: { EventSourceArn: { "Fn::GetAtt": [queue, "Arn"] }, FunctionName: { Ref: "Fn" } },
+    });
+    const app = (a: string, b: string, read: "A" | "B", twinStacks: boolean) => {
+      if (twinStacks) {
+        const stack = (reads: boolean) => ({
+          resources: {
+            Fn: { type: "AWS::Lambda::Function", path: "Fn/Resource" },
+            Q: { type: "AWS::SQS::Queue", path: "Jobs/Resource" },
+            ...(reads ? { Esm: esm("Q") } : {}),
+          },
+        });
+        return {
+          input: multiStackAssembly({
+            [`S${a}`]: stack(read === "A"),
+            [`S${b}`]: stack(read === "B"),
+          }),
+          rename: { [`S${a}`]: "one", [`S${b}`]: "two" },
+        };
+      }
+      return {
+        input: multiStackAssembly({
+          S: {
+            resources: {
+              Fn: { type: "AWS::Lambda::Function", path: "Fn/Resource" },
+              QA: { type: "AWS::SQS::Queue", path: `Jobs${a}/Resource` },
+              QB: { type: "AWS::SQS::Queue", path: `Jobs${b}/Resource` },
+              Esm: esm(`Q${read}`),
+            },
+          },
+        }),
+        rename: { [`S/Jobs${a}`]: "jobsA", [`S/Jobs${b}`]: "jobsB" },
+      };
+    };
+    // What the two outputs must share: every line but titles, cdkPaths and stack names.
+    const drawn = (model: string) =>
+      model
+        .split("\n")
+        .map((line) =>
+          line
+            .replace(/ = (\w+) '.*' \{$/, " = $1 {")
+            .replace(/^( +(?:cdkPath|stackName|description) ).*$/, "$1"),
+        );
+    const account = fc.stringMatching(/^[1-9][0-9]{11}$/);
+    fc.assert(
+      fc.property(
+        account,
+        account,
+        fc.constantFrom("A", "B"),
+        fc.boolean(),
+        (first, second, read, twinStacks) => {
+          fc.pre(first < second);
+          const twins = app(first, second, read, twinStacks);
+          const named = app("A", "B", read, twinStacks);
+          expect(
+            drawn(generate(twins.input, parseConfig({ rename: twins.rename }, FILE)).model),
+          ).toEqual(
+            drawn(generate(named.input, parseConfig({ rename: named.rename }, FILE)).model),
+          );
         },
       ),
     );
