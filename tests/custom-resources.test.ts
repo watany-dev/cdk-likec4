@@ -98,6 +98,20 @@ describe("custom resources named by Ref", () => {
       },
     };
     expect(generate(multiStackAssembly({ S: throughParametersAndOutputs }))).toEqual(flat);
+    const bySub: TestStack = {
+      resources: {
+        C: cluster,
+        N: nodegroup({ "Fn::Sub": `\${${nestedStackId("Inner")}.Outputs.Name}` }),
+      },
+      nested: {
+        Inner: {
+          parameters: { Name: { "Fn::Sub": "${C}" } },
+          resources: { N2: { ...nodegroup({ "Fn::Sub": "${Name}" }), path: "Nodegroup/Resource" } },
+          outputs: { Name: { Value: { "Fn::Sub": "${Name}" } } },
+        },
+      },
+    };
+    expect(generate(multiStackAssembly({ S: bySub }))).toEqual(flat);
   });
 
   it("draws one that a nested stack hands back through Outputs alone, and not one passed to a nested stack that leaves it unused", () => {
@@ -110,6 +124,23 @@ describe("custom resources named by Ref", () => {
       }),
     );
     expect(handedBack.model).toContain("    innerClusterResourceResource = resource 'Resource' {");
+    expect(
+      generate(
+        multiStackAssembly({
+          S: {
+            resources: {
+              N: nodegroup({ "Fn::Sub": `\${${nestedStackId("Inner")}.Outputs.Name}` }),
+            },
+            nested: {
+              Inner: {
+                resources: { C: cluster },
+                outputs: { Name: { Value: { "Fn::Sub": "${C}" } } },
+              },
+            },
+          },
+        }),
+      ),
+    ).toEqual(handedBack);
     const unused = generate(
       multiStackAssembly({
         S: {
