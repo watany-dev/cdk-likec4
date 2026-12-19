@@ -1,6 +1,5 @@
 import type { ResolvedTemplate } from "./cross-stack.js";
-import type { InferResult } from "./infer-iam.js";
-import type { ConstructPath, Edge } from "./ir.js";
+import type { ConstructPath, Edge, InferResult } from "./ir.js";
 
 interface Named {
   readonly element: ConstructPath;

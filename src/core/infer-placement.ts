@@ -1,7 +1,7 @@
 import type { CfnResource, Template } from "./assembly.js";
 import type { Target } from "./cross-stack.js";
 import { dig } from "./infer-ends.js";
-import { referencedIds } from "./infer-iam.js";
+import { referencedIds } from "./cfn-values.js";
 import type { ConstructPath, Json } from "./ir.js";
 
 /**

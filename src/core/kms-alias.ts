@@ -1,5 +1,6 @@
 import type { CfnResource } from "./assembly.js";
 import { isJsonObject } from "./ir.js";
+import { literalText } from "./cfn-values.js";
 import type { Json } from "./ir.js";
 
 /** `alias/<name>`, alone or at the end of a KMS alias ARN. */
@@ -7,32 +8,6 @@ const ALIAS = /^(?:arn:[^:]*:kms:[^:]*:[^:]*:)?(alias\/.+)$/;
 
 /** Functions whose literals are pieces of one string, never a whole value of their own. */
 const FRAGMENTS = new Set(["Fn::Join", "Fn::Sub"]);
-
-/**
- * The text of a value built only from literals and pseudo parameters, each pseudo parameter as
- * what `pseudo` gives for its name, such as `AWS::Region`, else undefined.
- */
-export function literalText(
-  value: Json,
-  pseudo: (name: string) => string = () => "*",
-): string | undefined {
-  if (typeof value === "string") return value;
-  if (!isJsonObject(value)) return undefined;
-  const entries = Object.entries(value);
-  if (entries.length !== 1) return undefined;
-  const [[key, inner]] = entries as [[string, Json]];
-  if (key === "Ref")
-    return typeof inner === "string" && inner.startsWith("AWS::") ? pseudo(inner) : undefined;
-  if (key === "Fn::Sub")
-    return typeof inner === "string" && /^(?:[^$]|\$\{AWS::[^}]*\})*$/.test(inner)
-      ? inner.replaceAll(/\$\{(AWS::[^}]*)\}/g, (_, name: string) => pseudo(name))
-      : undefined;
-  if (key !== "Fn::Join" || !Array.isArray(inner)) return undefined;
-  const [separator, parts] = inner;
-  if (typeof separator !== "string" || !Array.isArray(parts)) return undefined;
-  const texts = parts.map((part) => literalText(part, pseudo));
-  return texts.every((text) => text !== undefined) ? texts.join(separator) : undefined;
-}
 
 /** The `alias/<name>` that a value names, alone or in a KMS alias ARN, else undefined. */
 export function aliasName(value: Json): string | undefined {

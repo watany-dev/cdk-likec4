@@ -2,7 +2,7 @@ import { manifestWarnings, parseTree, readAssembly } from "./assembly.js";
 import type { AssemblyFiles, StackInput, StackLayout, TreeNode } from "./assembly.js";
 import { attachAcrossStages, sharedAcrossStacks } from "./attach.js";
 import { resolveStacks } from "./cross-stack.js";
-import { compare } from "./compare.js";
+import { byKey, compare } from "./compare.js";
 import { CONFIDENCES, DEFAULT_CONFIG } from "./config.js";
 import type { Config } from "./config.js";
 import { emit } from "./emit.js";
@@ -15,8 +15,7 @@ import type { Element, Folded } from "./fold.js";
 import { inferPipelineActions, inferProductTemplates } from "./infer-deploy.js";
 import { inferPullThroughCache } from "./infer-cache.js";
 import { inferEventPatterns, inferEvents } from "./infer-events.js";
-import { inferIam, principalsOfRoles } from "./infer-iam.js";
-import type { InferResult } from "./infer-iam.js";
+import { inferIam, joinKinds, principalsOfRoles } from "./infer-iam.js";
 import { inferIntegrations } from "./infer-integrations.js";
 import { inferNetwork } from "./infer-network.js";
 import { creditLogGroupsToSoleWriter, inferMetrics } from "./infer-metrics.js";
@@ -26,7 +25,7 @@ import { hideInternal, libraryIam, pipelineByDefaultPolicy } from "./internal.js
 import { internals } from "./internals.js";
 import type { Internals } from "./internals.js";
 import { constructPath } from "./ir.js";
-import type { ConstructPath, Edge } from "./ir.js";
+import type { ConstructPath, Edge, InferResult } from "./ir.js";
 import { InputError } from "./errors.js";
 import { maskAccountIds } from "./mask.js";
 import { names } from "./naming.js";
@@ -69,7 +68,8 @@ const rank = (edge: Edge) =>
 /**
  * Edges in priority order. Of each direction the first edge of the highest confidence wins, a
  * pipeline's build `uses` only when nothing else is left, and later edges of the same kind and
- * `via` add their evidence to it.
+ * `via` add their evidence to it. IAM edges of the same confidence from different Stages join their
+ * kinds too, as the actions of one Stage-free policy set would.
  */
 function onePerDirection(edges: readonly Edge[]): Edge[] {
   const taken = new Map<string, Edge>();
@@ -78,9 +78,13 @@ function onePerDirection(edges: readonly Edge[]): Edge[] {
     const key = JSON.stringify([edge.from, edge.to]);
     const kept = taken.get(key);
     if (kept === undefined) taken.set(key, edge);
-    else if (kept.kind === edge.kind && kept.via === edge.via)
+    else if (
+      kept.via === edge.via &&
+      (kept.kind === edge.kind || (edge.via === "iam" && kept.confidence === edge.confidence))
+    )
       taken.set(key, {
         ...kept,
+        kind: kept.kind === edge.kind ? kept.kind : joinKinds(kept.kind, edge.kind),
         evidence: [...new Set([...kept.evidence, ...edge.evidence])].sort(compare),
       });
   }
@@ -141,14 +145,12 @@ function mergeStages(
     }
   }
   return {
-    stacks: [...merged]
-      .sort(([a], [b]) => (a < b ? -1 : 1))
-      .map(([stackPath, elements]) => ({
-        stackPath,
-        stackName: stackNames.get(stackPath),
-        elements: [...elements.values()].sort((a, b) => (a.path < b.path ? -1 : 1)),
-        containers: [...(containers.get(stackPath) as Set<ConstructPath>)].sort(compare),
-      })),
+    stacks: [...merged].sort(byKey).map(([stackPath, elements]) => ({
+      stackPath,
+      stackName: stackNames.get(stackPath),
+      elements: [...elements.values()].sort((a, b) => compare(a.path, b.path)),
+      containers: [...(containers.get(stackPath) as Set<ConstructPath>)].sort(compare),
+    })),
     logical,
   };
 }
@@ -237,7 +239,7 @@ function prepareStack(
   const hidesAll = ({ root }: ScopedTemplate) =>
     internalNestedStacks.some((prefix) => `${root.path}/`.startsWith(prefix));
   const visible = scoped.map((each) => {
-    const { template, reasons } = hideInternal(each.root, each.template, {
+    const { template, reasons } = hideInternal(each, each.template, {
       all: hidesAll(each),
       hiddenStacks: new Set(
         scoped.flatMap((child) =>
@@ -253,8 +255,8 @@ function prepareStack(
       declared: each.paths,
       hidden: new Set(reasons.keys()),
       reasons,
-      pipelinePolicies: pipelineByDefaultPolicy(each.root, each.template),
-      library: libraryIam(each.root, each.template),
+      pipelinePolicies: pipelineByDefaultPolicy(each, each.template),
+      library: libraryIam(each, each.template),
       // A Service Catalog product's resources deploy wherever the product is provisioned.
       place:
         each.product === undefined
@@ -262,7 +264,7 @@ function prepareStack(
           : { deployGroup: each.product },
     };
   });
-  const model = extract(layout, tree, visible);
+  const model = extract(layout, tree, visible, scoped);
   return {
     layout,
     products,
