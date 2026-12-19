@@ -47,9 +47,15 @@ describe("custom resources named by Ref", () => {
       { N: nodegroup({ "Fn::Join": ["", [{ "Fn::GetAtt": ["C", "Name"] }]] }) },
       { P: policy },
       { F: profile },
+      { N: nodegroup({ "Fn::Sub": "${C.Arn}" }) },
+      { N: nodegroup({ "Fn::Sub": "${!C}" }) },
+      { N: nodegroup({ "Fn::Sub": ["${C}", { C: "literal" }] }) },
     ])
       expect(named(by)).not.toContain(element);
     expect(named({ N: nodegroup([{ "Fn::Join": ["", [ref("C")]] }]) })).toContain(element);
+    // CloudFormation reads `${C}` in `Fn::Sub` as `Ref C`.
+    expect(named({ N: nodegroup({ "Fn::Sub": "${C}-q" }) })).toContain(element);
+    expect(named({ N: nodegroup({ "Fn::Sub": ["${X}-q", { X: ref("C") }] }) })).toContain(element);
     const legacy = { type: "AWS::CloudFormation::CustomResource", path: "Cluster/Resource" };
     expect(
       generate(multiStackAssembly({ S: { resources: { C: legacy, N: nodegroup(ref("C")) } } }))

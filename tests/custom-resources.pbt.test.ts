@@ -9,7 +9,11 @@ const WRITES: readonly (readonly [value: Json, byRef: boolean])[] = [
   [{ Ref: "C" }, true],
   [[{ "Fn::Join": [":", ["x", { Ref: "C" }]] }], true],
   [{ "Fn::GetAtt": ["C", "Arn"] }, false],
+  [{ "Fn::Sub": "${C}-q" }, true],
+  [{ "Fn::Sub": ["${X}", { X: { Ref: "C" } }] }, true],
   [{ "Fn::Sub": "${C.Arn}" }, false],
+  [{ "Fn::Sub": "${!C}" }, false],
+  [{ "Fn::Sub": ["${C}", { C: "x" }] }, false],
   ["C", false],
 ];
 
