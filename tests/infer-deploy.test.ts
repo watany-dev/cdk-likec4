@@ -439,6 +439,28 @@ describe("pipeline action relations", () => {
       ].join("\n"),
     );
   });
+  it.each([
+    ["before", (deploy: Json, test: Json) => [deploy, test]],
+    ["after", (deploy: Json, test: Json) => [test, deploy]],
+  ])(
+    "draws deploy with only the deploy action's evidence when a CodeBuild action %s it names the same element",
+    (_, order) => {
+      const { model } = modelOf(
+        order(
+          act("Deploy", "S3", { BucketName: { Ref: "Site" } }),
+          act("Test", "CodeBuild", { ProjectName: { Ref: "SiteTests" } }),
+        ),
+        { SiteTests: { type: "AWS::CodeBuild::Project", path: "Site/Tests/Resource" } },
+      );
+      expect(fromPipeline(model)).toEqual(["p -[deploy]-> site {"]);
+      expect(model).toContain(
+        ["        evidence 'P: AWS::CodePipeline::Pipeline S3 BucketName'", "      }"].join("\n"),
+      );
+      expect(model).not.toContain(
+        "evidence 'P: AWS::CodePipeline::Pipeline CodeBuild ProjectName'",
+      );
+    },
+  );
   const writer = (role: string, ...resources: Json[]): Record<string, TestResource> => ({
     [role]: { type: "AWS::IAM::Role", path: `Build/Role/Resource` },
     [`${role}Policy`]: {
