@@ -125,6 +125,7 @@ const REFS: readonly (readonly [EdgeKind, Readonly<Record<string, Ends | readonl
       ),
       "AWS::SNS::Topic": selfTo("KmsMasterKeyId"),
       "AWS::SQS::Queue": selfTo("KmsMasterKeyId"),
+      "AWS::SSM::Parameter": (r) => [self(r), quiet(at(r, "Value"))],
       "AWS::SecretsManager::Secret": selfTo("KmsKeyId"),
       "AWS::StepFunctions::StateMachine": selfTo("EncryptionConfiguration.KmsKeyId"),
       "AWS::WAFv2::WebACLAssociation": (r) => [at(r, "ResourceArn"), at(r, "WebACLArn")],

@@ -272,6 +272,25 @@ describe("attach: accessories", () => {
     ).toEqual(["Fn"]);
   });
 
+  it("draws an alias that names two keys → each key, and ignores what it names outside every element", () => {
+    const { uses } = attachOnly(
+      assembly({
+        A: at("AWS::KMS::Key", "A/Resource"),
+        B: at("AWS::KMS::Key", "B/Resource"),
+        Role: at("AWS::IAM::Role", "Role/Resource"),
+        Alias: at("AWS::KMS::Alias", "Alias/Resource", {
+          TargetKeyId: {
+            "Fn::If": ["Prod", arn("A"), { "Fn::If": ["Dev", arn("B"), arn("Role")] }],
+          },
+        }),
+      }),
+    );
+    expect(uses.map(({ from, to, evidence }) => ({ from, to, evidence }))).toEqual([
+      { from: "Alias", to: "A", evidence: ["Alias: AWS::KMS::Alias"] },
+      { from: "Alias", to: "B", evidence: ["Alias: AWS::KMS::Alias"] },
+    ]);
+  });
+
   it("reads the property name inside a condition that wraps an object", () => {
     expect(
       paths({
@@ -583,9 +602,11 @@ describe("attach: shared security groups", () => {
         }),
       }),
     );
-    expect(uses.map(({ from, evidence }) => ({ from, evidence }))).toEqual([
-      { from: "Task", evidence: ["Rule: AWS::Events::Rule"] },
-      { from: "Web", evidence: ["Web: AWS::EC2::Instance"] },
+    expect(uses.map(({ from, to, evidence }) => ({ from, to, evidence }))).toEqual([
+      // The rule runs a task definition that no service owns, so the task stays and is drawn.
+      { from: "Nightly", to: "Task", evidence: ["Rule: AWS::Events::Rule"] },
+      { from: "Task", to: "AppSg", evidence: ["Rule: AWS::Events::Rule"] },
+      { from: "Web", to: "AppSg", evidence: ["Web: AWS::EC2::Instance"] },
     ]);
   });
 

@@ -214,6 +214,8 @@ export function attach(
     readonly stays: boolean;
     readonly users: readonly ConstructPath[];
     readonly evidence: EvidenceByUser;
+    /** Owner-typed elements that the accessory names through `outgoing`, with the evidence. */
+    readonly targets: EvidenceByUser;
   }[] = [];
   for (const accessory of folded.elements) {
     const rule = attachRuleOf(accessory.primaryType);
@@ -235,9 +237,12 @@ export function attach(
         if (user !== undefined)
           evidence.set(user.path, (evidence.get(user.path) ?? new Set()).add(source));
       }
-    for (const { key, target } of outOf.get(accessory) ?? [])
-      if (rule.outgoing?.includes(key) && target !== undefined && ownsFor(rule, target))
+    const targets: EvidenceByUser = new Map();
+    for (const { key, target, evidence: source } of outOf.get(accessory) ?? [])
+      if (rule.outgoing?.includes(key) && target !== undefined && ownsFor(rule, target)) {
         users.add(target);
+        targets.set(target.path, (targets.get(target.path) ?? new Set()).add(source));
+      }
     users.delete(undefined);
     users.delete(accessory);
     accessories.push({
@@ -246,6 +251,7 @@ export function attach(
       stays: kept.has(accessory.path) || (rule.soleOwner === true && stays(accessory)),
       users: [...users].map((user) => (user as Element).path),
       evidence,
+      targets,
     });
   }
 
@@ -276,23 +282,31 @@ export function attach(
       return { ...owner, cfnTypes: [...new Set(types)].sort() };
     });
   const full = (path: ConstructPath) => constructPath(`${folded.stackPath}/${path}`);
+  // An accessory that stays is drawn: each user that names it → it, and it → each owner it names.
   const uses = accessories
     .filter(({ path, rule }) => rule.drawUsers === true && !ownerOf.has(path))
-    .flatMap(({ path: accessory, evidence: byUser }) => {
-      const evidence = new Map<ConstructPath, Set<string>>();
-      for (const [user, sources] of byUser) {
-        const from = ownerOf.get(user) ?? user;
-        if (from !== accessory)
-          evidence.set(from, new Set([...(evidence.get(from) ?? []), ...sources]));
-      }
-      return [...evidence].map(([from, sources]): Edge => ({
+    .flatMap(({ path: accessory, evidence: byUser, targets }) => {
+      const grouped = (from: Map<ConstructPath, Set<string>>) => {
+        const evidence = new Map<ConstructPath, Set<string>>();
+        for (const [end, sources] of from) {
+          const at = ownerOf.get(end) ?? end;
+          if (at !== accessory)
+            evidence.set(at, new Set([...(evidence.get(at) ?? []), ...sources]));
+        }
+        return [...evidence];
+      };
+      const edge = (from: ConstructPath, to: ConstructPath, sources: Set<string>): Edge => ({
         from: full(from),
-        to: full(accessory),
+        to: full(to),
         kind: "uses",
         via: "ref",
         confidence: "high",
         evidence: [...sources].sort(),
-      }));
+      });
+      return [
+        ...grouped(byUser).map(([user, sources]) => edge(user, accessory, sources)),
+        ...grouped(targets).map(([owner, sources]) => edge(accessory, owner, sources)),
+      ];
     });
   return {
     folded: { stackPath: folded.stackPath, elements, absorbedBy },

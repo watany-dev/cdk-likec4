@@ -21,6 +21,11 @@ specification {
   }
   deploymentNode environment
   deploymentNode cfnStack
+  relationship uses {
+    technology 'uses'
+    color gray
+    line dotted
+  }
   tag generated
 }
 
@@ -82,6 +87,21 @@ model {
       metadata {
         cdkPath 'Databases/Vpc'
         cfnTypes 'AWS::EC2::RouteTable, AWS::EC2::Subnet, AWS::EC2::SubnetRouteTableAssociation, AWS::EC2::VPC'
+      }
+    }
+
+    graph -[uses]-> graphInstanceParams {
+      metadata {
+        via 'ref'
+        confidence 'high'
+        evidence 'GraphInstance1F526E240: AWS::Neptune::DBInstance'
+      }
+    }
+    graphReplica -[uses]-> graphInstanceParams {
+      metadata {
+        via 'ref'
+        confidence 'high'
+        evidence 'GraphReplicaInstance12C310B00: AWS::Neptune::DBInstance'
       }
     }
   }
