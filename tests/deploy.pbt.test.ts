@@ -170,6 +170,11 @@ const ACTION_POOL: readonly (readonly [
     "uses build",
     ["P: AWS::CodePipeline::Pipeline CodeBuild ProjectName"],
   ],
+  [
+    actionOf("Test", "CodeBuild", { ProjectName: { Ref: "SiteTests" } }),
+    "uses site",
+    ["P: AWS::CodePipeline::Pipeline CodeBuild ProjectName"],
+  ],
   [actionOf("Deploy", "ECS", { ServiceName: "literal" })],
   [actionOf("Source", "S3", { S3Bucket: { Ref: "Site" }, BucketName: { Ref: "Site" } })],
   [actionOf("Deploy", "CodeDeploy", { DeploymentGroupName: { Ref: "Fleet" } })],
@@ -189,6 +194,7 @@ const TARGETS = {
   Site: { type: "AWS::S3::Bucket", path: "Site/Resource" },
   Fleet: { type: "AWS::AutoScaling::AutoScalingGroup", path: "Fleet/Resource" },
   Build: { type: "AWS::CodeBuild::Project", path: "Build/Resource" },
+  SiteTests: { type: "AWS::CodeBuild::Project", path: "Site/Tests/Resource" },
   Q: { type: "AWS::SQS::Queue", path: "Q/Resource" },
   G: {
     type: "AWS::CodeDeploy::DeploymentGroup",
@@ -215,49 +221,66 @@ const pipelineRelations = (text: string) =>
 describe("pipeline action relations", () => {
   it("INV-37: a CodePipeline's ECS, S3, CodeDeploy, CodeDeployToECS and CodeBuild actions give one pipeline → target relation per target their configuration names, and nothing else changes", () => {
     fc.assert(
-      fc.property(fc.array(fc.nat(ACTION_POOL.length - 1), { maxLength: 8 }), (picks) => {
-        const actions = picks.map((index) => ACTION_POOL[index] as (typeof ACTION_POOL)[number]);
-        const generated = (list: readonly Json[]) =>
-          generate(
-            stagedAssembly({
-              "": {
-                Tools: {
-                  resources: {
-                    P: {
-                      type: "AWS::CodePipeline::Pipeline",
-                      path: "P/Resource",
-                      properties:
-                        list.length === 0 ? {} : { Stages: [{ Name: "S", Actions: [...list] }] },
+      fc.property(
+        fc.array(fc.tuple(fc.nat(ACTION_POOL.length - 1), fc.nat(2)), { maxLength: 8 }),
+        (picks) => {
+          // The template lists the actions stage by stage, and so does the evidence.
+          const ordered = picks.toSorted(([, a], [, b]) => a - b);
+          const actions = ordered.map(
+            ([index]) => ACTION_POOL[index] as (typeof ACTION_POOL)[number],
+          );
+          const stages = (list: readonly Json[]) =>
+            [0, 1, 2]
+              .map((stage) => ({
+                Name: `S${stage}`,
+                Actions: list.filter((_, at) => ordered[at]?.[1] === stage),
+              }))
+              .filter(({ Actions }) => Actions.length > 0);
+          const generated = (list: readonly Json[]) =>
+            generate(
+              stagedAssembly({
+                "": {
+                  Tools: {
+                    resources: {
+                      P: {
+                        type: "AWS::CodePipeline::Pipeline",
+                        path: "P/Resource",
+                        properties: list.length === 0 ? {} : { Stages: stages(list) },
+                      },
+                      ...TARGETS,
                     },
-                    ...TARGETS,
                   },
                 },
-              },
-            }),
+              }),
+            );
+          // Of one target, deploy wins over uses, whatever the stage order.
+          const deployed = new Set(
+            actions.flatMap(([, arrow]) => (arrow?.startsWith("deploy ") ? [arrow.slice(7)] : [])),
           );
-        const expected = new Map<string, string[]>();
-        for (const [, arrow, evidence] of actions)
-          if (arrow !== undefined)
-            expected.set(arrow, [
-              ...new Set([...(expected.get(arrow) ?? []), ...(evidence ?? [])]),
-            ]);
-        const withActions = generated(actions.map(([action]) => action));
-        const without = generated([]);
-        expect(pipelineRelations(withActions.model)).toEqual(
-          [...expected]
-            .sort(([a], [b]) =>
-              (a.split(" ")[1] as string) < (b.split(" ")[1] as string) ? -1 : 1,
-            )
-            .map(([arrow, evidence]) => [arrow, "pipeline", "high", evidence]),
-        );
-        const strip = (text: string) =>
-          text
-            .replace(/^ {2}relationship (deploy|uses) \{\n(?: {4}.*\n)+ {2}\}\n/gm, "")
-            .replace(/\n +p -\[\w+\]-> \w+ \{\n(?: +.*\n)+? {4}\}/g, "")
-            .replace(/\n\n( *\}\n)/g, "\n$1");
-        expect(strip(withActions.model)).toBe(strip(without.model));
-        expect(withActions.warnings).toEqual(without.warnings);
-      }),
+          const expected = new Map<string, string[]>();
+          for (const [, arrow, evidence] of actions)
+            if (arrow !== undefined && !(arrow.startsWith("uses ") && deployed.has(arrow.slice(5))))
+              expected.set(arrow, [
+                ...new Set([...(expected.get(arrow) ?? []), ...(evidence ?? [])]),
+              ]);
+          const withActions = generated(actions.map(([action]) => action));
+          const without = generated([]);
+          expect(pipelineRelations(withActions.model)).toEqual(
+            [...expected]
+              .sort(([a], [b]) =>
+                (a.split(" ")[1] as string) < (b.split(" ")[1] as string) ? -1 : 1,
+              )
+              .map(([arrow, evidence]) => [arrow, "pipeline", "high", evidence]),
+          );
+          const strip = (text: string) =>
+            text
+              .replace(/^ {2}relationship (deploy|uses) \{\n(?: {4}.*\n)+ {2}\}\n/gm, "")
+              .replace(/\n +p -\[\w+\]-> \w+ \{\n(?: +.*\n)+? {4}\}/g, "")
+              .replace(/\n\n( *\}\n)/g, "\n$1");
+          expect(strip(withActions.model)).toBe(strip(without.model));
+          expect(withActions.warnings).toEqual(without.warnings);
+        },
+      ),
     );
   });
 

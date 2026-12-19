@@ -2,7 +2,7 @@ import type { Template } from "./assembly.js";
 import { dig } from "./infer-ends.js";
 import { isJsonObject } from "./ir.js";
 import type { ConstructPath, Json } from "./ir.js";
-import { literalText } from "./kms-alias.js";
+import { literalText } from "./cfn-values.js";
 
 const NAMED: Readonly<
   Record<

@@ -1,9 +1,8 @@
 import type { CfnResource, Template } from "./assembly.js";
 import { at, inferFromEnds, namesStackResource, quiet, self } from "./infer-ends.js";
 import type { End, Ends } from "./infer-ends.js";
-import type { InferResult } from "./infer-iam.js";
 import { isJsonObject } from "./ir.js";
-import type { ConstructPath, EdgeKind } from "./ir.js";
+import type { ConstructPath, EdgeKind, InferResult } from "./ir.js";
 import type { NameLookup } from "./names.js";
 
 const alarmActions: Ends = (r) => [

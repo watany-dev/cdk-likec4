@@ -1,6 +1,6 @@
 import type { CfnResource, StackProduct, Template } from "./assembly.js";
 import { dig } from "./infer-ends.js";
-import { referencedIds } from "./infer-iam.js";
+import { referencedIds } from "./cfn-values.js";
 import { isJsonObject } from "./ir.js";
 import type { ConstructPath, Edge, Json, JsonObject } from "./ir.js";
 
@@ -92,8 +92,8 @@ function targetsOf(
 
 /**
  * Relations from each CodePipeline to what its actions deploy and run, as `ACTION_TARGETS` and
- * CloudFormation's `TemplatePath` name them: one per pipeline and target, with the evidence of
- * every action that names it.
+ * CloudFormation's `TemplatePath` name them: one per pipeline, target and kind, with the evidence
+ * of every action of that kind that names it. `onePerDirection` keeps the `deploy` one.
  */
 export function inferPipelineActions(
   template: Template,
@@ -118,7 +118,7 @@ export function inferPipelineActions(
         stackOfTemplate,
       );
       for (const { to, kind, evidence } of targets) {
-        const key = JSON.stringify([from, to]);
+        const key = JSON.stringify([from, to, kind]);
         edges.set(key, {
           from,
           to,

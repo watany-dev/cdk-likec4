@@ -1,6 +1,6 @@
 import type { StackTemplate, Template } from "./assembly.js";
 import type { Element, Folded } from "./fold.js";
-import { importKey, outputKey, referencedIds } from "./infer-iam.js";
+import { importKey, outputKey, referencedIds } from "./cfn-values.js";
 import { isJsonObject } from "./ir.js";
 import { constructPath } from "./ir.js";
 import type { ConstructPath, Edge, Json } from "./ir.js";
@@ -328,33 +328,32 @@ export interface StageStack {
  * until all agree, then lets each one fold again where the rest still agree without it (an SG that
  * disagrees only because its launch template does).
  */
-export function attachAcrossStages(
-  stacks: readonly StageStack[],
+export function attachAcrossStages<S extends StageStack>(
+  stacks: readonly S[],
   shared: ReadonlySet<string> = new Set(),
-): Attached[] {
+): (S & { readonly attached: Attached })[] {
   const keyOf = (logicalModule: ConstructPath, path: ConstructPath) =>
     JSON.stringify([logicalModule, path]);
   const run = (kept: ReadonlySet<string>) => {
-    const attached = stacks.map(({ logicalModule, folded, templates }) =>
-      attach(
-        folded,
-        templates,
+    const attached = stacks.map((stack) => ({
+      ...stack,
+      attached: attach(
+        stack.folded,
+        stack.templates,
         shared,
         new Set(
-          folded.elements
+          stack.folded.elements
             .map(({ path }) => path)
-            .filter((path) => kept.has(keyOf(logicalModule, path))),
+            .filter((path) => kept.has(keyOf(stack.logicalModule, path))),
         ),
       ),
-    );
+    }));
     const fates = new Map<string, Set<ConstructPath>>();
-    stacks.forEach(({ logicalModule, folded }, i) => {
-      const { foldedInto } = attached[i] as Attached;
+    for (const { logicalModule, folded, attached: each } of attached)
       for (const { path } of folded.elements) {
         const key = keyOf(logicalModule, path);
-        fates.set(key, (fates.get(key) ?? new Set()).add(foldedInto.get(path) ?? path));
+        fates.set(key, (fates.get(key) ?? new Set()).add(each.foldedInto.get(path) ?? path));
       }
-    });
     const disagree = [...fates].flatMap(([key, seen]) => (seen.size > 1 ? [key] : []));
     return { attached, disagree };
   };
