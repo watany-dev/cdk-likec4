@@ -2,7 +2,7 @@ import { manifestWarnings, parseTree, readAssembly } from "./assembly.js";
 import type { AssemblyFiles, StackLayout, TreeNode } from "./assembly.js";
 import { attachAcrossStages, sharedAcrossStacks } from "./attach.js";
 import { resolveStacks } from "./cross-stack.js";
-import { compare } from "./compare.js";
+import { byKey, compare } from "./compare.js";
 import { CONFIDENCES, DEFAULT_CONFIG } from "./config.js";
 import type { Config } from "./config.js";
 import { emit } from "./emit.js";
@@ -141,14 +141,12 @@ function mergeStages(
     }
   }
   return {
-    stacks: [...merged]
-      .sort(([a], [b]) => (a < b ? -1 : 1))
-      .map(([stackPath, elements]) => ({
-        stackPath,
-        stackName: stackNames.get(stackPath),
-        elements: [...elements.values()].sort((a, b) => (a.path < b.path ? -1 : 1)),
-        containers: [...(containers.get(stackPath) as Set<ConstructPath>)].sort(compare),
-      })),
+    stacks: [...merged].sort(byKey).map(([stackPath, elements]) => ({
+      stackPath,
+      stackName: stackNames.get(stackPath),
+      elements: [...elements.values()].sort((a, b) => compare(a.path, b.path)),
+      containers: [...(containers.get(stackPath) as Set<ConstructPath>)].sort(compare),
+    })),
     logical,
   };
 }
