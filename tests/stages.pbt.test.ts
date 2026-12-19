@@ -30,8 +30,71 @@ const UNITS: Readonly<Record<string, Record<string, TestResource>>> = {
     },
     WT: { type: "AWS::DynamoDB::Table", path: "WT/Resource" },
   },
+  // The function and table of writer, read by another policy of the same role.
+  reader: {
+    W: { type: "AWS::Lambda::Function", path: "W/Resource", properties: { Role: arn("WRole") } },
+    WRole: { type: "AWS::IAM::Role", path: "W/Role/Resource" },
+    WReadPolicy: {
+      type: "AWS::IAM::Policy",
+      path: "W/Role/ReadPolicy/Resource",
+      properties: {
+        Roles: [{ Ref: "WRole" }],
+        PolicyDocument: {
+          Statement: [{ Effect: "Allow", Action: "dynamodb:GetItem", Resource: arn("WT") }],
+        },
+      },
+    },
+    WT: { type: "AWS::DynamoDB::Table", path: "WT/Resource" },
+  },
 };
 const UNIT_NAMES = Object.keys(UNITS);
+
+interface Layout {
+  readonly link: boolean;
+  readonly inner: boolean;
+  readonly product: boolean;
+}
+
+/** Api's handler and Data's exported table, by the index of the stack in STACKS. */
+const LINK: readonly Pick<TestStack, "resources" | "outputs">[] = [
+  {
+    resources: {
+      Handler: {
+        type: "AWS::Lambda::Function",
+        path: "Handler/Resource",
+        properties: { Role: arn("HandlerRole") },
+      },
+      HandlerRole: { type: "AWS::IAM::Role", path: "Handler/Role/Resource" },
+      HandlerPolicy: {
+        type: "AWS::IAM::Policy",
+        path: "Handler/Role/Policy/Resource",
+        properties: {
+          Roles: [{ Ref: "HandlerRole" }],
+          PolicyDocument: {
+            Statement: [
+              {
+                Effect: "Allow",
+                Action: "dynamodb:PutItem",
+                Resource: { "Fn::ImportValue": "Data:OrdersArn" },
+              },
+            ],
+          },
+        },
+      },
+    },
+  },
+  {
+    resources: { Orders: { type: "AWS::DynamoDB::Table", path: "Orders/Resource" } },
+    outputs: { OrdersArn: { Value: arn("Orders"), Export: { Name: "Data:OrdersArn" } } },
+  },
+];
+
+const PRODUCT: TestStack["products"] = {
+  Product: {
+    path: "Product/Resource",
+    versions: [{ name: "v1", url: "https://example.com/t.json" }],
+  },
+};
 const STACKS = ["Api", "Data"];
 
 const resourcesOf = (units: readonly string[]): Record<string, TestResource> =>
@@ -53,42 +116,66 @@ describe("Stage and nested stack invariants", () => {
       maxLength: 3,
     });
     const unitsArb = fc.subarray(UNIT_NAMES);
+    const layoutArb = fc.record({
+      // Data exports a table that Api's handler writes through Fn::ImportValue, under one name in
+      // every Stage.
+      link: fc.boolean(),
+      // Api sits in a Stage nested in this one.
+      inner: fc.boolean(),
+      // Data has a Service Catalog product whose only version is a URL, which is not drawn.
+      product: fc.boolean(),
+    });
     fc.assert(
       fc.property(
         stagesArb.chain((stages) =>
           fc.tuple(
             fc.constant(stages),
-            fc.array(fc.tuple(unitsArb, unitsArb), {
+            fc.array(fc.tuple(unitsArb, unitsArb, layoutArb), {
               minLength: stages.length,
               maxLength: stages.length,
             }),
           ),
         ),
-        ([stages, unitsByStage]) => {
+        ([stages, byStage]) => {
+          const stack = (k: number, units: readonly string[], layout: Layout): TestStack => {
+            const link = LINK[k] as Pick<TestStack, "resources" | "outputs">;
+            return {
+              resources: { ...resourcesOf(units), ...(layout.link ? link.resources : {}) },
+              ...(layout.link && link.outputs !== undefined ? { outputs: link.outputs } : {}),
+              ...(k === 1 && layout.product
+                ? { products: PRODUCT as NonNullable<typeof PRODUCT> }
+                : {}),
+            };
+          };
           const staged = stagedAssembly(
             Object.fromEntries(
-              stages.map((stage, s) => [
-                stage,
-                Object.fromEntries(
-                  STACKS.map((stack, k) => [
-                    stack,
-                    { resources: resourcesOf((unitsByStage[s] as string[][])[k] as string[]) },
-                  ]),
-                ),
-              ]),
+              stages.flatMap((stage, s) => {
+                const [api, data, layout] = byStage[s] as [string[], string[], Layout];
+                const stacks = [stack(0, api, layout), stack(1, data, layout)];
+                return layout.inner
+                  ? [
+                      [stage, { Data: stacks[1] as TestStack }],
+                      [`${stage}/Inner`, { Api: stacks[0] as TestStack }],
+                    ]
+                  : [[stage, { Api: stacks[0] as TestStack, Data: stacks[1] as TestStack }]];
+              }),
             ),
           );
+          const any = (test: (each: [string[], string[], Layout]) => boolean) =>
+            byStage.some((each) => test(each as [string[], string[], Layout]));
           const union = multiStackAssembly(
             Object.fromEntries(
-              STACKS.map((stack, k) => [
-                stack,
-                {
-                  resources: resourcesOf(
-                    UNIT_NAMES.filter((unit) =>
-                      unitsByStage.some((units) => (units[k] as string[]).includes(unit)),
-                    ),
-                  ),
-                },
+              STACKS.map((name, k) => [
+                name,
+                stack(
+                  k,
+                  UNIT_NAMES.filter((unit) => any((each) => (each[k] as string[]).includes(unit))),
+                  {
+                    link: any(([, , { link }]) => link),
+                    inner: false,
+                    product: any(([, , { product }]) => product),
+                  },
+                ),
               ]),
             ),
           );
@@ -98,7 +185,8 @@ describe("Stage and nested stack invariants", () => {
             ...plain,
             model: logicalPart(plain.model),
           });
-          for (const stage of stages) expect(logicalPart(result.model)).not.toContain(`'${stage}/`);
+          const shown = [logicalPart(result.model), ...result.warnings].join("\n");
+          for (const stage of stages) expect(shown).not.toMatch(new RegExp(`\\b${stage}/`));
         },
       ),
     );
