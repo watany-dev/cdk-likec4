@@ -426,6 +426,36 @@ describe("references by name", () => {
     expect(named.warnings).toEqual(byRef.warnings);
   });
 
+  it("draws a relation to another stack's bucket named by ARN that shares its logical ID with the pipeline's artifact store", () => {
+    const pipeline: Record<string, TestResource> = {
+      Pipeline: {
+        type: "AWS::CodePipeline::Pipeline",
+        path: "Pipeline/Resource",
+        properties: { ArtifactStore: { Type: "S3", Location: { Ref: "Store" } } },
+      },
+      Store: {
+        type: "AWS::S3::Bucket",
+        path: "Pipeline/Store/Resource",
+        properties: { BucketName: "artifacts" },
+      },
+    };
+    const store: TestResource = {
+      type: "AWS::S3::Bucket",
+      path: "Store/Resource",
+      properties: { BucketName: "shared" },
+    };
+    const named = run({
+      A: {
+        environment: HERE,
+        resources: { ...pipeline, ...policy("arn:aws:s3:::shared/*", "s3:GetObject") },
+      },
+      B: { environment: HERE, resources: { Store: store } },
+    });
+    expect(relations(named.model).map(({ from, to }) => `${from} -> ${to}`)).toEqual([
+      "a.fn -> b.store",
+    ]);
+  });
+
   it("matches each part of an ARN against where the resource is", () => {
     const bucketIn = (environment: string, arn: string) =>
       relations(
