@@ -77,8 +77,7 @@ function nestedStackOf(tree: TreeNode, resourcePath: ConstructPath): TreeNode | 
   return node !== undefined && isNestedStack(node, parent as TreeNode) ? node : undefined;
 }
 
-export interface ScopedTemplate {
-  readonly file: string;
+export interface ScopedTemplate extends StackTemplate {
   /** The stack's construct for its own template, the NestedStack construct for a nested one. */
   readonly root: TreeNode;
   /** Construct path of every resource, by logical id. */
@@ -101,7 +100,8 @@ export function scopeTemplates(
       "Re-run `cdk synth` so that manifest.json and tree.json come from the same synthesis.",
     );
   const scoped = new Map<string, ScopedTemplate>();
-  for (const { file, template, parent, product } of templates) {
+  for (const each of templates) {
+    const { file, template, parent, product } = each;
     const root =
       product !== undefined
         ? findNode(stack, product)
@@ -141,7 +141,7 @@ export function scopeTemplates(
         );
       paths.set(declared.logicalId, path);
     }
-    scoped.set(file, { file, root, paths });
+    scoped.set(file, { ...each, root, paths });
   }
   const stackRoots = new Set([...scoped.values()].map(({ root }) => root.path));
   const nestedBelow = (node: TreeNode): TreeNode[] =>
