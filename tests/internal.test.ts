@@ -1,4 +1,15 @@
-import { describe, expect, it } from "vite-plus/test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { App, NestedStack, Stack } from "aws-cdk-lib";
+import {
+  AwsCustomResource,
+  AwsCustomResourcePolicy,
+  PhysicalResourceId,
+} from "aws-cdk-lib/custom-resources";
+import type { Construct } from "constructs";
+import { afterAll, describe, expect, it } from "vite-plus/test";
+import { loadAssembly } from "../src/cli/load.js";
 import { BUILD_THE_ARN } from "../src/core/infer-iam.js";
 import type { TreeNode } from "../src/core/assembly.js";
 import { generate as generateAll, InputError } from "../src/core/index.js";
@@ -650,5 +661,76 @@ describe("hideInternal", () => {
       "Retention",
       "Unplaced",
     ]);
+  });
+});
+
+describe("a handler that a stack and its nested stack both create", () => {
+  const dirs: string[] = [];
+  afterAll(() => {
+    for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+  });
+  /** Each stack gets its own AwsCustomResource singleton, under the same logical id. */
+  const synth = (pathMetadata: boolean): GenerateInput => {
+    const outdir = mkdtempSync(join(tmpdir(), "cdk-likec4-internal-nested-"));
+    dirs.push(outdir);
+    const app = new App({
+      outdir,
+      analyticsReporting: false,
+      context: {
+        "aws:cdk:enable-path-metadata": pathMetadata,
+        "aws:cdk:enable-asset-metadata": true,
+      },
+    });
+    const call = (scope: Construct) =>
+      new AwsCustomResource(scope, "Lookup", {
+        onUpdate: {
+          service: "SSM",
+          action: "getParameter",
+          parameters: { Name: "/app/name" },
+          physicalResourceId: PhysicalResourceId.of("name"),
+        },
+        policy: AwsCustomResourcePolicy.fromSdkCalls({
+          resources: AwsCustomResourcePolicy.ANY_RESOURCE,
+        }),
+        installLatestAwsSdk: false,
+      });
+    const stack = new Stack(app, "S");
+    call(stack);
+    call(new NestedStack(stack, "N"));
+    app.synth();
+    return loadAssembly(outdir);
+  };
+  interface Node {
+    readonly path: string;
+    children?: Record<string, Node>;
+    attributes?: Record<string, Json>;
+  }
+  const walk = (node: Node): Node[] => [node, ...Object.values(node.children ?? {}).flatMap(walk)];
+
+  it("is hidden in both templates, with or without path metadata", () => {
+    const withPaths = synth(true);
+    const logicalIds = new Map<string, string>();
+    for (const [file, json] of Object.entries(withPaths.files))
+      if (file.endsWith(".template.json"))
+        for (const [logicalId, resource] of Object.entries(
+          (json as { Resources: Record<string, { Metadata?: { "aws:cdk:path"?: string } }> })
+            .Resources,
+        )) {
+          const path = resource.Metadata?.["aws:cdk:path"];
+          if (path !== undefined) logicalIds.set(path, logicalId);
+        }
+    const without = synth(false);
+    // CDK names only L1 classes in tree.json; name the CfnResource of each custom resource too.
+    for (const node of walk((without.files["tree.json"] as unknown as { tree: Node }).tree)) {
+      const logicalId = logicalIds.get(node.path);
+      if (
+        logicalId !== undefined &&
+        node.attributes?.["aws:cdk:cloudformation:logicalId"] === undefined
+      )
+        node.attributes = { ...node.attributes, "aws:cdk:cloudformation:logicalId": logicalId };
+    }
+    const expected = generate(withPaths);
+    expect(expected.model).not.toContain("AWS679f53fac002430cb0da5b7982bd2287");
+    expect(generate(without)).toEqual(expected);
   });
 });

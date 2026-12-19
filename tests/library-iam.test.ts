@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { BUILD_THE_ARN, NAME_THE_RESOURCE } from "../src/core/infer-iam.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { App, Stack } from "aws-cdk-lib";
+import { App, NestedStack, Stack } from "aws-cdk-lib";
 import { Construct } from "constructs";
 import {
   ManagedPolicy,
@@ -483,5 +483,43 @@ describe("inferIam with library roles", () => {
     const result = inferIam(template, absorbedBy);
     expect(result.unspecificWarnings).toEqual([]);
     expect(result.warnings).toEqual([line("LibRole/Own"), line("Shared")]);
+  });
+});
+
+describe("a user role whose logical id a nested stack's library role shares", () => {
+  /**
+   * `Worker/ServiceRole` is a user role in the stack and a Function's role in its nested stack,
+   * which tree.json lists after `Worker`, so a lookup by logical id over both finds its namesake.
+   */
+  const synth = (pathMetadata: boolean) => {
+    const outdir = mkdtempSync(join(tmpdir(), "cdk-likec4-library-iam-nested-"));
+    dirs.push(outdir);
+    const app = new App({
+      outdir,
+      analyticsReporting: false,
+      context: {
+        "aws:cdk:enable-path-metadata": pathMetadata,
+        "aws:cdk:enable-asset-metadata": true,
+      },
+    });
+    const stack = new Stack(app, "S", { env });
+    const role = new Role(new Construct(stack, "Worker"), "ServiceRole", {
+      assumedBy: new ServicePrincipal("lambda.amazonaws.com"),
+    });
+    role.addToPolicy(statement("kms:Decrypt", `arn:aws:kms:us-east-1:${env.account}:key/*`));
+    new Function(stack, "Fn", { ...lambda, role });
+    new Function(new NestedStack(stack, "Zone"), "Worker", lambda).addToRolePolicy(
+      statement("kms:Decrypt", `arn:aws:kms:us-east-1:${env.account}:key/nested-*`),
+    );
+    app.synth();
+    return generate(loadAssembly(outdir));
+  };
+
+  it("stays a user role without path metadata, so its warning is listed", () => {
+    const expected = synth(true);
+    expect(expected.warnings).toContain(
+      `IAM policy WorkerServiceRoleDefaultPolicyAE71B5FA: resource "arn:aws:kms:us-east-1:************:key/*" is not in this stack; no relation inferred. ${BUILD_THE_ARN}`,
+    );
+    expect(synth(false)).toEqual(expected);
   });
 });
