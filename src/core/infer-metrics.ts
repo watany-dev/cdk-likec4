@@ -33,7 +33,9 @@ export function creditLogGroupsToSoleWriter(
 function literalMetricKeys(metric: Json | undefined, namespaceKey: string): string[] {
   if (!isJsonObject(metric)) return [];
   const [namespace, name] = [metric[namespaceKey], metric.MetricName];
-  return typeof namespace === "string" && typeof name === "string" ? [`${namespace}/${name}`] : [];
+  return typeof namespace === "string" && typeof name === "string"
+    ? [JSON.stringify([namespace, name])]
+    : [];
 }
 
 const alarmMetrics = (alarm: CfnResource) =>
