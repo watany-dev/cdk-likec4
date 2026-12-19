@@ -15,7 +15,7 @@ import type { Element, Folded } from "./fold.js";
 import { inferPipelineActions, inferProductTemplates } from "./infer-deploy.js";
 import { inferPullThroughCache } from "./infer-cache.js";
 import { inferEventPatterns, inferEvents } from "./infer-events.js";
-import { inferIam, principalsOfRoles } from "./infer-iam.js";
+import { inferIam, joinKinds, principalsOfRoles } from "./infer-iam.js";
 import type { LibraryIam } from "./infer-iam.js";
 import { inferIntegrations } from "./infer-integrations.js";
 import { inferNetwork } from "./infer-network.js";
@@ -70,7 +70,8 @@ const rank = (edge: Edge) =>
 /**
  * Edges in priority order. Of each direction the first edge of the highest confidence wins, a
  * pipeline's build `uses` only when nothing else is left, and later edges of the same kind and
- * `via` add their evidence to it.
+ * `via` add their evidence to it. IAM edges of the same confidence from different Stages join their
+ * kinds too, as the actions of one Stage-free policy set would.
  */
 function onePerDirection(edges: readonly Edge[]): Edge[] {
   const taken = new Map<string, Edge>();
@@ -79,9 +80,13 @@ function onePerDirection(edges: readonly Edge[]): Edge[] {
     const key = JSON.stringify([edge.from, edge.to]);
     const kept = taken.get(key);
     if (kept === undefined) taken.set(key, edge);
-    else if (kept.kind === edge.kind && kept.via === edge.via)
+    else if (
+      kept.via === edge.via &&
+      (kept.kind === edge.kind || (edge.via === "iam" && kept.confidence === edge.confidence))
+    )
       taken.set(key, {
         ...kept,
+        kind: kept.kind === edge.kind ? kept.kind : joinKinds(kept.kind, edge.kind),
         evidence: [...new Set([...kept.evidence, ...edge.evidence])].sort(compare),
       });
   }

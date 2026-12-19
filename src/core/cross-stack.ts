@@ -85,13 +85,25 @@ export function resolveStacks(
       stage: stack.layout.stagePath ?? "",
     })),
   );
+  /**
+   * Where an export name is looked up, nearest first: the template's Stage, each Stage around it,
+   * then the whole assembly (`null`). `""` is the app outside Stages.
+   */
+  const scopesOf = (stage: string): (string | null)[] => {
+    const parts = stage.split("/");
+    return [...parts.map((_, i) => parts.slice(0, parts.length - i).join("/")), null];
+  };
   const exporters = new Map<string, number>();
   const count = (key: string) => exporters.set(key, (exporters.get(key) ?? 0) + 1);
   for (const { stage, template } of shared)
-    for (const [name] of template.exports) {
-      count(JSON.stringify([stage, name]));
-      count(JSON.stringify([null, name]));
-    }
+    for (const [name] of template.exports)
+      for (const scope of scopesOf(stage)) count(JSON.stringify([scope, name]));
+  /** The key of `name` in the nearest scope of `stage` that exports it. */
+  const keyOf = (stage: string, name: string) =>
+    JSON.stringify([
+      scopesOf(stage).find((scope) => exporters.has(JSON.stringify([scope, name]))) ?? null,
+      name,
+    ]);
   /** Every key a round can resolve; chains longer than this many rounds mean a cycle. */
   const keys = shared.reduce(
     (sum, { template, parent }) =>
@@ -135,10 +147,10 @@ export function resolveStacks(
         for (const [name, value] of template.exports) {
           const element = only(value, refs);
           if (element === undefined) continue;
-          if (exporters.get(JSON.stringify([stage, name])) === 1)
-            imports.set(JSON.stringify([stage, name]), element);
-          if (exporters.get(JSON.stringify([null, name])) === 1)
-            imports.set(JSON.stringify([null, name]), element);
+          for (const scope of scopesOf(stage)) {
+            const key = JSON.stringify([scope, name]);
+            if (exporters.get(key) === 1) imports.set(key, element);
+          }
         }
         if (parent === undefined) continue;
         const parentRefs = refsOf(parent.file, localOf.get(parent.file) as Refs);
@@ -154,9 +166,7 @@ export function resolveStacks(
       }
       for (const { file, stage, importNames } of templates)
         for (const name of importNames) {
-          const exportName = name.slice(importKey("").length);
-          const inStage = exporters.has(JSON.stringify([stage, exportName]));
-          const element = imports.get(JSON.stringify([inStage ? stage : null, exportName]));
+          const element = imports.get(keyOf(stage, name.slice(importKey("").length)));
           if (element !== undefined) into(file).set(name, element);
         }
       if (sameRefs(next, derived)) break;
@@ -167,8 +177,7 @@ export function resolveStacks(
       for (const [name, value] of template.exports) {
         const ids = referencedIds(value);
         if (ids.length === 0 || !ids.every((id) => hidden.has(id))) continue;
-        hiddenExports.add(JSON.stringify([stage, name]));
-        hiddenExports.add(JSON.stringify([null, name]));
+        for (const scope of scopesOf(stage)) hiddenExports.add(JSON.stringify([scope, name]));
       }
     const hiddenNames = new Set(
       templates
@@ -183,8 +192,7 @@ export function resolveStacks(
         ...hidden,
         ...[...hiddenNames]
           .filter((name) => {
-            const inStage = exporters.has(JSON.stringify([stage, name]));
-            const key = JSON.stringify([inStage ? stage : null, name]);
+            const key = keyOf(stage, name);
             return exporters.get(key) === 1 && hiddenExports.has(key);
           })
           .map(importKey),
