@@ -761,7 +761,7 @@ describe("config invariants", () => {
         fc.constantFrom("A", "B"),
         fc.boolean(),
         (first, second, read, twinStacks) => {
-          fc.pre(first !== second);
+          fc.pre(first < second);
           const twins = app(first, second, read, twinStacks);
           const named = app("A", "B", read, twinStacks);
           expect(

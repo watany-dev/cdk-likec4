@@ -394,8 +394,9 @@ describe("emitted model.c4 is accepted by the LikeC4 parser", () => {
         throw error;
       }
     });
-    // LikeC4 reads these, so the config takes them.
-    expect(accepted).toEqual(expect.arrayContaining(["_1", "__a", "a_1", "A", "Model"]));
+    // LikeC4 reads these after a dot, so the config takes them. It reads _1 only before a dot.
+    expect(accepted).toEqual(expect.arrayContaining(["__a", "a_1", "A", "Model"]));
+    expect(accepted).not.toContain("_1");
     const stack: TestStack = {
       resources: {
         Fn: {

@@ -49,8 +49,10 @@ export const DEFAULT_CONFIG: Config = {
 const KEYS = ["rename", "title", "describe", "relations"] as const;
 const UNSUPPORTED_SPEC_KEYS = ["assembly", "out", "stages", "fold", "kinds", "maskAccountId"];
 const RELATIONS_KEYS = ["minConfidence"];
-// LikeC4's IdTerminal: a letter, or _ before a letter or digit, then letters, digits and _.
-const ID = "(?:[A-Za-z]|_+[A-Za-z0-9])[A-Za-z0-9_]*";
+// LikeC4's IdTerminal reads _ before a digit too, but not after a dot, so a relation from another
+// module or an instanceOf could not reference such an id: a letter, or _ before a letter, then letters,
+// digits and _.
+const ID = "(?:[A-Za-z]|_+[A-Za-z])[A-Za-z0-9_]*";
 const RENAME = new RegExp(`^(?:(${ID})\\.)?(${ID})$`);
 
 function what(value: unknown): string {
@@ -119,9 +121,10 @@ function parseRename(file: string, key: string, value: string): Rename {
   const match = RENAME.exec(value);
   if (match === null)
     throw new InputError(
-      `${file} renames ${JSON.stringify(key)} to ${JSON.stringify(value)}, which is no LikeC4 id.`,
-      "Give an id of letters, digits and _ that starts with a letter, or with _ before a letter " +
-        "or digit, or <module>.<id> for an element.",
+      `${file} renames ${JSON.stringify(key)} to ${JSON.stringify(value)}, which is no LikeC4 id ` +
+        "that relations and instanceOf can reference.",
+      "Give an id of letters, digits and _ that starts with a letter, or with _ before a letter, " +
+        "or <module>.<id> for an element.",
     );
   const module = match[1];
   const id = match[2] as string;
