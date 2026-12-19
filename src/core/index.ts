@@ -9,6 +9,7 @@ import { emit } from "./emit.js";
 import { explain } from "./explain.js";
 import type { ExplainIndex, ExplainResource, Fate } from "./explain.js";
 import { extract, resourcePaths, scopeTemplates, withProducts } from "./extract.js";
+import type { ScopedTemplate } from "./extract.js";
 import { fold } from "./fold.js";
 import type { Element, Folded } from "./fold.js";
 import { inferPipelineActions, inferProductTemplates } from "./infer-deploy.js";
@@ -250,7 +251,8 @@ function build(
     const hiddenByFile = new Map<string, ReadonlySet<string>>();
     const reasonsByFile = new Map<string, Hidden["reasons"]>();
     const visible = templates.map((each, index) => {
-      const { template, reasons } = hideInternal(roots[index] as TreeNode, each.template, {
+      const scope = scoped[index] as ScopedTemplate;
+      const { template, reasons } = hideInternal(scope, each.template, {
         all: hidesAll[index] === true,
         hiddenStacks: new Set(
           templates.flatMap(({ parent }, child) =>
@@ -260,14 +262,11 @@ function build(
       });
       hiddenByFile.set(each.file, new Set(reasons.keys()));
       reasonsByFile.set(each.file, reasons);
-      pipelinePolicies.set(
-        each.file,
-        pipelineByDefaultPolicy(roots[index] as TreeNode, each.template),
-      );
-      libraries.set(each.file, libraryIam(roots[index] as TreeNode, each.template));
+      pipelinePolicies.set(each.file, pipelineByDefaultPolicy(scope, each.template));
+      libraries.set(each.file, libraryIam(scope, each.template));
       return { ...each, template };
     });
-    const model = extract(layout, tree, visible);
+    const model = extract(layout, tree, visible, scoped);
     const prefolded = fold(model);
     return { layout, templates, scoped, visible, hiddenByFile, reasonsByFile, model, prefolded };
   });

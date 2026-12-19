@@ -250,8 +250,9 @@ export function extract(
   layout: StackLayout,
   tree: TreeNode,
   templates: readonly StackTemplate[],
+  /** `scopeTemplates` of the same templates, or of templates these leave resources out of. */
+  scoped: readonly ScopedTemplate[] = scopeTemplates(layout, tree, templates),
 ): Model {
-  const scoped = scopeTemplates(layout, tree, templates);
   const stack = (scoped[0] as ScopedTemplate).root;
   const resources = new Map<ConstructPath, Resource>();
   const namedByRef = customResourcesNamedByRef(templates);
