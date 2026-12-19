@@ -57,7 +57,7 @@ construct木のノードが持つ項目は、[toolkit-libの型定義](https://c
 **突き合わせの規則**
 
 - テンプレートの各リソースは、`Metadata` の `aws:cdk:path` でconstruct木のノードに紐づける
-- `aws:cdk:path` のないリソースは、`tree.json` のノードの `attributes` にある `aws:cdk:cloudformation:logicalId` で探す(`CfnInclude` のリソースや、`cfnOptions.metadata` を置き換えたL1はパスを持たない)。どちらにもなければエラーで停止し、有効化の方法を案内する
+- `aws:cdk:path` のないリソースは、`tree.json` のノードの `attributes` にある `aws:cdk:cloudformation:logicalId` で探す(`CfnInclude` のリソースや、`cfnOptions.metadata` を置き換えたL1はパスを持たない)。この属性はL1クラスの `inspect()` だけが書くので、カスタムリソースなどの素の `CfnResource` は持たない。`tree.json` に logicalId がない葉のノードは、CDK の `Stack.allocateLogicalId`(`makeUniqueId`)がスタック(ネストしたスタック、ProductStack を含む)からの construct ID の列に与える既定の logicalId でも探す。`tree.json` の logicalId を優先し、同じ既定の logicalId になる葉が2つ以上あればどれにも紐づけない。どちらにもなければ(`overrideLogicalId` した素の `CfnResource` など)エラーで停止し、有効化の方法を案内する
 - Stageはネストしたcloud assemblyとして現れる。Stageがないアプリは `default` という1つのStageとして扱う
 - `NestedStack` のテンプレートは、親テンプレートの `AWS::CloudFormation::Stack` の `Metadata` にある `aws:asset:path`(`aws:asset:property` が `TemplateURL`)で探す。ネストしたスタックのリソースは、`tree.json` のネストしたスタックのノード(`P/X`)の下にあり、そのスタックのリソースは親テンプレートの `P/X.NestedStack/X.NestedStackResource` にある。ネストしたスタックのノードは、fqnが `aws-cdk-lib.NestedStack` のノードと、兄弟の `X.NestedStack` の下に `X.NestedStackResource`(`tree.json` の `aws:cdk:cloudformation:type` が `AWS::CloudFormation::Stack`)を持つノード。jsiiのライブラリにある `NestedStack` のサブクラス(aws-eksの `KubectlProvider` など)は、`tree.json` でそのクラスのfqnになるため、後者で見つけるlogicalIdはテンプレートごとの名前空間なので、logicalIdからのパスの探索はテンプレートの範囲(ネストしたスタックの中に入らない部分木)に限る
 - Service Catalog の `ProductStack` のテンプレートは、製品(`AWS::ServiceCatalog::CloudFormationProduct`)の `ProvisioningArtifactParameters[].Info.LoadTemplateFromURL`(文字列か `Fn::Sub`)にある asset hash(`.json` の前の64桁の16進)で探す。スタックのartifactの `dependencies` にある `cdk:asset-manifest` の `properties.file` を読み、`files[hash].source.path`(`packaging` が `file`)をテンプレートとする。そのリソースが `tree.json` の `aws-cdk-lib.aws_servicecatalog.ProductStack` のノードの配下のL1とちょうど一致する(各リソースが配下のconstruct pathにあり、そのノードにlogicalIdがあれば同じで、logicalIdを持つ配下のL1がすべてある)ときだけ、そのProductStackの今のテンプレートとみなす。`ProductStackHistory` の古いスナップショット、`CloudFormationTemplate.fromAsset` のファイル、`fromUrl` のURLはこれに当たらない。logicalIdからのパスの探索はProductStackの中にも入らない
@@ -235,7 +235,7 @@ kind はサービス(`AWS::<サービス>::*`)ごとに1つ決め、サービス
 - `Role`・`RoleArn` と同じく、利用者が作ったセキュリティグループでも、どのプロパティであれそれを指すリソースがすべて隠したリソースなら取り除く(`BucketDeployment` の `securityGroups`)。ingressルールなど隠していないリソースが指すものは残す
 - 利用者のリソースが隠したリソースを指す場合(隠したLambdaへの `grantInvoke`、EventBridgeルールのターゲット、隠したリソースだけを指すexportの `Fn::ImportValue` など)は、関係も警告も出さずにその値を捨てる。exportはimporterのStageでの解決の規則(Stageに同名があればそれ、なければassembly全体で1つ)で選んだものを見る。端点のほかの値は今までどおり解決し、スタック内の要素を指せば関係を作り、どれも解決しなければ警告する。NestedStackのParameters・Outputsを経由した隠したリソースへの参照はスタック外として警告する(CDKはハンドラのシングルトンを使うスタック自身に置くため、まれ)
 - `custom_resources.Provider` のLambdaは隠さず、Providerごと1つの要素に畳む(「PoCで確定した畳み込みの挙動」)
-- パスはテンプレートの `aws:cdk:path` を使い、なければtree.jsonのlogicalIdから引く(要素への対応づけと同じ)
+- パスはテンプレートの `aws:cdk:path` を使い、なければtree.jsonのlogicalIdか既定のlogicalIdから引く(要素への対応づけと同じ)
 - 利用者が書いたリソースから隠したリソースへの関係(`Custom::S3BucketNotifications` の `ServiceToken` など)は、もともと推論の根拠にしない。`ServiceToken` の関係は `internals` ビューにだけ描く
 
 **CDKの内部を描く規則**

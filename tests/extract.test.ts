@@ -105,6 +105,39 @@ describe("extract", () => {
       cfnType: "AWS::SQS::Queue",
     });
   });
+  describe("a resource without aws:cdk:path and without its logical id in tree.json", () => {
+    const leaf = (path: string, logicalId?: string): Json => ({
+      id: path.slice(path.lastIndexOf("/") + 1),
+      path,
+      ...(logicalId === undefined
+        ? {}
+        : { attributes: { "aws:cdk:cloudformation:logicalId": logicalId } }),
+    });
+    const stack = (children: Record<string, Json>) => ({
+      tree: { id: "App", path: "", children: { S: { id: "S", path: "S", children } } },
+    });
+    const topic = { Topic: { type: "AWS::SNS::Topic" } };
+    it("is found at the one leaf that CDK gives its logical id by default", () => {
+      const tree = stack({ Topic: leaf("S/Topic"), Other: leaf("S/Other") });
+      expect(run(topic, tree).nodes.find((node) => node.logicalId === "Topic")?.id).toBe("S/Topic");
+    });
+    it("is not found at a construct with children", () => {
+      const tree = stack({
+        Topic: { id: "Topic", path: "S/Topic", children: { Q: leaf("S/Topic/Q", "Q") } },
+      });
+      expect(() => run(topic, tree)).toThrow(InputError);
+    });
+    it("is not found when two leaves get its logical id by default", () => {
+      const tree = stack({ Topic: leaf("S/Topic"), "To-pic": leaf("S/To-pic") });
+      expect(() => run(topic, tree)).toThrow(InputError);
+    });
+    it("is found at the L1 construct that tree.json gives its logical id, before a leaf", () => {
+      const tree = stack({ Topic: leaf("S/Topic"), Renamed: leaf("S/Renamed", "Topic") });
+      expect(run(topic, tree).nodes.find((node) => node.logicalId === "Topic")?.id).toBe(
+        "S/Renamed",
+      );
+    });
+  });
   it("stops on a nested stack without a template instead of dropping its resources", () => {
     const tree = {
       tree: {
