@@ -2,8 +2,7 @@ import type { Template } from "./assembly.js";
 import { at, inferFromEnds, self } from "./infer-ends.js";
 import type { End, Ends } from "./infer-ends.js";
 import { referencedIds } from "./cfn-values.js";
-import type { InferResult } from "./infer-iam.js";
-import type { ConstructPath } from "./ir.js";
+import type { ConstructPath, InferResult } from "./ir.js";
 
 const SECURITY_GROUP = "AWS::EC2::SecurityGroup";
 /** A nested stack names its output with `Fn::GetAtt`; the output's own key resolves the group. */

@@ -3,9 +3,8 @@ import { compare } from "./compare.js";
 import type { ResolvedTemplate } from "./cross-stack.js";
 import { at, inferFromEnds, quiet, self } from "./infer-ends.js";
 import type { Ends } from "./infer-ends.js";
-import type { InferResult } from "./infer-iam.js";
 import { placed } from "./infer-metrics.js";
-import type { ConstructPath, Edge, Json } from "./ir.js";
+import type { ConstructPath, Edge, Json, InferResult } from "./ir.js";
 
 const ADDRESS_PROTOCOLS: readonly (Json | undefined)[] = [
   "email",

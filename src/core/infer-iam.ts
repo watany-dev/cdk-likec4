@@ -1,7 +1,7 @@
 import type { CfnResource, Template } from "./assembly.js";
 import { referencedIds } from "./cfn-values.js";
 import { isJsonObject } from "./ir.js";
-import type { ConstructPath, Edge, EdgeKind, Json, JsonObject } from "./ir.js";
+import type { ConstructPath, Edge, EdgeKind, InferResult, Json, JsonObject } from "./ir.js";
 import type { NameLookup } from "./names.js";
 import { matches } from "./registry.js";
 import { hasNoResourceTypes, isWildcardArn } from "./unspecific.js";
@@ -199,13 +199,6 @@ function policySources(
         return [];
     }
   });
-}
-
-export interface InferResult {
-  readonly edges: readonly Edge[];
-  readonly warnings: readonly string[];
-  /** Warnings about things no stack can hold; for --verbose, summed up in one line otherwise. */
-  readonly unlisted?: readonly string[];
 }
 
 export interface IamResult extends InferResult {

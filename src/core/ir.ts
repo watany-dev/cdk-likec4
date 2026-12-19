@@ -70,3 +70,10 @@ export interface Edge {
   readonly confidence: "high" | "medium" | "low";
   readonly evidence: readonly string[];
 }
+
+export interface InferResult {
+  readonly edges: readonly Edge[];
+  readonly warnings: readonly string[];
+  /** Warnings about things no stack can hold; for --verbose, summed up in one line otherwise. */
+  readonly unlisted?: readonly string[];
+}
