@@ -260,6 +260,35 @@ describe("nested stacks", () => {
         /^Parameters, Outputs or exports reference each other in a cycle\.\nFix: Re-run `cdk synth`/,
       );
   });
+  it("stops on circular references whose values never change, which resolve to nothing", () => {
+    // P = N.Outputs.O and O = Ref P; x = ImportValue y and y = ImportValue x.
+    const nestedLoop = multiStackAssembly({
+      S: {
+        resources: { B: { type: "AWS::S3::Bucket", path: "B/Resource" } },
+        nested: {
+          N: {
+            parameters: { P: { "Fn::GetAtt": [nestedStackId("N"), "Outputs.O"] } },
+            resources: queue(),
+            outputs: { O: { Value: { Ref: "P" } } },
+          },
+        },
+      },
+    });
+    const exportLoop = multiStackAssembly({
+      A: {
+        resources: queue(),
+        outputs: { X: { Value: { "Fn::ImportValue": "y" }, Export: { Name: "x" } } },
+      },
+      B: {
+        resources: queue(),
+        outputs: { Y: { Value: { "Fn::ImportValue": "x" }, Export: { Name: "y" } } },
+      },
+    });
+    for (const input of [nestedLoop, exportLoop])
+      expect(() => generate(input)).toThrow(
+        /^Parameters, Outputs or exports reference each other in a cycle\.\nFix: Re-run `cdk synth`/,
+      );
+  });
   const nested = (overrides: Partial<TestNestedStack> = {}): TestStack => ({
     resources: {},
     nested: { Inner: { resources: queue(), ...overrides } },
