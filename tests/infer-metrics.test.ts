@@ -180,6 +180,18 @@ describe("metric filter inference", () => {
     expect(warnings).toEqual([]);
   });
 
+  it("matches the namespace and the name each on its own, though both may hold a slash", () => {
+    const { model, warnings } = generate(
+      assembly({
+        Filter: filter("Filter/Resource", "/trail", "App", "Errors/Count"),
+        Split: alarm("Split/Resource", { Namespace: "App/Errors", MetricName: "Count" }),
+        Same: alarm("Same/Resource", { Namespace: "App", MetricName: "Errors/Count" }),
+      }),
+    );
+    expect(relations(model).map(({ from, to }) => `${from}->${to}`)).toEqual(["filter->same"]);
+    expect(warnings).toEqual([]);
+  });
+
   it("draws the same relations when the filter, the alarm or both sit in nested stacks", () => {
     const parent = {
       Logs: logGroup("Logs/Resource"),
