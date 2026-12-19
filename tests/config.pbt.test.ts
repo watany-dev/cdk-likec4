@@ -6,17 +6,11 @@ import { FIXTURE_NAMES } from "../fixtures/fixtures.js";
 import { loadAssembly } from "../src/cli/load.js";
 import { parseConfig } from "../src/core/config.js";
 import type { Rename, UserConfig } from "../src/core/config.js";
-import {
-  explainAssembly,
-  explainIndexOf,
-  generate,
-  InputError,
-  maskAccountIds,
-} from "../src/core/index.js";
+import { explainAssembly, explainIndexOf, generate, InputError } from "../src/core/index.js";
 import type { GenerateInput } from "../src/core/index.js";
 import { constructPath } from "../src/core/ir.js";
 import type { Json } from "../src/core/ir.js";
-import { CONTROL_CHARACTERS, names } from "../src/core/naming.js";
+import { names } from "../src/core/naming.js";
 import { explainViolations } from "./explain-contract.js";
 import { multiStackAssembly } from "./helpers.js";
 import type { TestResource } from "./helpers.js";
@@ -26,11 +20,30 @@ const RANKS = ["low", "medium", "high"] as const;
 
 const unquote = (text: string) => text.slice(1, -1).replaceAll("\\'", "'").replaceAll("\\\\", "\\");
 
-const quoted = (text: string) =>
-  `'${maskAccountIds(text)
-    .replace(CONTROL_CHARACTERS, " ")
-    .replaceAll("\\", "\\\\")
-    .replaceAll("'", "\\'")}'`;
+// The spec's rule, written apart from src: each run of 12 digits from the left becomes ************,
+// and each C0, DEL and C1 control character a space.
+function shown(text: string): string {
+  let out = "";
+  let digits = "";
+  const flush = () => {
+    const masked = digits.length - (digits.length % 12);
+    out += "*".repeat(masked) + digits.slice(masked);
+    digits = "";
+  };
+  for (const char of text) {
+    if (char >= "0" && char <= "9") {
+      digits += char;
+      continue;
+    }
+    flush();
+    const code = char.codePointAt(0) as number;
+    out += code < 0x20 || (code >= 0x7f && code <= 0x9f) ? " " : char;
+  }
+  flush();
+  return out;
+}
+
+const quoted = (text: string) => `'${shown(text).replaceAll("\\", "\\\\").replaceAll("'", "\\'")}'`;
 
 interface Written {
   readonly id: string;
@@ -322,11 +335,22 @@ describe("config invariants", () => {
       .array(
         fc.oneof(
           fc.string({ maxLength: 6 }),
-          fc.constantFrom("It's", "a\\b", "x\ny\tz", "123456789012", "注文", "\u0000\u007f"),
+          fc.constantFrom(
+            "It's",
+            "a\\b",
+            "x\ny\tz",
+            "123456789012",
+            "S3",
+            "1234567890121",
+            "注文",
+            "\u0000\u007f",
+            "\u0085\u009b",
+          ),
         ),
         { maxLength: 3 },
       )
-      .map((parts) => parts.join(" "));
+      .chain((parts) => fc.constantFrom(" ", "").map((sep) => parts.join(sep)))
+      .filter((text) => shown(text).trim() !== "");
     const arb = fc.constantFrom(...FIXTURE_NAMES).chain((name) => {
       const index = explainIndexOf(inputs.get(name) as GenerateInput);
       const ids = [...index.modules, ...index.elements].map(({ id }) => id);

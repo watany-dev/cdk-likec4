@@ -1,7 +1,7 @@
 import { byKey } from "./compare.js";
 import { InputError } from "./errors.js";
 import type { Edge } from "./ir.js";
-import { RESERVED_IDS } from "./naming.js";
+import { CONTROL_CHARACTERS, RESERVED_IDS } from "./naming.js";
 import { keyLines } from "./nearest.js";
 
 export type Confidence = Edge["confidence"];
@@ -100,6 +100,21 @@ function strings(file: string, key: string, value: unknown): Map<string, string>
   return new Map(entries as [string, string][]);
 }
 
+/** Title or description text: LikeC4 drops one that is blank once control characters are spaces. */
+function texts(file: string, key: string, value: unknown): Map<string, string> {
+  const map = strings(file, key, value);
+  const blank = [...map]
+    .filter(([, text]) => text.replace(CONTROL_CHARACTERS, " ").trim() === "")
+    .map(([name]) => JSON.stringify(name))
+    .sort();
+  if (blank.length > 0)
+    throw new InputError(
+      `${file} sets ${key} ${blank.join(", ")} to a blank string, which LikeC4 does not show.`,
+      `Give each key of ${key} text with a visible character, or leave the key out.`,
+    );
+  return map;
+}
+
 function parseRename(file: string, key: string, value: string): Rename {
   const match = RENAME.exec(value);
   if (match === null)
@@ -164,8 +179,8 @@ export function parseConfig(value: unknown, file: string): Config {
         .sort(byKey)
         .map(([key, to]) => [key, parseRename(file, key, to)]),
     ),
-    title: strings(file, "title", value.title),
-    describe: strings(file, "describe", value.describe),
+    title: texts(file, "title", value.title),
+    describe: texts(file, "describe", value.describe),
     minConfidence: parseMinConfidence(file, value.relations),
   };
 }

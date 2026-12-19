@@ -14,7 +14,7 @@ import { inferIntegrations } from "../src/core/infer-integrations.js";
 import { inferNetwork } from "../src/core/infer-network.js";
 import { inferIam, kindFor, POLLERS, referencedIds } from "../src/core/infer-iam.js";
 import { inferRefs } from "../src/core/infer-refs.js";
-import { explainIndexOf, generate } from "../src/core/index.js";
+import { explainIndexOf, generate, maskAccountIds } from "../src/core/index.js";
 import type { GenerateInput } from "../src/core/index.js";
 import { constructPath, isJsonObject } from "../src/core/ir.js";
 import {
@@ -105,7 +105,7 @@ describe("generator invariants", () => {
         ...new Set(
           [...text.matchAll(/"path":"([^"]+)"/g)]
             .flatMap((match) => (match[1] as string).split("/"))
-            .filter((id) => /^[A-Za-z][A-Za-z0-9]*[A-Za-z]$/.test(id)),
+            .filter((id) => /^[A-Za-z][A-Za-z0-9]*$/.test(id)),
         ),
       ].sort();
     const input = fc
@@ -130,6 +130,62 @@ describe("generator invariants", () => {
           shown = error.message;
         }
         expect(shown).not.toContain(digits);
+      }),
+    );
+  });
+
+  it("INV-6: maskAccountIds hides every run of 12 digits and changes nothing but digits", () => {
+    const unit = fc.oneof(
+      { weight: 6, arbitrary: fc.constantFrom("0", "1", "9") },
+      { weight: 1, arbitrary: fc.constantFrom("a", "Z", "-", " ", "*", "/") },
+    );
+    const text = fc.string({ unit, maxLength: 40, size: "max" });
+    fc.assert(
+      fc.property(text, (raw) => {
+        const shown = maskAccountIds(raw);
+        expect(shown).not.toMatch(/[0-9]{12}/);
+        expect(shown).toHaveLength(raw.length);
+        for (let i = 0; i < raw.length; i++) {
+          const char = raw[i] as string;
+          if (/[0-9]/.test(char)) expect([char, "*"]).toContain(shown[i]);
+          else expect(shown[i]).toBe(char);
+        }
+        expect(maskAccountIds(shown)).toBe(shown);
+      }),
+    );
+  });
+
+  it("INV-6: an account ID next to other digits, or split by separators or construct ids, never reaches the output as 12 digits", () => {
+    const id = fc
+      .tuple(
+        fc.constantFrom("Acct", "S3", "Ec2", "Svc0"),
+        fc.stringMatching(/^[1-9][0-9]{11}$/),
+        fc.integer({ min: 0, max: 11 }),
+        fc.constantFrom("", "-", "_", ".", " "),
+        fc.constantFrom("", "1", "9Role"),
+      )
+      .map(([head, digits, at, sep, tail]) => ({
+        name: `${head}${digits.slice(0, at)}${sep}${digits.slice(at)}${tail}`,
+        // Separators keep the digits from being masked in the path, so the id drops them instead.
+        // Next to other digits, which 12 digits go is a choice, so compare only between letters.
+        // An id keeps `_`, so the digits around it never join.
+        without:
+          sep === "" || sep === "_" || /[0-9]$/.test(head) || /^[0-9]/.test(tail)
+            ? undefined
+            : `${head}${sep}${tail}`,
+      }));
+    const ids = (model: string) =>
+      [...model.matchAll(/^ *(\w+) = (?:module|queue) /gm)].map(([, i]) => i);
+    fc.assert(
+      fc.property(id, fc.boolean(), fc.boolean(), ({ name, without }, asStack, nestUnder) => {
+        const run = (each: string) => {
+          const path = nestUnder ? `Group/${each}/Resource` : `${each}/Resource`;
+          const queue = { Q: { type: "AWS::SQS::Queue", path: asStack ? "Q/Resource" : path } };
+          return generate(multiStackAssembly({ [asStack ? each : "S"]: { resources: queue } }));
+        };
+        const { model, warnings } = run(name);
+        expect([model, ...warnings].join("\n")).not.toMatch(/[0-9]{12}/);
+        if (without !== undefined) expect(ids(model)).toEqual(ids(run(without).model));
       }),
     );
   });
@@ -1403,7 +1459,7 @@ describe("generator invariants", () => {
 
   describe("INV-42", () => {
     const HANDLERS = [
-      `LogRetention${"0".repeat(32)}`,
+      "LogRetentionaae0aa3c5b4d4f87b02d85b201efdd8a",
       "Custom::S3AutoDeleteObjectsCustomResourceProvider",
       BUCKET_DEPLOYMENT_HANDLER,
     ] as const;
