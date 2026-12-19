@@ -3,6 +3,7 @@ import fc from "fast-check";
 import { describe, expect, inject, it } from "vite-plus/test";
 import { FIXTURE_NAMES } from "../fixtures/fixtures.js";
 import { loadAssembly } from "../src/cli/load.js";
+import { parseConfig } from "../src/core/index.js";
 import type { Json } from "../src/core/ir.js";
 import { explainViolations } from "./explain-contract.js";
 import { multiStackAssembly, stagedAssembly } from "./helpers.js";
@@ -106,6 +107,44 @@ describe("explain invariants", () => {
             ),
           );
           expect(explainViolations(input)).toEqual([]);
+        },
+      ),
+    );
+  });
+
+  it("INV-41: explain <masked path> finds the one module or element with that path, and fails naming all when paths differ only in account IDs", () => {
+    fc.assert(
+      fc.property(
+        fc.uniqueArray(fc.stringMatching(/^[0-9]{12}$/), { minLength: 1, maxLength: 3 }),
+        fc.subarray(UNIT_NAMES, { minLength: 1 }),
+        fc.constantFrom("", "Dev"),
+        (accounts, units, stage) => {
+          const queues = Object.fromEntries(
+            accounts.map((account) => [
+              `Q${account}`,
+              { type: "AWS::SQS::Queue", path: `Q${account}/Resource` },
+            ]),
+          );
+          const input = stagedAssembly({
+            [stage]: {
+              Shared: { resources: queues },
+              ...Object.fromEntries(
+                accounts.map((account) => [`Svc${account}`, stackOf({ units, nested: [] })]),
+              ),
+            },
+          });
+          const config = parseConfig(
+            {
+              rename: Object.fromEntries(
+                accounts.flatMap((account, i) => [
+                  [`Svc${account}`, `svc${i}`],
+                  [`Shared/Q${account}`, `q${i}`],
+                ]),
+              ),
+            },
+            "cdk-likec4.config.ts",
+          );
+          expect(explainViolations(input, config)).toEqual([]);
         },
       ),
     );

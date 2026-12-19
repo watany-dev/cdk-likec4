@@ -2,8 +2,8 @@ import { join } from "node:path";
 import { describe, expect, inject, it } from "vite-plus/test";
 import { loadAssembly } from "../src/cli/load.js";
 import { nearest } from "../src/core/nearest.js";
-import { explainAssembly, explainIndexOf, InputError } from "../src/core/index.js";
-import type { GenerateInput } from "../src/core/index.js";
+import { explainAssembly, explainIndexOf, InputError, parseConfig } from "../src/core/index.js";
+import type { Config, GenerateInput } from "../src/core/index.js";
 import type { Json } from "../src/core/ir.js";
 import { assembly, multiStackAssembly, stagedAssembly } from "./helpers.js";
 import type { TestResource } from "./helpers.js";
@@ -13,9 +13,9 @@ const LOG_RETENTION = "LogRetentionaae0aa3c5b4d4f87b02d85b201efdd8a";
 
 const fixture = (name: string) => loadAssembly(join(inject("assemblies"), name));
 
-function failure(input: GenerateInput, args: readonly string[]): string {
+function failure(input: GenerateInput, args: readonly string[], config?: Config): string {
   try {
-    explainAssembly(input, args);
+    explainAssembly(input, args, config);
   } catch (error) {
     if (error instanceof InputError) return error.message;
     throw error;
@@ -455,6 +455,29 @@ describe("explain", () => {
       "S",
     );
     expect(explainAssembly(masked, ["S/Q************"])[1]).toBe("  cdkPath: S/Q************");
+  });
+
+  it("fails when a masked path names modules or elements whose paths differ only in account IDs", () => {
+    const queue = { Q: { type: "AWS::SQS::Queue", path: "Q/Resource" } };
+    const twins = multiStackAssembly({
+      Svc111111111111: { resources: queue },
+      Svc222222222222: { resources: queue },
+    });
+    const config = parseConfig(
+      { rename: { Svc111111111111: "one", Svc222222222222: "two" } },
+      "cdk-likec4.config.ts",
+    );
+    const fix =
+      "Fix: Pass the id from model.c4, or write the account ID in the path instead of ************.";
+    expect(failure(twins, ["Svc************"], config)).toBe(
+      '"Svc************" names 2 modules whose paths differ only in account IDs: one, two.\n' + fix,
+    );
+    expect(failure(twins, ["Svc************/Q"], config)).toBe(
+      '"Svc************/Q" names 2 elements whose paths differ only in account IDs: one.q, two.q.\n' +
+        fix,
+    );
+    expect(explainAssembly(twins, ["Svc222222222222"], config)[0]).toBe("module two");
+    expect(explainAssembly(twins, ["Svc222222222222/Q"], config)[0]).toBe("element two.q");
   });
 
   it("ranks candidates that contain the query first, then by edit distance of whole names and tails", () => {

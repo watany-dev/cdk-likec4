@@ -105,6 +105,33 @@ export function explainViolations(input: GenerateInput, config?: Config): string
         `explain ${module} lists ${JSON.stringify(listed)}, model.c4 ${JSON.stringify(written)}`,
       );
   }
+  for (const [what, ends] of [
+    ["module", index.modules],
+    ["element", index.elements],
+  ] as const)
+    for (const end of ends) {
+      const query = maskAccountIds(end.path);
+      if (query === end.path) continue;
+      const named = ends
+        .filter(({ path, fullPaths }) =>
+          [path, ...fullPaths].some((each) => maskAccountIds(each) === query),
+        )
+        .map(({ id }) => id);
+      let shown: string;
+      try {
+        shown = explainAssembly(input, [query])[0] as string;
+      } catch (error) {
+        shown = error instanceof Error ? error.message : String(error);
+      }
+      const expected =
+        named.length === 1
+          ? `${what} ${end.id}`
+          : `${JSON.stringify(query)} names ${named.length} ${what}s whose paths differ only in ` +
+            `account IDs: ${named.join(", ")}.\nFix: Pass the id from model.c4, or write the ` +
+            "account ID in the path instead of ************.";
+      if (shown !== expected)
+        problems.push(`explain ${query} gives ${JSON.stringify(shown)}, not ${expected}`);
+    }
   for (const relation of relations) {
     const lines = explainAssembly(input, [relation.from, relation.to]);
     const expected = [
