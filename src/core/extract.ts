@@ -3,6 +3,7 @@ import { customResourcesNamedByRef } from "./custom-resources.js";
 import { byKey, compare } from "./compare.js";
 import { InputError } from "./errors.js";
 import { constructPath } from "./ir.js";
+import { defaultLogicalId } from "./logical-id.js";
 import type { ConstructPath, Model, Node } from "./ir.js";
 
 interface Resource {
@@ -77,6 +78,26 @@ function nestedStackOf(tree: TreeNode, resourcePath: ConstructPath): TreeNode | 
   return node !== undefined && isNestedStack(node, parent as TreeNode) ? node : undefined;
 }
 
+/**
+ * The construct path of each leaf below `root` that tree.json gives no logical id, by the logical
+ * id CDK gives a CfnElement there by default. An id that two leaves share names neither: a
+ * construct that is no CfnElement can share an id with a resource that has an overridden one.
+ */
+function defaultLogicalIds(
+  root: TreeNode,
+  nodes: readonly TreeNode[],
+): (readonly [string, ConstructPath])[] {
+  const leaves = nodes
+    .filter((node) => node.logicalId === undefined && node.children.length === 0)
+    .map(
+      (node) =>
+        [defaultLogicalId(node.path.slice(root.path.length + 1).split("/")), node.path] as const,
+    );
+  const count = new Map<string, number>();
+  for (const [id] of leaves) count.set(id, (count.get(id) ?? 0) + 1);
+  return leaves.filter(([id]) => count.get(id) === 1);
+}
+
 export interface ScopedTemplate extends StackTemplate {
   /** The stack's construct for its own template, the NestedStack construct for a nested one. */
   readonly root: TreeNode;
@@ -119,11 +140,12 @@ export function scopeTemplates(
       );
     const nodes = scope(root);
     const inScope = new Set(nodes.map((node) => node.path));
-    const treePaths = new Map(
-      nodes.flatMap((node) =>
+    const treePaths = new Map([
+      ...defaultLogicalIds(root, nodes),
+      ...nodes.flatMap((node) =>
         node.logicalId === undefined ? [] : [[node.logicalId, node.path] as const],
       ),
-    );
+    ]);
     const paths = new Map<string, ConstructPath>();
     for (const declared of template.resources) {
       const path = declared.path ?? treePaths.get(declared.logicalId);

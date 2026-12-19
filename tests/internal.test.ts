@@ -705,37 +705,10 @@ describe("a handler that a stack and its nested stack both create", () => {
     app.synth();
     return loadAssembly(outdir);
   };
-  interface Node {
-    readonly path: string;
-    children?: Record<string, Node>;
-    attributes?: Record<string, Json>;
-  }
-  const walk = (node: Node): Node[] => [node, ...Object.values(node.children ?? {}).flatMap(walk)];
-
   it("is hidden in both templates, with or without path metadata", () => {
     const withPaths = synth(true);
-    const logicalIds = new Map<string, string>();
-    for (const [file, json] of Object.entries(withPaths.files))
-      if (file.endsWith(".template.json"))
-        for (const [logicalId, resource] of Object.entries(
-          (json as { Resources: Record<string, { Metadata?: { "aws:cdk:path"?: string } }> })
-            .Resources,
-        )) {
-          const path = resource.Metadata?.["aws:cdk:path"];
-          if (path !== undefined) logicalIds.set(path, logicalId);
-        }
-    const without = synth(false);
-    // CDK names only L1 classes in tree.json; name the CfnResource of each custom resource too.
-    for (const node of walk((without.files["tree.json"] as unknown as { tree: Node }).tree)) {
-      const logicalId = logicalIds.get(node.path);
-      if (
-        logicalId !== undefined &&
-        node.attributes?.["aws:cdk:cloudformation:logicalId"] === undefined
-      )
-        node.attributes = { ...node.attributes, "aws:cdk:cloudformation:logicalId": logicalId };
-    }
     const expected = generate(withPaths);
     expect(expected.model).not.toContain("AWS679f53fac002430cb0da5b7982bd2287");
-    expect(generate(without)).toEqual(expected);
+    expect(generate(synth(false))).toEqual(expected);
   });
 });
