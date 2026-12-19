@@ -1,6 +1,7 @@
 import type { CfnResource, Template, TreeNode } from "./assembly.js";
+import { referencedIds } from "./cfn-values.js";
 import type { ScopedTemplate } from "./extract.js";
-import { POLICY_TYPES, PRINCIPAL_PROPERTY, referencedIds } from "./infer-iam.js";
+import { POLICY_TYPES, PRINCIPAL_PROPERTY } from "./infer-iam.js";
 import type { LibraryIam } from "./infer-iam.js";
 import { NESTED_STACK_FQN, PRODUCT_STACK_FQN, STACK_FQN } from "./extract.js";
 import { constructPath } from "./ir.js";

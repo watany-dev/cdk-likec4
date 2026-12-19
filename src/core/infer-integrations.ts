@@ -1,8 +1,7 @@
 import type { CfnResource, Template } from "./assembly.js";
 import { at, inferFromEnds, namesStackResource, self } from "./infer-ends.js";
 import type { End, Ends } from "./infer-ends.js";
-import type { InferResult } from "./infer-iam.js";
-import type { ConstructPath } from "./ir.js";
+import type { ConstructPath, InferResult } from "./ir.js";
 
 /**
  * AWS service integrations (`AwsIntegration`, `StepFunctionsRestApi`) build the Uri from pseudo

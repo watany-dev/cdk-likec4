@@ -1,13 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import { BUILD_THE_ARN, NAME_THE_RESOURCE } from "../src/core/infer-iam.js";
-import {
-  classify,
-  importKey,
-  inferIam,
-  kindFor,
-  outputKey,
-  referencedIds,
-} from "../src/core/infer-iam.js";
+import { classify, inferIam, kindFor } from "../src/core/infer-iam.js";
 import { generate } from "../src/core/index.js";
 import type { Json } from "../src/core/ir.js";
 import { assembly, foldOnly } from "./helpers.js";
@@ -98,51 +91,6 @@ describe("IAM action classification", () => {
     [[], "uses"],
   ])("%j → %s", (actions, kind) => {
     expect(kindFor(actions)).toBe(kind);
-  });
-});
-
-describe("referencedIds", () => {
-  it("adds the outputKey of a stack output read with either Fn::GetAtt form", () => {
-    expect(referencedIds({ "Fn::GetAtt": ["N", "Outputs.QArn"] })).toEqual([
-      "N",
-      outputKey("N", "QArn"),
-    ]);
-    expect(referencedIds({ "Fn::GetAtt": "N.Outputs.QArn" })).toEqual(["N", "N.Outputs.QArn"]);
-    expect(referencedIds({ "Fn::GetAtt": ["N", "OutputsX"] })).toEqual(["N"]);
-  });
-  it("reads Ref, both Fn::GetAtt forms, Fn::Join and Fn::Sub", () => {
-    expect(referencedIds({ Ref: "A" })).toEqual(["A"]);
-    expect(referencedIds({ "Fn::GetAtt": ["B", "Arn"] })).toEqual(["B"]);
-    expect(referencedIds({ "Fn::GetAtt": "C.Arn" })).toEqual(["C"]);
-    expect(referencedIds({ "Fn::GetAtt": "C" })).toEqual(["C"]);
-    // A crossRegionReferences reader attribute is its SSM path, read as an import of that name.
-    expect(referencedIds({ "Fn::GetAtt": ["Reader", "/cdk/exports/E/x"] })).toEqual([
-      importKey("/cdk/exports/E/x"),
-    ]);
-    expect(referencedIds({ "Fn::GetAtt": ["R", "cdk/exports/E/x"] })).toEqual(["R"]);
-    expect(referencedIds({ "Fn::GetAtt": ["R", 1] })).toEqual(["R"]);
-    expect(referencedIds({ "Fn::Join": ["", [{ "Fn::GetAtt": ["D", "Arn"] }, "/*"]] })).toEqual([
-      "D",
-    ]);
-    expect(
-      referencedIds({ "Fn::Sub": "arn:${AWS::Partition}:x:${E}/${F.Arn}/${!Literal}" }),
-    ).toEqual(["AWS::Partition", "E", "F"]);
-    expect(referencedIds({ "Fn::Sub": ["${G}/${Local}", { Local: { Ref: "H" } }] })).toEqual([
-      "G",
-      "H",
-    ]);
-    expect(referencedIds({ "Fn::Sub": [1, []] })).toEqual([]);
-    expect(referencedIds({ "Fn::Select": [0, [{ Ref: "I" }]], Ref: 3, "Fn::GetAtt": [1] })).toEqual(
-      ["I"],
-    );
-    expect(referencedIds(["*", 1, null, true])).toEqual([]);
-    expect(referencedIds(undefined)).toEqual([]);
-  });
-  it("names a literal Fn::ImportValue by a key no logical id can equal, and reads inside a computed one", () => {
-    expect(referencedIds({ "Fn::ImportValue": "Data:Arn" })).toEqual([importKey("Data:Arn")]);
-    expect(importKey("Data:Arn")).not.toMatch(/^[A-Za-z0-9]+$/);
-    expect(importKey("A")).not.toBe(importKey("B"));
-    expect(referencedIds({ "Fn::ImportValue": { "Fn::Sub": "${Env}-arn" } })).toEqual(["Env"]);
   });
 });
 

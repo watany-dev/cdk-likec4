@@ -16,7 +16,7 @@ import { inferPipelineActions, inferProductTemplates } from "./infer-deploy.js";
 import { inferPullThroughCache } from "./infer-cache.js";
 import { inferEventPatterns, inferEvents } from "./infer-events.js";
 import { inferIam, principalsOfRoles } from "./infer-iam.js";
-import type { InferResult, LibraryIam } from "./infer-iam.js";
+import type { LibraryIam } from "./infer-iam.js";
 import { inferIntegrations } from "./infer-integrations.js";
 import { inferNetwork } from "./infer-network.js";
 import { creditLogGroupsToSoleWriter, inferMetrics } from "./infer-metrics.js";
@@ -26,7 +26,7 @@ import { hideInternal, libraryIam, pipelineByDefaultPolicy } from "./internal.js
 import type { Hidden } from "./internal.js";
 import { internals } from "./internals.js";
 import { constructPath } from "./ir.js";
-import type { ConstructPath, Edge } from "./ir.js";
+import type { ConstructPath, Edge, InferResult } from "./ir.js";
 import { InputError } from "./errors.js";
 import { maskAccountIds } from "./mask.js";
 import { names } from "./naming.js";
