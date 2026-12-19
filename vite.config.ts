@@ -1,4 +1,24 @@
 import { defineConfig } from "vite-plus";
+import { BaseSequencer } from "vitest/node";
+import type { TestSpecification } from "vitest/node";
+
+// Stryker のテストランナー（STRYKER_MUTATOR_WORKER がある）では、安いテストファイルを先に回す。
+// static mutant（モジュール読み込み時に評価される表の mutant。registry.ts はほぼすべて）は mutant ごとに
+// 全テストを回し、最初に落ちたテストで打ち切られる。既定の順序（大きいファイル・遅いファイルが先）では、
+// 単体テストだけが落とせる mutant が PBT の後まで待たされ、4並列の負荷で Stryker の時間切れにかかっていた。
+// ゴールデンテスト（全 fixture の出力をバイト単位で比べる）→ ほかの単体テスト → PBT の順にする。
+const strykerRank = (file: TestSpecification) =>
+  file.moduleId.endsWith("/tests/golden.test.ts")
+    ? 0
+    : file.moduleId.endsWith(".pbt.test.ts")
+      ? 2
+      : 1;
+class StrykerSequencer extends BaseSequencer {
+  override async sort(files: TestSpecification[]): Promise<TestSpecification[]> {
+    const sorted = await super.sort(files);
+    return sorted.toSorted((a, b) => strykerRank(a) - strykerRank(b));
+  }
+}
 
 const generated = [
   "node_modules/**",
@@ -24,6 +44,9 @@ export default defineConfig({
     // Deep PBT runs synthesize once per case; scale their budget with FC_RUNS.
     testTimeout: 30000 * Math.max(1, Number(process.env.FC_RUNS ?? 100) / 100),
     maxWorkers: 2,
+    ...(process.env.STRYKER_MUTATOR_WORKER === undefined
+      ? {}
+      : { sequence: { sequencer: StrykerSequencer } }),
     coverage: {
       provider: "v8",
       include: ["src/**/*.ts"],
