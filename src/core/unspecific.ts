@@ -1,6 +1,7 @@
 import { actionsWithoutResourceTypes, arnResourceFormats } from "./iam-actions.js";
 import type { Json } from "./ir.js";
-import { aliasName, literalText } from "./kms-alias.js";
+import { literalText } from "./cfn-values.js";
+import { aliasName } from "./kms-alias.js";
 
 let actions: ReadonlySet<string> | undefined;
 let formats: ReadonlyMap<string, readonly RegExp[]> | undefined;

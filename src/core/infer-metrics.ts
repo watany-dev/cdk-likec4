@@ -1,7 +1,7 @@
 import type { CfnResource, Template } from "./assembly.js";
 import type { ResolvedTemplate } from "./cross-stack.js";
 import { at, inferFromEnds, quiet, self } from "./infer-ends.js";
-import { referencedIds } from "./infer-iam.js";
+import { referencedIds } from "./cfn-values.js";
 import type { InferResult } from "./infer-iam.js";
 import { isJsonObject } from "./ir.js";
 import type { ConstructPath, Edge, Json } from "./ir.js";

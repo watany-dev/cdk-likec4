@@ -1,7 +1,7 @@
 import type { Template } from "./assembly.js";
 import { at, inferFromEnds, self } from "./infer-ends.js";
 import type { End, Ends } from "./infer-ends.js";
-import { referencedIds } from "./infer-iam.js";
+import { referencedIds } from "./cfn-values.js";
 import type { InferResult } from "./infer-iam.js";
 import type { ConstructPath } from "./ir.js";
 
