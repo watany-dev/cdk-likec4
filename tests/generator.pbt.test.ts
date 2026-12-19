@@ -14,7 +14,8 @@ import { inferIntegrations } from "../src/core/infer-integrations.js";
 import { inferNetwork } from "../src/core/infer-network.js";
 import { inferIam, kindFor, POLLERS, referencedIds } from "../src/core/infer-iam.js";
 import { inferRefs } from "../src/core/infer-refs.js";
-import { explainIndexOf, generate, maskAccountIds } from "../src/core/index.js";
+import { explainIndexOf, maskAccountIds } from "../src/core/index.js";
+import { generate } from "./output-contract.js";
 import type { GenerateInput } from "../src/core/index.js";
 import { constructPath, isJsonObject } from "../src/core/ir.js";
 import {
