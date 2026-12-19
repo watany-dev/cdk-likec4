@@ -36,6 +36,9 @@ export interface NamedTemplate extends Place {
 export interface Named {
   readonly element: ConstructPath;
   readonly evidence: string;
+  /** The resource the name matched, so a caller can tell it from others in the same element. */
+  readonly template: Template;
+  readonly logicalId: string;
 }
 
 export type NameLookup = (value: Json) => Named | undefined;
@@ -103,7 +106,7 @@ export function nameLookup(templates: readonly NamedTemplate[]): (referrer: Plac
       if (typeof name !== "string" || element === undefined) return [];
       if (rule.catalog && !inOwnCatalog(properties.CatalogId, place.account)) return [];
       const evidence = `${logicalId}: ${type} ${rule.name} ${name}`;
-      return [{ ...place, rule, name, element, evidence }];
+      return [{ ...place, rule, name, element, evidence, template, logicalId }];
     }),
   );
   return (referrer) => (value) => {
@@ -139,7 +142,7 @@ export function nameLookup(templates: readonly NamedTemplate[]): (referrer: Plac
       );
     });
     if (found.length !== 1) return undefined;
-    const [{ element, evidence }] = found as [Target];
-    return { element, evidence };
+    const [{ element, evidence, template, logicalId }] = found as [Target];
+    return { element, evidence, template, logicalId };
   };
 }
