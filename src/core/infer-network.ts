@@ -24,8 +24,7 @@ export function inferNetwork(
 ): InferResult {
   const types = new Map(template.resources.map((r) => [r.logicalId, r.type]));
   const groupValuesOnly = (end: End): End => ({
-    name: end.name,
-    values: end.values.filter((value) =>
+    values: end.values.filter(({ value }) =>
       referencedIds(value).every((id) => {
         const type = types.get(id);
         return type === undefined || MAY_NAME_GROUP.has(type);

@@ -606,7 +606,7 @@ describe("hiding CDK internal handlers", () => {
     const grant = policy("Fn/ServiceRole/DefaultPolicy/Resource", ["FnRole"], join);
     const input = asm({ ...user, ...handler("Lr", `LogRetention${HEX}`), Rule: rule, grant });
     expect(generate(input).warnings).toEqual([
-      "Event source Rule (AWS::Events::Rule): Targets is not in this stack; no relation inferred.",
+      "Event source Rule (AWS::Events::Rule): Targets.Arn is not in this stack; no relation inferred.",
       `IAM policy grant: resource ${JSON.stringify(join)} is not in this stack; no relation inferred. ${BUILD_THE_ARN}`,
     ]);
   });
