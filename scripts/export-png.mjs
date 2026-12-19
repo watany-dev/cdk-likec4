@@ -1,19 +1,15 @@
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { LikeC4 } from "likec4";
 import { chromium } from "playwright";
+import { fixtureWorkspaces, likec4 } from "./likec4-fixtures.mjs";
 
 // Renders each view in LikeC4's own UI, the only renderer that draws the bundled `aws:` icons.
 // `likec4 export png` screenshots before the icons load, so this waits for every icon's SVG.
-const likec4 = join("node_modules", ".bin", process.platform === "win32" ? "likec4.cmd" : "likec4");
 const PORT = 5181;
 const base = `http://localhost:${PORT}`;
-const fixtures = readdirSync("fixtures", { withFileTypes: true })
-  .filter((entry) => entry.isDirectory() && existsSync(join("fixtures", entry.name, "expected")))
-  .map((entry) => entry.name)
-  .sort();
-if (fixtures.length === 0) throw new Error("No fixtures/*/expected workspaces found");
+const fixtures = fixtureWorkspaces();
 
 async function viewIds(workspace) {
   const project = await LikeC4.fromWorkspace(workspace);
