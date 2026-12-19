@@ -293,14 +293,15 @@ function inferRelations(stacks: readonly Stack[]) {
   const groupOf = resolve((node, element) =>
     node.cfnType === "AWS::EC2::SecurityGroup" ? element : undefined,
   );
-  const soleWriters = new Map(
-    stacks.flatMap(({ templates, folded }) =>
-      templates.flatMap(({ template, paths }) =>
-        creditLogGroupsToSoleWriter(template, paths, folded.absorbedBy).map(
-          ([logGroup, writer]) =>
-            [logGroup, constructPath(`${folded.stackPath}/${writer}`)] as const,
-        ),
-      ),
+  // A trail may write a log group of another template through Parameters or Outputs (INV-30).
+  const logGroupOf = resolve((node, element) => (element === undefined ? node.id : undefined));
+  const soleWriters = creditLogGroupsToSoleWriter(
+    stacks.flatMap(({ templates }) =>
+      templates.map(({ file, template }) => ({
+        template,
+        elements: elementOf(file),
+        logGroups: logGroupOf(file),
+      })),
     ),
   );
   const loggedOf = resolve((node, element) => soleWriters.get(node.id) ?? element);
