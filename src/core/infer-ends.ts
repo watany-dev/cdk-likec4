@@ -5,10 +5,14 @@ import type { ConstructPath, Edge, Json, InferResult } from "./ir.js";
 import type { NameLookup } from "./names.js";
 import { isAwsManagedKey } from "./unspecific.js";
 
+/** A value with the property path that holds it; warnings name the path, never the value. */
+export interface Held {
+  readonly property: string;
+  readonly value: Json;
+}
+
 export interface End {
-  /** Property name used in warnings. */
-  readonly name: string;
-  readonly values: Json[];
+  readonly values: readonly Held[];
   /** An end outside the stack gives no warning: its values may be addresses, not resources. */
   readonly quiet?: true;
 }
@@ -20,8 +24,7 @@ export const namesStackResource = (value: Json | undefined) =>
   referencedIds(value).some((id) => !id.startsWith("AWS::"));
 
 export const self = (resource: CfnResource): End => ({
-  name: "self",
-  values: [{ Ref: resource.logicalId }],
+  values: [{ property: "self", value: { Ref: resource.logicalId } }],
 });
 
 export function dig(value: Json | undefined, keys: readonly string[]): Json[] {
@@ -33,9 +36,13 @@ export function dig(value: Json | undefined, keys: readonly string[]): Json[] {
 
 export const quiet = (end: End): End => ({ ...end, quiet: true });
 
-export const at = (resource: CfnResource, path: string, ...more: readonly string[]): End => ({
-  name: path.split(".")[0] as string,
-  values: [path, ...more].flatMap((each) => dig(resource.properties, each.split("."))),
+export const valuesAt = (resource: CfnResource, path: string): Json[] =>
+  dig(resource.properties, path.split("."));
+
+export const at = (resource: CfnResource, ...paths: readonly string[]): End => ({
+  values: paths.flatMap((property) =>
+    valuesAt(resource, property).map((value) => ({ property, value })),
+  ),
 });
 
 type Naming =
@@ -63,7 +70,7 @@ export function inferFromEnds(
   };
   const elementsOf = (end: End): Map<ConstructPath, Naming> => {
     const elements = new Map<ConstructPath, Naming>();
-    for (const value of end.values) {
+    for (const { value } of end.values) {
       const byRef = referencedIds(value)
         .map((id) => absorbedBy.get(id))
         .filter((element) => element !== undefined);
@@ -96,7 +103,7 @@ export function inferFromEnds(
     for (const endsOf of [table[resource.type] ?? []].flat()) {
       const [source, target] = endsOf(resource).map((end): End => ({
         ...end,
-        values: end.values.filter((value) => !isHidden(value)),
+        values: end.values.filter(({ value }) => !isHidden(value)),
       })) as [End, End];
       if (source.values.length === 0 || target.values.length === 0) continue;
       const sources = elementsOf(source);
@@ -104,9 +111,12 @@ export function inferFromEnds(
       const missing = sources.size === 0 ? source : targets.size === 0 ? target : undefined;
       if (missing !== undefined) {
         if (missing.quiet) continue;
-        (missing.values.every(isAwsManagedKey) ? unlisted : warnings).push(
-          `${relation.warningSubject} ${resource.logicalId} (${resource.type}): ${missing.name} is not in this stack; no relation inferred.`,
-        );
+        for (const property of new Set(missing.values.map((held) => held.property))) {
+          const values = missing.values.filter((held) => held.property === property);
+          (values.every(({ value }) => isAwsManagedKey(value)) ? unlisted : warnings).push(
+            `${relation.warningSubject} ${resource.logicalId} (${resource.type}): ${property} is not in this stack; no relation inferred.`,
+          );
+        }
         continue;
       }
       for (const [from, fromNaming] of sources) {

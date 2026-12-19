@@ -1,6 +1,6 @@
 import type { CfnResource, Template } from "./assembly.js";
 import type { ResolvedTemplate } from "./cross-stack.js";
-import { at, inferFromEnds, quiet, self } from "./infer-ends.js";
+import { at, inferFromEnds, quiet, self, valuesAt } from "./infer-ends.js";
 import { referencedIds } from "./cfn-values.js";
 import { isJsonObject } from "./ir.js";
 import type { ConstructPath, Edge, Json, InferResult } from "./ir.js";
@@ -19,7 +19,7 @@ export function creditLogGroupsToSoleWriter(
     const property = LOG_WRITERS[resource.type];
     if (property === undefined) continue;
     const writer = absorbedBy.get(paths.get(resource.logicalId) as ConstructPath);
-    for (const id of referencedIds(at(resource, property).values)) {
+    for (const id of referencedIds(valuesAt(resource, property))) {
       const logGroup = paths.get(id);
       if (logGroup !== undefined && !absorbedBy.has(logGroup))
         writers.set(logGroup, (writers.get(logGroup) ?? new Set()).add(writer));
@@ -39,12 +39,12 @@ function literalMetricKeys(metric: Json | undefined, namespaceKey: string): stri
 }
 
 const alarmMetrics = (alarm: CfnResource) =>
-  [alarm.properties, ...at(alarm, "Metrics.MetricStat.Metric").values].flatMap((metric) =>
+  [alarm.properties, ...valuesAt(alarm, "Metrics.MetricStat.Metric")].flatMap((metric) =>
     literalMetricKeys(metric, "Namespace"),
   );
 
 const filterMetrics = (filter: CfnResource) =>
-  at(filter, "MetricTransformations").values.flatMap((metric) =>
+  valuesAt(filter, "MetricTransformations").flatMap((metric) =>
     literalMetricKeys(metric, "MetricNamespace"),
   );
 
