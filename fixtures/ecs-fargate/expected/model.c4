@@ -206,6 +206,7 @@ views {
     include
       default,
       default.webService,
+      default.webService.*,
       default.**
   }
 }
