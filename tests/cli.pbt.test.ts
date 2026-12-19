@@ -15,12 +15,27 @@ const quiet = { stdout: () => {}, stderr: () => {} };
 const edit = (text: string) =>
   fc
     .record({
-      at: fc.nat({ max: text.length }),
+      at: fc.oneof(fc.nat({ max: text.length }), fc.constantFrom(0, text.length)),
       remove: fc.nat({ max: 3 }),
-      insert: fc.string({ maxLength: 3 }),
+      insert: fc.oneof(
+        fc.string({ maxLength: 3 }),
+        fc.string({ unit: fc.constantFrom("\n", "\r", "\uFEFF", " "), maxLength: 3 }),
+      ),
     })
     .map(({ at, remove, insert }) => text.slice(0, at) + insert + text.slice(at + remove))
     .filter((edited) => edited !== text);
+
+/** Lines with their terminators, so a missing or extra final newline is a line that differs. */
+const linesOf = (text: string) => text.match(/[^\n]*\n|[^\n]+/g) ?? [];
+
+/** 1-based line that check names: the first line, terminator included, that the two files do not share. */
+function firstChangedLine(committed: Buffer, generated: Buffer): number {
+  const left = linesOf(committed.toString("latin1"));
+  const right = linesOf(generated.toString("latin1"));
+  let line = 0;
+  while (left[line] === right[line]) line++;
+  return line + 1;
+}
 
 /** Every module id and every leaf as `<module>.<leaf>`. */
 function elementIds(model: string): string[] {
@@ -58,7 +73,7 @@ describe("check command invariants", () => {
     }
   });
 
-  it("INV-11: check exits 1 after any edit to model.c4, and never writes", async () => {
+  it("INV-11: check exits 1 after any edit to model.c4, names the first changed line, and never writes", async () => {
     await fc.assert(
       fc.asyncProperty(
         fc.constantFrom(...FIXTURE_NAMES).chain((name) => {
@@ -68,8 +83,13 @@ describe("check command invariants", () => {
         async ([name, edited]) => {
           const generated = join(dir, "edit", name, "generated");
           expect(await main(["gen", ...editArgs(name)], quiet)).toBe(0);
+          const fresh = readFileSync(join(generated, "model.c4"));
           writeFileSync(join(generated, "model.c4"), edited);
-          expect(await main(["check", ...editArgs(name)], quiet)).toBe(1);
+          const err: string[] = [];
+          const io = { ...quiet, stderr: (line: string) => err.push(line) };
+          expect(await main(["check", ...editArgs(name)], io)).toBe(1);
+          const line = firstChangedLine(readFileSync(join(generated, "model.c4")), fresh);
+          expect(err.join("\n")).toContain(`(first difference at line ${line}).`);
           expect(readFileSync(join(generated, "model.c4"), "utf8")).toBe(edited);
           expect(readdirSync(generated)).toEqual(["model.c4"]);
         },
