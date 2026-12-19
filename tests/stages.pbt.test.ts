@@ -378,6 +378,65 @@ describe("Stage and nested stack invariants", () => {
     );
   });
 
+  it("INV-56: references through nested stack Parameters and Outputs and through exports stop with an InputError exactly when they name each other in a cycle, even one whose values never change", () => {
+    /**
+     * The values that reference across templates, each a key naming what its value may name:
+     * `N1.P` (a parameter of nested stack N1, written in S), `N1.O` (an output of N1), `S.x` and
+     * `T.y` (exports x and y of stacks S and T), and the resource of the template it is written in.
+     */
+    const NAMES: Readonly<Record<string, readonly string[]>> = {
+      "N1.P": ["B", "N1.O", "N2.O", "S.x", "T.y"],
+      "N2.P": ["B", "N1.O", "N2.O", "S.x", "T.y"],
+      "N1.O": ["Q", "N1.P"],
+      "N2.O": ["Q", "N2.P"],
+      "S.x": ["B", "N1.O", "N2.O", "S.x", "T.y"],
+      "T.y": ["Q", "S.x", "T.y"],
+    };
+    const valuesArb = fc.record(
+      Object.fromEntries(
+        Object.entries(NAMES).map(([key, names]) => [key, fc.subarray([...names])]),
+      ) as Record<string, fc.Arbitrary<string[]>>,
+    );
+    fc.assert(
+      fc.property(valuesArb, (values) => {
+        const write = (name: string): Json => {
+          const [stack, key] = name.split(".") as [string, string | undefined];
+          if (key === undefined) return { Ref: name };
+          if (key === "P") return { Ref: "P" };
+          if (key === "O") return { "Fn::GetAtt": [nestedStackId(stack), "Outputs.O"] };
+          return { "Fn::ImportValue": key };
+        };
+        const value = (key: string): Json => ({
+          "Fn::Join": [",", (values[key] as string[]).map(write)],
+        });
+        const queue = { Q: { type: "AWS::SQS::Queue", path: "Q/Resource" } };
+        const nested = (stack: string): TestNestedStack => ({
+          parameters: { P: value(`${stack}.P`) },
+          resources: queue,
+          outputs: { O: { Value: value(`${stack}.O`) } },
+        });
+        const input = multiStackAssembly({
+          S: {
+            resources: { B: { type: "AWS::S3::Bucket", path: "B/Resource" } },
+            outputs: { X: { Value: value("S.x"), Export: { Name: "x" } } },
+            nested: { N1: nested("N1"), N2: nested("N2") },
+          },
+          T: { resources: queue, outputs: { Y: { Value: value("T.y"), Export: { Name: "y" } } } },
+        });
+        const reaches = (from: string, to: string, seen = new Set<string>()): boolean =>
+          (values[from] ?? []).some(
+            (name) => name === to || (!seen.has(name) && reaches(name, to, seen.add(name))),
+          );
+        const cycle = Object.keys(NAMES).some((key) => reaches(key, key));
+        if (cycle)
+          expect(() => generate(input)).toThrow(
+            /^Parameters, Outputs or exports reference each other in a cycle\./,
+          );
+        else expect(() => generate(input)).not.toThrow();
+      }),
+    );
+  });
+
   it("INV-43: each Stage, and the app outside Stages, is one environment whose cfnStack nodes hold an instanceOf for exactly the elements of that Stage's stack, under a region node exactly when the manifest names the region; the account is masked and the rest of the output is as without environments", () => {
     const ELEMENTS: Readonly<Record<string, readonly string[]>> = {
       fn: ["fn"],
