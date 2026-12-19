@@ -1,5 +1,5 @@
 import { manifestWarnings, parseTree, readAssembly } from "./assembly.js";
-import type { AssemblyFiles, StackLayout, TreeNode } from "./assembly.js";
+import type { AssemblyFiles, StackInput, StackLayout, TreeNode } from "./assembly.js";
 import { attachAcrossStages, sharedAcrossStacks } from "./attach.js";
 import { resolveStacks } from "./cross-stack.js";
 import { compare } from "./compare.js";
@@ -9,21 +9,22 @@ import { emit } from "./emit.js";
 import { explain } from "./explain.js";
 import type { ExplainIndex, ExplainResource, Fate } from "./explain.js";
 import { extract, resourcePaths, scopeTemplates, withProducts } from "./extract.js";
+import type { ScopedTemplate } from "./extract.js";
 import { fold } from "./fold.js";
 import type { Element, Folded } from "./fold.js";
 import { inferPipelineActions, inferProductTemplates } from "./infer-deploy.js";
 import { inferPullThroughCache } from "./infer-cache.js";
 import { inferEventPatterns, inferEvents } from "./infer-events.js";
 import { inferIam, principalsOfRoles } from "./infer-iam.js";
-import type { InferResult, LibraryIam } from "./infer-iam.js";
+import type { InferResult } from "./infer-iam.js";
 import { inferIntegrations } from "./infer-integrations.js";
 import { inferNetwork } from "./infer-network.js";
 import { creditLogGroupsToSoleWriter, inferMetrics } from "./infer-metrics.js";
 import { placeInVpcs, toNetwork } from "./infer-placement.js";
 import { inferRefs } from "./infer-refs.js";
 import { hideInternal, libraryIam, pipelineByDefaultPolicy } from "./internal.js";
-import type { Hidden } from "./internal.js";
 import { internals } from "./internals.js";
+import type { Internals } from "./internals.js";
 import { constructPath } from "./ir.js";
 import type { ConstructPath, Edge } from "./ir.js";
 import { InputError } from "./errors.js";
@@ -31,7 +32,6 @@ import { maskAccountIds } from "./mask.js";
 import { names } from "./naming.js";
 import type { Name, Names } from "./naming.js";
 import { nameLookup } from "./names.js";
-import type { Place } from "./names.js";
 import { isInternalConstruct } from "./registry.js";
 
 export { missingFiles, parseJson } from "./assembly.js";
@@ -219,145 +219,94 @@ export function explainIndexOf(
   return build(input, config).index();
 }
 
-function build(
-  input: GenerateInput,
-  config: Config,
-): {
-  readonly result: GenerateResult;
-  readonly index: () => ExplainIndex;
-} {
-  const assembly = readAssembly(input.files);
-  const warnings = assembly.manifests.flatMap(manifestWarnings);
-  const tree = parseTree(assembly.tree);
-  const pipelinePolicies = new Map<string, ReadonlyMap<string, ConstructPath | undefined>>();
-  const libraries = new Map<string, LibraryIam>();
-  const drawn = assembly.stacks.map((stack) => ({
-    layout: stack.layout,
-    ...withProducts(tree, stack),
-  }));
-  const shared = sharedAcrossStacks(drawn.flatMap(({ templates }) => templates));
-  const prepared = drawn.map(({ layout, templates }) => {
-    const scoped = scopeTemplates(layout, tree, templates);
-    const roots = scoped.map(({ root }) => root);
-    const internalNestedStacks = roots.flatMap((root) =>
-      root.children
-        .filter((child) => isInternalConstruct(child.id, child.fqn))
-        .map((child) => `${child.path}/`),
-    );
-    const hidesAll = templates.map((_, index) =>
-      internalNestedStacks.some((prefix) =>
-        `${(roots[index] as TreeNode).path}/`.startsWith(prefix),
-      ),
-    );
-    const hiddenByFile = new Map<string, ReadonlySet<string>>();
-    const reasonsByFile = new Map<string, Hidden["reasons"]>();
-    const visible = templates.map((each, index) => {
-      const { template, reasons } = hideInternal(roots[index] as TreeNode, each.template, {
-        all: hidesAll[index] === true,
-        hiddenStacks: new Set(
-          templates.flatMap(({ parent }, child) =>
-            parent?.file === each.file && hidesAll[child] === true ? [parent.logicalId] : [],
-          ),
-        ),
-      });
-      hiddenByFile.set(each.file, new Set(reasons.keys()));
-      reasonsByFile.set(each.file, reasons);
-      pipelinePolicies.set(
-        each.file,
-        pipelineByDefaultPolicy(roots[index] as TreeNode, each.template),
-      );
-      libraries.set(each.file, libraryIam(roots[index] as TreeNode, each.template));
-      return { ...each, template };
-    });
-    const model = extract(layout, tree, visible);
-    const prefolded = fold(model);
-    return { layout, templates, scoped, visible, hiddenByFile, reasonsByFile, model, prefolded };
-  });
-  const attached = attachAcrossStages(
-    prepared.map(({ layout, visible, model, prefolded }) => ({
-      logicalModule: logicalStackPath(layout),
-      folded: prefolded,
-      templates: visible.map(({ file, template, parent }) => ({
-        file,
-        template,
-        paths: resourcePaths(model, file),
-        parent,
-      })),
-    })),
-    shared,
+/**
+ * Hides CDK's internals from each template of `stack`, then extracts and folds what is left. Each
+ * template keeps what it was synthesized as, for `internals` and `explain`.
+ */
+function prepareStack(
+  tree: TreeNode,
+  { layout, products }: StackInput,
+  { templates, deployed, warnings }: ReturnType<typeof withProducts>,
+) {
+  const scoped = scopeTemplates(layout, tree, templates);
+  const internalNestedStacks = scoped.flatMap(({ root }) =>
+    root.children
+      .filter((child) => isInternalConstruct(child.id, child.fqn))
+      .map((child) => `${child.path}/`),
   );
-  const stacks = prepared.map((prepare, i) => {
-    const { layout, templates, scoped, visible, hiddenByFile, reasonsByFile, model, prefolded } =
-      prepare;
-    const { folded, uses } = attached[i] as (typeof attached)[number];
-    const inside = internals(
-      folded,
-      templates.map((each, index) => ({
-        ...each,
-        ...(scoped[index] as (typeof scoped)[number]),
-        hidden: hiddenByFile.get(each.file) as ReadonlySet<string>,
-      })),
-    );
+  const hidesAll = ({ root }: ScopedTemplate) =>
+    internalNestedStacks.some((prefix) => `${root.path}/`.startsWith(prefix));
+  const visible = scoped.map((each) => {
+    const { template, reasons } = hideInternal(each.root, each.template, {
+      all: hidesAll(each),
+      hiddenStacks: new Set(
+        scoped.flatMap((child) =>
+          child.parent?.file === each.file && hidesAll(child) ? [child.parent.logicalId] : [],
+        ),
+      ),
+    });
     return {
-      stack: { layout, templates: visible },
-      model,
-      folded,
-      uses,
-      hidden: hiddenByFile,
-      internals: inside,
-      explained: {
-        originals: templates.map((each, index) => ({
-          ...each,
-          paths: (scoped[index] as (typeof scoped)[number]).paths,
-        })),
-        reasons: reasonsByFile,
-        prefolded,
-      },
+      ...each,
+      template,
+      synthesized: each.template,
+      /** Construct path of every resource as synthesized, by logical id. */
+      declared: each.paths,
+      hidden: new Set(reasons.keys()),
+      reasons,
+      pipelinePolicies: pipelineByDefaultPolicy(each.root, each.template),
+      library: libraryIam(each.root, each.template),
+      // A Service Catalog product's resources deploy wherever the product is provisioned.
+      place:
+        each.product === undefined
+          ? { deployGroup: layout.stackPath, account: layout.account, region: layout.region }
+          : { deployGroup: each.product },
     };
   });
-  const resolve = resolveStacks(stacks);
-  const resolved = resolve();
-  const groups = resolve((node, element) =>
+  const model = extract(layout, tree, visible);
+  return {
+    layout,
+    products,
+    deployed,
+    warnings,
+    model,
+    prefolded: fold(model),
+    templates: visible.map((each) => ({ ...each, paths: resourcePaths(model, each.file) })),
+  };
+}
+
+type Stack = ReturnType<typeof prepareStack> & {
+  readonly folded: Folded;
+  readonly uses: readonly Edge[];
+  readonly internals: Internals;
+};
+
+/**
+ * Every inferred relation, in priority order: for one direction, deploy actions win over event
+ * sources, event sources over integrations, integrations over IAM, IAM over property references,
+ * those over security group rules, and those over the builds a pipeline runs.
+ */
+function inferRelations(stacks: readonly Stack[]) {
+  const { resolve, hidden } = resolveStacks(stacks);
+  const elementOf = resolve();
+  const groupOf = resolve((node, element) =>
     node.cfnType === "AWS::EC2::SecurityGroup" ? element : undefined,
   );
   const soleWriters = new Map(
-    stacks.flatMap(({ stack, model, folded }) =>
-      stack.templates.flatMap(({ file, template }) =>
-        creditLogGroupsToSoleWriter(template, resourcePaths(model, file), folded.absorbedBy).map(
+    stacks.flatMap(({ templates, folded }) =>
+      templates.flatMap(({ template, paths }) =>
+        creditLogGroupsToSoleWriter(template, paths, folded.absorbedBy).map(
           ([logGroup, writer]) =>
             [logGroup, constructPath(`${folded.stackPath}/${writer}`)] as const,
         ),
       ),
     ),
   );
-  const logged = resolve((node, element) => soleWriters.get(node.id) ?? element);
-  const network = resolve(toNetwork);
-  const stackOfTemplate = new Map(
-    stacks.map(({ stack }) => [stack.layout.templateFile, stack.layout.stackPath]),
-  );
-  let first = 0;
-  const byStack = stacks.map(({ stack }) => logged.slice(first, (first += stack.templates.length)));
-  // For one direction, deploy actions win over event sources, event sources over integrations,
-  // integrations over IAM, IAM over property references, those over security group rules, and
-  // those over the builds a pipeline runs.
-  // A Service Catalog product's resources deploy wherever the product is provisioned.
-  const places = stacks.flatMap(({ stack: { layout, templates } }) =>
-    templates.map(({ product }): Place =>
-      product === undefined
-        ? { deployGroup: layout.stackPath, account: layout.account, region: layout.region }
-        : { deployGroup: product },
-    ),
-  );
-  const lookup = nameLookup(
-    resolved.map((each, index) => ({ ...each, ...(places[index] as Place) })),
-  );
-  const named = places.map(lookup);
+  const loggedOf = resolve((node, element) => soleWriters.get(node.id) ?? element);
   // The elements that act with each role, for a policy in another template of its stack that
   // names the role through a nested stack's Parameters or Outputs (INV-22).
   const rolePrincipals = new Map(
-    stacks.flatMap(({ stack, model, folded }) =>
-      stack.templates.flatMap(({ file, template }) => {
-        const paths = resourcePaths(model, file);
+    stacks.flatMap(({ templates, folded }) =>
+      templates.flatMap(({ template, paths }) => {
         const principalsOf = principalsOfRoles(
           template,
           new Map(
@@ -381,115 +330,160 @@ function build(
       }),
     ),
   );
-  // Only the stack's own roles act for its policies, not ones it imports from another stack.
-  const stackOfFile = stacks.flatMap(({ stack, folded }) =>
-    stack.templates.map(() => folded.stackPath),
+  const roleOf = resolve((node) => (rolePrincipals.has(node.id) ? node.id : undefined));
+  const resolved = stacks.map((stack) => ({
+    ...stack,
+    templates: stack.templates.map((each) => ({
+      ...each,
+      refs: elementOf(each.file),
+      hidden: hidden(each.file),
+    })),
+  }));
+  const templates = resolved.flatMap((stack) => stack.templates);
+  const logged = resolved.map((stack) =>
+    stack.templates.map((each) => ({ ...each, refs: loggedOf(each.file) })),
   );
-  const actors = resolve((node) => (rolePrincipals.has(node.id) ? node.id : undefined)).map(
-    ({ refs }, index) =>
-      new Map(
-        [...refs].flatMap(([id, role]) => {
-          const { stackPath, principals } = rolePrincipals.get(role) as NonNullable<
-            ReturnType<typeof rolePrincipals.get>
-          >;
-          return stackPath === stackOfFile[index] ? [[id, principals] as const] : [];
-        }),
-      ),
-  );
-  const iam = resolved.map(({ file, template, refs, hidden }, index) =>
-    inferIam(
+  const lookup = nameLookup(
+    templates.map(({ template, refs, hidden: ids, place }) => ({
       template,
       refs,
-      hidden,
-      pipelinePolicies.get(file),
-      libraries.get(file),
-      named[index],
-      actors[index],
-    ),
-  );
-  const actions = resolved.map(({ template, refs }) =>
-    inferPipelineActions(template, refs, stackOfTemplate),
-  );
-  let offset = 0;
-  const productTemplates = drawn.flatMap(({ templates, deployed }, index) => {
-    const files = resolved.slice(offset, (offset += templates.length));
-    return inferProductTemplates(
-      (assembly.stacks[index] as (typeof assembly.stacks)[number]).products,
-      deployed,
-      (file, logicalId) => files.find((each) => each.file === file)?.refs.get(logicalId),
-    );
-  });
-  const results: InferResult[] = [
-    {
-      edges: [...actions.flat().filter(({ kind }) => kind === "deploy"), ...productTemplates],
-      warnings: [],
-    },
-    ...resolved.map(({ template, refs, hidden }) => inferEvents(template, refs, hidden)),
-    ...byStack.map(inferEventPatterns),
-    // Grants that only feed an event source's poller are evidence of its trigger.
-    ...iam.map(({ triggers }) => ({ edges: triggers, warnings: [] })),
-    ...resolved.map(({ template, refs, hidden }) => inferIntegrations(template, refs, hidden)),
-    ...iam,
-    ...resolved.map(({ template, refs, hidden }, index) =>
-      inferRefs(template, refs, hidden, named[index]),
-    ),
-    ...stacks.map(({ uses }) => ({ edges: uses, warnings: [] })),
-    ...byStack.map(inferMetrics),
-    ...byStack.map(inferPullThroughCache),
-    ...groups.map(({ template, refs, hidden }) => inferNetwork(template, refs, hidden)),
-    { edges: actions.flat().filter(({ kind }) => kind !== "deploy"), warnings: [] },
-    { edges: stacks.flatMap((each) => each.internals.edges), warnings: [] },
-  ];
-  // Only the model gets CDK's internals; inference above sees none of them.
-  const merged = mergeStages(
-    stacks.map(({ stack, folded, internals: inside }, index) => ({
-      layout: stack.layout,
-      folded: { ...folded, elements: [...folded.elements, ...inside.elements] },
-      containers: (drawn[index] as (typeof drawn)[number]).templates.flatMap(({ product }) =>
-        product === undefined ? [] : [product],
-      ),
+      hidden: ids,
+      ...place,
     })),
   );
+  const iam = resolved.flatMap(({ folded, templates: inStack }) =>
+    inStack.map(({ file, template, refs, hidden: ids, pipelinePolicies, library, place }) =>
+      inferIam(
+        template,
+        refs,
+        ids,
+        pipelinePolicies,
+        library,
+        lookup(place),
+        // Only the stack's own roles act for its policies, not ones it imports from another stack.
+        new Map(
+          [...roleOf(file)].flatMap(([id, role]) => {
+            const { stackPath, principals } = rolePrincipals.get(role) as NonNullable<
+              ReturnType<typeof rolePrincipals.get>
+            >;
+            return stackPath === folded.stackPath ? [[id, principals] as const] : [];
+          }),
+        ),
+      ),
+    ),
+  );
+  const stackOfTemplate = new Map(
+    stacks.map(({ layout }) => [layout.templateFile, layout.stackPath]),
+  );
+  const actions = templates.flatMap(({ template, refs }) =>
+    inferPipelineActions(template, refs, stackOfTemplate),
+  );
+  const productTemplates = resolved.flatMap(({ products, deployed, templates: inStack }) =>
+    inferProductTemplates(products, deployed, (file, logicalId) =>
+      inStack.find((each) => each.file === file)?.refs.get(logicalId),
+    ),
+  );
+  const results: InferResult[] = [
+    {
+      edges: [...actions.filter(({ kind }) => kind === "deploy"), ...productTemplates],
+      warnings: [],
+    },
+    ...templates.map(({ template, refs, hidden: ids }) => inferEvents(template, refs, ids)),
+    ...logged.map(inferEventPatterns),
+    // Grants that only feed an event source's poller are evidence of its trigger.
+    ...iam.map(({ triggers }) => ({ edges: triggers, warnings: [] })),
+    ...templates.map(({ template, refs, hidden: ids }) => inferIntegrations(template, refs, ids)),
+    ...iam,
+    ...templates.map(({ template, refs, hidden: ids, place }) =>
+      inferRefs(template, refs, ids, lookup(place)),
+    ),
+    ...stacks.map(({ uses }) => ({ edges: uses, warnings: [] })),
+    ...logged.map(inferMetrics),
+    ...logged.map(inferPullThroughCache),
+    ...templates.map(({ file, template, hidden: ids }) =>
+      inferNetwork(template, groupOf(file), ids),
+    ),
+    { edges: actions.filter(({ kind }) => kind !== "deploy"), warnings: [] },
+    { edges: stacks.flatMap((each) => each.internals.edges), warnings: [] },
+  ];
+  const networkOf = resolve(toNetwork);
+  const placed = templates.map(({ file, template, refs }) => ({
+    template,
+    elements: refs,
+    network: networkOf(file),
+  }));
+  return { results, iam, placed };
+}
+
+function build(
+  input: GenerateInput,
+  config: Config,
+): {
+  readonly result: GenerateResult;
+  readonly index: () => ExplainIndex;
+} {
+  const assembly = readAssembly(input.files);
+  const warnings = assembly.manifests.flatMap(manifestWarnings);
+  const tree = parseTree(assembly.tree);
+  const drawn = assembly.stacks.map((stack) => ({ stack, ...withProducts(tree, stack) }));
+  const shared = sharedAcrossStacks(drawn.flatMap(({ templates }) => templates));
+  const prepared = drawn.map(({ stack, ...products }) => prepareStack(tree, stack, products));
+  const stacks: Stack[] = attachAcrossStages(
+    prepared.map((stack) => ({
+      ...stack,
+      logicalModule: logicalStackPath(stack.layout),
+      folded: stack.prefolded,
+    })),
+    shared,
+  ).map(({ attached: { folded, uses }, ...stack }) => ({
+    ...stack,
+    folded,
+    uses,
+    internals: internals(
+      folded,
+      stack.templates.map((each) => ({
+        ...each,
+        template: each.synthesized,
+        paths: each.declared,
+      })),
+    ),
+  }));
+  const { results, iam, placed } = inferRelations(stacks);
+  // Only the model gets CDK's internals; inference above sees none of them.
+  const merged = mergeStages(
+    stacks.map(({ layout, folded, internals: inside, templates }) => ({
+      layout,
+      folded: { ...folded, elements: [...folded.elements, ...inside.elements] },
+      containers: templates.flatMap(({ product }) => (product === undefined ? [] : [product])),
+    })),
+  );
+  const logicalOf = (path: ConstructPath) => merged.logical.get(path) as ConstructPath;
   const edges = results.flatMap((result) =>
     result.edges
-      .map((edge) => ({
-        ...edge,
-        from: merged.logical.get(edge.from) as ConstructPath,
-        to: merged.logical.get(edge.to) as ConstructPath,
-      }))
+      .map((edge) => ({ ...edge, from: logicalOf(edge.from), to: logicalOf(edge.to) }))
       // A relation into the logical module that holds its source is a parent-child relation,
       // which LikeC4 rejects; a Stage's stack and its top-level namesake are one module.
       .filter((edge) => edge.from !== edge.to && !edge.from.startsWith(`${edge.to}/`)),
   );
   // CDK's internals stay out of the deployment model, as out of every view but `internals`.
-  const placements = stacks.map(({ stack: { layout }, folded }) => ({
+  const placements = stacks.map(({ layout, folded }) => ({
     stagePath: layout.stagePath,
     cdkPath: folded.stackPath,
-    stackPath: merged.logical.get(folded.stackPath) as ConstructPath,
+    stackPath: logicalOf(folded.stackPath),
     stackName: layout.stackName ?? layout.artifactId,
     account: layout.account,
     region: layout.region,
-    elements: folded.elements.map(
-      (element) =>
-        merged.logical.get(constructPath(`${folded.stackPath}/${element.path}`)) as ConstructPath,
+    elements: folded.elements.map((element) =>
+      logicalOf(constructPath(`${folded.stackPath}/${element.path}`)),
     ),
   }));
-  const vpcPlaces = placeInVpcs(
-    resolved.map(({ template, refs }, index) => ({
-      template,
-      elements: refs,
-      network: (network[index] as (typeof network)[number]).refs,
-    })),
-    (path) => merged.logical.get(path) as ConstructPath,
-  );
   const naming = names(merged.stacks, config);
-  const plain = defaultNames(merged.stacks, naming);
   const lowest = CONFIDENCES.indexOf(config.minConfidence);
   const relations: Edge[] = [];
   const undrawn: Edge[] = [];
   for (const relation of onePerDirection(edges))
     (CONFIDENCES.indexOf(relation.confidence) >= lowest ? relations : undrawn).push(relation);
-  const model = emit(merged.stacks, relations, naming, placements, vpcPlaces);
+  const model = emit(merged.stacks, relations, naming, placements, placeInVpcs(placed, logicalOf));
   const unspecific = iam.flatMap((result) => result.unspecificWarnings);
   const keys = results.flatMap((result) => result.unlisted ?? []);
   const distinct = (list: readonly string[]) => [...new Set(list.map(maskAccountIds))].sort();
@@ -506,127 +500,6 @@ function build(
   const pipelines = iam.flatMap((result) => result.cdkPipelines);
   const unspecificUnlisted = unlisted(unspecific);
   const keysUnlisted = unlisted(keys);
-  const index = (): ExplainIndex => {
-    const fullPaths = new Map<ConstructPath, ConstructPath[]>();
-    for (const [full, logical] of merged.logical)
-      fullPaths.set(logical, [...(fullPaths.get(logical) ?? []), full].sort(compare));
-    const logicalOf = (full: string) => merged.logical.get(constructPath(full)) as ConstructPath;
-    const resources = stacks.flatMap(
-      ({ stack, model, folded, explained, internals: inside }): ExplainResource[] => {
-        const { stackPath } = stack.layout;
-        const module = logicalOf(stackPath);
-        return explained.originals.flatMap(({ file, template, paths: declared }) => {
-          const paths = resourcePaths(model, file);
-          const nested = new Map(template.nestedStacks);
-          const reasons = explained.reasons.get(file) as Hidden["reasons"];
-          return template.resources.map((resource): ExplainResource => {
-            const hidden = reasons.get(resource.logicalId);
-            const full = declared.get(resource.logicalId) as ConstructPath;
-            const path = paths.get(resource.logicalId);
-            const element = path === undefined ? undefined : folded.absorbedBy.get(path);
-            const foldedInto =
-              path === undefined ? undefined : explained.prefolded.absorbedBy.get(path);
-            const nestedFile = nested.get(resource.logicalId);
-            const internal = inside.members.get(file)?.get(resource.logicalId);
-            const fate: Fate =
-              internal !== undefined
-                ? {
-                    drawn: "internal",
-                    element: logicalOf(`${stackPath}/${internal}`),
-                    ...(hidden === undefined ? {} : { reason: hidden }),
-                  }
-                : hidden !== undefined
-                  ? { drawn: "hidden", reason: hidden }
-                  : nestedFile !== undefined
-                    ? { drawn: "nested-stack", file: nestedFile }
-                    : element === undefined
-                      ? { drawn: "auxiliary" }
-                      : {
-                          drawn: "element",
-                          element: logicalOf(`${stackPath}/${element}`),
-                          ...(foldedInto === element
-                            ? {}
-                            : {
-                                attachedFrom: {
-                                  path: constructPath(`${module}/${foldedInto}`),
-                                  type: explained.prefolded.elements.find(
-                                    (each) => each.path === foldedInto,
-                                  )?.primaryType as string,
-                                },
-                              }),
-                        };
-            return {
-              module,
-              file,
-              logicalId: resource.logicalId,
-              type: resource.type,
-              path: full,
-              logicalPath: constructPath(`${module}${full.slice(stackPath.length)}`),
-              fate,
-            };
-          });
-        });
-      },
-    );
-    return {
-      modules: merged.stacks.flatMap(({ stackPath, containers }) => {
-        const { id, title, description } = naming.modules.get(stackPath) as Name;
-        const plainId = (plain.modules.get(stackPath) as Name).id;
-        return [
-          {
-            id,
-            defaultId: plainId,
-            title,
-            description,
-            path: stackPath,
-            fullPaths: fullPaths.get(stackPath) as ConstructPath[],
-          },
-          ...containers.map((container) => {
-            const path = constructPath(`${stackPath}/${container}`);
-            const name = naming.elements.get(path) as Name;
-            return {
-              id: `${id}.${name.id}`,
-              defaultId: `${plainId}.${(plain.elements.get(path) as Name).id}`,
-              title: name.title,
-              description: name.description,
-              path,
-              fullPaths: fullPaths.get(path) ?? [],
-              of: stackPath,
-            };
-          }),
-        ];
-      }),
-      elements: merged.stacks.flatMap(({ stackPath, elements }) =>
-        elements.map((element) => {
-          const path = constructPath(`${stackPath}/${element.path}`);
-          const { id, title, description } = naming.elements.get(path) as Name;
-          return {
-            id: `${(naming.modules.get(stackPath) as Name).id}.${id}`,
-            defaultId: `${(plain.modules.get(stackPath) as Name).id}.${(plain.elements.get(path) as Name).id}`,
-            title,
-            description,
-            path,
-            fullPaths: fullPaths.get(path) as ConstructPath[],
-            module: stackPath,
-            kind: element.kind,
-            primaryType: element.primaryType,
-            icon: element.icon,
-            cfnTypes: element.cfnTypes,
-          };
-        }),
-      ),
-      relations,
-      undrawn,
-      minConfidence: config.minConfidence,
-      resources: resources.sort(
-        (a, b) =>
-          compare(a.module, b.module) ||
-          compare(a.path, b.path) ||
-          compare(a.file, b.file) ||
-          compare(a.logicalId, b.logicalId),
-      ),
-    };
-  };
   const result = {
     model: model.text,
     warnings: distinct([
@@ -640,5 +513,139 @@ function build(
       ...keysUnlisted,
     ]),
   };
-  return { result, index };
+  return {
+    result,
+    index: () => {
+      const { modules, elements, resources } = explainIndex(stacks, merged, naming);
+      return {
+        modules,
+        elements,
+        relations,
+        undrawn,
+        minConfidence: config.minConfidence,
+        resources,
+      };
+    },
+  };
+}
+
+/** The modules, elements and resources of `explain`, each with its id without rename. */
+function explainIndex(
+  stacks: readonly Stack[],
+  merged: ReturnType<typeof mergeStages>,
+  naming: Names,
+): Pick<ExplainIndex, "modules" | "elements" | "resources"> {
+  const plain = defaultNames(merged.stacks, naming);
+  const fullPaths = new Map<ConstructPath, ConstructPath[]>();
+  for (const [full, logical] of merged.logical)
+    fullPaths.set(logical, [...(fullPaths.get(logical) ?? []), full].sort(compare));
+  const logicalOf = (full: string) => merged.logical.get(constructPath(full)) as ConstructPath;
+  const resources = stacks.flatMap(
+    ({ layout, templates, folded, prefolded, internals: inside }): ExplainResource[] => {
+      const { stackPath } = layout;
+      const module = logicalOf(stackPath);
+      return templates.flatMap(({ file, synthesized, declared, paths, reasons }) => {
+        const nested = new Map(synthesized.nestedStacks);
+        return synthesized.resources.map((resource): ExplainResource => {
+          const hidden = reasons.get(resource.logicalId);
+          const full = declared.get(resource.logicalId) as ConstructPath;
+          const path = paths.get(resource.logicalId);
+          const element = path === undefined ? undefined : folded.absorbedBy.get(path);
+          const foldedInto = path === undefined ? undefined : prefolded.absorbedBy.get(path);
+          const nestedFile = nested.get(resource.logicalId);
+          const internal = inside.members.get(file)?.get(resource.logicalId);
+          const fate: Fate =
+            internal !== undefined
+              ? {
+                  drawn: "internal",
+                  element: logicalOf(`${stackPath}/${internal}`),
+                  ...(hidden === undefined ? {} : { reason: hidden }),
+                }
+              : hidden !== undefined
+                ? { drawn: "hidden", reason: hidden }
+                : nestedFile !== undefined
+                  ? { drawn: "nested-stack", file: nestedFile }
+                  : element === undefined
+                    ? { drawn: "auxiliary" }
+                    : {
+                        drawn: "element",
+                        element: logicalOf(`${stackPath}/${element}`),
+                        ...(foldedInto === element
+                          ? {}
+                          : {
+                              attachedFrom: {
+                                path: constructPath(`${module}/${foldedInto}`),
+                                type: prefolded.elements.find((each) => each.path === foldedInto)
+                                  ?.primaryType as string,
+                              },
+                            }),
+                      };
+          return {
+            module,
+            file,
+            logicalId: resource.logicalId,
+            type: resource.type,
+            path: full,
+            logicalPath: constructPath(`${module}${full.slice(stackPath.length)}`),
+            fate,
+          };
+        });
+      });
+    },
+  );
+  return {
+    modules: merged.stacks.flatMap(({ stackPath, containers }) => {
+      const { id, title, description } = naming.modules.get(stackPath) as Name;
+      const plainId = (plain.modules.get(stackPath) as Name).id;
+      return [
+        {
+          id,
+          defaultId: plainId,
+          title,
+          description,
+          path: stackPath,
+          fullPaths: fullPaths.get(stackPath) as ConstructPath[],
+        },
+        ...containers.map((container) => {
+          const path = constructPath(`${stackPath}/${container}`);
+          const name = naming.elements.get(path) as Name;
+          return {
+            id: `${id}.${name.id}`,
+            defaultId: `${plainId}.${(plain.elements.get(path) as Name).id}`,
+            title: name.title,
+            description: name.description,
+            path,
+            fullPaths: fullPaths.get(path) ?? [],
+            of: stackPath,
+          };
+        }),
+      ];
+    }),
+    elements: merged.stacks.flatMap(({ stackPath, elements }) =>
+      elements.map((element) => {
+        const path = constructPath(`${stackPath}/${element.path}`);
+        const { id, title, description } = naming.elements.get(path) as Name;
+        return {
+          id: `${(naming.modules.get(stackPath) as Name).id}.${id}`,
+          defaultId: `${(plain.modules.get(stackPath) as Name).id}.${(plain.elements.get(path) as Name).id}`,
+          title,
+          description,
+          path,
+          fullPaths: fullPaths.get(path) as ConstructPath[],
+          module: stackPath,
+          kind: element.kind,
+          primaryType: element.primaryType,
+          icon: element.icon,
+          cfnTypes: element.cfnTypes,
+        };
+      }),
+    ),
+    resources: resources.sort(
+      (a, b) =>
+        compare(a.module, b.module) ||
+        compare(a.path, b.path) ||
+        compare(a.file, b.file) ||
+        compare(a.logicalId, b.logicalId),
+    ),
+  };
 }
