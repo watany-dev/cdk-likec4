@@ -2,7 +2,7 @@ import type { StackInput, Template } from "./assembly.js";
 import { InputError } from "./errors.js";
 import { compare } from "./compare.js";
 import type { Folded } from "./fold.js";
-import { importKey, outputKey, referencedIds } from "./infer-iam.js";
+import { importKey, outputKey, referencedIds } from "./cfn-values.js";
 import { constructPath } from "./ir.js";
 import type { ConstructPath, Json, Model, Node } from "./ir.js";
 

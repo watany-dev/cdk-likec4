@@ -14,6 +14,7 @@ export const SHARDS = [
     "src/core/infer-placement.ts",
     "src/core/infer-refs.ts",
     "src/core/kms-alias.ts",
+    "src/core/cfn-values.ts",
     "src/core/infer-integrations.ts",
   ],
   ["src/core/explain.ts", "src/core/nearest.ts", "src/core/one-line.ts", "src/cli/read-model.ts"],

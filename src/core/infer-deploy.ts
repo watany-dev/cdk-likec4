@@ -1,6 +1,6 @@
 import type { CfnResource, StackProduct, Template } from "./assembly.js";
 import { dig } from "./infer-ends.js";
-import { referencedIds } from "./infer-iam.js";
+import { referencedIds } from "./cfn-values.js";
 import { isJsonObject } from "./ir.js";
 import type { ConstructPath, Edge, Json, JsonObject } from "./ir.js";
 

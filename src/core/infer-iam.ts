@@ -1,6 +1,8 @@
 import type { CfnResource, Template } from "./assembly.js";
+import { referencedIds } from "./cfn-values.js";
+import { byKey, compare } from "./compare.js";
 import { isJsonObject } from "./ir.js";
-import type { ConstructPath, Edge, EdgeKind, Json, JsonObject } from "./ir.js";
+import type { ConstructPath, Edge, EdgeKind, InferResult, Json, JsonObject } from "./ir.js";
 import type { NameLookup } from "./names.js";
 import { matches } from "./registry.js";
 import { hasNoResourceTypes, isWildcardArn } from "./unspecific.js";
@@ -141,70 +143,6 @@ function list(value: Json | undefined): Json[] {
   return value === undefined ? [] : Array.isArray(value) ? value : [value];
 }
 
-/**
- * Reference to an export by name: `{"Fn::ImportValue": name}`, or a `crossRegionReferences` reader
- * attribute named by its SSM parameter path. The `:` keeps it apart from every logical id.
- */
-export function importKey(name: string): string {
-  return `Fn::ImportValue:${name}`;
-}
-
-/** The SSM parameter path prefix of every `crossRegionReferences` export, and so of every reader attribute. */
-const CROSS_REGION_EXPORT_PREFIX = "/cdk/exports/";
-
-/** Reference to `{"Fn::GetAtt": [logicalId, "Outputs.<output>"]}` of a nested stack. */
-export function outputKey(logicalId: string, output: string): string {
-  return `${logicalId}.Outputs.${output}`;
-}
-
-/**
- * The logical id of `Fn::GetAtt`, and the `outputKey` too for an `Outputs.<output>` attribute. A
- * cross-region reader attribute is its SSM parameter path, read as the `importKey` of that path.
- */
-function getAttIds(logicalId: string, attribute: Json | undefined): string[] {
-  if (typeof attribute !== "string") return [logicalId];
-  if (attribute.startsWith(CROSS_REGION_EXPORT_PREFIX)) return [importKey(attribute)];
-  return attribute.startsWith("Outputs.") ? [logicalId, `${logicalId}.${attribute}`] : [logicalId];
-}
-
-/** `getAttIds` of `<logicalId>.<attribute>`, the string form of `Fn::GetAtt` and of `${...}` in `Fn::Sub`. */
-function dottedIds(text: string): string[] {
-  const dot = text.indexOf(".");
-  return dot === -1 ? [text] : getAttIds(text.slice(0, dot), text.slice(dot + 1));
-}
-
-/**
- * Logical ids named by `Ref`, `Fn::GetAtt` and `${...}` in `Fn::Sub`, the `importKey` of each
- * literal `Fn::ImportValue` and each cross-region reader attribute, and the `outputKey` of each
- * `Fn::GetAtt` or `${...}` of a stack output, anywhere inside a value.
- */
-export function referencedIds(value: Json | undefined): string[] {
-  if (Array.isArray(value)) return value.flatMap(referencedIds);
-  if (!isJsonObject(value)) return [];
-  return Object.entries(value).flatMap(([key, inner]): string[] => {
-    if (key === "Ref" && typeof inner === "string") return [inner];
-    if (key === "Fn::ImportValue" && typeof inner === "string") return [importKey(inner)];
-    if (key === "Fn::GetAtt") {
-      if (typeof inner === "string") return dottedIds(inner);
-      if (Array.isArray(inner) && typeof inner[0] === "string")
-        return getAttIds(inner[0], inner[1]);
-    }
-    if (key === "Fn::Sub") {
-      const [text, variables] = Array.isArray(inner) ? inner : [inner];
-      const local = new Set(isJsonObject(variables) ? Object.keys(variables) : []);
-      const names = typeof text === "string" ? [...text.matchAll(/\$\{([^!}][^}]*)/g)] : [];
-      return [
-        ...names
-          .map((match) => match[1] as string)
-          .filter((name) => !local.has(name.split(".")[0] as string))
-          .flatMap(dottedIds),
-        ...referencedIds(variables),
-      ];
-    }
-    return referencedIds(inner);
-  });
-}
-
 interface PolicySource {
   readonly logicalId: string;
   readonly roles: readonly string[];
@@ -281,13 +219,6 @@ function policySources(
         return [];
     }
   });
-}
-
-export interface InferResult {
-  readonly edges: readonly Edge[];
-  readonly warnings: readonly string[];
-  /** Warnings about things no stack can hold; for --verbose, summed up in one line otherwise. */
-  readonly unlisted?: readonly string[];
 }
 
 export interface IamResult extends InferResult {
@@ -503,7 +434,7 @@ export function inferIam(
 
   const edges = [...grants.values()].map(
     ({ from, to, actionsByPolicy, nameEvidence, byRef }): Edge => {
-      const policies = [...actionsByPolicy].sort(([a], [b]) => (a < b ? -1 : 1));
+      const policies = [...actionsByPolicy].sort(byKey);
       return {
         from,
         to,
@@ -517,7 +448,7 @@ export function inferIam(
       };
     },
   );
-  edges.sort((a, b) => (a.from < b.from || (a.from === b.from && a.to < b.to) ? -1 : 1));
+  edges.sort((a, b) => compare(a.from, b.from) || compare(a.to, b.to));
   // Each joins the event source relation of its mapping, which sorts the evidence.
   const triggerEdges = [...triggers.values()].map(({ from, to, actionsByPolicy }): Edge => ({
     from,

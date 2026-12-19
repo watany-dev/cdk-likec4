@@ -2,20 +2,21 @@ import { manifestWarnings, parseTree, readAssembly } from "./assembly.js";
 import type { AssemblyFiles, StackLayout, TreeNode } from "./assembly.js";
 import { attachAcrossStages, sharedAcrossStacks } from "./attach.js";
 import { resolveStacks } from "./cross-stack.js";
-import { compare } from "./compare.js";
+import { byKey, compare } from "./compare.js";
 import { CONFIDENCES, DEFAULT_CONFIG } from "./config.js";
 import type { Config } from "./config.js";
 import { emit } from "./emit.js";
 import { explain } from "./explain.js";
 import type { ExplainIndex, ExplainResource, Fate } from "./explain.js";
 import { extract, resourcePaths, scopeTemplates, withProducts } from "./extract.js";
+import type { ScopedTemplate } from "./extract.js";
 import { fold } from "./fold.js";
 import type { Element, Folded } from "./fold.js";
 import { inferPipelineActions, inferProductTemplates } from "./infer-deploy.js";
 import { inferPullThroughCache } from "./infer-cache.js";
 import { inferEventPatterns, inferEvents } from "./infer-events.js";
 import { inferIam, joinKinds, principalsOfRoles } from "./infer-iam.js";
-import type { InferResult, LibraryIam } from "./infer-iam.js";
+import type { LibraryIam } from "./infer-iam.js";
 import { inferIntegrations } from "./infer-integrations.js";
 import { inferNetwork } from "./infer-network.js";
 import { creditLogGroupsToSoleWriter, inferMetrics } from "./infer-metrics.js";
@@ -25,7 +26,7 @@ import { hideInternal, libraryIam, pipelineByDefaultPolicy } from "./internal.js
 import type { Hidden } from "./internal.js";
 import { internals } from "./internals.js";
 import { constructPath } from "./ir.js";
-import type { ConstructPath, Edge } from "./ir.js";
+import type { ConstructPath, Edge, InferResult } from "./ir.js";
 import { InputError } from "./errors.js";
 import { maskAccountIds } from "./mask.js";
 import { names } from "./naming.js";
@@ -146,14 +147,12 @@ function mergeStages(
     }
   }
   return {
-    stacks: [...merged]
-      .sort(([a], [b]) => (a < b ? -1 : 1))
-      .map(([stackPath, elements]) => ({
-        stackPath,
-        stackName: stackNames.get(stackPath),
-        elements: [...elements.values()].sort((a, b) => (a.path < b.path ? -1 : 1)),
-        containers: [...(containers.get(stackPath) as Set<ConstructPath>)].sort(compare),
-      })),
+    stacks: [...merged].sort(byKey).map(([stackPath, elements]) => ({
+      stackPath,
+      stackName: stackNames.get(stackPath),
+      elements: [...elements.values()].sort((a, b) => compare(a.path, b.path)),
+      containers: [...(containers.get(stackPath) as Set<ConstructPath>)].sort(compare),
+    })),
     logical,
   };
 }
@@ -257,7 +256,8 @@ function build(
     const hiddenByFile = new Map<string, ReadonlySet<string>>();
     const reasonsByFile = new Map<string, Hidden["reasons"]>();
     const visible = templates.map((each, index) => {
-      const { template, reasons } = hideInternal(roots[index] as TreeNode, each.template, {
+      const scope = scoped[index] as ScopedTemplate;
+      const { template, reasons } = hideInternal(scope, each.template, {
         all: hidesAll[index] === true,
         hiddenStacks: new Set(
           templates.flatMap(({ parent }, child) =>
@@ -267,14 +267,11 @@ function build(
       });
       hiddenByFile.set(each.file, new Set(reasons.keys()));
       reasonsByFile.set(each.file, reasons);
-      pipelinePolicies.set(
-        each.file,
-        pipelineByDefaultPolicy(roots[index] as TreeNode, each.template),
-      );
-      libraries.set(each.file, libraryIam(roots[index] as TreeNode, each.template));
+      pipelinePolicies.set(each.file, pipelineByDefaultPolicy(scope, each.template));
+      libraries.set(each.file, libraryIam(scope, each.template));
       return { ...each, template };
     });
-    const model = extract(layout, tree, visible);
+    const model = extract(layout, tree, visible, scoped);
     const prefolded = fold(model);
     return { layout, templates, scoped, visible, hiddenByFile, reasonsByFile, model, prefolded };
   });
