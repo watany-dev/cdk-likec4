@@ -408,3 +408,30 @@ export function withoutInternals(model: string): string {
     .replace(/\n{3,}/g, "\n\n")
     .replace(/\n\n( {0,2}\}| {4}\})/g, "\n$1");
 }
+
+/** POSIX sh word splitting for plain, '…', "…" and backslash-escaped words: enough to run a printed command. */
+export function shellWords(command: string): string[] {
+  const words: string[] = [];
+  let word: string | undefined;
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i] as string;
+    if (c === "'" || c === '"') {
+      const end = command.indexOf(c, i + 1);
+      word = (word ?? "") + command.slice(i + 1, end);
+      i = end;
+    } else if (c === "\\") word = (word ?? "") + command[++i];
+    else if (/\s/.test(c)) {
+      if (word !== undefined) words.push(word);
+      word = undefined;
+    } else word = (word ?? "") + c;
+  }
+  if (word !== undefined) words.push(word);
+  return words;
+}
+
+/** The command in check's `Fix: Run \`…\` and commit the result.` line, split as sh splits it. */
+export function fixCommand(stderr: string): string[] {
+  const command = /\nFix: Run `(.*)` and commit the result\.$/s.exec(stderr)?.[1];
+  if (command === undefined) throw new Error(`no Fix: Run line in ${JSON.stringify(stderr)}`);
+  return shellWords(command);
+}
