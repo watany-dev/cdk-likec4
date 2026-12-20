@@ -219,6 +219,20 @@ model {
       }
     }
 
+    alias -[uses]-> devKey {
+      metadata {
+        via 'ref'
+        confidence 'high'
+        evidence 'Alias325C5727: AWS::KMS::Alias'
+      }
+    }
+    alias -[uses]-> prodKey {
+      metadata {
+        via 'ref'
+        confidence 'high'
+        evidence 'Alias325C5727: AWS::KMS::Alias'
+      }
+    }
     blue -[route]-> serviceService {
       metadata {
         via 'integration'
@@ -283,6 +297,13 @@ model {
         via 'ref'
         confidence 'high'
         evidence 'Replay994FFC69: AWS::Lambda::Function'
+      }
+    }
+    serviceService -[uses]-> taskDef {
+      metadata {
+        via 'ref'
+        confidence 'high'
+        evidence 'ServiceD69D759B: AWS::ECS::Service'
       }
     }
   }

@@ -180,6 +180,18 @@ describe("metric filter inference", () => {
     expect(warnings).toEqual([]);
   });
 
+  it("matches the namespace and the name each on its own, though both may hold a slash", () => {
+    const { model, warnings } = generate(
+      assembly({
+        Filter: filter("Filter/Resource", "/trail", "App", "Errors/Count"),
+        Split: alarm("Split/Resource", { Namespace: "App/Errors", MetricName: "Count" }),
+        Same: alarm("Same/Resource", { Namespace: "App", MetricName: "Errors/Count" }),
+      }),
+    );
+    expect(relations(model).map(({ from, to }) => `${from}->${to}`)).toEqual(["filter->same"]);
+    expect(warnings).toEqual([]);
+  });
+
   it("draws the same relations when the filter, the alarm or both sit in nested stacks", () => {
     const parent = {
       Logs: logGroup("Logs/Resource"),
@@ -214,5 +226,35 @@ describe("metric filter inference", () => {
       ["trail", "detectFilter", "write"],
     ]);
     expect(nested.warnings).toEqual(flat.warnings);
+  });
+
+  it("credits the parent's log group to a trail in a nested stack, and counts its writers across templates", () => {
+    const parent = {
+      Logs: logGroup("Logs/Resource"),
+      Filter: filter("Filter/Resource", { Ref: "Logs" }, "Trail", "Root"),
+    };
+    const audit = (resources: Record<string, TestResource>) =>
+      multiStackAssembly({
+        S: {
+          resources,
+          nested: {
+            Audit: {
+              parameters: { LogsArn: arn("Logs") },
+              resources: { Trail: trail("Trail/Resource", { Ref: "LogsArn" }) },
+            },
+          },
+        },
+      });
+    const flat = generate(
+      assembly({ ...parent, Trail: trail("Audit/Trail/Resource", arn("Logs")) }),
+    );
+    const nested = generate(audit(parent));
+    expect(relations(flat.model).map(({ from, to, kind }) => [from, to, kind])).toEqual([
+      ["auditTrail", "filter", "write"],
+    ]);
+    expect(relations(nested.model)).toEqual(relations(flat.model));
+    expect(nested.warnings).toEqual(flat.warnings);
+    const shared = generate(audit({ ...parent, Other: trail("Other/Resource", arn("Logs")) }));
+    expect(relations(shared.model)).toEqual([]);
   });
 });

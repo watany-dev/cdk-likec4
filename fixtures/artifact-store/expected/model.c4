@@ -15,6 +15,11 @@ specification {
   element module
   deploymentNode environment
   deploymentNode cfnStack
+  relationship uses {
+    technology 'uses'
+    color gray
+    line dotted
+  }
   tag generated
 }
 
@@ -42,6 +47,14 @@ model {
       metadata {
         cdkPath 'CdkLikec4Sample/Artifacts/Catalog'
         cfnTypes 'AWS::SSM::Parameter'
+      }
+    }
+
+    artifactsCatalog -[uses]-> artifactsBucket {
+      metadata {
+        via 'ref'
+        confidence 'high'
+        evidence 'ArtifactsCatalogDD2A0DAE: AWS::SSM::Parameter'
       }
     }
   }

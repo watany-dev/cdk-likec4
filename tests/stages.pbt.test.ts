@@ -1,6 +1,7 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
-import { generate } from "../src/core/index.js";
+import { joinKinds, kindFor } from "../src/core/infer-iam.js";
+import { generate } from "./output-contract.js";
 import type { Json } from "../src/core/ir.js";
 import { multiStackAssembly, nestedStackId, stagedAssembly, logicalPart } from "./helpers.js";
 import type { TestNestedStack, TestResource, TestStack } from "./helpers.js";
@@ -30,8 +31,71 @@ const UNITS: Readonly<Record<string, Record<string, TestResource>>> = {
     },
     WT: { type: "AWS::DynamoDB::Table", path: "WT/Resource" },
   },
+  // The function and table of writer, read by another policy of the same role.
+  reader: {
+    W: { type: "AWS::Lambda::Function", path: "W/Resource", properties: { Role: arn("WRole") } },
+    WRole: { type: "AWS::IAM::Role", path: "W/Role/Resource" },
+    WReadPolicy: {
+      type: "AWS::IAM::Policy",
+      path: "W/Role/ReadPolicy/Resource",
+      properties: {
+        Roles: [{ Ref: "WRole" }],
+        PolicyDocument: {
+          Statement: [{ Effect: "Allow", Action: "dynamodb:GetItem", Resource: arn("WT") }],
+        },
+      },
+    },
+    WT: { type: "AWS::DynamoDB::Table", path: "WT/Resource" },
+  },
 };
 const UNIT_NAMES = Object.keys(UNITS);
+
+interface Layout {
+  readonly link: boolean;
+  readonly inner: boolean;
+  readonly product: boolean;
+}
+
+/** Api's handler and Data's exported table, by the index of the stack in STACKS. */
+const LINK: readonly Pick<TestStack, "resources" | "outputs">[] = [
+  {
+    resources: {
+      Handler: {
+        type: "AWS::Lambda::Function",
+        path: "Handler/Resource",
+        properties: { Role: arn("HandlerRole") },
+      },
+      HandlerRole: { type: "AWS::IAM::Role", path: "Handler/Role/Resource" },
+      HandlerPolicy: {
+        type: "AWS::IAM::Policy",
+        path: "Handler/Role/Policy/Resource",
+        properties: {
+          Roles: [{ Ref: "HandlerRole" }],
+          PolicyDocument: {
+            Statement: [
+              {
+                Effect: "Allow",
+                Action: "dynamodb:PutItem",
+                Resource: { "Fn::ImportValue": "Data:OrdersArn" },
+              },
+            ],
+          },
+        },
+      },
+    },
+  },
+  {
+    resources: { Orders: { type: "AWS::DynamoDB::Table", path: "Orders/Resource" } },
+    outputs: { OrdersArn: { Value: arn("Orders"), Export: { Name: "Data:OrdersArn" } } },
+  },
+];
+
+const PRODUCT: TestStack["products"] = {
+  Product: {
+    path: "Product/Resource",
+    versions: [{ name: "v1", url: "https://example.com/t.json" }],
+  },
+};
 const STACKS = ["Api", "Data"];
 
 const resourcesOf = (units: readonly string[]): Record<string, TestResource> =>
@@ -53,42 +117,66 @@ describe("Stage and nested stack invariants", () => {
       maxLength: 3,
     });
     const unitsArb = fc.subarray(UNIT_NAMES);
+    const layoutArb = fc.record({
+      // Data exports a table that Api's handler writes through Fn::ImportValue, under one name in
+      // every Stage.
+      link: fc.boolean(),
+      // Api sits in a Stage nested in this one.
+      inner: fc.boolean(),
+      // Data has a Service Catalog product whose only version is a URL, which is not drawn.
+      product: fc.boolean(),
+    });
     fc.assert(
       fc.property(
         stagesArb.chain((stages) =>
           fc.tuple(
             fc.constant(stages),
-            fc.array(fc.tuple(unitsArb, unitsArb), {
+            fc.array(fc.tuple(unitsArb, unitsArb, layoutArb), {
               minLength: stages.length,
               maxLength: stages.length,
             }),
           ),
         ),
-        ([stages, unitsByStage]) => {
+        ([stages, byStage]) => {
+          const stack = (k: number, units: readonly string[], layout: Layout): TestStack => {
+            const link = LINK[k] as Pick<TestStack, "resources" | "outputs">;
+            return {
+              resources: { ...resourcesOf(units), ...(layout.link ? link.resources : {}) },
+              ...(layout.link && link.outputs !== undefined ? { outputs: link.outputs } : {}),
+              ...(k === 1 && layout.product
+                ? { products: PRODUCT as NonNullable<typeof PRODUCT> }
+                : {}),
+            };
+          };
           const staged = stagedAssembly(
             Object.fromEntries(
-              stages.map((stage, s) => [
-                stage,
-                Object.fromEntries(
-                  STACKS.map((stack, k) => [
-                    stack,
-                    { resources: resourcesOf((unitsByStage[s] as string[][])[k] as string[]) },
-                  ]),
-                ),
-              ]),
+              stages.flatMap((stage, s) => {
+                const [api, data, layout] = byStage[s] as [string[], string[], Layout];
+                const stacks = [stack(0, api, layout), stack(1, data, layout)];
+                return layout.inner
+                  ? [
+                      [stage, { Data: stacks[1] as TestStack }],
+                      [`${stage}/Inner`, { Api: stacks[0] as TestStack }],
+                    ]
+                  : [[stage, { Api: stacks[0] as TestStack, Data: stacks[1] as TestStack }]];
+              }),
             ),
           );
+          const any = (test: (each: [string[], string[], Layout]) => boolean) =>
+            byStage.some((each) => test(each as [string[], string[], Layout]));
           const union = multiStackAssembly(
             Object.fromEntries(
-              STACKS.map((stack, k) => [
-                stack,
-                {
-                  resources: resourcesOf(
-                    UNIT_NAMES.filter((unit) =>
-                      unitsByStage.some((units) => (units[k] as string[]).includes(unit)),
-                    ),
-                  ),
-                },
+              STACKS.map((name, k) => [
+                name,
+                stack(
+                  k,
+                  UNIT_NAMES.filter((unit) => any((each) => (each[k] as string[]).includes(unit))),
+                  {
+                    link: any(([, , { link }]) => link),
+                    inner: false,
+                    product: any(([, , { product }]) => product),
+                  },
+                ),
               ]),
             ),
           );
@@ -98,9 +186,27 @@ describe("Stage and nested stack invariants", () => {
             ...plain,
             model: logicalPart(plain.model),
           });
-          for (const stage of stages) expect(logicalPart(result.model)).not.toContain(`'${stage}/`);
+          const shown = [logicalPart(result.model), ...result.warnings].join("\n");
+          for (const stage of stages) expect(shown).not.toMatch(new RegExp(`\\b${stage}/`));
         },
       ),
+    );
+  });
+
+  it("INV-21: IAM relations of one direction from two Stages join into the kind of all their actions", () => {
+    const actions = fc.subarray([
+      "lambda:InvokeFunction",
+      "lambda:GetFunction",
+      "sns:Publish",
+      "sns:GetTopicAttributes",
+      "s3:GetObject",
+      "s3:PutObject",
+      "kms:Decrypt",
+    ]);
+    fc.assert(
+      fc.property(actions, actions, (a, b) => {
+        expect(joinKinds(kindFor(a), kindFor(b))).toBe(kindFor([...a, ...b]));
+      }),
     );
   });
 
@@ -110,7 +216,11 @@ describe("Stage and nested stack invariants", () => {
       queue: fc.constantFrom(...PLACES),
       table: fc.constantFrom(...PLACES),
       custom: fc.constantFrom(...PLACES),
+      policy: fc.constantFrom(...PLACES),
+      sharedRole: fc.boolean(),
+      secondUser: fc.boolean(),
       subclass: fc.boolean(),
+      sub: fc.boolean(),
     });
     fc.assert(
       fc.property(placesArb, (places) => {
@@ -127,12 +237,24 @@ describe("Stage and nested stack invariants", () => {
         const at = (place: Place) =>
           stacks.get(place) as NonNullable<ReturnType<typeof stacks.get>>;
         const relative = (place: Place) => place.slice(place.lastIndexOf("/") + 1);
-        /** `value` written in `from`, as `to` must write it: up through Outputs, then down through Parameters. */
-        const route = (value: Json, from: Place, to: Place, name: string): Json => {
+        /**
+         * `value` written in `from`, as `to` must write it: up through Outputs, then down through
+         * Parameters, each read with `Fn::GetAtt` and `Ref`, or with `sub` the same `${...}` of `Fn::Sub`.
+         */
+        const route = (
+          value: Json,
+          from: Place,
+          to: Place,
+          name: string,
+          sub = places.sub,
+        ): Json => {
           let place = from;
           while (!covers(place, to)) {
             at(place).outputs[name] = { Value: value };
-            value = { "Fn::GetAtt": [nestedStackId(relative(place)), `Outputs.${name}`] };
+            const stack = nestedStackId(relative(place));
+            value = sub
+              ? { "Fn::Sub": `\${${stack}.Outputs.${name}}` }
+              : { "Fn::GetAtt": [stack, `Outputs.${name}`] };
             place = parentOf(place);
           }
           const down = PLACES.filter(
@@ -140,7 +262,7 @@ describe("Stage and nested stack invariants", () => {
           ).sort((a, b) => a.length - b.length);
           for (const each of down) {
             at(each).parameters[name] = value;
-            value = { Ref: name };
+            value = sub ? { "Fn::Sub": `\${${name}}` } : { Ref: name };
           }
           return value;
         };
@@ -152,7 +274,8 @@ describe("Stage and nested stack invariants", () => {
           properties: { TableName: name },
         });
         at(places.table).resources.T = table(
-          route({ Ref: "C" }, places.custom, places.table, "ThingName"),
+          // INV-39 makes an element only of a custom resource named by `Ref`.
+          route({ Ref: "C" }, places.custom, places.table, "ThingName", false),
         );
         const fn = (table: Json, queue: Json): Record<string, TestResource> => ({
           Fn: {
@@ -160,7 +283,10 @@ describe("Stage and nested stack invariants", () => {
             path: "Fn/Resource",
             properties: { Role: arn("FnRole") },
           },
-          FnRole: { type: "AWS::IAM::Role", path: "Fn/Role/Resource" },
+          FnRole: {
+            type: "AWS::IAM::Role",
+            path: places.sharedRole ? "Role/Resource" : "Fn/Role/Resource",
+          },
           FnPolicy: {
             type: "AWS::IAM::Policy",
             path: "Fn/Role/Policy/Resource",
@@ -184,9 +310,32 @@ describe("Stage and nested stack invariants", () => {
             route(arn("Q"), places.queue, places.fn, "QueueArn"),
           ),
         );
+        // A policy of its own that names the role and the queue across stacks, as
+        // `new iam.Policy(nestedStack, "Extra", { roles: [role] })` writes it.
+        const extra = (role: Json, queue: Json): TestResource => ({
+          type: "AWS::IAM::Policy",
+          path: "Extra/Resource",
+          properties: {
+            Roles: [role],
+            PolicyDocument: {
+              Statement: [{ Effect: "Allow", Action: "sqs:SendMessage", Resource: queue }],
+            },
+          },
+        });
+        at(places.policy).resources.Extra = extra(
+          route({ Ref: "FnRole" }, places.fn, places.policy, "RoleName"),
+          route(arn("Q"), places.queue, places.policy, "ExtraQueueArn"),
+        );
+        if (places.secondUser)
+          at(places.fn).resources.Fn2 = {
+            type: "AWS::Lambda::Function",
+            path: "Fn2/Resource",
+            properties: { Role: arn("FnRole") },
+          };
         const direct: Record<string, TestResource> = {
           ...fn(arn("T"), arn("Q")),
           T: table({ Ref: "C" }),
+          Extra: extra({ Ref: "FnRole" }, arn("Q")),
         };
 
         const nestedBelow = (outer: Place): Record<string, TestNestedStack> =>
@@ -223,7 +372,67 @@ describe("Stage and nested stack invariants", () => {
         expect(result).toEqual(generate(multiStackAssembly({ S: flat })));
         expect(result.model).toContain("-[trigger]->");
         expect(result.model).toContain("-[read]->");
+        expect(result.model).toContain("evidence 'Extra: sqs:SendMessage'");
         expect(result.model).toContain("cfnTypes 'Custom::Thing'");
+      }),
+    );
+  });
+
+  it("INV-56: references through nested stack Parameters and Outputs and through exports stop with an InputError exactly when they name each other in a cycle, even one whose values never change", () => {
+    /**
+     * The values that reference across templates, each a key naming what its value may name:
+     * `N1.P` (a parameter of nested stack N1, written in S), `N1.O` (an output of N1), `S.x` and
+     * `T.y` (exports x and y of stacks S and T), and the resource of the template it is written in.
+     */
+    const NAMES: Readonly<Record<string, readonly string[]>> = {
+      "N1.P": ["B", "N1.O", "N2.O", "S.x", "T.y"],
+      "N2.P": ["B", "N1.O", "N2.O", "S.x", "T.y"],
+      "N1.O": ["Q", "N1.P"],
+      "N2.O": ["Q", "N2.P"],
+      "S.x": ["B", "N1.O", "N2.O", "S.x", "T.y"],
+      "T.y": ["Q", "S.x", "T.y"],
+    };
+    const valuesArb = fc.record(
+      Object.fromEntries(
+        Object.entries(NAMES).map(([key, names]) => [key, fc.subarray([...names])]),
+      ) as Record<string, fc.Arbitrary<string[]>>,
+    );
+    fc.assert(
+      fc.property(valuesArb, (values) => {
+        const write = (name: string): Json => {
+          const [stack, key] = name.split(".") as [string, string | undefined];
+          if (key === undefined) return { Ref: name };
+          if (key === "P") return { Ref: "P" };
+          if (key === "O") return { "Fn::GetAtt": [nestedStackId(stack), "Outputs.O"] };
+          return { "Fn::ImportValue": key };
+        };
+        const value = (key: string): Json => ({
+          "Fn::Join": [",", (values[key] as string[]).map(write)],
+        });
+        const queue = { Q: { type: "AWS::SQS::Queue", path: "Q/Resource" } };
+        const nested = (stack: string): TestNestedStack => ({
+          parameters: { P: value(`${stack}.P`) },
+          resources: queue,
+          outputs: { O: { Value: value(`${stack}.O`) } },
+        });
+        const input = multiStackAssembly({
+          S: {
+            resources: { B: { type: "AWS::S3::Bucket", path: "B/Resource" } },
+            outputs: { X: { Value: value("S.x"), Export: { Name: "x" } } },
+            nested: { N1: nested("N1"), N2: nested("N2") },
+          },
+          T: { resources: queue, outputs: { Y: { Value: value("T.y"), Export: { Name: "y" } } } },
+        });
+        const reaches = (from: string, to: string, seen = new Set<string>()): boolean =>
+          (values[from] ?? []).some(
+            (name) => name === to || (!seen.has(name) && reaches(name, to, seen.add(name))),
+          );
+        const cycle = Object.keys(NAMES).some((key) => reaches(key, key));
+        if (cycle)
+          expect(() => generate(input)).toThrow(
+            /^Parameters, Outputs or exports reference each other in a cycle\./,
+          );
+        else expect(() => generate(input)).not.toThrow();
       }),
     );
   });
@@ -234,6 +443,7 @@ describe("Stage and nested stack invariants", () => {
       queue: ["q"],
       alarm: ["a"],
       writer: ["w", "wt"],
+      reader: ["w", "wt"],
     };
     const stackArb = fc.record({
       units: fc.subarray(UNIT_NAMES),
@@ -317,9 +527,13 @@ describe("Stage and nested stack invariants", () => {
                   <Placed>[
                     named,
                     account === undefined ? undefined : "************",
-                    units
-                      .flatMap((unit) => (ELEMENTS[unit] as string[]).map((e) => `${id}.${e}`))
-                      .sort(),
+                    [
+                      ...new Set(
+                        units.flatMap((unit) =>
+                          (ELEMENTS[unit] as string[]).map((e) => `${id}.${e}`),
+                        ),
+                      ),
+                    ].sort(),
                   ],
                 ];
               }),

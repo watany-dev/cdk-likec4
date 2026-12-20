@@ -1,49 +1,59 @@
 import type { CfnResource, Template } from "./assembly.js";
 import type { ResolvedTemplate } from "./cross-stack.js";
-import { at, inferFromEnds, quiet, self } from "./infer-ends.js";
-import { referencedIds } from "./infer-iam.js";
-import type { InferResult } from "./infer-iam.js";
+import { at, inferFromEnds, quiet, self, valuesAt } from "./infer-ends.js";
+import { referencedIds } from "./cfn-values.js";
 import { isJsonObject } from "./ir.js";
-import type { ConstructPath, Edge, Json } from "./ir.js";
+import type { ConstructPath, Edge, Json, InferResult } from "./ir.js";
 
 const LOG_WRITERS: Readonly<Record<string, string>> = {
   "AWS::CloudTrail::Trail": "CloudWatchLogsLogGroupArn",
 };
 
+/** A template with the element of each resource and the log group, held by no element, of each id. */
+interface Writers {
+  readonly template: Template;
+  readonly elements: ReadonlyMap<string, ConstructPath>;
+  readonly logGroups: ReadonlyMap<string, ConstructPath>;
+}
+
+/** Each log group that no element holds → the element of the one trail that writes it. */
 export function creditLogGroupsToSoleWriter(
-  template: Template,
-  paths: ReadonlyMap<string, ConstructPath>,
-  absorbedBy: ReadonlyMap<ConstructPath, ConstructPath>,
-): [ConstructPath, ConstructPath][] {
+  templates: readonly Writers[],
+): Map<ConstructPath, ConstructPath> {
   const writers = new Map<ConstructPath, Set<ConstructPath | undefined>>();
-  for (const resource of template.resources) {
-    const property = LOG_WRITERS[resource.type];
-    if (property === undefined) continue;
-    const writer = absorbedBy.get(paths.get(resource.logicalId) as ConstructPath);
-    for (const id of referencedIds(at(resource, property).values)) {
-      const logGroup = paths.get(id);
-      if (logGroup !== undefined && !absorbedBy.has(logGroup))
-        writers.set(logGroup, (writers.get(logGroup) ?? new Set()).add(writer));
+  for (const { template, elements, logGroups } of templates)
+    for (const resource of template.resources) {
+      const property = LOG_WRITERS[resource.type];
+      if (property === undefined) continue;
+      const writer = elements.get(resource.logicalId);
+      for (const id of referencedIds(valuesAt(resource, property))) {
+        const logGroup = logGroups.get(id);
+        if (logGroup !== undefined)
+          writers.set(logGroup, (writers.get(logGroup) ?? new Set()).add(writer));
+      }
     }
-  }
-  return [...writers].flatMap(([logGroup, [writer, ...others]]) =>
-    writer !== undefined && others.length === 0 ? [[logGroup, writer]] : [],
+  return new Map(
+    [...writers].flatMap(([logGroup, [writer, ...others]]) =>
+      writer !== undefined && others.length === 0 ? [[logGroup, writer] as const] : [],
+    ),
   );
 }
 
 function literalMetricKeys(metric: Json | undefined, namespaceKey: string): string[] {
   if (!isJsonObject(metric)) return [];
   const [namespace, name] = [metric[namespaceKey], metric.MetricName];
-  return typeof namespace === "string" && typeof name === "string" ? [`${namespace}/${name}`] : [];
+  return typeof namespace === "string" && typeof name === "string"
+    ? [JSON.stringify([namespace, name])]
+    : [];
 }
 
 const alarmMetrics = (alarm: CfnResource) =>
-  [alarm.properties, ...at(alarm, "Metrics.MetricStat.Metric").values].flatMap((metric) =>
+  [alarm.properties, ...valuesAt(alarm, "Metrics.MetricStat.Metric")].flatMap((metric) =>
     literalMetricKeys(metric, "Namespace"),
   );
 
 const filterMetrics = (filter: CfnResource) =>
-  at(filter, "MetricTransformations").values.flatMap((metric) =>
+  valuesAt(filter, "MetricTransformations").flatMap((metric) =>
     literalMetricKeys(metric, "MetricNamespace"),
   );
 

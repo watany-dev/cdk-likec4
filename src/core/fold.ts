@@ -1,3 +1,4 @@
+import { compare } from "./compare.js";
 import { constructPath } from "./ir.js";
 import type { ConstructPath, Model, Node } from "./ir.js";
 import {
@@ -113,6 +114,6 @@ export function fold(model: Model): Folded {
         cfnTypes: [...new Set(absorbed.map((resource) => resource.type))].sort(),
       };
     })
-    .sort((a, b) => (a.path < b.path ? -1 : 1));
+    .sort((a, b) => compare(a.path, b.path));
   return { stackPath: stack.id, elements, absorbedBy };
 }

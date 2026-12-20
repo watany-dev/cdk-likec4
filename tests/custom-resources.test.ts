@@ -47,9 +47,15 @@ describe("custom resources named by Ref", () => {
       { N: nodegroup({ "Fn::Join": ["", [{ "Fn::GetAtt": ["C", "Name"] }]] }) },
       { P: policy },
       { F: profile },
+      { N: nodegroup({ "Fn::Sub": "${C.Arn}" }) },
+      { N: nodegroup({ "Fn::Sub": "${!C}" }) },
+      { N: nodegroup({ "Fn::Sub": ["${C}", { C: "literal" }] }) },
     ])
       expect(named(by)).not.toContain(element);
     expect(named({ N: nodegroup([{ "Fn::Join": ["", [ref("C")]] }]) })).toContain(element);
+    // CloudFormation reads `${C}` in `Fn::Sub` as `Ref C`.
+    expect(named({ N: nodegroup({ "Fn::Sub": "${C}-q" }) })).toContain(element);
+    expect(named({ N: nodegroup({ "Fn::Sub": ["${X}-q", { X: ref("C") }] }) })).toContain(element);
     const legacy = { type: "AWS::CloudFormation::CustomResource", path: "Cluster/Resource" };
     expect(
       generate(multiStackAssembly({ S: { resources: { C: legacy, N: nodegroup(ref("C")) } } }))
@@ -92,6 +98,20 @@ describe("custom resources named by Ref", () => {
       },
     };
     expect(generate(multiStackAssembly({ S: throughParametersAndOutputs }))).toEqual(flat);
+    const bySub: TestStack = {
+      resources: {
+        C: cluster,
+        N: nodegroup({ "Fn::Sub": `\${${nestedStackId("Inner")}.Outputs.Name}` }),
+      },
+      nested: {
+        Inner: {
+          parameters: { Name: { "Fn::Sub": "${C}" } },
+          resources: { N2: { ...nodegroup({ "Fn::Sub": "${Name}" }), path: "Nodegroup/Resource" } },
+          outputs: { Name: { Value: { "Fn::Sub": "${Name}" } } },
+        },
+      },
+    };
+    expect(generate(multiStackAssembly({ S: bySub }))).toEqual(flat);
   });
 
   it("draws one that a nested stack hands back through Outputs alone, and not one passed to a nested stack that leaves it unused", () => {
@@ -104,6 +124,23 @@ describe("custom resources named by Ref", () => {
       }),
     );
     expect(handedBack.model).toContain("    innerClusterResourceResource = resource 'Resource' {");
+    expect(
+      generate(
+        multiStackAssembly({
+          S: {
+            resources: {
+              N: nodegroup({ "Fn::Sub": `\${${nestedStackId("Inner")}.Outputs.Name}` }),
+            },
+            nested: {
+              Inner: {
+                resources: { C: cluster },
+                outputs: { Name: { Value: { "Fn::Sub": "${C}" } } },
+              },
+            },
+          },
+        }),
+      ),
+    ).toEqual(handedBack);
     const unused = generate(
       multiStackAssembly({
         S: {
@@ -221,7 +258,7 @@ describe("custom resources named by Ref", () => {
     expect(model).not.toContain("cfnTypes 'AWS::IAM::Role'");
   });
 
-  it("stops following names that loop through a nested stack's Parameters and Outputs", () => {
+  it("stops following names that loop through a nested stack's Parameters and Outputs, and the loop stops gen as a cycle", () => {
     const loop: TestStack = {
       resources: {
         C: cluster,
@@ -235,6 +272,9 @@ describe("custom resources named by Ref", () => {
         },
       },
     };
-    expect(generate(multiStackAssembly({ S: loop })).model).not.toContain(element);
+    // Extract follows the names before the cycle is found, so reaching the error shows it stops.
+    expect(() => generate(multiStackAssembly({ S: loop }))).toThrow(
+      /^Parameters, Outputs or exports reference each other in a cycle\./,
+    );
   });
 });

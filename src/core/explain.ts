@@ -131,23 +131,46 @@ export function explain(index: ExplainIndex, args: readonly string[]): string[] 
         );
   };
 
+  const sole = <T extends ExplainModule | ExplainElement>(
+    what: string,
+    named: readonly T[],
+    query: string,
+  ): T | undefined => {
+    if (named.length > 1)
+      throw new InputError(
+        `${JSON.stringify(query)} names ${named.length} ${what} whose paths differ only in ` +
+          `account IDs: ${named.map(({ id }) => id).join(", ")}.`,
+        "Pass the id from model.c4, or write the account ID in the path instead of ************.",
+      );
+    return named[0];
+  };
+
   const findEnd = (query: string): End | undefined => {
-    const module = index.modules.find(
-      ({ id, path, fullPaths }) =>
-        id === query || [path, ...fullPaths].some((each) => isRawOrMasked(each, query)),
-    );
+    const module =
+      index.modules.find(({ id }) => id === query) ??
+      sole(
+        "modules",
+        index.modules.filter(({ path, fullPaths }) =>
+          [path, ...fullPaths].some((each) => isRawOrMasked(each, query)),
+        ),
+        query,
+      );
     const short = index.elements.filter((element) => shortIds(element) === query);
-    if (module !== undefined && short.length > 0)
+    if (module !== undefined && short.some((element) => element.module !== moduleOf({ module })))
       throw new InputError(
         `${JSON.stringify(query)} is a module and an element: ${[module.id, ...short.map(({ id }) => id)].join(", ")}.`,
         "Pass the element with its module, <module>.<element>, or the module's construct path.",
       );
     if (module !== undefined) return { module };
-    const byId = index.elements.find(
-      (element) =>
-        element.id === query ||
-        [element.path, ...element.fullPaths].some((path) => isRawOrMasked(path, query)),
-    );
+    const byId =
+      index.elements.find(({ id }) => id === query) ??
+      sole(
+        "elements",
+        index.elements.filter(({ path, fullPaths }) =>
+          [path, ...fullPaths].some((each) => isRawOrMasked(each, query)),
+        ),
+        query,
+      );
     if (byId !== undefined) return { element: byId };
     if (short.length > 1)
       throw new InputError(

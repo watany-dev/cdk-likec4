@@ -1,4 +1,15 @@
-import { describe, expect, it } from "vite-plus/test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { App, NestedStack, Stack } from "aws-cdk-lib";
+import {
+  AwsCustomResource,
+  AwsCustomResourcePolicy,
+  PhysicalResourceId,
+} from "aws-cdk-lib/custom-resources";
+import type { Construct } from "constructs";
+import { afterAll, describe, expect, it } from "vite-plus/test";
+import { loadAssembly } from "../src/cli/load.js";
 import { BUILD_THE_ARN } from "../src/core/infer-iam.js";
 import type { TreeNode } from "../src/core/assembly.js";
 import { generate as generateAll, InputError } from "../src/core/index.js";
@@ -496,6 +507,41 @@ describe("hiding CDK internal handlers", () => {
     expect(model).not.toContain(" -[");
   });
 
+  it("drops a user's reference to a hidden handler that is built with pseudo parameters without a warning", () => {
+    const values: Json[] = [
+      {
+        "Fn::Join": [
+          "",
+          [
+            "arn:",
+            { Ref: "AWS::Partition" },
+            ":lambda:",
+            { Ref: "AWS::Region" },
+            ":",
+            { Ref: "AWS::AccountId" },
+            ":function:",
+            { Ref: "LrFn" },
+          ],
+        ],
+      },
+      {
+        "Fn::Sub": "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${LrFn}",
+      },
+    ];
+    for (const value of values) {
+      const rule: TestResource = {
+        type: "AWS::Events::Rule",
+        path: "Rule/Resource",
+        properties: { Targets: [{ Id: "t", Arn: value }] },
+      };
+      const grant = policy("Fn/ServiceRole/DefaultPolicy/Resource", ["FnRole"], value);
+      const input = asm({ ...user, ...handler("Lr", `LogRetention${HEX}`), Rule: rule, grant });
+      const { model, warnings } = generate(input);
+      expect(warnings).toEqual([]);
+      expect(model).not.toContain(" -[");
+    }
+  });
+
   it("drops an import of a hidden handler from another stack without a warning", () => {
     const outputs = {
       HandlerArn: { Value: getAtt("LrFn"), Export: { Name: "Lr:Arn" } },
@@ -519,6 +565,24 @@ describe("hiding CDK internal handlers", () => {
       }),
     );
     expect(warnings).toEqual([]);
+    const pseudo = {
+      HandlerArn: {
+        Value: { "Fn::Sub": "${LrFn.Arn}:${AWS::Region}" },
+        Export: { Name: "Lr:Arn" },
+      },
+    };
+    expect(
+      generate(
+        multiStackAssembly({
+          Prov: {
+            resources: { ...handler("Lr", `LogRetention${HEX}`) },
+            fqns: FQNS,
+            outputs: pseudo,
+          },
+          Use: consumer,
+        }),
+      ).warnings,
+    ).toEqual([]);
 
     const mixed = {
       Value: { "Fn::Join": [",", [getAtt("LrFn"), getAtt("Bucket"), getAtt("Fn")]] },
@@ -595,7 +659,7 @@ describe("hiding CDK internal handlers", () => {
     const grant = policy("Fn/ServiceRole/DefaultPolicy/Resource", ["FnRole"], join);
     const input = asm({ ...user, ...handler("Lr", `LogRetention${HEX}`), Rule: rule, grant });
     expect(generate(input).warnings).toEqual([
-      "Event source Rule (AWS::Events::Rule): Targets is not in this stack; no relation inferred.",
+      "Event source Rule (AWS::Events::Rule): Targets.Arn is not in this stack; no relation inferred.",
       `IAM policy grant: resource ${JSON.stringify(join)} is not in this stack; no relation inferred. ${BUILD_THE_ARN}`,
     ]);
   });
@@ -643,12 +707,61 @@ describe("hideInternal", () => {
       Unplaced: { type: "AWS::SQS::Queue" },
     });
     const { tree, template } = onlyStack(input);
-    const stack = tree.children.find((child) => child.id === "S") as TreeNode;
-    expect([...hideInternal(stack, template).reasons.keys()]).toEqual(["Retention"]);
-    expect([...hideInternal(stack, template, { all: true }).reasons.keys()].sort()).toEqual([
+    const scope = {
+      root: tree.children.find((child) => child.id === "S") as TreeNode,
+      paths: new Map(
+        template.resources.flatMap(({ logicalId, path }) => (path ? [[logicalId, path]] : [])),
+      ),
+    };
+    expect([...hideInternal(scope, template).reasons.keys()]).toEqual(["Retention"]);
+    expect([...hideInternal(scope, template, { all: true }).reasons.keys()].sort()).toEqual([
       "Q",
       "Retention",
       "Unplaced",
     ]);
+  });
+});
+
+describe("a handler that a stack and its nested stack both create", () => {
+  const dirs: string[] = [];
+  afterAll(() => {
+    for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+  });
+  /** Each stack gets its own AwsCustomResource singleton, under the same logical id. */
+  const synth = (pathMetadata: boolean): GenerateInput => {
+    const outdir = mkdtempSync(join(tmpdir(), "cdk-likec4-internal-nested-"));
+    dirs.push(outdir);
+    const app = new App({
+      outdir,
+      analyticsReporting: false,
+      context: {
+        "aws:cdk:enable-path-metadata": pathMetadata,
+        "aws:cdk:enable-asset-metadata": true,
+      },
+    });
+    const call = (scope: Construct) =>
+      new AwsCustomResource(scope, "Lookup", {
+        onUpdate: {
+          service: "SSM",
+          action: "getParameter",
+          parameters: { Name: "/app/name" },
+          physicalResourceId: PhysicalResourceId.of("name"),
+        },
+        policy: AwsCustomResourcePolicy.fromSdkCalls({
+          resources: AwsCustomResourcePolicy.ANY_RESOURCE,
+        }),
+        installLatestAwsSdk: false,
+      });
+    const stack = new Stack(app, "S");
+    call(stack);
+    call(new NestedStack(stack, "N"));
+    app.synth();
+    return loadAssembly(outdir);
+  };
+  it("is hidden in both templates, with or without path metadata", () => {
+    const withPaths = synth(true);
+    const expected = generate(withPaths);
+    expect(expected.model).not.toContain("AWS679f53fac002430cb0da5b7982bd2287");
+    expect(generate(synth(false))).toEqual(expected);
   });
 });

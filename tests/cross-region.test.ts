@@ -131,8 +131,8 @@ describe("crossRegionReferences", () => {
     );
     expect(crossArrows(model)).toEqual([]);
     expect(warnings).toEqual([
-      "Integration Cdn (AWS::CloudFront::Distribution): DistributionConfig is not in this stack; no relation inferred.",
-      "Integration Cdn2 (AWS::CloudFront::Distribution): DistributionConfig is not in this stack; no relation inferred.",
+      "Integration Cdn (AWS::CloudFront::Distribution): DistributionConfig.Origins.DomainName is not in this stack; no relation inferred.",
+      "Integration Cdn2 (AWS::CloudFront::Distribution): DistributionConfig.Origins.DomainName is not in this stack; no relation inferred.",
     ]);
   });
 });

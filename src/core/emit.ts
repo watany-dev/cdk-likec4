@@ -195,16 +195,26 @@ const instanceName = (id: string) => id.replaceAll(".", "_");
 /** `<module>.<id>`, or the module for the stack: the id of the end in LikeC4's model. */
 const fullId = (end: End) => (end.id === undefined ? end.module : `${end.module}.${end.id}`);
 
-/** The full id of an end for a relation between modules, or for a view naming the end. */
-function dotted(end: End, referrer = "a relation from another stack"): string {
+/**
+ * Whether LikeC4 can resolve a dotted reference: it cannot when a segment after a dot starts with
+ * _ and a digit.
+ */
+const resolvable = (ref: string) => !/\._[0-9]/.test(ref);
+
+/**
+ * The full id of an end for a relation between modules, or for a view naming the end; with
+ * `inModule`, its id in its module, for a relation inside the module.
+ */
+function dotted(end: End, referrer = "a relation from another stack", inModule = false): string {
   if (end.id === undefined) return end.module;
-  if (/(?:^|\.)_[0-9]/.test(end.id))
+  const ref = inModule ? end.id : `${end.module}.${end.id}`;
+  if (!resolvable(ref))
     throw new InputError(
       `Construct ${end.path} has the LikeC4 id ${end.id}, which ${referrer} cannot reference.`,
       "Rename the construct so that its stack-relative path starts with a letter; LikeC4 does not " +
         "resolve an id that starts with _ and a digit after a dot.",
     );
-  return `${end.module}.${end.id}`;
+  return ref;
 }
 
 /**
@@ -226,8 +236,7 @@ function leafGraph(
 function rankLines(graph: ViewGraph): string[] {
   const split = splitRow(graph);
   if (split === undefined) return [];
-  // LikeC4 cannot resolve an id with a segment that starts with _ and a digit after a dot.
-  const ids = split.ids.filter((id) => !/\._[0-9]/.test(id));
+  const ids = split.ids.filter(resolvable);
   return ids.length === 0
     ? []
     : [
@@ -237,7 +246,7 @@ function rankLines(graph: ViewGraph): string[] {
       ];
 }
 
-function relationLines(indent: string, relation: Edge & { fromRef: string; toRef: string }) {
+function relationLines(indent: string, relation: Relation) {
   return [
     `${indent}${relation.fromRef} -[${relation.kind}]-> ${relation.toRef} {`,
     `${indent}  metadata {`,
@@ -272,6 +281,61 @@ export interface Emitted {
   readonly warnings: readonly string[];
 }
 
+const mask = (path: string) => constructPath(maskAccountIds(path));
+
+/** A stack of the cloud assembly as `emit` takes it. */
+type Stack = Pick<Folded, "stackPath" | "elements"> & {
+  /** The CloudFormation stack name, the module's title when its construct id holds an account ID. */
+  readonly stackName?: string | undefined;
+  readonly containers?: readonly ConstructPath[];
+};
+
+/** An element of a module, with its masked paths, id, and the VPC it is in, if one. */
+interface ModuleElement {
+  readonly id: string;
+  /** The id of the container it is in, if one. */
+  readonly container: string | undefined;
+  readonly place: VpcPlace | undefined;
+  readonly kind: ElementKind;
+  readonly icon: string | undefined;
+  readonly title: string | undefined;
+  readonly description: string | undefined;
+  /** Stack-relative. */
+  readonly path: ConstructPath;
+  readonly cdkPath: ConstructPath;
+  readonly cfnTypes: readonly string[];
+}
+
+interface Container {
+  readonly id: string;
+  readonly title: string;
+  readonly description: string | undefined;
+  /** Stack-relative. */
+  readonly path: ConstructPath;
+  readonly cdkPath: ConstructPath;
+}
+
+/** The module of one stack, with its containers and elements sorted by id. */
+interface Module {
+  readonly id: string;
+  readonly title: string;
+  readonly description: string | undefined;
+  readonly stackPath: ConstructPath;
+  readonly containers: readonly Container[];
+  /** The module, then each container, by full id: where its elements are. */
+  readonly scopes: readonly string[];
+  readonly elements: readonly ModuleElement[];
+}
+
+/** An edge with its ends, its module when both ends are in one, and the refs that it is written with. */
+type Relation = Edge & {
+  readonly source: End;
+  readonly target: End;
+  readonly module: string | undefined;
+  readonly fromRef: string;
+  readonly toRef: string;
+};
+
 /**
  * One module per stack, in the given order (stack path order), named by `named`. Edges name full
  * construct paths; relations inside a module use short ids, relations between modules follow the
@@ -280,21 +344,51 @@ export interface Emitted {
  * path.
  */
 export function emit(
-  unmaskedStacks: readonly (Pick<Folded, "stackPath" | "elements"> & {
-    /** The CloudFormation stack name, the module's title when its construct id holds an account ID. */
-    readonly stackName?: string | undefined;
-    readonly containers?: readonly ConstructPath[];
-  })[],
+  unmaskedStacks: readonly Stack[],
   unmaskedEdges: readonly Edge[],
   named: Names = names(unmaskedStacks, DEFAULT_CONFIG),
   placements: readonly Placement[] = [],
   vpcPlaces: ReadonlyMap<ConstructPath, VpcPlace> = new Map(),
 ): Emitted {
-  const mask = (path: string) => constructPath(maskAccountIds(path));
+  const several = unmaskedStacks.length > 1;
+  const { modules, ends } = resolveModules(unmaskedStacks, named, vpcPlaces);
+  const relations = resolveRelations(unmaskedEdges, ends);
+  const deployment = deploymentLines(
+    placements,
+    new Map(unmaskedStacks.map(({ stackPath }, i) => [stackPath, modules[i] as Module])),
+    ends,
+    new Set([...SEVERAL_STACK_VIEWS, ...(several ? modules.map(({ id }) => id) : [])]),
+  );
+  const lines = [
+    HEADER,
+    ...specificationLines(modules, relations, deployment.kinds),
+    "",
+    ...modelLines(modules, relations),
+    "",
+    ...deployment.model,
+    "views {",
+    ...viewLines(modules, relations, several),
+    ...deployment.views,
+    "}",
+    "",
+  ];
+  return { text: lines.join("\n"), warnings: deployment.warnings };
+}
+
+/**
+ * The module of each stack, with account IDs masked, and the end of each stack, container, and
+ * element by unmasked construct path; throws when two of them get one id.
+ */
+function resolveModules(
+  unmaskedStacks: readonly Stack[],
+  named: Names,
+  vpcPlaces: ReadonlyMap<ConstructPath, VpcPlace>,
+): { modules: Module[]; ends: Map<ConstructPath, End> } {
   const several = unmaskedStacks.length > 1;
   const stackOfModule = new Map<string, ConstructPath>();
+  // By unmasked construct path: paths that differ only in an account ID are still two ends.
   const ends = new Map<ConstructPath, End>();
-  const modules = unmaskedStacks.map((unmasked) => {
+  const modules = unmaskedStacks.map((unmasked): Module => {
     const stackPath = mask(unmasked.stackPath);
     const constructId = stackPath.split("/").at(-1) as string;
     const name = named.modules.get(unmasked.stackPath) as Name;
@@ -321,7 +415,7 @@ export function emit(
         "Rename the stack, or give it another module id with rename in cdk-likec4.config.ts.",
       );
     stackOfModule.set(moduleId, stackPath);
-    ends.set(stackPath, { module: moduleId, scope: moduleId, path: stackPath });
+    ends.set(unmasked.stackPath, { module: moduleId, scope: moduleId, path: stackPath });
     const ids = new Map<string, ConstructPath>();
     const claim = (id: string, path: ConstructPath) => {
       const clash = ids.get(id);
@@ -334,14 +428,17 @@ export function emit(
       ids.set(id, path);
     };
     const containers = (unmasked.containers ?? [])
-      .map((unmaskedPath) => {
+      .map((unmaskedPath): Container => {
         const path = mask(unmaskedPath);
         const { id, title, description } = named.elements.get(
           constructPath(`${unmasked.stackPath}/${unmaskedPath}`),
         ) as Name;
         claim(id, path);
         const cdkPath = constructPath(`${stackPath}/${path}`);
-        ends.set(cdkPath, { module: moduleId, id, scope: moduleId, path: cdkPath });
+        const end = { module: moduleId, id, scope: moduleId, path: cdkPath };
+        // The module's views draw what the container holds with `include <module>.<container>.*`.
+        dotted(end, "the views of its module");
+        ends.set(constructPath(`${unmasked.stackPath}/${unmaskedPath}`), end);
         const parents = path.split("/");
         const last = parents.pop() as string;
         return {
@@ -354,7 +451,7 @@ export function emit(
       })
       .sort((a, b) => compare(a.id, b.id));
     const instances = new Map<string, ConstructPath>();
-    const elements = unmasked.elements.map((element) => {
+    const elements = unmasked.elements.map((element): ModuleElement => {
       const path = mask(element.path);
       const elementName = named.elements.get(
         constructPath(`${unmasked.stackPath}/${element.path}`),
@@ -373,7 +470,13 @@ export function emit(
       instances.set(instance, path);
       const cdkPath = constructPath(`${stackPath}/${path}`);
       const scope = container === undefined ? moduleId : `${moduleId}.${container}`;
-      ends.set(cdkPath, { module: moduleId, id, scope, kind: element.kind, path: cdkPath });
+      ends.set(constructPath(`${unmasked.stackPath}/${element.path}`), {
+        module: moduleId,
+        id,
+        scope,
+        kind: element.kind,
+        path: cdkPath,
+      });
       return {
         id,
         container,
@@ -397,26 +500,43 @@ export function emit(
       elements: elements.sort((a, b) => compare(a.id, b.id)),
     };
   });
-  const relations = unmaskedEdges
+  return { modules, ends };
+}
+
+/** Each edge between its ends, inside a module when both are in one, sorted by how it is written. */
+function resolveRelations(
+  unmaskedEdges: readonly Edge[],
+  ends: ReadonlyMap<ConstructPath, End>,
+): Relation[] {
+  return unmaskedEdges
     .map((edge) => {
-      const from = ends.get(mask(edge.from)) as End;
-      const to = ends.get(mask(edge.to)) as End;
+      const from = ends.get(edge.from) as End;
+      const to = ends.get(edge.to) as End;
       const inner = from.module === to.module;
+      const ref = (end: End) =>
+        inner ? dotted(end, "a relation in its module", true) : dotted(end);
       return {
         ...edge,
         source: from,
         target: to,
         evidence: edge.evidence.map(maskAccountIds),
         module: inner ? from.module : undefined,
-        fromRef: inner ? (from.id ?? from.module) : dotted(from),
-        toRef: inner ? (to.id ?? to.module) : dotted(to),
+        fromRef: ref(from),
+        toRef: ref(to),
       };
     })
     .sort(
       (a, b) =>
         compare(a.fromRef, b.fromRef) || compare(a.toRef, b.toRef) || compare(a.kind, b.kind),
     );
+}
 
+/** The `specification` block: the kinds of the elements, the deployment nodes, and the relations. */
+function specificationLines(
+  modules: readonly Module[],
+  relations: readonly Relation[],
+  deploymentKinds: readonly string[],
+): string[] {
   const kinds = [
     ...new Set<ElementKind | "module">([
       "module",
@@ -445,23 +565,38 @@ export function emit(
       "  }",
     ];
   };
-  const deployment = deploymentLines(
-    placements,
-    new Map(modules.map((module) => [module.stackPath, module])),
-    ends,
-    new Set([...SEVERAL_STACK_VIEWS, ...(several ? modules.map(({ id }) => id) : [])]),
-  );
-  const lines = [
-    HEADER,
+  return [
     "specification {",
     ...kinds.flatMap((kind) => (kind === "module" ? ["  element module"] : elementKind(kind))),
-    ...deployment.kinds,
+    ...deploymentKinds,
     ...relationKinds.flatMap(relationshipKind),
     "  tag generated",
     "}",
-    "",
-    "model {",
   ];
+}
+
+function elementLines(indent: string, element: ModuleElement): string[] {
+  const segments = element.path.split("/");
+  const title = segments.pop() as string;
+  const description =
+    element.description ?? (segments.length === 0 ? undefined : segments.join("/"));
+  return [
+    "",
+    `${indent}${element.id.split(".").at(-1) as string} = ${element.kind} ${quote(element.title ?? title)} {`,
+    `${indent}  #generated`,
+    ...(description === undefined ? [] : [`${indent}  description ${quote(description)}`]),
+    ...(element.icon === undefined ? [] : [`${indent}  icon ${element.icon}`]),
+    `${indent}  metadata {`,
+    `${indent}    cdkPath ${quote(element.cdkPath)}`,
+    `${indent}    cfnTypes ${quote(element.cfnTypes.join(", "))}`,
+    `${indent}  }`,
+    `${indent}}`,
+  ];
+}
+
+/** The `model` block: each module with its elements and containers, then the relations between modules. */
+function modelLines(modules: readonly Module[], relations: readonly Relation[]): string[] {
+  const lines = ["model {"];
   modules.forEach((module, index) => {
     if (index > 0) lines.push("");
     lines.push(
@@ -472,24 +607,6 @@ export function emit(
       `      cdkPath ${quote(module.stackPath)}`,
       "    }",
     );
-    const elementLines = (indent: string, element: (typeof module.elements)[number]) => {
-      const segments = element.path.split("/");
-      const title = segments.pop() as string;
-      const description =
-        element.description ?? (segments.length === 0 ? undefined : segments.join("/"));
-      return [
-        "",
-        `${indent}${element.id.split(".").at(-1) as string} = ${element.kind} ${quote(element.title ?? title)} {`,
-        `${indent}  #generated`,
-        ...(description === undefined ? [] : [`${indent}  description ${quote(description)}`]),
-        ...(element.icon === undefined ? [] : [`${indent}  icon ${element.icon}`]),
-        `${indent}  metadata {`,
-        `${indent}    cdkPath ${quote(element.cdkPath)}`,
-        `${indent}    cfnTypes ${quote(element.cfnTypes.join(", "))}`,
-        `${indent}  }`,
-        `${indent}}`,
-      ];
-    };
     const items = [
       ...module.elements
         .filter((element) => element.container === undefined)
@@ -522,8 +639,33 @@ export function emit(
   const between = relations.filter((relation) => relation.module === undefined);
   if (between.length > 0) lines.push("");
   for (const relation of between) lines.push(...relationLines("  ", relation));
-  lines.push("}", "", ...deployment.model, "views {");
-  const splits = SPLIT_VIEWS.map((split, index) => {
+  lines.push("}");
+  return lines;
+}
+
+/** A split view as `viewLines` writes it, and what it takes out of the other views. */
+type Split = (typeof SPLIT_VIEWS)[number] & {
+  /** `include` lines for the relations into its feeders. */
+  readonly feeding: readonly string[];
+  readonly hidesModules: boolean;
+  readonly graph: ViewGraph;
+  /** The modules with an element of the kind. */
+  readonly owners: readonly Module[];
+  /** The `exclude` lines that keep its relations out of later views. */
+  readonly claimed: readonly string[];
+};
+
+/** What the view of the kind it splits out of `module`'s view names there. */
+const ofModule = (split: Pick<Split, "kind">, module: Module) =>
+  module.scopes.map((scope) => `${scope}.* where kind is ${split.kind}`);
+
+/** The views of kinds that leave the default views, a relation in the first that claims it. */
+function splitViews(
+  modules: readonly Module[],
+  relations: readonly Relation[],
+  several: boolean,
+): Split[] {
+  return SPLIT_VIEWS.map((split, index) => {
     const unclaimed = relations.filter(
       (relation) =>
         !SPLIT_VIEWS.slice(0, index).some(({ kind, kindAt }) =>
@@ -584,8 +726,6 @@ export function emit(
       feeding,
       hidesModules,
       graph: leafGraph([...elements, ...arrows.flat()], arrows),
-      ofModule: (module: { scopes: readonly string[] }) =>
-        module.scopes.map((scope) => `${scope}.* where kind is ${split.kind}`),
       owners,
       claimed:
         owners.length === 0
@@ -593,6 +733,150 @@ export function emit(
           : split.kindAt.map((end) => `exclude * -> * where ${end}.kind is ${split.kind}`),
     };
   });
+}
+
+/** A view of the logical model: what follows `view`, its rules, and what it draws for `rank`. */
+interface View {
+  readonly head: string;
+  readonly graph: ViewGraph;
+  readonly body: readonly string[];
+}
+
+/**
+ * The view `name` of one module: frames by construct path and VPC, then the module's elements
+ * without those of the split kinds. `drawable` are the relations it may draw, and `crossModule`
+ * the rules that keep split elements from coming back as module boxes.
+ */
+function moduleView(
+  name: string,
+  module: Module,
+  splits: readonly Split[],
+  drawable: readonly Relation[],
+  crossModule: readonly string[],
+): View {
+  const member = ({ id, path }: { id: string; path: string }): Member => ({
+    id,
+    parents: path.split("/").slice(0, -1),
+  });
+  const shown = module.elements.filter(
+    (element) => element.container === undefined && !SPLIT_KINDS.has(element.kind),
+  );
+  const outside = [
+    ...shown.filter(({ place }) => place === undefined).map(member),
+    ...module.containers.map(member),
+  ];
+  const byVpc = new Map<ConstructPath, InVpc[]>();
+  for (const element of shown)
+    if (element.place !== undefined)
+      byVpc.set(element.place.vpc, [
+        ...(byVpc.get(element.place.vpc) ?? []),
+        { ...member(element), tier: element.place.tier },
+      ]);
+  // Like the frames of constructs, a VPC's frame is titled by construct path, not by `title`.
+  const local = new Map(module.elements.map(({ cdkPath, path }) => [cdkPath, path]));
+  const vpcs = [...byVpc]
+    .map(([vpc, members]) => vpcFrame(local.get(mask(vpc)) ?? mask(vpc), members))
+    .sort((a, b) => compare(a.title, b.title));
+  // The stack becomes a frame too, since LikeC4 draws no frame inside the box of an element.
+  const stack = stackFrame(module.title, outside, vpcs);
+  // A view whose frames would name an element that LikeC4 cannot resolve keeps the module's box.
+  const framed =
+    stack.groups.length > 0 && shown.every(({ id }) => resolvable(`${module.id}.${id}`));
+  const frames = framed ? groupLines(module.id, stack) : [];
+  const left = splits.filter((split) => split.owners.includes(module));
+  const filtered = left
+    .filter((split) => split.leaves === "filtered")
+    .map(({ kind }) => `kind is not ${kind}`);
+  // LikeC4 draws an end in another module as that module, which it brings in for a relation of an
+  // element of this module, and for one of the stack only when the `where` keeps no child of it.
+  // An element that the `where` leaves out is drawn as what it is in.
+  const bare =
+    module.containers.length === 0 &&
+    module.elements.every(({ kind }) =>
+      SPLIT_VIEWS.some((split) => split.kind === kind && split.leaves === "filtered"),
+    );
+  const touching = drawable.filter(({ source, target }) =>
+    [source.module, target.module].includes(module.id),
+  );
+  const box = (end: End) =>
+    end.module !== module.id
+      ? end.module
+      : SPLIT_VIEWS.some(({ kind }) => kind === end.kind)
+        ? end.scope
+        : fullId(end);
+  return {
+    head: `${name} of ${module.id}`,
+    graph: leafGraph(
+      [
+        module.id,
+        ...module.containers.map(({ id }) => `${module.id}.${id}`),
+        ...module.elements
+          .filter(({ kind }) => !SPLIT_KINDS.has(kind))
+          .map(({ id }) => `${module.id}.${id}`),
+        ...touching
+          .filter(
+            ({ source, target }) =>
+              bare || (source.module === module.id ? source : target).id !== undefined,
+          )
+          .flatMap(({ source, target }) => [source.module, target.module]),
+      ],
+      touching.map(({ source, target }) => [box(source), box(target)]),
+    ),
+    body: [
+      ...frames,
+      ...["*", ...module.scopes.slice(1).map((scope) => `${scope}.*`)].map((what) =>
+        filtered.length === 0
+          ? `include ${what}`
+          : `include ${what} where ${filtered.join(" and ")}`,
+      ),
+      ...(frames.length === 0 ? [] : [`exclude ${module.id}`]),
+      ...left
+        .filter((split) => split.leaves === "excluded")
+        .flatMap((split) => ofModule(split, module).map((what) => `exclude ${what}`)),
+      ...crossModule,
+    ],
+  };
+}
+
+/** The view of a split kind, with an `include` per module that has an element of it. */
+function splitView(split: Split, earlier: readonly Split[], several: boolean): View {
+  return {
+    head: several ? split.view : `${split.view} of ${(split.owners[0] as { id: string }).id}`,
+    graph: split.graph,
+    body: [
+      `title '${split.title}'`,
+      ...split.owners.flatMap((module) => {
+        const includes = [
+          ...ofModule(split, module).map((what) => `include ${what}`),
+          ...split.kindAt.flatMap((end) =>
+            module.scopes.map((scope) =>
+              end === "source"
+                ? `include ${scope}.* -> * where source.kind is ${split.kind}`
+                : `include * -> ${scope}.* where target.kind is ${split.kind}`,
+            ),
+          ),
+        ];
+        return split.modules === "framed"
+          ? [`group ${quote(module.title)} {`, ...includes.map((line) => `  ${line}`), "}"]
+          : includes;
+      }),
+      ...split.feeding,
+      ...earlier.flatMap(({ claimed }) => claimed),
+      ...(split.hidesModules ? ["exclude * where kind is module"] : []),
+    ],
+  };
+}
+
+/**
+ * The views of the logical model. One stack: its module. Several: the modules and the relations
+ * between them, then each module. Then a view per split kind that some module has.
+ */
+function viewLines(
+  modules: readonly Module[],
+  relations: readonly Relation[],
+  several: boolean,
+): string[] {
+  const splits = splitViews(modules, relations, several);
   // With several stacks, relations from another module would bring split elements back as module boxes.
   const crossModule = several ? splits.flatMap((split) => split.claimed) : [];
   // The relations that the index and module views draw: with several stacks, `crossModule` leaves
@@ -604,88 +888,6 @@ export function emit(
           (several || leaves === "excluded") && [source.kind, target.kind].includes(kind),
       ),
   );
-  const moduleView = (name: string, module: (typeof modules)[number]) => {
-    const member = ({ id, path }: { id: string; path: string }): Member => ({
-      id,
-      parents: path.split("/").slice(0, -1),
-    });
-    const shown = module.elements.filter(
-      (element) => element.container === undefined && !SPLIT_KINDS.has(element.kind),
-    );
-    const outside = [
-      ...shown.filter(({ place }) => place === undefined).map(member),
-      ...module.containers.map(member),
-    ];
-    const byVpc = new Map<ConstructPath, InVpc[]>();
-    for (const element of shown)
-      if (element.place !== undefined)
-        byVpc.set(element.place.vpc, [
-          ...(byVpc.get(element.place.vpc) ?? []),
-          { ...member(element), tier: element.place.tier },
-        ]);
-    // Like the frames of constructs, a VPC's frame is titled by construct path, not by `title`.
-    const local = new Map(module.elements.map(({ cdkPath, path }) => [cdkPath, path]));
-    const vpcs = [...byVpc]
-      .map(([vpc, members]) => vpcFrame(local.get(mask(vpc)) ?? mask(vpc), members))
-      .sort((a, b) => compare(a.title, b.title));
-    // The stack becomes a frame too, since LikeC4 draws no frame inside the box of an element.
-    const stack = stackFrame(module.title, outside, vpcs);
-    const frames = stack.groups.length === 0 ? [] : groupLines(module.id, stack);
-    const left = splits.filter((split) => split.owners.includes(module));
-    const filtered = left
-      .filter((split) => split.leaves === "filtered")
-      .map(({ kind }) => `kind is not ${kind}`);
-    // LikeC4 draws an end in another module as that module, which it brings in for a relation of an
-    // element of this module, and for one of the stack only when the `where` keeps no child of it.
-    // An element that the `where` leaves out is drawn as what it is in.
-    const bare =
-      module.containers.length === 0 &&
-      module.elements.every(({ kind }) =>
-        SPLIT_VIEWS.some((split) => split.kind === kind && split.leaves === "filtered"),
-      );
-    const touching = drawable.filter(({ source, target }) =>
-      [source.module, target.module].includes(module.id),
-    );
-    const box = (end: End) =>
-      end.module !== module.id
-        ? end.module
-        : SPLIT_VIEWS.some(({ kind }) => kind === end.kind)
-          ? end.scope
-          : fullId(end);
-    return {
-      head: `${name} of ${module.id}`,
-      graph: leafGraph(
-        [
-          module.id,
-          ...module.containers.map(({ id }) => `${module.id}.${id}`),
-          ...module.elements
-            .filter(({ kind }) => !SPLIT_KINDS.has(kind))
-            .map(({ id }) => `${module.id}.${id}`),
-          ...touching
-            .filter(
-              ({ source, target }) =>
-                bare || (source.module === module.id ? source : target).id !== undefined,
-            )
-            .flatMap(({ source, target }) => [source.module, target.module]),
-        ],
-        touching.map(({ source, target }) => [box(source), box(target)]),
-      ),
-      body: [
-        ...frames,
-        ...["*", ...module.scopes.slice(1).map((scope) => `${scope}.*`)].map((what) =>
-          filtered.length === 0
-            ? `include ${what}`
-            : `include ${what} where ${filtered.join(" and ")}`,
-        ),
-        ...(frames.length === 0 ? [] : [`exclude ${module.id}`]),
-        ...left
-          .filter((split) => split.leaves === "excluded")
-          .flatMap((split) => split.ofModule(module).map((what) => `exclude ${what}`)),
-        ...crossModule,
-      ],
-    };
-  };
-  // One stack: its module. Several: the modules and the relations between them, then each module.
   const views = [
     ...(several
       ? [
@@ -697,55 +899,19 @@ export function emit(
             ),
             body: ["include *", ...crossModule],
           },
-          ...modules.map((module) => moduleView(module.id, module)),
+          ...modules.map((module) => moduleView(module.id, module, splits, drawable, crossModule)),
         ]
-      : modules.map((module) => moduleView("index", module))),
-    ...splits.flatMap(({ owners, ...split }, index) =>
-      owners.length === 0
-        ? []
-        : [
-            {
-              head: several ? split.view : `${split.view} of ${(owners[0] as { id: string }).id}`,
-              graph: split.graph,
-              body: [
-                `title '${split.title}'`,
-                ...owners.flatMap((module) => {
-                  const includes = [
-                    ...split.ofModule(module).map((what) => `include ${what}`),
-                    ...split.kindAt.flatMap((end) =>
-                      module.scopes.map((scope) =>
-                        end === "source"
-                          ? `include ${scope}.* -> * where source.kind is ${split.kind}`
-                          : `include * -> ${scope}.* where target.kind is ${split.kind}`,
-                      ),
-                    ),
-                  ];
-                  return split.modules === "framed"
-                    ? [
-                        `group ${quote(module.title)} {`,
-                        ...includes.map((line) => `  ${line}`),
-                        "}",
-                      ]
-                    : includes;
-                }),
-                ...split.feeding,
-                ...splits.slice(0, index).flatMap((earlier) => earlier.claimed),
-                ...(split.hidesModules ? ["exclude * where kind is module"] : []),
-              ],
-            },
-          ],
+      : modules.map((module) => moduleView("index", module, splits, drawable, crossModule))),
+    ...splits.flatMap((split, index) =>
+      split.owners.length === 0 ? [] : [splitView(split, splits.slice(0, index), several)],
     ),
   ];
-  views.forEach(({ head, body, graph }, index) => {
-    if (index > 0) lines.push("");
-    lines.push(
-      `  view ${head} {`,
-      ...[...body, ...rankLines(graph), "autoLayout TopBottom 90 50"].map((line) => `    ${line}`),
-      "  }",
-    );
-  });
-  lines.push(...deployment.views, "}", "");
-  return { text: lines.join("\n"), warnings: deployment.warnings };
+  return views.flatMap(({ head, body, graph }, index) => [
+    ...(index > 0 ? [""] : []),
+    `  view ${head} {`,
+    ...[...body, ...rankLines(graph), "autoLayout TopBottom 90 50"].map((line) => `    ${line}`),
+    "  }",
+  ]);
 }
 
 /**
@@ -758,7 +924,6 @@ function deploymentLines(
   ends: ReadonlyMap<ConstructPath, End>,
   viewNames: ReadonlySet<string>,
 ) {
-  const mask = (path: string) => constructPath(maskAccountIds(path));
   const environments = new Map<
     string,
     { stagePath: ConstructPath | undefined; stacks: Placement[] }
@@ -814,7 +979,7 @@ function deploymentLines(
       const clash = (byRegion.get(undefined) ?? []).find(
         (stack) =>
           region !== undefined &&
-          (moduleOf.get(mask(stack.stackPath)) as { id: string }).id === toId(region),
+          (moduleOf.get(stack.stackPath) as { id: string }).id === toId(region),
       );
       if (clash !== undefined)
         throw new InputError(
@@ -828,19 +993,16 @@ function deploymentLines(
         model.push("", `    ${toId(region)} = region ${quote(region)} {`, "      #generated");
       }
       for (const stack of inRegion) {
-        const module = moduleOf.get(mask(stack.stackPath)) as { id: string; title: string };
+        const module = moduleOf.get(stack.stackPath) as { id: string; title: string };
         // `.*` draws every instance of the stack; `.**` draws only those with a relation in the
-        // view, and is all a stack gets whose id starts with _ and a digit, which LikeC4 cannot
-        // resolve after a dot.
-        if (!/^_[0-9]/.test(module.id)) {
-          const node = `${id}.${region === undefined ? "" : `${toId(region)}.`}${module.id}`;
-          nodes.push(node, `${node}.*`);
-        }
+        // view, and is all a stack gets that the view cannot name.
+        const node = `${id}.${region === undefined ? "" : `${toId(region)}.`}${module.id}`;
+        if (resolvable(node)) nodes.push(node, `${node}.*`);
         const instances = stack.elements
-          .map((path) => ends.get(mask(path)) as End & { id: string })
+          .map((path) => ends.get(path) as End & { id: string })
           .filter((end) => {
             placed.add(end.kind as ElementKind);
-            if (!/(?:^|\.)_[0-9]/.test(end.id)) return true;
+            if (resolvable(`${end.module}.${end.id}`)) return true;
             warnings.add(
               `Construct ${end.path} has the LikeC4 id ${end.id}, which instanceOf cannot reference, ` +
                 "so the deployment model leaves it out. Rename the construct so that its " +

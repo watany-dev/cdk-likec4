@@ -1,3 +1,4 @@
+import { byKey, compare } from "./compare.js";
 import { InputError } from "./errors.js";
 import { constructPath, isJsonObject } from "./ir.js";
 import { refAliases } from "./kms-alias.js";
@@ -153,7 +154,7 @@ function artifacts(manifest: Json, file: string): [string, JsonObject][] {
       id,
       expectObject(artifact, `${file} artifact ${id}`),
     ])
-    .sort(([a], [b]) => (a < b ? -1 : 1));
+    .sort(byKey);
 }
 
 /**
@@ -310,7 +311,7 @@ function walk(get: (file: string) => Json | undefined): Assembly | undefined {
   const treeJson = get(treeFile);
   const seen = new Set<string>();
   const stacks = layouts
-    .sort((a, b) => (a.layout.stackPath < b.layout.stackPath ? -1 : 1))
+    .sort((a, b) => compare(a.layout.stackPath, b.layout.stackPath))
     .map((located): StackInput => {
       const { layout } = located;
       const templates: StackTemplate[] = [];
@@ -388,7 +389,7 @@ function treeNode(value: Json | undefined, where: string): TreeNode {
     expectObject(node.children ?? {}, `tree.json children of ${path}`),
   )
     .map(([id, child]) => treeNode(child, `${path}/${id}`))
-    .sort((a, b) => (a.path < b.path ? -1 : 1));
+    .sort((a, b) => compare(a.path, b.path));
   return {
     id: expectString(node.id, `tree.json node ${where} id`),
     path,
@@ -434,7 +435,7 @@ export function parseTemplate(json: Json | undefined, file: string): Template {
           properties: isJsonObject(resource.Properties) ? resource.Properties : {},
         };
       })
-      .sort((a, b) => (a.logicalId < b.logicalId ? -1 : 1)),
+      .sort((a, b) => compare(a.logicalId, b.logicalId)),
   );
   return {
     resources: parsed,
@@ -451,7 +452,7 @@ export function parseTemplate(json: Json | undefined, file: string): Template {
         }),
     ],
     outputs: outputs.map(([key, output]) => [key, output.Value ?? null]),
-    nestedStacks: nestedStacks.sort(([a], [b]) => (a < b ? -1 : 1)),
+    nestedStacks: nestedStacks.sort(byKey),
     products: parsed
       .filter(({ type }) => type === "AWS::ServiceCatalog::CloudFormationProduct")
       .flatMap(({ logicalId, properties }) => {

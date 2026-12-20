@@ -3,9 +3,10 @@ import fc from "fast-check";
 import { describe, expect, inject, it } from "vite-plus/test";
 import { FIXTURE_NAMES } from "../fixtures/fixtures.js";
 import { loadAssembly } from "../src/cli/load.js";
+import { parseConfig } from "../src/core/index.js";
 import type { Json } from "../src/core/ir.js";
 import { explainViolations } from "./explain-contract.js";
-import { stagedAssembly } from "./helpers.js";
+import { multiStackAssembly, stagedAssembly } from "./helpers.js";
 import type { TestResource, TestStack } from "./helpers.js";
 
 const arn = (id: string): Json => ({ "Fn::GetAtt": [id, "Arn"] });
@@ -108,6 +109,72 @@ describe("explain invariants", () => {
           expect(explainViolations(input)).toEqual([]);
         },
       ),
+    );
+  });
+
+  it("INV-41: explain <masked path> finds the one module or element with that path, and fails naming all when paths differ only in account IDs", () => {
+    fc.assert(
+      fc.property(
+        fc.uniqueArray(fc.stringMatching(/^[0-9]{12}$/), { minLength: 1, maxLength: 3 }),
+        fc.subarray(UNIT_NAMES, { minLength: 1 }),
+        fc.constantFrom("", "Dev"),
+        (accounts, units, stage) => {
+          const queues = Object.fromEntries(
+            accounts.map((account) => [
+              `Q${account}`,
+              { type: "AWS::SQS::Queue", path: `Q${account}/Resource` },
+            ]),
+          );
+          const input = stagedAssembly({
+            [stage]: {
+              Shared: { resources: queues },
+              ...Object.fromEntries(
+                accounts.map((account) => [`Svc${account}`, stackOf({ units, nested: [] })]),
+              ),
+            },
+          });
+          const config = parseConfig(
+            {
+              rename: Object.fromEntries(
+                accounts.flatMap((account, i) => [
+                  [`Svc${account}`, `svc${i}`],
+                  [`Shared/Q${account}`, `q${i}`],
+                ]),
+              ),
+            },
+            "cdk-likec4.config.ts",
+          );
+          expect(explainViolations(input, config)).toEqual([]);
+        },
+      ),
+    );
+  });
+
+  it("INV-41: explain <module> lists the module's elements when one of them has the module's id", () => {
+    const stackArb = fc.record({
+      named: fc.boolean(),
+      others: fc.subarray(["Queue", "Topic"]),
+    });
+    fc.assert(
+      fc.property(fc.tuple(stackArb, stackArb), (choices) => {
+        const input = multiStackAssembly(
+          Object.fromEntries(
+            ["Api", "Data"].map((stack, k) => {
+              const { named, others } = choices[k] as (typeof choices)[number];
+              const ids = [...(named ? [stack] : []), ...others];
+              return [
+                stack,
+                {
+                  resources: Object.fromEntries(
+                    ids.map((id) => [id, { type: "AWS::SQS::Queue", path: `${id}/Resource` }]),
+                  ),
+                },
+              ];
+            }),
+          ),
+        );
+        expect(explainViolations(input)).toEqual([]);
+      }),
     );
   });
 });

@@ -1,13 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import { BUILD_THE_ARN, NAME_THE_RESOURCE } from "../src/core/infer-iam.js";
-import {
-  classify,
-  importKey,
-  inferIam,
-  kindFor,
-  outputKey,
-  referencedIds,
-} from "../src/core/infer-iam.js";
+import { classify, inferIam, kindFor } from "../src/core/infer-iam.js";
 import { generate } from "../src/core/index.js";
 import type { Json } from "../src/core/ir.js";
 import { assembly, foldOnly } from "./helpers.js";
@@ -101,51 +94,6 @@ describe("IAM action classification", () => {
   });
 });
 
-describe("referencedIds", () => {
-  it("adds the outputKey of a stack output read with either Fn::GetAtt form", () => {
-    expect(referencedIds({ "Fn::GetAtt": ["N", "Outputs.QArn"] })).toEqual([
-      "N",
-      outputKey("N", "QArn"),
-    ]);
-    expect(referencedIds({ "Fn::GetAtt": "N.Outputs.QArn" })).toEqual(["N", "N.Outputs.QArn"]);
-    expect(referencedIds({ "Fn::GetAtt": ["N", "OutputsX"] })).toEqual(["N"]);
-  });
-  it("reads Ref, both Fn::GetAtt forms, Fn::Join and Fn::Sub", () => {
-    expect(referencedIds({ Ref: "A" })).toEqual(["A"]);
-    expect(referencedIds({ "Fn::GetAtt": ["B", "Arn"] })).toEqual(["B"]);
-    expect(referencedIds({ "Fn::GetAtt": "C.Arn" })).toEqual(["C"]);
-    expect(referencedIds({ "Fn::GetAtt": "C" })).toEqual(["C"]);
-    // A crossRegionReferences reader attribute is its SSM path, read as an import of that name.
-    expect(referencedIds({ "Fn::GetAtt": ["Reader", "/cdk/exports/E/x"] })).toEqual([
-      importKey("/cdk/exports/E/x"),
-    ]);
-    expect(referencedIds({ "Fn::GetAtt": ["R", "cdk/exports/E/x"] })).toEqual(["R"]);
-    expect(referencedIds({ "Fn::GetAtt": ["R", 1] })).toEqual(["R"]);
-    expect(referencedIds({ "Fn::Join": ["", [{ "Fn::GetAtt": ["D", "Arn"] }, "/*"]] })).toEqual([
-      "D",
-    ]);
-    expect(
-      referencedIds({ "Fn::Sub": "arn:${AWS::Partition}:x:${E}/${F.Arn}/${!Literal}" }),
-    ).toEqual(["AWS::Partition", "E", "F"]);
-    expect(referencedIds({ "Fn::Sub": ["${G}/${Local}", { Local: { Ref: "H" } }] })).toEqual([
-      "G",
-      "H",
-    ]);
-    expect(referencedIds({ "Fn::Sub": [1, []] })).toEqual([]);
-    expect(referencedIds({ "Fn::Select": [0, [{ Ref: "I" }]], Ref: 3, "Fn::GetAtt": [1] })).toEqual(
-      ["I"],
-    );
-    expect(referencedIds(["*", 1, null, true])).toEqual([]);
-    expect(referencedIds(undefined)).toEqual([]);
-  });
-  it("names a literal Fn::ImportValue by a key no logical id can equal, and reads inside a computed one", () => {
-    expect(referencedIds({ "Fn::ImportValue": "Data:Arn" })).toEqual([importKey("Data:Arn")]);
-    expect(importKey("Data:Arn")).not.toMatch(/^[A-Za-z0-9]+$/);
-    expect(importKey("A")).not.toBe(importKey("B"));
-    expect(referencedIds({ "Fn::ImportValue": { "Fn::Sub": "${Env}-arn" } })).toEqual(["Env"]);
-  });
-});
-
 describe("IAM policy inference", () => {
   it("draws principal → target with kind, via, confidence and evidence", () => {
     expect(
@@ -154,6 +102,7 @@ describe("IAM policy inference", () => {
       triggers: [],
       cdkPipelines: [],
       unspecificWarnings: [],
+      bootstrapWarnings: [],
       edges: [
         {
           from: "Fn",
@@ -240,6 +189,24 @@ describe("IAM policy inference", () => {
       ],
     });
   });
+  it("lists an action once in the evidence whatever its case, as its first spelling in code-point order", () => {
+    const resources = base([
+      allow(["dynamodb:getitem", "dynamodb:PutItem"], arn("Table")),
+      allow(["dynamodb:GetItem", "dynamodb:GETITEM"], arn("Table")),
+      allow(["sqs:receivemessage", "sqs:ReceiveMessage"], arn("Queue")),
+    ]);
+    resources.Queue = { type: "AWS::SQS::Queue", path: "Queue/Resource" };
+    resources.Mapping = {
+      type: "AWS::Lambda::EventSourceMapping",
+      path: "Fn/SqsEventSource/Resource",
+      properties: { FunctionName: { Ref: "Fn" }, EventSourceArn: arn("Queue") },
+    };
+    const { edges, triggers } = infer(resources);
+    expect(edges.map((e) => e.evidence)).toEqual([
+      ["FnPolicy: dynamodb:GETITEM, dynamodb:PutItem"],
+    ]);
+    expect(triggers.map((e) => e.evidence)).toEqual([["FnPolicy: sqs:ReceiveMessage"]]);
+  });
   it("draws invoke between functions and uses for unclassified actions", () => {
     const resources = base([
       allow("lambda:InvokeFunction", [arn("Other"), { "Fn::Join": ["", [arn("Other"), ":*"]] }]),
@@ -260,6 +227,7 @@ describe("IAM policy inference", () => {
           allow(["xray:PutTraceSegments", "xray:PutTelemetryRecords"], "*"),
           allow(["xray:PutTraceSegments", "s3:GetObject"], "*"),
           allow("s3:GetObject", ["arn:aws:s3:::elsewhere/*", { Ref: "BootstrapVersion" }]),
+          allow("s3:GetObject", "arn:aws:s3:::cdk-q-assets-123456789012-us-east-1/*"),
         ]),
       ),
     ).toEqual({
@@ -268,6 +236,9 @@ describe("IAM policy inference", () => {
       unspecificWarnings: [
         'IAM policy FnPolicy: Resource "*" for xray:PutTraceSegments, xray:PutTelemetryRecords; ' +
           'no relation inferred. If the statement is for a resource in this stack, name that resource in Resource instead of "*".',
+      ],
+      bootstrapWarnings: [
+        `IAM policy FnPolicy: resource "arn:aws:s3:::cdk-q-assets-123456789012-us-east-1/*" is not in this stack; no relation inferred. ${BUILD_THE_ARN}`,
       ],
       edges: [],
       warnings: [
@@ -296,6 +267,7 @@ describe("IAM policy inference", () => {
       warnings: [],
       cdkPipelines: [],
       unspecificWarnings: [],
+      bootstrapWarnings: [],
     });
   });
   it("warns about NotAction and NotResource statements", () => {
@@ -321,7 +293,14 @@ describe("IAM policy inference", () => {
           allow([], "arn:aws:s3:::elsewhere/*"),
         ]),
       ),
-    ).toEqual({ edges: [], triggers: [], warnings: [], cdkPipelines: [], unspecificWarnings: [] });
+    ).toEqual({
+      edges: [],
+      triggers: [],
+      warnings: [],
+      cdkPipelines: [],
+      unspecificWarnings: [],
+      bootstrapWarnings: [],
+    });
   });
   it("skips null statements and actions that are not text", () => {
     const writes = { "Fn::If": ["Writes", "dynamodb:PutItem", { Ref: "AWS::NoValue" }] };
@@ -364,6 +343,7 @@ describe("IAM policy inference", () => {
       ],
       cdkPipelines: [],
       unspecificWarnings: [],
+      bootstrapWarnings: [],
     });
   });
   it("accepts a single statement object", () => {
@@ -496,6 +476,7 @@ describe("IAM policy inference", () => {
       triggers: [],
       cdkPipelines: [],
       unspecificWarnings: [],
+      bootstrapWarnings: [],
     });
     const referredTo = loose([{ Ref: "LooseRole" }]);
     referredTo.Param = {
@@ -525,6 +506,7 @@ describe("IAM policy inference", () => {
       warnings: [],
       cdkPipelines: [],
       unspecificWarnings: [],
+      bootstrapWarnings: [],
     });
   });
   it("does not warn about a policy held only by people and by roles nothing here acts with", () => {
@@ -646,6 +628,7 @@ describe("IAM policy inference", () => {
       triggers: [],
       cdkPipelines: [],
       unspecificWarnings: [],
+      bootstrapWarnings: [],
       edges: [
         edge("Bucket", "write", "ByRoles: s3:PutObject"),
         edge("Queue", "write", "FnRole/Inline: sqs:SendMessage"),

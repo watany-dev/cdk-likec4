@@ -5,7 +5,13 @@ import { describe, expect, it } from "vite-plus/test";
 import type { Json } from "../src/core/ir.js";
 import { generate } from "../src/core/index.js";
 import { PART_RULES } from "../src/core/registry.js";
-import { assembly, attachOnly, multiStackAssembly, nestedStackId } from "./helpers.js";
+import {
+  assembly,
+  attachOnly,
+  multiStackAssembly,
+  nestedStackId,
+  stagedAssembly,
+} from "./helpers.js";
 import type { TestResource } from "./helpers.js";
 import { relations } from "./relations.js";
 
@@ -270,6 +276,25 @@ describe("attach: accessories", () => {
         }),
       }),
     ).toEqual(["Fn"]);
+  });
+
+  it("draws an alias that names two keys → each key, and ignores what it names outside every element", () => {
+    const { uses } = attachOnly(
+      assembly({
+        A: at("AWS::KMS::Key", "A/Resource"),
+        B: at("AWS::KMS::Key", "B/Resource"),
+        Role: at("AWS::IAM::Role", "Role/Resource"),
+        Alias: at("AWS::KMS::Alias", "Alias/Resource", {
+          TargetKeyId: {
+            "Fn::If": ["Prod", arn("A"), { "Fn::If": ["Dev", arn("B"), arn("Role")] }],
+          },
+        }),
+      }),
+    );
+    expect(uses.map(({ from, to, evidence }) => ({ from, to, evidence }))).toEqual([
+      { from: "Alias", to: "A", evidence: ["Alias: AWS::KMS::Alias"] },
+      { from: "Alias", to: "B", evidence: ["Alias: AWS::KMS::Alias"] },
+    ]);
   });
 
   it("reads the property name inside a condition that wraps an object", () => {
@@ -583,9 +608,11 @@ describe("attach: shared security groups", () => {
         }),
       }),
     );
-    expect(uses.map(({ from, evidence }) => ({ from, evidence }))).toEqual([
-      { from: "Task", evidence: ["Rule: AWS::Events::Rule"] },
-      { from: "Web", evidence: ["Web: AWS::EC2::Instance"] },
+    expect(uses.map(({ from, to, evidence }) => ({ from, to, evidence }))).toEqual([
+      // The rule runs a task definition that no service owns, so the task stays and is drawn.
+      { from: "Nightly", to: "Task", evidence: ["Rule: AWS::Events::Rule"] },
+      { from: "Task", to: "AppSg", evidence: ["Rule: AWS::Events::Rule"] },
+      { from: "Web", to: "AppSg", evidence: ["Web: AWS::EC2::Instance"] },
     ]);
   });
 
@@ -951,6 +978,40 @@ describe("attach: parts that name their parent by id", () => {
   });
 });
 
+describe("attach: Bedrock, Kendra and Cognito parts", () => {
+  const att = (id: string, attribute: string): Json => ({ "Fn::GetAtt": [id, attribute] });
+
+  it("folds an agent alias, a data source, a Kendra data source and a user pool group, each beside its parent, into the parent", () => {
+    expect(
+      paths({
+        Agent: at("AWS::Bedrock::Agent", "Agent/Resource", {
+          AgentKnowledgeBases: [{ KnowledgeBaseId: att("Kb", "KnowledgeBaseId") }],
+        }),
+        Alias: at("AWS::Bedrock::AgentAlias", "AgentAlias", { AgentId: att("Agent", "AgentId") }),
+        Kb: at("AWS::Bedrock::KnowledgeBase", "KnowledgeBase/Resource"),
+        KbSource: at("AWS::Bedrock::DataSource", "DataSource", {
+          KnowledgeBaseId: att("Kb", "KnowledgeBaseId"),
+        }),
+        Index: at("AWS::Kendra::Index", "Index/Resource"),
+        IndexSource: at("AWS::Kendra::DataSource", "WebCrawler", { IndexId: att("Index", "Id") }),
+        Pool: at("AWS::Cognito::UserPool", "Auth/UserPool/Resource"),
+        Group: at("AWS::Cognito::UserPoolGroup", "Auth/AdminGroup", { UserPoolId: ref("Pool") }),
+      }),
+    ).toEqual(["Agent", "Auth/UserPool", "Index", "KnowledgeBase"]);
+  });
+
+  it("keeps an agent that names a knowledge base in a list item, as it is not a part of the knowledge base", () => {
+    expect(
+      paths({
+        Agent: at("AWS::Bedrock::Agent", "Agent", {
+          AgentKnowledgeBases: [{ KnowledgeBaseId: att("Kb", "KnowledgeBaseId") }],
+        }),
+        Kb: at("AWS::Bedrock::KnowledgeBase", "KnowledgeBase"),
+      }),
+    ).toEqual(["Agent", "KnowledgeBase"]);
+  });
+});
+
 describe("attach: FSx parts", () => {
   const ontap = (property: string, id: string) => ({ OntapConfiguration: { [property]: ref(id) } });
 
@@ -1310,6 +1371,40 @@ describe("attach: owners in another stack or a traffic swap", () => {
     ).toEqual(["A", "A/Lb", "B", "B/Service"]);
   });
 
+  it("counts an import as a user only where it resolves to exactly one export, nearest Stage first", () => {
+    const importer = {
+      resources: {
+        Other: at("AWS::ElasticLoadBalancingV2::LoadBalancer", "Other/Resource"),
+        Listener: at("AWS::ElasticLoadBalancingV2::Listener", "Other/Listener/Resource", {
+          LoadBalancerArn: ref("Other"),
+          DefaultActions: [{ Type: "fixed-response" }],
+        }),
+        Rule: at("AWS::ElasticLoadBalancingV2::ListenerRule", "Other/Rule/Resource", {
+          ListenerArn: ref("Listener"),
+          Actions: [{ Type: "forward", TargetGroupArn: imported("Tg") }],
+        }),
+      },
+    };
+    const owner = { resources: lbStack(), outputs: { TgArn: exported("Tg") } };
+    const twice = generate(multiStackAssembly({ A: owner, B: importer, C: owner }));
+    expect(twice.warnings.join("\n")).toContain("is not in this stack");
+    expect(elementsOf(twice.model)).toEqual(["A", "A/Lb", "B", "B/Other", "C", "C/Lb"]);
+    const staged = generate(stagedAssembly({ P: { A: owner, B: importer }, "": { C: owner } }));
+    // P, P/A and P/B are the deployment model's Stage and stacks.
+    expect(elementsOf(staged.model)).toEqual([
+      "A",
+      "A/Lb",
+      "A/Tg",
+      "B",
+      "B/Other",
+      "C",
+      "C/Lb",
+      "P",
+      "P/A",
+      "P/B",
+    ]);
+  });
+
   it("keeps a target group that CodeDeploy in another stack swaps", () => {
     const { model } = generate(
       multiStackAssembly({
@@ -1419,14 +1514,35 @@ describe("PART_RULES", () => {
   };
   const cdkL1TypesRequiring = (module: string, property: string) => {
     const lower = property.charAt(0).toLowerCase() + property.slice(1);
-    return cdkL1Source(module)
+    const source = cdkL1Source(module);
+    const validators = new Map(
+      source
+        .split("function ")
+        .slice(1)
+        .map((body) => [body.slice(0, body.indexOf("(")), body] as const),
+    );
+    // Required inside a configuration block, as FSx's `OntapConfiguration.VolumeId`, but not
+    // inside a list item, as the knowledge bases a Bedrock agent uses.
+    const requiresInBlock = (name: string, seen: ReadonlySet<string>): boolean => {
+      const body = validators.get(name) ?? "";
+      return (
+        body.includes(`propertyValidator("${lower}",cdk().requiredValidator)`) ||
+        [...body.matchAll(/propertyValidator\("\w+",(Cfn\w+PropertyValidator)\)/g)].some(
+          ([, block]) =>
+            !seen.has(block as string) &&
+            requiresInBlock(block as string, new Set([...seen, block as string])),
+        )
+      );
+    };
+    return source
       .split('CFN_RESOURCE_TYPE_NAME="')
       .slice(1)
       .filter(
         (part) =>
           part.includes(`requireProperty(props,"${lower}"`) ||
-          // Required inside a configuration block, as FSx's `OntapConfiguration.VolumeId`.
-          part.includes(`propertyValidator("${lower}",cdk().requiredValidator)`),
+          [...part.matchAll(/function (Cfn\w+PropsValidator)\(/g)].some(([, props]) =>
+            requiresInBlock(props as string, new Set()),
+          ),
       )
       .map((part) => part.slice(0, part.indexOf('"')));
   };

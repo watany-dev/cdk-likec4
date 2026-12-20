@@ -1,9 +1,11 @@
 import type { CfnResource, Template } from "./assembly.js";
+import { referencedIds } from "./cfn-values.js";
+import { byKey, compare } from "./compare.js";
 import { isJsonObject } from "./ir.js";
-import type { ConstructPath, Edge, EdgeKind, Json, JsonObject } from "./ir.js";
+import type { ConstructPath, Edge, EdgeKind, InferResult, Json, JsonObject } from "./ir.js";
 import type { NameLookup } from "./names.js";
 import { matches } from "./registry.js";
-import { hasNoResourceTypes, isWildcardArn } from "./unspecific.js";
+import { hasNoResourceTypes, isBootstrapAsset, isWildcardArn } from "./unspecific.js";
 
 type ActionClass = "read" | "write" | "publish" | "invoke";
 
@@ -76,7 +78,8 @@ export const NAME_THE_RESOURCE =
 export const BUILD_THE_ARN =
   "If it is in this stack, build the ARN from the resource (Ref or Fn::GetAtt, such as a construct's ARN attribute), or fix the name so that it matches the resource.";
 
-type SumUpOnRoles = "any" | "library" | "none";
+/** Where a warning goes: listed, summed up on any role or on library roles, or with the bootstrap ones. */
+type SumUpOnRoles = "any" | "library" | "none" | "bootstrap";
 
 interface Grant {
   readonly from: ConstructPath;
@@ -109,7 +112,26 @@ export function classify(action: string): readonly ActionClass[] {
 }
 
 export function kindFor(actions: Iterable<string>): EdgeKind {
-  const classes = new Set([...actions].flatMap(classify));
+  return kindOfClasses(new Set([...actions].flatMap(classify)));
+}
+
+const CLASSES_OF_KIND: Readonly<Partial<Record<EdgeKind, readonly ActionClass[]>>> = {
+  invoke: ["invoke"],
+  publish: ["publish"],
+  readwrite: ["read", "write"],
+  read: ["read"],
+  write: ["write"],
+};
+
+/**
+ * The kind of one IAM relation whose actions are those of both, the same as `kindFor` of all their
+ * actions: Stages that grant the same principal different actions on one target.
+ */
+export function joinKinds(a: EdgeKind, b: EdgeKind): EdgeKind {
+  return kindOfClasses(new Set([a, b].flatMap((kind) => CLASSES_OF_KIND[kind] ?? [])));
+}
+
+function kindOfClasses(classes: ReadonlySet<ActionClass>): EdgeKind {
   if (classes.has("invoke")) return "invoke";
   if (classes.has("publish")) return "publish";
   if (classes.has("read") && classes.has("write")) return "readwrite";
@@ -122,67 +144,11 @@ function list(value: Json | undefined): Json[] {
   return value === undefined ? [] : Array.isArray(value) ? value : [value];
 }
 
-/**
- * Reference to an export by name: `{"Fn::ImportValue": name}`, or a `crossRegionReferences` reader
- * attribute named by its SSM parameter path. The `:` keeps it apart from every logical id.
- */
-export function importKey(name: string): string {
-  return `Fn::ImportValue:${name}`;
-}
-
-/** The SSM parameter path prefix of every `crossRegionReferences` export, and so of every reader attribute. */
-const CROSS_REGION_EXPORT_PREFIX = "/cdk/exports/";
-
-/** Reference to `{"Fn::GetAtt": [logicalId, "Outputs.<output>"]}` of a nested stack. */
-export function outputKey(logicalId: string, output: string): string {
-  return `${logicalId}.Outputs.${output}`;
-}
-
-/**
- * The logical id of `Fn::GetAtt`, and the `outputKey` too for an `Outputs.<output>` attribute. A
- * cross-region reader attribute is its SSM parameter path, read as the `importKey` of that path.
- */
-function getAttIds(logicalId: string, attribute: Json | undefined): string[] {
-  if (typeof attribute !== "string") return [logicalId];
-  if (attribute.startsWith(CROSS_REGION_EXPORT_PREFIX)) return [importKey(attribute)];
-  return attribute.startsWith("Outputs.") ? [logicalId, `${logicalId}.${attribute}`] : [logicalId];
-}
-
-/**
- * Logical ids named by `Ref`, `Fn::GetAtt` and `${...}` in `Fn::Sub`, the `importKey` of each
- * literal `Fn::ImportValue` and each cross-region reader attribute, and the `outputKey` of each
- * `Fn::GetAtt` of a stack output, anywhere inside a value.
- */
-export function referencedIds(value: Json | undefined): string[] {
-  if (Array.isArray(value)) return value.flatMap(referencedIds);
-  if (!isJsonObject(value)) return [];
-  return Object.entries(value).flatMap(([key, inner]): string[] => {
-    if (key === "Ref" && typeof inner === "string") return [inner];
-    if (key === "Fn::ImportValue" && typeof inner === "string") return [importKey(inner)];
-    if (key === "Fn::GetAtt") {
-      if (typeof inner === "string") {
-        const dot = inner.indexOf(".");
-        return dot === -1 ? [inner] : getAttIds(inner.slice(0, dot), inner.slice(dot + 1));
-      }
-      if (Array.isArray(inner) && typeof inner[0] === "string")
-        return getAttIds(inner[0], inner[1]);
-    }
-    if (key === "Fn::Sub") {
-      const [text, variables] = Array.isArray(inner) ? inner : [inner];
-      const local = new Set(isJsonObject(variables) ? Object.keys(variables) : []);
-      const names = typeof text === "string" ? [...text.matchAll(/\$\{([^!}][^}.]*)/g)] : [];
-      return [
-        ...names.map((match) => match[1] as string).filter((name) => !local.has(name)),
-        ...referencedIds(variables),
-      ];
-    }
-    return referencedIds(inner);
-  });
-}
-
 interface PolicySource {
   readonly logicalId: string;
   readonly roles: readonly string[];
+  /** Roles of another template, named through a nested stack's Parameters or an import. */
+  readonly passed: readonly string[];
   readonly groupsAndUsers: readonly string[];
   readonly namesOutsideTemplate: boolean;
   readonly document: Json | undefined;
@@ -217,8 +183,10 @@ function policySources(
         ...(holdersByManagedPolicy.get(logicalId) ?? []),
       ]),
     ];
+    const own = new Set(resolve(properties.Roles));
     return {
       roles: holders.filter((id) => roleIds.has(id)),
+      passed: [...new Set(referencedIds(properties.Roles))].filter((id) => !own.has(id)),
       groupsAndUsers: holders.filter((id) => !roleIds.has(id)),
       namesOutsideTemplate: [properties.Roles, properties.Groups, properties.Users]
         .flatMap(list)
@@ -242,6 +210,7 @@ function policySources(
           .map((inline) => ({
             logicalId: `${resource.logicalId}/${typeof inline.PolicyName === "string" ? inline.PolicyName : "inline"}`,
             roles: [resource.logicalId],
+            passed: [],
             groupsAndUsers: [],
             namesOutsideTemplate: false,
             document: inline.PolicyDocument,
@@ -253,30 +222,78 @@ function policySources(
   });
 }
 
-export interface InferResult {
-  readonly edges: readonly Edge[];
-  readonly warnings: readonly string[];
-  /** Warnings about things no stack can hold; for --verbose, summed up in one line otherwise. */
-  readonly unlisted?: readonly string[];
-}
-
 export interface IamResult extends InferResult {
   /** Event-source relations, source → receiver, whose evidence is the grants their pollers use. */
   readonly triggers: readonly Edge[];
   readonly cdkPipelines: readonly (readonly [pipeline: ConstructPath, warning: string])[];
   readonly unspecificWarnings: readonly string[];
+  /** Warnings on ARNs of the bootstrap stack's asset bucket and repository, from `isBootstrapAsset`. */
+  readonly bootstrapWarnings: readonly string[];
 }
 
 /** The roles and policies of a template that a library construct creates, from `libraryIam`. */
 export interface LibraryIam {
   /** Roles whose construct a library construct (a jsii class such as `lambda.Function`) creates as its child. */
   readonly roles: ReadonlySet<string>;
-  /** Policies whose construct is the child of such a role (its `DefaultPolicy`) or of a library construct. */
+  /**
+   * User roles that a library construct's resource names in a role property (an AgentCore
+   * runtime's `RoleArn`): the construct adds its statements to their `DefaultPolicy`.
+   */
+  readonly passed: ReadonlySet<string>;
+  /**
+   * Policies whose construct is the child of such a role (its `DefaultPolicy`) or of a library
+   * construct.
+   */
   readonly policies: ReadonlySet<string>;
+}
+
+/** The logical ids that a resource's role properties (`*Role`, `*RoleArn`, `NESTED_ROLE_PROPERTIES`) refer to. */
+export function roleReferences({ type, properties }: CfnResource): string[] {
+  return [
+    ...Object.entries(properties)
+      .filter(([key]) => PRINCIPAL_PROPERTY.test(key))
+      .flatMap(([, value]) => referencedIds(value)),
+    ...referencedIds(NESTED_ROLE_PROPERTIES[type]?.(properties)),
+  ];
+}
+
+/**
+ * The elements that act with each role of the template: those of the resources that name it in a
+ * `*Role`/`*RoleArn` property, else the role's own element.
+ */
+export function principalsOfRoles(
+  template: Template,
+  absorbedBy: ReadonlyMap<string, ConstructPath>,
+): (role: string) => ConstructPath[] {
+  const ids = new Set(template.resources.map((resource) => resource.logicalId));
+  const usersByRole = new Map<string, string[]>();
+  for (const resource of template.resources) {
+    const { logicalId } = resource;
+    for (const role of new Set(roleReferences(resource).filter((id) => ids.has(id)))) {
+      const users = usersByRole.get(role) ?? [];
+      users.push(logicalId);
+      usersByRole.set(role, users);
+    }
+  }
+  return (role) => {
+    const users = (usersByRole.get(role) ?? [])
+      .map((user) => absorbedBy.get(user))
+      .filter((element) => element !== undefined);
+    const own = absorbedBy.get(role);
+    return users.length > 0 ? users : own === undefined ? [] : [own];
+  };
 }
 
 function newGrant(from: ConstructPath, to: ConstructPath): Grant {
   return { from, to, actionsByPolicy: new Map(), nameEvidence: new Set(), byRef: false };
+}
+
+// IAM action names ignore case: list each once, as its first spelling in code-point order.
+function listed(actions: ReadonlySet<string>): string {
+  const byName = new Map<string, string>();
+  for (const action of [...actions].sort())
+    if (!byName.has(action.toLowerCase())) byName.set(action.toLowerCase(), action);
+  return [...byName.values()].join(", ");
 }
 
 export function inferIam(
@@ -284,8 +301,9 @@ export function inferIam(
   absorbedBy: ReadonlyMap<string, ConstructPath>,
   hidden: ReadonlySet<string> = new Set(),
   pipelineByDefaultPolicy: ReadonlyMap<string, ConstructPath | undefined> = new Map(),
-  libraryIam: LibraryIam = { roles: new Set(), policies: new Set() },
+  libraryIam: LibraryIam = { roles: new Set(), passed: new Set(), policies: new Set() },
   named: NameLookup = () => undefined,
+  actors: ReadonlyMap<string, readonly ConstructPath[]> = new Map(),
 ): IamResult {
   const ids = new Set(template.resources.map((resource) => resource.logicalId));
   const resolve = (value: Json | undefined) =>
@@ -301,10 +319,10 @@ export function inferIam(
           .filter((id) => absorbedBy.get(id) === absorbedBy.get(logicalId)),
       ),
   );
-  const artifactStoreElements = new Set([...artifactStores].map((id) => absorbedBy.get(id)));
   const warnings: string[] = [];
   const cdkPipelines: (readonly [pipeline: ConstructPath, warning: string])[] = [];
   const unspecificWarnings: string[] = [];
+  const bootstrapWarnings: string[] = [];
   const grants = new Map<string, Grant>();
 
   const referredToOutsidePolicies = new Set([
@@ -315,27 +333,7 @@ export function inferIam(
       ),
     ...template.outputs.flatMap(([, value]) => referencedIds(value)),
   ]);
-  const usersByRole = new Map<string, string[]>();
-  for (const { logicalId, type, properties } of template.resources) {
-    const roles = [
-      ...Object.entries(properties)
-        .filter(([key]) => PRINCIPAL_PROPERTY.test(key))
-        .flatMap(([, value]) => resolve(value)),
-      ...resolve(NESTED_ROLE_PROPERTIES[type]?.(properties)),
-    ];
-    for (const role of new Set(roles)) {
-      const users = usersByRole.get(role) ?? [];
-      users.push(logicalId);
-      usersByRole.set(role, users);
-    }
-  }
-  const principalsOf = (role: string): ConstructPath[] => {
-    const users = (usersByRole.get(role) ?? [])
-      .map((user) => absorbedBy.get(user))
-      .filter((element) => element !== undefined);
-    const own = absorbedBy.get(role);
-    return users.length > 0 ? users : own === undefined ? [] : [own];
-  };
+  const principalsOf = principalsOfRoles(template, absorbedBy);
 
   const polls = template.resources.flatMap(({ type, properties }) => {
     const poller = POLLERS[type];
@@ -364,17 +362,26 @@ export function inferIam(
   for (const policy of policySources(template, resolve)) {
     const pipeline =
       policy.roles.length === 1 ? pipelineByDefaultPolicy.get(policy.logicalId) : undefined;
+    // A library construct writes no inline policy of a role it is passed.
     const fromLibrary =
       policy.roles.length > 0 &&
-      policy.roles.every((role) => libraryIam.roles.has(role)) &&
-      (policy.inline === true || libraryIam.policies.has(policy.logicalId));
+      (policy.inline === true
+        ? policy.roles.every((role) => libraryIam.roles.has(role))
+        : libraryIam.policies.has(policy.logicalId) &&
+          policy.roles.every((role) => libraryIam.roles.has(role) || libraryIam.passed.has(role)));
     const warn = (warning: string, sumUpOn: SumUpOnRoles = "none") => {
       if (pipeline !== undefined) cdkPipelines.push([pipeline, warning]);
+      else if (sumUpOn === "bootstrap") bootstrapWarnings.push(warning);
       else if (sumUpOn === "any" || (sumUpOn === "library" && fromLibrary))
         unspecificWarnings.push(warning);
       else warnings.push(warning);
     };
-    const principals = [...new Set(policy.roles.flatMap(principalsOf))];
+    const principals = [
+      ...new Set([
+        ...policy.roles.flatMap(principalsOf),
+        ...policy.passed.flatMap((id) => actors.get(id) ?? []),
+      ]),
+    ];
     if (principals.length === 0) {
       if (!heldOnlyOutsideTheDiagram(policy))
         warn(
@@ -412,11 +419,14 @@ export function inferIam(
           warn(
             `IAM policy ${policy.logicalId}: resource ${JSON.stringify(resource)} is not in this stack; no relation inferred. ` +
               BUILD_THE_ARN,
-            isWildcardArn(resource) ? "library" : "none",
+            isBootstrapAsset(resource) ? "bootstrap" : isWildcardArn(resource) ? "library" : "none",
           );
           continue;
         }
-        if (byName !== undefined && !artifactStoreElements.has(byName.element))
+        if (
+          byName !== undefined &&
+          !(byName.template === template && artifactStores.has(byName.logicalId))
+        )
           for (const from of principals.filter((principal) => principal !== byName.element)) {
             const key = JSON.stringify([from, byName.element]);
             const grant = grants.get(key) ?? newGrant(from, byName.element);
@@ -453,7 +463,7 @@ export function inferIam(
 
   const edges = [...grants.values()].map(
     ({ from, to, actionsByPolicy, nameEvidence, byRef }): Edge => {
-      const policies = [...actionsByPolicy].sort(([a], [b]) => (a < b ? -1 : 1));
+      const policies = [...actionsByPolicy].sort(byKey);
       return {
         from,
         to,
@@ -461,13 +471,13 @@ export function inferIam(
         via: "iam",
         confidence: byRef ? "high" : "medium",
         evidence: [
-          ...policies.map(([id, actions]) => `${id}: ${[...actions].sort().join(", ")}`),
+          ...policies.map(([id, actions]) => `${id}: ${listed(actions)}`),
           ...[...nameEvidence].sort(),
         ],
       };
     },
   );
-  edges.sort((a, b) => (a.from < b.from || (a.from === b.from && a.to < b.to) ? -1 : 1));
+  edges.sort((a, b) => compare(a.from, b.from) || compare(a.to, b.to));
   // Each joins the event source relation of its mapping, which sorts the evidence.
   const triggerEdges = [...triggers.values()].map(({ from, to, actionsByPolicy }): Edge => ({
     from,
@@ -475,9 +485,14 @@ export function inferIam(
     kind: "trigger",
     via: "event-source",
     confidence: "high",
-    evidence: [...actionsByPolicy].map(
-      ([id, actions]) => `${id}: ${[...actions].sort().join(", ")}`,
-    ),
+    evidence: [...actionsByPolicy].map(([id, actions]) => `${id}: ${listed(actions)}`),
   }));
-  return { edges, triggers: triggerEdges, warnings, cdkPipelines, unspecificWarnings };
+  return {
+    edges,
+    triggers: triggerEdges,
+    warnings,
+    cdkPipelines,
+    unspecificWarnings,
+    bootstrapWarnings,
+  };
 }

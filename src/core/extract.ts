@@ -1,7 +1,9 @@
 import type { StackInput, StackLayout, StackTemplate, Template, TreeNode } from "./assembly.js";
 import { customResourcesNamedByRef } from "./custom-resources.js";
+import { byKey, compare } from "./compare.js";
 import { InputError } from "./errors.js";
 import { constructPath } from "./ir.js";
+import { defaultLogicalId } from "./logical-id.js";
 import type { ConstructPath, Model, Node } from "./ir.js";
 
 interface Resource {
@@ -76,8 +78,27 @@ function nestedStackOf(tree: TreeNode, resourcePath: ConstructPath): TreeNode | 
   return node !== undefined && isNestedStack(node, parent as TreeNode) ? node : undefined;
 }
 
-export interface ScopedTemplate {
-  readonly file: string;
+/**
+ * The construct path of each leaf below `root` that tree.json gives no logical id, by the logical
+ * id CDK gives a CfnElement there by default. An id that two leaves share names neither: a
+ * construct that is no CfnElement can share an id with a resource that has an overridden one.
+ */
+function defaultLogicalIds(
+  root: TreeNode,
+  nodes: readonly TreeNode[],
+): (readonly [string, ConstructPath])[] {
+  const leaves = nodes
+    .filter((node) => node.logicalId === undefined && node.children.length === 0)
+    .map(
+      (node) =>
+        [defaultLogicalId(node.path.slice(root.path.length + 1).split("/")), node.path] as const,
+    );
+  const count = new Map<string, number>();
+  for (const [id] of leaves) count.set(id, (count.get(id) ?? 0) + 1);
+  return leaves.filter(([id]) => count.get(id) === 1);
+}
+
+export interface ScopedTemplate extends StackTemplate {
   /** The stack's construct for its own template, the NestedStack construct for a nested one. */
   readonly root: TreeNode;
   /** Construct path of every resource, by logical id. */
@@ -100,7 +121,8 @@ export function scopeTemplates(
       "Re-run `cdk synth` so that manifest.json and tree.json come from the same synthesis.",
     );
   const scoped = new Map<string, ScopedTemplate>();
-  for (const { file, template, parent, product } of templates) {
+  for (const each of templates) {
+    const { file, template, parent, product } = each;
     const root =
       product !== undefined
         ? findNode(stack, product)
@@ -118,11 +140,12 @@ export function scopeTemplates(
       );
     const nodes = scope(root);
     const inScope = new Set(nodes.map((node) => node.path));
-    const treePaths = new Map(
-      nodes.flatMap((node) =>
+    const treePaths = new Map([
+      ...defaultLogicalIds(root, nodes),
+      ...nodes.flatMap((node) =>
         node.logicalId === undefined ? [] : [[node.logicalId, node.path] as const],
       ),
-    );
+    ]);
     const paths = new Map<string, ConstructPath>();
     for (const declared of template.resources) {
       const path = declared.path ?? treePaths.get(declared.logicalId);
@@ -140,7 +163,7 @@ export function scopeTemplates(
         );
       paths.set(declared.logicalId, path);
     }
-    scoped.set(file, { file, root, paths });
+    scoped.set(file, { ...each, root, paths });
   }
   const stackRoots = new Set([...scoped.values()].map(({ root }) => root.path));
   const nestedBelow = (node: TreeNode): TreeNode[] =>
@@ -206,7 +229,7 @@ export function withProducts(
     ...new Map(
       products.flatMap(({ loads }) => (loads === undefined ? [] : [[loads.file, loads.template]])),
     ),
-  ].sort(([a], [b]) => (a < b ? -1 : 1));
+  ].sort(byKey);
   const owners = new Map<string, TreeNode>();
   for (const [file, template] of loaded) {
     const matching = productStacks.filter((node) => isCurrentTemplate(node, template));
@@ -222,7 +245,9 @@ export function withProducts(
   }
   const warnings = products.flatMap(({ declaredIn, logicalId, version, loads }) => {
     if (loads !== undefined && owners.has(loads.file)) return [];
-    const path = declared.get(declaredIn)?.get(logicalId) as ConstructPath;
+    const full = declared.get(declaredIn)?.get(logicalId) as ConstructPath;
+    // Without the Stage, like every other path the output shows, so Stages give one warning.
+    const path = layout.stagePath === undefined ? full : full.slice(layout.stagePath.length + 1);
     const reason =
       loads === undefined
         ? "it loads no template file of the assembly"
@@ -249,8 +274,9 @@ export function extract(
   layout: StackLayout,
   tree: TreeNode,
   templates: readonly StackTemplate[],
+  /** `scopeTemplates` of the same templates, or of templates these leave resources out of. */
+  scoped: readonly ScopedTemplate[] = scopeTemplates(layout, tree, templates),
 ): Model {
-  const scoped = scopeTemplates(layout, tree, templates);
   const stack = (scoped[0] as ScopedTemplate).root;
   const resources = new Map<ConstructPath, Resource>();
   const namedByRef = customResourcesNamedByRef(templates);
@@ -298,7 +324,7 @@ export function extract(
   return {
     schemaVersion: 1,
     stages: [layout.stagePath ?? "default"],
-    nodes: nodes.sort((a, b) => (a.id < b.id ? -1 : 1)),
+    nodes: nodes.sort((a, b) => compare(a.id, b.id)),
     edges: [],
   };
 }

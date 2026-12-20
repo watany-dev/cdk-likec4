@@ -1,7 +1,8 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 import { toId } from "../src/core/naming.js";
-import { explainIndexOf, generate } from "../src/core/index.js";
+import { explainIndexOf } from "../src/core/index.js";
+import { generate } from "./output-contract.js";
 import type { Json } from "../src/core/ir.js";
 import { multiStackAssembly } from "./helpers.js";
 import type { TestResource, TestStack, TestVersion } from "./helpers.js";

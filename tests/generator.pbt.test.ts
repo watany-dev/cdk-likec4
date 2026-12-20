@@ -12,9 +12,11 @@ import { InputError } from "../src/core/errors.js";
 import { inferEventPatterns, inferEvents } from "../src/core/infer-events.js";
 import { inferIntegrations } from "../src/core/infer-integrations.js";
 import { inferNetwork } from "../src/core/infer-network.js";
-import { inferIam, kindFor, POLLERS, referencedIds } from "../src/core/infer-iam.js";
+import { referencedIds } from "../src/core/cfn-values.js";
+import { inferIam, kindFor, POLLERS } from "../src/core/infer-iam.js";
 import { inferRefs } from "../src/core/infer-refs.js";
-import { explainIndexOf, generate } from "../src/core/index.js";
+import { explainIndexOf, maskAccountIds } from "../src/core/index.js";
+import { generate } from "./output-contract.js";
 import type { GenerateInput } from "../src/core/index.js";
 import { constructPath, isJsonObject } from "../src/core/ir.js";
 import {
@@ -88,6 +90,104 @@ describe("generator invariants", () => {
           files: shuffleKeys(input.files, seed) as GenerateInput["files"],
         };
         expect(generate(shuffled).model).toBe(golden);
+      }),
+    );
+  });
+
+  it("INV-6: an account ID in a construct id is masked everywhere, also where CDK appends the logical id hash", () => {
+    const assemblies = inject("assemblies");
+    const texts = new Map(
+      FIXTURE_NAMES.map((name) => [
+        name,
+        JSON.stringify(loadAssembly(join(assemblies, name)).files),
+      ]),
+    );
+    const idsOf = (text: string) =>
+      [
+        ...new Set(
+          [...text.matchAll(/"path":"([^"]+)"/g)]
+            .flatMap((match) => (match[1] as string).split("/"))
+            .filter((id) => /^[A-Za-z][A-Za-z0-9]*$/.test(id)),
+        ),
+      ].sort();
+    const input = fc
+      .constantFrom(...FIXTURE_NAMES)
+      .chain((name) =>
+        fc.tuple(fc.constant(name), fc.constantFrom(...idsOf(texts.get(name) as string))),
+      );
+    const account = fc.stringMatching(/^[1-9][0-9]{11}$/);
+    fc.assert(
+      fc.property(input, account, ([name, id], digits) => {
+        const text = texts.get(name) as string;
+        // CDK keeps the construct id in every logical id below it, followed by an 8-digit hex hash.
+        const files = JSON.parse(
+          text.replace(new RegExp(`(?<![A-Za-z0-9])${id}`, "g"), `${id}${digits}`),
+        ) as GenerateInput["files"];
+        let shown: string;
+        try {
+          const { model, warnings } = generate({ files });
+          shown = [model, ...warnings].join("\n");
+        } catch (error) {
+          if (!(error instanceof InputError)) throw error;
+          shown = error.message;
+        }
+        expect(shown).not.toContain(digits);
+      }),
+    );
+  });
+
+  it("INV-6: maskAccountIds hides every run of 12 digits and changes nothing but digits", () => {
+    const unit = fc.oneof(
+      { weight: 6, arbitrary: fc.constantFrom("0", "1", "9") },
+      { weight: 1, arbitrary: fc.constantFrom("a", "Z", "-", " ", "*", "/") },
+    );
+    const text = fc.string({ unit, maxLength: 40, size: "max" });
+    fc.assert(
+      fc.property(text, (raw) => {
+        const shown = maskAccountIds(raw);
+        expect(shown).not.toMatch(/[0-9]{12}/);
+        expect(shown).toHaveLength(raw.length);
+        for (let i = 0; i < raw.length; i++) {
+          const char = raw[i] as string;
+          if (/[0-9]/.test(char)) expect([char, "*"]).toContain(shown[i]);
+          else expect(shown[i]).toBe(char);
+        }
+        expect(maskAccountIds(shown)).toBe(shown);
+      }),
+    );
+  });
+
+  it("INV-6: an account ID next to other digits, or split by separators or construct ids, never reaches the output as 12 digits", () => {
+    const id = fc
+      .tuple(
+        fc.constantFrom("Acct", "S3", "Ec2", "Svc0"),
+        fc.stringMatching(/^[1-9][0-9]{11}$/),
+        fc.integer({ min: 0, max: 11 }),
+        fc.constantFrom("", "-", "_", ".", " "),
+        fc.constantFrom("", "1", "9Role"),
+      )
+      .map(([head, digits, at, sep, tail]) => ({
+        name: `${head}${digits.slice(0, at)}${sep}${digits.slice(at)}${tail}`,
+        // Separators keep the digits from being masked in the path, so the id drops them instead.
+        // Next to other digits, which 12 digits go is a choice, so compare only between letters.
+        // An id keeps `_`, so the digits around it never join.
+        without:
+          sep === "" || sep === "_" || /[0-9]$/.test(head) || /^[0-9]/.test(tail)
+            ? undefined
+            : `${head}${sep}${tail}`,
+      }));
+    const ids = (model: string) =>
+      [...model.matchAll(/^ *(\w+) = (?:module|queue) /gm)].map(([, i]) => i);
+    fc.assert(
+      fc.property(id, fc.boolean(), fc.boolean(), ({ name, without }, asStack, nestUnder) => {
+        const run = (each: string) => {
+          const path = nestUnder ? `Group/${each}/Resource` : `${each}/Resource`;
+          const queue = { Q: { type: "AWS::SQS::Queue", path: asStack ? "Q/Resource" : path } };
+          return generate(multiStackAssembly({ [asStack ? each : "S"]: { resources: queue } }));
+        };
+        const { model, warnings } = run(name);
+        expect([model, ...warnings].join("\n")).not.toMatch(/[0-9]{12}/);
+        if (without !== undefined) expect(ids(model)).toEqual(ids(run(without).model));
       }),
     );
   });
@@ -796,24 +896,86 @@ describe("generator invariants", () => {
     Logs: "AWS::S3::Bucket",
     T: "AWS::SNS::Topic",
   };
-  const namesOnlyStackResources = new Set(["canary", "dimension"]);
+  const namesOnlyStackResources = new Set(["canary", "dimension", "ssm"]);
+  /** Referrer shapes: the type, the table's kind, the property paths that may hold the reference. */
+  const REFERRERS = {
+    alarm: {
+      type: "AWS::CloudWatch::Alarm",
+      kind: "trigger",
+      paths: ["AlarmActions", "OKActions", "InsufficientDataActions"],
+      wrap: (value: Json): Json => [value],
+    },
+    db: {
+      type: "AWS::RDS::DBInstance",
+      kind: "uses",
+      paths: ["KmsKeyId", "PerformanceInsightsKMSKeyId", "MasterUserSecret.KmsKeyId"],
+    },
+    cluster: {
+      type: "AWS::RDS::DBCluster",
+      kind: "uses",
+      paths: ["KmsKeyId", "PerformanceInsightsKmsKeyId", "MasterUserSecret.KmsKeyId"],
+    },
+    queue: { type: "AWS::SQS::Queue", kind: "uses", paths: ["KmsMasterKeyId"] },
+    dlq: { type: "AWS::SQS::Queue", kind: "write", paths: ["RedrivePolicy.deadLetterTargetArn"] },
+    bucket: {
+      type: "AWS::S3::Bucket",
+      kind: "write",
+      paths: ["LoggingConfiguration.DestinationBucketName"],
+    },
+    chat: {
+      type: "AWS::Chatbot::SlackChannelConfiguration",
+      kind: "trigger",
+      paths: ["SnsTopicArns"],
+      wrap: (value: Json): Json => [value],
+    },
+    ssm: {
+      type: "AWS::SSM::Parameter",
+      kind: "uses",
+      paths: ["Value"],
+      extra: { Type: "String" },
+    },
+    described: {
+      type: "AWS::SSM::Parameter",
+      kind: undefined,
+      paths: ["Description"],
+      extra: { Type: "String", Value: "v1" },
+    },
+    dimension: {
+      type: "AWS::CloudWatch::Alarm",
+      kind: "monitor",
+      paths: ["Dimensions"],
+      wrap: (value: Json): Json => [{ Name: "Id", Value: value }],
+      extra: { Namespace: "AWS/X", MetricName: "Y" },
+    },
+    trail: { type: "AWS::CloudTrail::Trail", kind: "write", paths: ["S3BucketName"] },
+    service: { type: "AWS::ECS::Service", kind: "hosts", paths: ["Cluster"] },
+    canary: {
+      type: "AWS::Synthetics::Canary",
+      kind: "uses",
+      paths: ["RunConfig.EnvironmentVariables"],
+      wrap: (value: Json): Json => ({ TARGETHOST: value, MODE: "probe" }),
+    },
+  } satisfies Record<
+    string,
+    {
+      type: string;
+      kind: string | undefined;
+      paths: readonly string[];
+      wrap?: (value: Json) => Json;
+      extra?: Record<string, Json>;
+    }
+  >;
+  const nest = (path: string, value: Json): Record<string, Json> => {
+    const [head, ...rest] = path.split(".") as [string, ...string[]];
+    return { [head]: rest.length === 0 ? value : nest(rest.join("."), value) };
+  };
   const referrerArb = fc.record({
-    type: fc.constantFrom(
-      "alarm",
-      "queue",
-      "dlq",
-      "bucket",
-      "chat",
-      "ssm",
-      "canary",
-      "dimension",
-      "trail",
-      "service",
-    ),
+    type: fc.constantFrom(...(Object.keys(REFERRERS) as (keyof typeof REFERRERS)[])),
     target: fc.option(fc.constantFrom(...REF_TARGETS), { nil: undefined }),
+    held: fc.subarray([0, 1, 2], { minLength: 1 }),
   });
 
-  it("INV-20: listed property references point the owner of the relation → the other end with the table's kind, high confidence and evidence; canary environment variables with medium; unlisted ones make nothing", () => {
+  it("INV-20: listed property references point the owner of the relation → the other end with the table's kind, high confidence and evidence; canary environment variables with medium; unlisted ones make nothing; one outside the stack warns once for each property that holds it, by that property's name", () => {
     fc.assert(
       fc.property(fc.array(referrerArb, { maxLength: 6 }), (referrers) => {
         const resources: Record<string, TestResource> = {};
@@ -823,40 +985,27 @@ describe("generator invariants", () => {
           string,
           { kind: string; via: string; confidence: string; evidence: string[] }
         >();
-        let outside = 0;
-        referrers.forEach(({ type: shape, target }, g) => {
+        const expectedWarnings: string[] = [];
+        referrers.forEach(({ type: shape, target, held }, g) => {
           const id = `Ref${g}`;
           const value: Json =
             target === undefined ? "arn:aws:sns:us-east-1:123456789012:outside" : { Ref: target };
-          const shapes = {
-            alarm: ["AWS::CloudWatch::Alarm", { AlarmActions: [value] }, "trigger"],
-            queue: ["AWS::SQS::Queue", { KmsMasterKeyId: value }, "uses"],
-            dlq: ["AWS::SQS::Queue", { RedrivePolicy: { deadLetterTargetArn: value } }, "write"],
-            bucket: [
-              "AWS::S3::Bucket",
-              { LoggingConfiguration: { DestinationBucketName: value } },
-              "write",
-            ],
-            chat: ["AWS::Chatbot::SlackChannelConfiguration", { SnsTopicArns: [value] }, "trigger"],
-            ssm: ["AWS::SSM::Parameter", { Type: "String", Value: value }, undefined],
-            dimension: [
-              "AWS::CloudWatch::Alarm",
-              { Namespace: "AWS/X", MetricName: "Y", Dimensions: [{ Name: "Id", Value: value }] },
-              "monitor",
-            ],
-            trail: ["AWS::CloudTrail::Trail", { S3BucketName: value }, "write"],
-            service: ["AWS::ECS::Service", { Cluster: value }, "hosts"],
-            canary: [
-              "AWS::Synthetics::Canary",
-              { RunConfig: { EnvironmentVariables: { TARGETHOST: value, MODE: "probe" } } },
-              "uses",
-            ],
-          } satisfies Record<string, readonly [string, Record<string, Json>, string | undefined]>;
-          const [type, properties, kind] = shapes[shape];
+          const referrer: (typeof REFERRERS)[keyof typeof REFERRERS] = REFERRERS[shape];
+          const { type, kind, paths } = referrer;
+          const wrap = "wrap" in referrer ? referrer.wrap : (each: Json) => each;
+          const used = [...new Set(held.map((i) => paths[i % paths.length] as string))];
+          const properties = Object.assign(
+            { ...("extra" in referrer ? referrer.extra : {}) },
+            ...used.map((path) => nest(path, wrap(value))),
+          ) as Record<string, Json>;
           resources[id] = { type, path: `${id}/Resource`, properties };
           if (kind === undefined) return;
           if (target === undefined) {
-            if (!namesOnlyStackResources.has(shape)) outside++;
+            if (!namesOnlyStackResources.has(shape))
+              for (const path of used)
+                expectedWarnings.push(
+                  `Reference ${id} (${type}): ${path} is not in this stack; no relation inferred.`,
+                );
             return;
           }
           const [from, to] = shape === "chat" || shape === "service" ? [target, id] : [id, target];
@@ -874,15 +1023,15 @@ describe("generator invariants", () => {
           ),
         ).toEqual(expected);
         expect(edges).toHaveLength(expected.size);
-        expect(warnings).toHaveLength(outside);
-        for (const warning of warnings) expect(warning).not.toMatch(/arn:|\d{12}/);
+        expect([...warnings].sort()).toEqual(expectedWarnings.sort());
       }),
     );
   });
 
+  // CloudWatch allows "/" in both parts, so Trail + Root/Keys and Trail/Root + Keys must differ.
   const metricArb = fc.record({
-    namespace: fc.constantFrom("Trail", "Other", undefined),
-    name: fc.constantFrom("Root", "Keys"),
+    namespace: fc.constantFrom("Trail", "Trail/Root", "Other", undefined),
+    name: fc.constantFrom("Root", "Keys", "Root/Keys"),
   });
   const filterArb = fc.record({
     metrics: fc.array(metricArb, { minLength: 1, maxLength: 2 }),
@@ -895,23 +1044,28 @@ describe("generator invariants", () => {
       fc.property(
         fc.array(filterArb, { maxLength: 4 }),
         fc.array(alarmArb, { maxLength: 4 }),
-        fc.array(fc.constantFrom("G0", "G1", "G2"), { maxLength: 3 }),
-        (filters, alarms, trailGroups) => {
-          const literal = ({ namespace, name }: { namespace: string | undefined; name: string }) =>
-            namespace === undefined ? undefined : `${namespace}/${name}`;
+        // A trail in the nested stack Audit gets the parent's log group through its Parameters.
+        fc.array(fc.record({ group: fc.constantFrom("G0", "G1", "G2"), nested: fc.boolean() }), {
+          maxLength: 3,
+        }),
+        (filters, alarms, trails) => {
           const namespaceOf = (namespace: string | undefined): Json =>
             namespace ?? { "Fn::Join": ["", ["Tr", "ail"]] };
           const resources: Record<string, TestResource> = {};
+          const audit: Record<string, TestResource> = {};
           for (const group of ["G0", "G1", "G2"])
             resources[group] = { type: "AWS::Logs::LogGroup", path: `${group}/Resource` };
           const writers = new Map<string, string[]>();
-          trailGroups.forEach((group, t) => {
-            resources[`Trail${t}`] = {
+          trails.forEach(({ group, nested }, t) => {
+            const [into, logs, element]: [Record<string, TestResource>, Json, string] = nested
+              ? [audit, { Ref: `${group}Arn` }, `Audit/Trail${t}`]
+              : [resources, { "Fn::GetAtt": [group, "Arn"] }, `Trail${t}`];
+            into[`Trail${t}`] = {
               type: "AWS::CloudTrail::Trail",
               path: `Trail${t}/Resource`,
-              properties: { CloudWatchLogsLogGroupArn: { "Fn::GetAtt": [group, "Arn"] } },
+              properties: { CloudWatchLogsLogGroupArn: logs },
             };
-            writers.set(group, [...(writers.get(group) ?? []), `Trail${t}`]);
+            writers.set(group, [...(writers.get(group) ?? []), element]);
           });
           const expected = new Map<
             string,
@@ -950,8 +1104,12 @@ describe("generator invariants", () => {
             };
             filters.forEach(({ metrics }, f) => {
               const filter = `Filter${f}`;
-              const name = literal(metric);
-              if (name !== undefined && metrics.some((each) => literal(each) === name))
+              if (
+                metric.namespace !== undefined &&
+                metrics.some(
+                  (each) => each.namespace === metric.namespace && each.name === metric.name,
+                )
+              )
                 expected.set(`${toId(filter)}->${toId(id)}`, {
                   kind: "publish",
                   via: "metric",
@@ -960,7 +1118,28 @@ describe("generator invariants", () => {
                 });
             });
           });
-          const { model, warnings } = generate(assembly(resources));
+          const { model, warnings } = generate(
+            multiStackAssembly({
+              S: {
+                resources,
+                ...(Object.keys(audit).length === 0
+                  ? {}
+                  : {
+                      nested: {
+                        Audit: {
+                          parameters: Object.fromEntries(
+                            ["G0", "G1", "G2"].map((g) => [
+                              `${g}Arn`,
+                              { "Fn::GetAtt": [g, "Arn"] },
+                            ]),
+                          ),
+                          resources: audit,
+                        },
+                      },
+                    }),
+              },
+            }),
+          );
           const found = relations(model);
           expect(new Map(found.map(({ from, to, ...rest }) => [`${from}->${to}`, rest]))).toEqual(
             expected,
@@ -1247,8 +1426,21 @@ describe("generator invariants", () => {
       primary: fc.constantFrom("Resource", "Handler"),
       layer: fc.boolean(),
       pointer: fc.option(fc.constantFrom("rule", "grant"), { nil: undefined }),
+      // How the user's value names the handler: pseudo parameters are not resources (#182).
+      form: fc.constantFrom("getAtt", "join", "sub"),
     });
     const getAtt = (id: string): Json => ({ "Fn::GetAtt": [id, "Arn"] });
+    const named = (form: string, id: string): Json =>
+      form === "getAtt"
+        ? getAtt(id)
+        : form === "join"
+          ? {
+              "Fn::Join": [
+                ":",
+                ["arn", { Ref: "AWS::Partition" }, "lambda", { Ref: "AWS::Region" }, { Ref: id }],
+              ],
+            }
+          : { "Fn::Sub": `arn:\${AWS::Partition}:lambda:\${AWS::AccountId}:function:\${${id}}` };
     const policy = (path: string, role: string, to: string | Json[]): TestResource => ({
       type: "AWS::IAM::Policy",
       path,
@@ -1266,12 +1458,12 @@ describe("generator invariants", () => {
       },
     });
     const pointers = (
-      handlers: readonly { pointer: string | undefined }[],
-      targetsOf: (i: number) => Json[],
+      handlers: readonly { pointer: string | undefined; form: string }[],
+      targetsOf: (i: number, form: string) => Json[],
     ) =>
       Object.fromEntries(
-        handlers.flatMap(({ pointer }, i): [string, TestResource][] => {
-          const to = targetsOf(i);
+        handlers.flatMap(({ pointer, form }, i): [string, TestResource][] => {
+          const to = targetsOf(i, form);
           if (pointer === "rule")
             return [
               [
@@ -1307,7 +1499,10 @@ describe("generator invariants", () => {
               : { FnPolicy: policy("Fn/ServiceRole/DefaultPolicy/Resource", "FnRole", userGrant) }),
           };
           const withHandlers = (rename: (id: string, i: number) => string) => {
-            const resources = { ...user, ...pointers(handlers, (i) => [getAtt(`H${i}Fn`)]) };
+            const resources = {
+              ...user,
+              ...pointers(handlers, (i, form) => [named(form, `H${i}Fn`)]),
+            };
             handlers.forEach(({ id, target: to, userPolicy, primary, layer }, i) => {
               const at = rename(id, i);
               resources[`H${i}Fn`] = {
@@ -1361,7 +1556,7 @@ describe("generator invariants", () => {
 
   describe("INV-42", () => {
     const HANDLERS = [
-      `LogRetention${"0".repeat(32)}`,
+      "LogRetentionaae0aa3c5b4d4f87b02d85b201efdd8a",
       "Custom::S3AutoDeleteObjectsCustomResourceProvider",
       BUCKET_DEPLOYMENT_HANDLER,
     ] as const;
@@ -2119,7 +2314,7 @@ describe("generator invariants", () => {
       fc.record({
         name: fc.constantFrom(...names),
         stack: fc.constantFrom("S", "T"),
-        parents: fc.array(fc.constantFrom("G", "H"), { maxLength: 3 }),
+        parents: fc.array(fc.constantFrom("G", "H", "2G"), { maxLength: 3 }),
         type: fc.constantFrom(
           "AWS::S3::Bucket",
           "AWS::S3::Bucket",
@@ -2162,6 +2357,7 @@ describe("generator invariants", () => {
         { ...bucket("E", ["G"]), stack: "T", ref: "A" },
       ],
     ];
+    const digitFirst: [List] = [[bucket("A", ["2G"]), bucket("B", ["H"]), bucket("C", ["H"])]];
     await fc.assert(
       fc.asyncProperty(listArb, async (list) => {
         const stacks = [...new Set(list.map(({ stack }) => stack))].sort();
@@ -2220,6 +2416,20 @@ describe("generator invariants", () => {
             ]),
           ),
         );
+        const digitLed = ({ parents, name }: Resource) => /^[0-9]/.test(parents[0] ?? name);
+        const crossesDigitLed = list.some((resource) => {
+          const target = resource.ref === undefined ? undefined : byName(resource.ref);
+          return (
+            target !== undefined &&
+            target.stack !== resource.stack &&
+            property(resource) !== undefined &&
+            (digitLed(resource) || digitLed(target))
+          );
+        });
+        if (crossesDigitLed) {
+          expect(() => generate(input)).toThrow(InputError);
+          return;
+        }
         const { model: text } = generate(input);
         // The same file with every frame and the `exclude <module>` that goes with them taken out.
         const unframed: string[] = [];
@@ -2298,7 +2508,11 @@ describe("generator invariants", () => {
               });
               return titles;
             };
-            const anyFrame = shown.some((resource) => framesOf(resource).length > 0);
+            // LikeC4 does not resolve an id that starts with _ and a digit after a dot, which the
+            // `include` of a frame needs, so a view with an element whose path starts with a digit
+            // draws the module's box.
+            const referable = !shown.some(digitLed);
+            const anyFrame = referable && shown.some((resource) => framesOf(resource).length > 0);
             expect(nodes.has(own)).toBe(!anyFrame);
             for (const resource of shown) {
               const titles: string[] = [];
@@ -2322,7 +2536,7 @@ describe("generator invariants", () => {
           await plain.dispose();
         }
       }),
-      { numRuns, examples: [likeBleaEcsApp, oneConstructHoldsAll] },
+      { numRuns, examples: [likeBleaEcsApp, oneConstructHoldsAll, digitFirst] },
     );
   }, 120000);
 
@@ -2395,6 +2609,19 @@ describe("generator invariants", () => {
       type: shared ? "AWS::EC2::Instance" : "AWS::AutoScaling::ScalingPolicy",
       inside: undefined,
       refs: [shared ? { key: "SecurityGroups", to: 0 } : { key: "AutoScalingGroupName", to: 2 }],
+    },
+  ];
+  /** An alias that names two keys stays, and is drawn → each key. */
+  const aliasOfTwoKeys = [
+    { type: "AWS::KMS::Key", inside: undefined, refs: [{ key: "Other", to: 0 }] },
+    { type: "AWS::KMS::Key", inside: undefined, refs: [{ key: "Other", to: 1 }] },
+    {
+      type: "AWS::KMS::Alias",
+      inside: undefined,
+      refs: [
+        { key: "TargetKeyId", to: 0 },
+        { key: "TargetKeyId", to: 1 },
+      ],
     },
   ];
   const attachStackArb = fc.array(
@@ -2554,29 +2781,40 @@ describe("generator invariants", () => {
         expect(new Set(after.absorbedBy.values())).toEqual(
           new Set(after.elements.map((element) => element.path)),
         );
+        // A drawn accessory that stays: each user naming it → it, and it → each owner it names.
         const expected = ruled.flatMap(({ accessory, rule: found }) => {
           if (found.drawUsers !== true || ownerAfterAttach(accessory) !== accessory.path) return [];
-          const mine = new Set(idsOf(accessory.path));
+          const names = (from: string, to: string, keys: readonly string[] | undefined) =>
+            refs.some(
+              (ref) =>
+                keys?.includes(ref.key) === true &&
+                idsOf(from).includes(ref.from) &&
+                new Set(idsOf(to)).has(ref.to),
+            );
           const users = before.elements.filter(
+            (other) => other !== accessory && names(other.path, accessory.path, found.incoming),
+          );
+          const owners = before.elements.filter(
             (other) =>
               other !== accessory &&
-              refs.some(
-                (ref) =>
-                  found.incoming?.includes(ref.key) === true &&
-                  idsOf(other.path).includes(ref.from) &&
-                  mine.has(ref.to),
-              ),
+              isOwner(found, other) &&
+              names(accessory.path, other.path, found.outgoing),
           );
           return [
-            ...new Set(users.map((user) => `${ownerAfterAttach(user)} -> ${accessory.path}`)),
-          ].filter((edge) => !edge.startsWith(`${accessory.path} -> `));
+            ...new Set([
+              ...users.map((user) => `${ownerAfterAttach(user)} -> ${accessory.path}`),
+              ...owners.map((owner) => `${accessory.path} -> ${ownerAfterAttach(owner)}`),
+            ]),
+          ].filter((edge) => edge !== `${accessory.path} -> ${accessory.path}`);
         });
         expect(uses.map(({ from, to }) => `${from} -> ${to}`).sort()).toEqual(expected.sort());
         for (const edge of uses) {
           expect([edge.kind, edge.via, edge.confidence]).toEqual(["uses", "ref", "high"]);
           expect(edge.evidence.length).toBeGreaterThan(0);
-          // Evidence names the resource whose own properties reference the accessory.
-          const mine = new Set(idsOf(edge.to));
+          // Evidence names a resource of the `from` end whose own properties name the `to` end.
+          const mine = new Set(
+            [...after.absorbedBy].filter(([, owner]) => owner === edge.to).map(([id]) => id),
+          );
           for (const line of edge.evidence) {
             const [id, type] = line.split(": ");
             expect(type).toBe(typeOf(id as string));
@@ -2585,7 +2823,7 @@ describe("generator invariants", () => {
           }
         }
       }),
-      { examples: [[asgChain(false)], [asgChain(true)]] },
+      { examples: [[asgChain(false)], [asgChain(true)], [aliasOfTwoKeys]] },
     );
   });
   const sgRuleArb = fc.record({
@@ -2823,9 +3061,12 @@ describe("generator invariants", () => {
       users: fc.integer({ min: 0, max: 3 }),
       swap: fc.constantFrom("none" as const, "codedeploy" as const, "ecs" as const),
       elsewhere: fc.boolean(),
+      // Another stack U exports the same name: beside S (INV-16, the import names nothing) or
+      // outside the Stage of S and T (INV-21, the import still names S's export).
+      rival: fc.constantFrom("none" as const, "beside" as const, "outside" as const),
     });
     fc.assert(
-      fc.property(specArb, ({ family, users, swap, elsewhere }) => {
+      fc.property(specArb, ({ family, users, swap, elsewhere, rival }) => {
         const draw = (inside: boolean) => {
           const resources: Record<string, TestResource> = {
             Group: { type: family.accessory, path: inside ? "A/Group/Resource" : "Group/Resource" },
@@ -2833,21 +3074,31 @@ describe("generator invariants", () => {
           };
           for (const name of ["A", "B", "C"].slice(0, users))
             Object.assign(resources, family.user(name, ref("Group")));
+          const exportGroup = { Group: { Value: ref("Group"), Export: { Name: "S:Group" } } };
+          const stacks: Record<string, TestStack> = {
+            S: { resources, outputs: exportGroup },
+            T: {
+              resources: elsewhere ? family.user("D", { "Fn::ImportValue": "S:Group" }) : {},
+            },
+          };
+          const u: TestStack = {
+            resources: { Group: { type: family.accessory, path: "Group/Resource" } },
+            outputs: exportGroup,
+          };
           return generate(
-            multiStackAssembly({
-              S: {
-                resources,
-                outputs: { Group: { Value: ref("Group"), Export: { Name: "S:Group" } } },
-              },
-              T: {
-                resources: elsewhere ? family.user("D", { "Fn::ImportValue": "S:Group" }) : {},
-              },
-            }),
+            stagedAssembly(
+              rival === "none"
+                ? { "": stacks }
+                : rival === "beside"
+                  ? { "": { ...stacks, U: u } }
+                  : { P: stacks, "": { U: u } },
+            ),
           );
         };
         const swapped = swap !== "none" && family.accessory.includes("TargetGroup");
+        const imported = elsewhere && rival !== "beside";
         const beside = draw(false);
-        if (users === 1 && !swapped && !elsewhere) expect(beside).toEqual(draw(true));
+        if (users === 1 && !swapped && !imported) expect(beside).toEqual(draw(true));
         else expect(beside.model).toContain("cdkPath 'S/Group'");
       }),
     );

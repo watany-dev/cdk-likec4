@@ -5,7 +5,7 @@
 ## 目的・構成
 
 CDK の cloud assembly（`cdk.out`）から LikeC4 DSL を生成し、インフラ変更と図を同じ PR で同期させる CLI。
-仕様は `docs/spec.md`、フェーズと完了条件は同ファイルの「ロードマップ」。現在は **P1（MVP）**。版番号はフェーズに結びつけない（npm の 0.1.0・0.2.0・0.2.1・0.2.2 はどれも P1 の途中）。
+仕様は `docs/spec.md`、フェーズと完了条件は同ファイルの「ロードマップ」。現在は **P1（MVP）**。版番号はフェーズに結びつけない（npm の 0.1.0・0.2.0・0.2.1・0.2.2・0.2.3 はどれも P1 の途中）。
 Node 24 / npm / strict TypeScript / Vite+。単一 npm パッケージで始め、分割は P3 で再検討する。
 
 - 図のモデル部分の正本は CDK（cloud assembly）。人が書くのはビュー・説明文・外部システムと利用者だけ。
@@ -68,9 +68,9 @@ CI は `docs/ci.md` を参照。ローカル成功と GitHub Actions 実行を�
 bin/cdk-likec4.ts             CLI の薄い入口
 lib/                          build:cli の出力 (npm に載せる CLI、コミットしない)
 tsconfig.build.json           build:cli 用。bin と src だけを lib/ に出力
-src/core/                     I/O なしの生成器 (assembly 解析、CDK 内部リソースの除去と internals ビュー用の要素、IR、extract、fold、付属物の畳み込み、スタック間参照（crossRegionReferences を含む）の解決、IAM・イベントソース・統合設定・プロパティ参照・SG 規則・Canary の環境変数・メトリクスフィルタ・CodePipeline のデプロイ先の推論、設定ファイルのデータの検査と ID・タイトル・説明文の決定、論理モデル・デプロイモデル・ビューの emit)
+src/core/                     I/O なしの生成器 (assembly 解析、親フォルダの下で cloud assembly とみなすディレクトリの判定、CDK 内部リソースの除去と internals ビュー用の要素、IR、extract、fold、付属物の畳み込み、スタック間参照（crossRegionReferences を含む）の解決、IAM・イベントソース・統合設定・プロパティ参照・SG 規則・Canary の環境変数・メトリクスフィルタ・CodePipeline のデプロイ先の推論、設定ファイルのデータの検査と ID・タイトル・説明文の決定、論理モデル・デプロイモデル・ビューの emit)
 src/index.ts                  パッケージの入口。設定ファイル用の defineConfig
-src/cli/                      Loader (cdk.out と設定ファイルの読み込み)、model.c4 の読み書き、LikeC4 ワークスペースの検証、gen と check コマンド
+src/cli/                      Loader (cdk.out と設定ファイルの読み込み、親フォルダの下の cloud assembly の探索)、model.c4 の読み書き、LikeC4 ワークスペースの検証、gen と check コマンド
 fixtures/<name>/app.ts        環境に依存しないサンプル CDK app (インラインコード、lookup なし)
 fixtures/<name>/expected/     生成済み期待図 model.c4 (1 fixture = 1 LikeC4 workspace)
 fixtures/fixtures.ts          fixture 一覧と in-process synth
@@ -124,7 +124,10 @@ formal だけを独立で回すときは `cd formal && npm ci && npm test`。
 ## テストと検証の範囲
 
 ゴールデンテストは各 fixture を in-process で synth し、実際の Loader と生成器の出力を `expected/model.c4` と
-バイト単位で比べます。生成器の PBT は、JSON のキー順・リソース順を入れ替えても出力が変わらないこと、
+バイト単位で比べます。期待図は生成器の出力を写すだけなので、`tests/references.test.ts` が生成器とは独立に、
+各 fixture のテンプレートで要素どうしを指す `Ref`・`Fn::GetAtt`・`Fn::Sub` が、どちら向きかの関係になるか、
+VPC への配置か、同じファイルの `OPEN` に理由つきで載っているかを検査します。`OPEN` はまだ決めていない参照の一覧で、
+どの fixture も使わなくなった行はテストが落とします。生成器の PBT は、JSON のキー順・リソース順を入れ替えても出力が変わらないこと、
 補助型でないリソースがちょうど1つの葉要素に入ること、ID 衝突がエラーになること、関係がすべて根拠と確度を持ち
 IAM の関係は principal → 対象、イベントソースの関係はイベントを出す側 → 受け取る側を向き、受け取る側がポーリングに使うだけの IAM 許可が逆向きの関係にならないこと、GuardDuty・Security Hub を `source` に書いた既定のバスのルールへの関係が、スタックにイベントを出す型の要素がちょうど1つのときだけ確度 medium で出ること、統合設定の関係は振り分ける側 → 振り分け先を向くこと、プロパティ参照の関係は表に載ったプロパティからだけ作られること、
 スタックが2つ以上なら要素が自分のスタックの module にだけ入り、import（crossRegionReferences の読む側の属性も、SSM パラメータのパスを名前とする import として）がちょうど1つの export の要素にだけ解決されること、

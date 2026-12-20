@@ -1,5 +1,7 @@
 import type { CfnResource, Template, TreeNode } from "./assembly.js";
-import { POLICY_TYPES, PRINCIPAL_PROPERTY, referencedIds } from "./infer-iam.js";
+import { referencedIds } from "./cfn-values.js";
+import type { ScopedTemplate } from "./extract.js";
+import { POLICY_TYPES, PRINCIPAL_PROPERTY, roleReferences } from "./infer-iam.js";
 import type { LibraryIam } from "./infer-iam.js";
 import { NESTED_STACK_FQN, PRODUCT_STACK_FQN, STACK_FQN } from "./extract.js";
 import { constructPath } from "./ir.js";
@@ -22,10 +24,8 @@ function nodes(node: TreeNode): TreeNode[] {
   return [node, ...node.children.flatMap(nodes)];
 }
 
-function resourcePathOf(stack: TreeNode): (resource: CfnResource) => ConstructPath | undefined {
-  const treePaths = new Map(nodes(stack).map((node) => [node.logicalId, node.path]));
-  return (resource) => resource.path ?? treePaths.get(resource.logicalId);
-}
+/** A template's own construct and the construct path of each of its resources, from `scopeTemplates`. */
+export type TemplateScope = Pick<ScopedTemplate, "root" | "paths">;
 
 /** Why `hideInternal` hid a resource. */
 export type HideReason =
@@ -52,9 +52,8 @@ export interface HideOptions {
   readonly hiddenStacks?: ReadonlySet<string>;
 }
 
-/** `stack` is the template's own construct, the stack or the NestedStack, from `scopeTemplates`. */
 export function hideInternal(
-  stack: TreeNode,
+  { root: stack, paths }: TemplateScope,
   template: Template,
   { all = false, hiddenStacks = new Set() }: HideOptions = {},
 ): Hidden {
@@ -62,7 +61,6 @@ export function hideInternal(
     .filter((child) => isInternalConstruct(child.id, child.fqn))
     .map((child) => `${child.path}/`);
   const stackNodes = nodes(stack);
-  const pathOf = resourcePathOf(stack);
   const nested = new Set(template.nestedStacks.map(([logicalId]) => logicalId));
   const deploymentLayers = stackNodes
     .filter((node) => node.fqn !== undefined && BUCKET_DEPLOYMENT_FQNS.includes(node.fqn))
@@ -73,7 +71,7 @@ export function hideInternal(
     if (!hidden.has(resource.logicalId)) hidden.set(resource.logicalId, reason);
   };
   for (const resource of template.resources) {
-    const path = pathOf(resource);
+    const path = paths.get(resource.logicalId);
     if (all) {
       if (!nested.has(resource.logicalId))
         hideByFirstReason(resource, { rule: "internal-stack", stack: stack.path });
@@ -103,7 +101,7 @@ export function hideInternal(
         .get(used.logicalId)
         ?.filter(({ key, logicalId }) => property.test(key) || hiddenStacks.has(logicalId)) ?? [];
     // Deployments with the same settings share one handler, which loads only the first one's layer.
-    const path = pathOf(used) ?? "";
+    const path = paths.get(used.logicalId) ?? "";
     const unusedPartOfDeployment = deploymentLayers.some((prefix) => path.startsWith(prefix));
     if (
       (users.length > 0 || unusedPartOfDeployment) &&
@@ -149,7 +147,7 @@ export function hideInternal(
 const ROLE_FQN = "aws-cdk-lib.aws_iam.Role";
 
 export function pipelineByDefaultPolicy(
-  stack: TreeNode,
+  { root: stack, paths }: TemplateScope,
   template: Template,
 ): ReadonlyMap<string, ConstructPath | undefined> {
   const pipelineOf = new Map<ConstructPath | undefined, ConstructPath>();
@@ -160,9 +158,8 @@ export function pipelineByDefaultPolicy(
       if (role.fqn === ROLE_FQN && rules.some((rule) => rule.test(below)))
         pipelineOf.set(constructPath(`${role.path}/DefaultPolicy/Resource`), pipeline.path);
     }
-  const pathOf = resourcePathOf(stack);
   return new Map(
-    template.resources.map((resource) => [resource.logicalId, pipelineOf.get(pathOf(resource))]),
+    template.resources.map(({ logicalId }) => [logicalId, pipelineOf.get(paths.get(logicalId))]),
   );
 }
 
@@ -183,11 +180,12 @@ const POLICY_FQNS: readonly string[] = [
 ];
 
 /**
- * The IAM roles and policies of a template that a library construct creates, by construct path and
- * fqn: user code puts its own constructs into an app, a stage, a stack, or a plain `Construct`.
- * `stack` is the template's own construct, as for `hideInternal`.
+ * The IAM roles and policies of a template that a library construct creates or writes to, by
+ * construct path and fqn: user code puts its own constructs into an app, a stage, a stack, or a
+ * plain `Construct`. A user's role that a library construct's resource names in a role property
+ * is passed to that construct, which adds its statements to the role's `DefaultPolicy`.
  */
-export function libraryIam(stack: TreeNode, template: Template): LibraryIam {
+export function libraryIam({ root: stack, paths }: TemplateScope, template: Template): LibraryIam {
   const parentOf = new Map<ConstructPath, TreeNode>();
   for (const node of nodes(stack))
     for (const child of node.children) parentOf.set(child.path, node);
@@ -195,21 +193,27 @@ export function libraryIam(stack: TreeNode, template: Template): LibraryIam {
     node?.fqn !== undefined && !APP_SCOPE_FQNS.includes(node.fqn);
   const libraryRole = (node: TreeNode | undefined) =>
     node?.fqn === ROLE_FQN && isLibrary(parentOf.get(node.path));
-  const pathOf = resourcePathOf(stack);
+  const constructOf = (logicalId: string) => {
+    const path = paths.get(logicalId);
+    return path === undefined ? undefined : parentOf.get(path);
+  };
   const roles = new Set<string>();
-  const policies = new Set<string>();
+  const passed = new Set<string>();
   for (const resource of template.resources) {
-    const path = pathOf(resource);
-    const construct = path === undefined ? undefined : parentOf.get(path);
-    if (construct === undefined) continue;
+    const construct = constructOf(resource.logicalId);
     if (libraryRole(construct)) roles.add(resource.logicalId);
-    const owner = parentOf.get(construct.path);
-    if (
-      construct.fqn !== undefined &&
-      POLICY_FQNS.includes(construct.fqn) &&
-      (owner?.fqn === ROLE_FQN ? libraryRole(owner) : isLibrary(owner))
-    )
-      policies.add(resource.logicalId);
+    else if (isLibrary(construct))
+      for (const id of roleReferences(resource))
+        if (constructOf(id)?.fqn === ROLE_FQN && !libraryRole(constructOf(id))) passed.add(id);
   }
-  return { roles, policies };
+  const passedRoles = new Set([...passed].map((id) => constructOf(id)));
+  const policies = new Set<string>();
+  for (const { logicalId } of template.resources) {
+    const construct = constructOf(logicalId);
+    if (construct?.fqn === undefined || !POLICY_FQNS.includes(construct.fqn)) continue;
+    const owner = parentOf.get(construct.path);
+    if (owner?.fqn === ROLE_FQN ? libraryRole(owner) || passedRoles.has(owner) : isLibrary(owner))
+      policies.add(logicalId);
+  }
+  return { roles, passed, policies };
 }

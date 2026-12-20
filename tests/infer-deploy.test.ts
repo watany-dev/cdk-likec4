@@ -231,6 +231,25 @@ describe("deploy relations", () => {
       await likec4.dispose();
     }
   });
+  it("draws the pipeline of a Stack inside a Stack deploying its parent, which is another module", async () => {
+    const { model } = generate(
+      stagedAssembly({
+        "": {
+          Parent: { ...queue, fqns: { Child: "aws-cdk-lib.Stack" } },
+          "Parent/Child": deploying("Parent.template.json"),
+          "Parent/Own": deploying("Parent/Own.template.json"),
+        },
+      }),
+    );
+    expect(model).toContain("  child = module 'Child' {");
+    expect(arrows(model)).toEqual(["  child.p -[deploy]-> parent {"]);
+    const likec4 = await LikeC4.fromSource(model);
+    try {
+      expect(likec4.getErrors()).toEqual([]);
+    } finally {
+      await likec4.dispose();
+    }
+  });
   it("joins the evidence of two pipelines in one element", () => {
     const deploys = (stage: string) => ({
       Stages: [action(stage, { TemplatePath: "Out::assembly-Dev/App.template.json" })],
@@ -439,6 +458,28 @@ describe("pipeline action relations", () => {
       ].join("\n"),
     );
   });
+  it.each([
+    ["before", (deploy: Json, test: Json) => [deploy, test]],
+    ["after", (deploy: Json, test: Json) => [test, deploy]],
+  ])(
+    "draws deploy with only the deploy action's evidence when a CodeBuild action %s it names the same element",
+    (_, order) => {
+      const { model } = modelOf(
+        order(
+          act("Deploy", "S3", { BucketName: { Ref: "Site" } }),
+          act("Test", "CodeBuild", { ProjectName: { Ref: "SiteTests" } }),
+        ),
+        { SiteTests: { type: "AWS::CodeBuild::Project", path: "Site/Tests/Resource" } },
+      );
+      expect(fromPipeline(model)).toEqual(["p -[deploy]-> site {"]);
+      expect(model).toContain(
+        ["        evidence 'P: AWS::CodePipeline::Pipeline S3 BucketName'", "      }"].join("\n"),
+      );
+      expect(model).not.toContain(
+        "evidence 'P: AWS::CodePipeline::Pipeline CodeBuild ProjectName'",
+      );
+    },
+  );
   const writer = (role: string, ...resources: Json[]): Record<string, TestResource> => ({
     [role]: { type: "AWS::IAM::Role", path: `Build/Role/Resource` },
     [`${role}Policy`]: {

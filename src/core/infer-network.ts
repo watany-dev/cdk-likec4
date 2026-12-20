@@ -1,9 +1,8 @@
 import type { Template } from "./assembly.js";
 import { at, inferFromEnds, self } from "./infer-ends.js";
 import type { End, Ends } from "./infer-ends.js";
-import { referencedIds } from "./infer-iam.js";
-import type { InferResult } from "./infer-iam.js";
-import type { ConstructPath } from "./ir.js";
+import { referencedIds } from "./cfn-values.js";
+import type { ConstructPath, InferResult } from "./ir.js";
 
 const SECURITY_GROUP = "AWS::EC2::SecurityGroup";
 /** A nested stack names its output with `Fn::GetAtt`; the output's own key resolves the group. */
@@ -25,8 +24,7 @@ export function inferNetwork(
 ): InferResult {
   const types = new Map(template.resources.map((r) => [r.logicalId, r.type]));
   const groupValuesOnly = (end: End): End => ({
-    name: end.name,
-    values: end.values.filter((value) =>
+    values: end.values.filter(({ value }) =>
       referencedIds(value).every((id) => {
         const type = types.get(id);
         return type === undefined || MAY_NAME_GROUP.has(type);

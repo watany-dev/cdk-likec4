@@ -1,7 +1,7 @@
 import { byKey } from "./compare.js";
 import { InputError } from "./errors.js";
 import type { Edge } from "./ir.js";
-import { RESERVED_IDS } from "./naming.js";
+import { CONTROL_CHARACTERS, RESERVED_IDS } from "./naming.js";
 import { keyLines } from "./nearest.js";
 
 export type Confidence = Edge["confidence"];
@@ -49,7 +49,11 @@ export const DEFAULT_CONFIG: Config = {
 const KEYS = ["rename", "title", "describe", "relations"] as const;
 const UNSUPPORTED_SPEC_KEYS = ["assembly", "out", "stages", "fold", "kinds", "maskAccountId"];
 const RELATIONS_KEYS = ["minConfidence"];
-const RENAME = /^(?:([A-Za-z_][A-Za-z0-9_]*)\.)?([A-Za-z_][A-Za-z0-9_]*)$/;
+// LikeC4's IdTerminal reads _ before a digit too, but not after a dot, so a relation from another
+// module or an instanceOf could not reference such an id: a letter, or _ before a letter, then letters,
+// digits and _.
+const ID = "(?:[A-Za-z]|_+[A-Za-z])[A-Za-z0-9_]*";
+const RENAME = new RegExp(`^(?:(${ID})\\.)?(${ID})$`);
 
 function what(value: unknown): string {
   if (value === null) return "null";
@@ -98,13 +102,29 @@ function strings(file: string, key: string, value: unknown): Map<string, string>
   return new Map(entries as [string, string][]);
 }
 
+/** Title or description text: LikeC4 drops one that is blank once control characters are spaces. */
+function texts(file: string, key: string, value: unknown): Map<string, string> {
+  const map = strings(file, key, value);
+  const blank = [...map]
+    .filter(([, text]) => text.replace(CONTROL_CHARACTERS, " ").trim() === "")
+    .map(([name]) => JSON.stringify(name))
+    .sort();
+  if (blank.length > 0)
+    throw new InputError(
+      `${file} sets ${key} ${blank.join(", ")} to a blank string, which LikeC4 does not show.`,
+      `Give each key of ${key} text with a visible character, or leave the key out.`,
+    );
+  return map;
+}
+
 function parseRename(file: string, key: string, value: string): Rename {
   const match = RENAME.exec(value);
   if (match === null)
     throw new InputError(
-      `${file} renames ${JSON.stringify(key)} to ${JSON.stringify(value)}, which is no LikeC4 id.`,
-      "Give an id of letters, digits and _ that does not start with a digit, or <module>.<id> " +
-        "for an element.",
+      `${file} renames ${JSON.stringify(key)} to ${JSON.stringify(value)}, which is no LikeC4 id ` +
+        "that relations and instanceOf can reference.",
+      "Give an id of letters, digits and _ that starts with a letter, or with _ before a letter, " +
+        "or <module>.<id> for an element.",
     );
   const module = match[1];
   const id = match[2] as string;
@@ -162,8 +182,8 @@ export function parseConfig(value: unknown, file: string): Config {
         .sort(byKey)
         .map(([key, to]) => [key, parseRename(file, key, to)]),
     ),
-    title: strings(file, "title", value.title),
-    describe: strings(file, "describe", value.describe),
+    title: texts(file, "title", value.title),
+    describe: texts(file, "describe", value.describe),
     minConfidence: parseMinConfidence(file, value.relations),
   };
 }

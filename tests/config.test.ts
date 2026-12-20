@@ -102,6 +102,14 @@ describe("parseConfig", () => {
     );
   });
 
+  it("rejects a title or description that LikeC4 would not show", () => {
+    expect(failure({ title: { "s.q": "", s: "ok", t: " \u0085\t" } })).toBe(
+      `${FILE} sets title "s.q", "t" to a blank string, which LikeC4 does not show.\n` +
+        "Fix: Give each key of title text with a visible character, or leave the key out.",
+    );
+    expect(failure({ describe: { s: "  " } })).toMatch(/sets describe "s" to a blank string/);
+  });
+
   it("rejects sections that are not objects of strings", () => {
     expect(failure({ title: "x" })).toBe(
       `${FILE} sets title to a string.\n` +
@@ -131,17 +139,34 @@ describe("parseConfig", () => {
   });
 
   it("rejects a rename to something that is no LikeC4 id, or to a LikeC4 keyword", () => {
-    for (const to of ["", "1st", "a-b", "a.b.c", ".a", "a.", "a b", "a.1"])
+    for (const to of [
+      "",
+      "1st",
+      "a-b",
+      "a.b.c",
+      ".a",
+      "a.",
+      "a b",
+      "a.1",
+      "_",
+      "__",
+      "s._",
+      "_.a",
+      "_1q",
+      "s.__1",
+    ])
       expect(failure({ rename: { "S/A": to } })).toBe(
-        `${FILE} renames "S/A" to ${JSON.stringify(to)}, which is no LikeC4 id.\n` +
-          "Fix: Give an id of letters, digits and _ that does not start with a digit, or " +
-          "<module>.<id> for an element.",
+        `${FILE} renames "S/A" to ${JSON.stringify(to)}, which is no LikeC4 id that relations ` +
+          "and instanceOf can reference.\n" +
+          "Fix: Give an id of letters, digits and _ that starts with a letter, or with _ before " +
+          "a letter, or <module>.<id> for an element.",
       );
     expect(failure({ rename: { "S/A": "s.title" } })).toBe(
       `${FILE} renames "S/A" to "s.title", but LikeC4 reserves title.\n` +
         "Fix: Choose another id; LikeC4 does not accept its keywords as ids.",
     );
     expect(failure({ rename: { S: "view" } })).toMatch(/LikeC4 reserves view\./);
+    expect(failure({ rename: { S: "TopBottom" } })).toMatch(/LikeC4 reserves TopBottom\./);
     for (const rename of [
       { "S/B": "1b", "S/A": "a-b" },
       { "S/A": "a-b", "S/B": "1b" },

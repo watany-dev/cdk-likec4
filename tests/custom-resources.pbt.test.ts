@@ -1,6 +1,6 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
-import { generate } from "../src/core/index.js";
+import { generate } from "./output-contract.js";
 import type { Json } from "../src/core/ir.js";
 import { multiStackAssembly, withoutInternals } from "./helpers.js";
 import type { TestResource } from "./helpers.js";
@@ -9,7 +9,11 @@ const WRITES: readonly (readonly [value: Json, byRef: boolean])[] = [
   [{ Ref: "C" }, true],
   [[{ "Fn::Join": [":", ["x", { Ref: "C" }]] }], true],
   [{ "Fn::GetAtt": ["C", "Arn"] }, false],
+  [{ "Fn::Sub": "${C}-q" }, true],
+  [{ "Fn::Sub": ["${X}", { X: { Ref: "C" } }] }, true],
   [{ "Fn::Sub": "${C.Arn}" }, false],
+  [{ "Fn::Sub": "${!C}" }, false],
+  [{ "Fn::Sub": ["${C}", { C: "x" }] }, false],
   ["C", false],
 ];
 

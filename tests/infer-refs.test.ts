@@ -485,13 +485,30 @@ describe("property reference inference", () => {
     expect(warnings).toEqual([]);
   });
 
-  it("ignores properties that the table does not list, such as an SSM parameter's value", () => {
+  it("points an SSM parameter to the element its value names, and stays quiet on anything else", () => {
+    const parameter = (path: string, value: Json): TestResource => ({
+      type: "AWS::SSM::Parameter",
+      path,
+      properties: { Type: "String", Value: value },
+    });
+    const { edges, warnings } = infer({
+      Data: bucket("Data/Resource"),
+      Name: parameter("Name/Resource", { Ref: "Data" }),
+      Role: { type: "AWS::IAM::Role", path: "Role/Resource" },
+      RoleArn: parameter("RoleArn/Resource", arn("Role")),
+      Literal: parameter("Literal/Resource", "v1"),
+    });
+    expect(edges).toEqual([ref("uses", "Name", "Data", "Name: AWS::SSM::Parameter")]);
+    expect(warnings).toEqual([]);
+  });
+
+  it("ignores properties that the table does not list, such as a parameter's description", () => {
     const { edges, warnings } = infer({
       Data: bucket("Data/Resource"),
       Name: {
         type: "AWS::SSM::Parameter",
         path: "Name/Resource",
-        properties: { Type: "String", Value: { Ref: "Data" } },
+        properties: { Type: "String", Value: "v1", Description: { Ref: "Data" } },
       },
     });
     expect(edges).toEqual([]);
@@ -563,6 +580,74 @@ describe("property reference inference", () => {
     expect(unlisted).toEqual([]);
     expect(warnings).toEqual([
       "Reference Jobs (AWS::Lambda::Function): KmsKeyArn is not in this stack; no relation inferred.",
+    ]);
+  });
+
+  it("names the property that holds the reference outside the stack, not the first one listed", () => {
+    const external = "arn:aws:sns:us-east-1:123456789012:ext";
+    const { warnings } = infer({
+      Alarm: {
+        type: "AWS::CloudWatch::Alarm",
+        path: "Alarm/Resource",
+        properties: { OKActions: [external] },
+      },
+      Db: {
+        type: "AWS::RDS::DBInstance",
+        path: "Db/Resource",
+        properties: { PerformanceInsightsKMSKeyId: "arn:aws:kms:us-east-1:123456789012:key/abc" },
+      },
+    });
+    expect(warnings).toEqual([
+      "Reference Alarm (AWS::CloudWatch::Alarm): OKActions is not in this stack; no relation inferred.",
+      "Reference Db (AWS::RDS::DBInstance): PerformanceInsightsKMSKeyId is not in this stack; no relation inferred.",
+    ]);
+  });
+
+  it("warns once for each property outside the stack and lists an AWS managed key apart", () => {
+    const { warnings, unlisted } = infer({
+      Alarm: {
+        type: "AWS::CloudWatch::Alarm",
+        path: "Alarm/Resource",
+        properties: {
+          InsufficientDataActions: ["arn:aws:sns:us-east-1:123456789012:a"],
+          AlarmActions: ["arn:aws:sns:us-east-1:123456789012:b"],
+        },
+      },
+      Db: {
+        type: "AWS::RDS::DBInstance",
+        path: "Db/Resource",
+        properties: {
+          KmsKeyId: "alias/aws/rds",
+          PerformanceInsightsKMSKeyId: "arn:aws:kms:us-east-1:123456789012:key/abc",
+        },
+      },
+    });
+    expect(warnings).toEqual([
+      "Reference Alarm (AWS::CloudWatch::Alarm): AlarmActions is not in this stack; no relation inferred.",
+      "Reference Alarm (AWS::CloudWatch::Alarm): InsufficientDataActions is not in this stack; no relation inferred.",
+      "Reference Db (AWS::RDS::DBInstance): PerformanceInsightsKMSKeyId is not in this stack; no relation inferred.",
+    ]);
+    expect(unlisted).toEqual([
+      "Reference Db (AWS::RDS::DBInstance): KmsKeyId is not in this stack; no relation inferred.",
+    ]);
+  });
+
+  it("names the property whose reference is left once the hidden ones are dropped", () => {
+    const { template, absorbedBy } = foldOnly(
+      assembly({
+        Handler: { type: "AWS::Lambda::Function", path: "Handler/Resource" },
+        Alarm: {
+          type: "AWS::CloudWatch::Alarm",
+          path: "Alarm/Resource",
+          properties: {
+            AlarmActions: [arn("Handler")],
+            OKActions: ["arn:aws:sns:us-east-1:123456789012:ext"],
+          },
+        },
+      }),
+    );
+    expect(inferRefs(template, absorbedBy, new Set(["Handler"])).warnings).toEqual([
+      "Reference Alarm (AWS::CloudWatch::Alarm): OKActions is not in this stack; no relation inferred.",
     ]);
   });
 
@@ -814,5 +899,110 @@ describe("references from #110", () => {
     );
     expect(model).toContain("cluster = ecs 'Cluster'");
     expect(model).not.toMatch(/svc = |-\[hosts\]->/);
+  });
+});
+
+describe("references from #235", () => {
+  const pool: TestResource = { type: "AWS::Cognito::UserPool", path: "Pool/Resource" };
+
+  it("points a Bedrock agent at each Lambda function its action groups invoke", () => {
+    const { edges, warnings } = infer({
+      Search: { type: "AWS::Lambda::Function", path: "Search/Resource" },
+      Fetch: { type: "AWS::Lambda::Function", path: "Fetch/Resource" },
+      Agent: {
+        type: "AWS::Bedrock::Agent",
+        path: "Agent/Resource",
+        properties: {
+          ActionGroups: [
+            { ActionGroupName: "search", ActionGroupExecutor: { Lambda: arn("Search") } },
+            { ActionGroupName: "fetch", ActionGroupExecutor: { Lambda: arn("Fetch") } },
+            { ActionGroupName: "ask", ActionGroupExecutor: { CustomControl: "RETURN_CONTROL" } },
+          ],
+        },
+      },
+      Outside: {
+        type: "AWS::Bedrock::Agent",
+        path: "Outside/Resource",
+        properties: {
+          ActionGroups: [
+            {
+              ActionGroupExecutor: {
+                Lambda: "arn:aws:lambda:us-east-1:111111111111:function:shared",
+              },
+            },
+          ],
+        },
+      },
+    });
+    expect(edges).toEqual([
+      ref("invoke", "Agent", "Search", "Agent: AWS::Bedrock::Agent"),
+      ref("invoke", "Agent", "Fetch", "Agent: AWS::Bedrock::Agent"),
+    ]);
+    expect(warnings).toEqual([
+      "Reference Outside (AWS::Bedrock::Agent): ActionGroups.ActionGroupExecutor.Lambda is not in this stack; no relation inferred.",
+    ]);
+  });
+
+  it("points a Bedrock data source at the bucket it reads", () => {
+    const { edges, warnings } = infer({
+      Docs: bucket("Docs/Resource"),
+      Source: {
+        type: "AWS::Bedrock::DataSource",
+        path: "Source/Resource",
+        properties: {
+          DataSourceConfiguration: {
+            Type: "S3",
+            S3Configuration: { BucketArn: arn("Docs") },
+          },
+        },
+      },
+    });
+    expect(edges).toEqual([ref("read", "Source", "Docs", "Source: AWS::Bedrock::DataSource")]);
+    expect(warnings).toEqual([]);
+  });
+
+  it("points an AppSync Events API at each user pool its auth providers trust", () => {
+    const { edges, warnings } = infer({
+      Pool: pool,
+      Api: {
+        type: "AWS::AppSync::Api",
+        path: "Api/Resource",
+        properties: {
+          EventConfig: {
+            AuthProviders: [
+              { AuthType: "API_KEY" },
+              {
+                AuthType: "AMAZON_COGNITO_USER_POOLS",
+                CognitoConfig: { UserPoolId: { Ref: "Pool" }, AwsRegion: { Ref: "AWS::Region" } },
+              },
+            ],
+          },
+        },
+      },
+    });
+    expect(edges).toEqual([ref("uses", "Api", "Pool", "Api: AWS::AppSync::Api")]);
+    expect(warnings).toEqual([]);
+  });
+
+  it("points a Kendra index at the user pool whose tokens it trusts", () => {
+    const { edges, warnings } = infer({
+      Pool: pool,
+      Index: {
+        type: "AWS::Kendra::Index",
+        path: "Index/Resource",
+        properties: {
+          UserTokenConfigurations: [
+            {
+              JwtTokenTypeConfiguration: {
+                KeyLocation: "URL",
+                URL: { "Fn::GetAtt": ["Pool", "ProviderURL"] },
+              },
+            },
+          ],
+        },
+      },
+    });
+    expect(edges).toEqual([ref("uses", "Index", "Pool", "Index: AWS::Kendra::Index")]);
+    expect(warnings).toEqual([]);
   });
 });

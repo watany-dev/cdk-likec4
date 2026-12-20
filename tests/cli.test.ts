@@ -4,6 +4,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -13,7 +14,7 @@ import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, inject, it, vi } from "vite-plus/test";
 import { asEsModule, loadConfig } from "../src/cli/load-config.js";
 import { main, USAGE } from "../src/cli/main.js";
-import { assembly, multiStackAssembly } from "./helpers.js";
+import { assembly, fixCommand, multiStackAssembly } from "./helpers.js";
 
 let dir: string;
 let out: string[];
@@ -283,6 +284,42 @@ describe("cdk-likec4 check", () => {
     expect(out).toEqual([]);
     expect(readFileSync(file, "utf8")).toBe(stale);
   });
+  it("names the appended blank line, not the line after it, when model.c4 gains a trailing blank line", async () => {
+    const assemblyDir = writeTestAssembly();
+    await generateInto("o", assemblyDir);
+    const file = join(dir, "o", "model.c4");
+    const generated = readFileSync(file, "utf8");
+    expect(generated.endsWith("\n")).toBe(true);
+    const lines = generated.split("\n").length - 1;
+    writeFileSync(file, `${generated}\n`);
+    expect(await main(["check", "--assembly", assemblyDir, "--out", "o"], io, dir)).toBe(1);
+    expect(err[0]).toContain(`(first difference at line ${lines + 1}).`);
+  });
+  it("quotes the paths in the gen command so that running it as shown regenerates the same model.c4", async () => {
+    // --out= is the working directory, so the LikeC4 workspace check reads is its parent, dir.
+    const cwd = join(dir, "app");
+    mkdirSync(cwd);
+    renameSync(writeTestAssembly(), join(cwd, "-cdk out's"));
+    writeFileSync(join(cwd, "my $config.ts"), "export default {};\n");
+    const args = ["--assembly=-cdk out's", "--out=", "--config", "my $config.ts"];
+    expect(await main(["check", ...args], io, cwd)).toBe(1);
+    expect(err.at(-1)).toBe(
+      `cdk-likec4: model.c4 does not exist.\n` +
+        "Fix: Run `cdk-likec4 gen --assembly='-cdk out'\\''s' --out '' --config 'my $config.ts'` and commit the result.",
+    );
+    const [bin, ...gen] = fixCommand(err.join("\n"));
+    expect([bin, ...gen]).toEqual([
+      "cdk-likec4",
+      "gen",
+      "--assembly=-cdk out's",
+      "--out",
+      "",
+      "--config",
+      "my $config.ts",
+    ]);
+    expect(await main(gen, io, cwd)).toBe(0);
+    expect(await main(["check", ...args], io, cwd)).toBe(0);
+  });
   it("exits 0 right after gen when a construct id holds a lone surrogate", async () => {
     const assemblyDir = writeTestAssembly(undefined, "B\uD83D/Resource");
     await generateInto("o", assemblyDir);
@@ -441,6 +478,14 @@ describe("cdk-likec4 check with hand-written files in the parent of --out", () =
       "Fix: Update the listed lines so the hand-written files reference only ids in architecture/generated/model.c4.",
     ]);
   });
+  it("prints each error on one line when LikeC4 quotes a string with a lone carriage return", async () => {
+    await workspace({ "hand.c4": "model {\n  'first\rlast'\n}\n" });
+    expect(await main(["check"], io, dir)).toBe(1);
+    expect(err.join("\n").split(/\r\n?|\n/)).toEqual([
+      "cdk-likec4: architecture/hand.c4:2: Expecting token of type '}' but found `'first ... last'`.",
+      "Fix: Update the listed lines so the hand-written files reference only ids in architecture/generated/model.c4.",
+    ]);
+  });
   it("shows file paths relative to the working directory, never absolute", async () => {
     await workspace({ "views.c4": "views {\n  view v {\n    include s.gone\n  }\n}\n" });
     const cwd = join(dir, generated);
@@ -459,6 +504,23 @@ describe("cdk-likec4 check with hand-written files in the parent of --out", () =
     expect(err.join("\n").split("\n")).toEqual([
       "cdk-likec4: architecture/hand.c4:6: ENOENT: no such file or directory, open 'architecture/missing.md'",
       "Fix: Update the listed lines so the hand-written files reference only ids in architecture/generated/model.c4.",
+    ]);
+  });
+  it("shows a workspace path with $& and $' as given, not as a replacement pattern", async () => {
+    const shown = "a$&b$'c";
+    writeTestAssembly();
+    mkdirSync(join(dir, shown));
+    writeFileSync(
+      join(dir, shown, "hand.c4"),
+      "specification {\n  element actor\n}\nmodel {\n  u = actor 'U' {\n    descriptionFile ./missing.md\n  }\n}\n",
+    );
+    const out = join(shown, "generated");
+    expect(await main(["gen", "--out", out], io, dir)).toBe(0);
+    err = [];
+    expect(await main(["check", "--out", out], io, dir)).toBe(1);
+    expect(err.join("\n").split("\n")).toEqual([
+      `cdk-likec4: ${shown}/hand.c4:6: ENOENT: no such file or directory, open '${shown}/missing.md'`,
+      `Fix: Update the listed lines so the hand-written files reference only ids in ${shown}/generated/model.c4.`,
     ]);
   });
   it("keeps LikeC4 off the console and reports what it would print as errors", async () => {

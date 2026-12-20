@@ -1,9 +1,8 @@
 import type { CfnResource, Template } from "./assembly.js";
 import { at, inferFromEnds, namesStackResource, quiet, self } from "./infer-ends.js";
 import type { End, Ends } from "./infer-ends.js";
-import type { InferResult } from "./infer-iam.js";
 import { isJsonObject } from "./ir.js";
-import type { ConstructPath, EdgeKind } from "./ir.js";
+import type { ConstructPath, EdgeKind, InferResult } from "./ir.js";
 import type { NameLookup } from "./names.js";
 
 const alarmActions: Ends = (r) => [
@@ -17,13 +16,12 @@ const alarmDimensions: Ends = (r) => [
 const chatChannel: Ends = (r) => [at(r, "SnsTopicArns"), self(r)];
 const selfTo =
   (path: string): Ends =>
-  (r) => [self(r), { name: path, values: at(r, path).values }];
+  (r) => [self(r), at(r, path)];
 
 /** Access, connection and health check logs; the other attributes are literal settings. */
 const logBuckets = (r: CfnResource): End => ({
-  name: "LoadBalancerAttributes",
   values: at(r, "LoadBalancerAttributes").values.filter(
-    (attribute) =>
+    ({ value: attribute }) =>
       isJsonObject(attribute) &&
       typeof attribute.Key === "string" &&
       attribute.Key.endsWith(".s3.bucket"),
@@ -36,6 +34,11 @@ const credentialsSecretUnlessLiteral: Ends = (r) => [
 ];
 
 const REFS: readonly (readonly [EdgeKind, Readonly<Record<string, Ends | readonly Ends[]>>])[] = [
+  ["invoke", { "AWS::Bedrock::Agent": selfTo("ActionGroups.ActionGroupExecutor.Lambda") }],
+  [
+    "read",
+    { "AWS::Bedrock::DataSource": selfTo("DataSourceConfiguration.S3Configuration.BucketArn") },
+  ],
   [
     "trigger",
     {
@@ -78,6 +81,7 @@ const REFS: readonly (readonly [EdgeKind, Readonly<Record<string, Ends | readonl
     "uses",
     {
       "AWS::ApiGateway::Authorizer": selfTo("ProviderARNs"),
+      "AWS::AppSync::Api": selfTo("EventConfig.AuthProviders.CognitoConfig.UserPoolId"),
       "AWS::Athena::WorkGroup": selfTo(
         "WorkGroupConfiguration.ResultConfiguration.EncryptionConfiguration.KmsKey",
       ),
@@ -104,6 +108,7 @@ const REFS: readonly (readonly [EdgeKind, Readonly<Record<string, Ends | readonl
       ],
       "AWS::FSx::StorageVirtualMachine": selfTo("FileSystemId"),
       "AWS::FSx::Volume": selfTo("OntapConfiguration.StorageVirtualMachineId"),
+      "AWS::Kendra::Index": selfTo("UserTokenConfigurations.JwtTokenTypeConfiguration.URL"),
       "AWS::Kinesis::Stream": selfTo("StreamEncryption.KeyId"),
       "AWS::Lambda::Function": selfTo("KmsKeyArn"),
       "AWS::RDS::DBCluster": [
@@ -125,6 +130,7 @@ const REFS: readonly (readonly [EdgeKind, Readonly<Record<string, Ends | readonl
       ),
       "AWS::SNS::Topic": selfTo("KmsMasterKeyId"),
       "AWS::SQS::Queue": selfTo("KmsMasterKeyId"),
+      "AWS::SSM::Parameter": (r) => [self(r), quiet(at(r, "Value"))],
       "AWS::SecretsManager::Secret": selfTo("KmsKeyId"),
       "AWS::StepFunctions::StateMachine": selfTo("EncryptionConfiguration.KmsKeyId"),
       "AWS::WAFv2::WebACLAssociation": (r) => [at(r, "ResourceArn"), at(r, "WebACLArn")],
@@ -153,8 +159,9 @@ const ENV: Readonly<Record<string, Ends>> = {
   "AWS::Synthetics::Canary": (r) => [
     self(r),
     {
-      name: "RunConfig.EnvironmentVariables",
-      values: at(r, "RunConfig.EnvironmentVariables").values.filter(namesStackResource),
+      values: at(r, "RunConfig.EnvironmentVariables").values.filter(({ value }) =>
+        namesStackResource(value),
+      ),
     },
   ],
 };

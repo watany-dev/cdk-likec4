@@ -1,18 +1,16 @@
 import type { CfnResource, Template } from "./assembly.js";
-import { at, inferFromEnds, namesStackResource, self } from "./infer-ends.js";
+import { at, inferFromEnds, namesStackResource, self, valuesAt } from "./infer-ends.js";
 import type { End, Ends } from "./infer-ends.js";
-import type { InferResult } from "./infer-iam.js";
-import type { ConstructPath } from "./ir.js";
+import type { ConstructPath, InferResult } from "./ir.js";
 
 /**
  * AWS service integrations (`AwsIntegration`, `StepFunctionsRestApi`) build the Uri from pseudo
  * parameters only and name the queue, table or state machine in the request mapping instead.
  */
 function restTarget(method: CfnResource): End {
-  const uri = at(method, "Integration.Uri");
-  if (namesStackResource(uri.values)) return uri;
-  const request = at(method, "Integration.RequestTemplates");
-  return namesStackResource(request.values) ? request : uri;
+  const [uri, request] = ["Integration.Uri", "Integration.RequestTemplates"];
+  if (namesStackResource(valuesAt(method, uri))) return at(method, uri);
+  return at(method, namesStackResource(valuesAt(method, request)) ? request : uri);
 }
 
 const INTEGRATIONS: Readonly<Record<string, Ends>> = {

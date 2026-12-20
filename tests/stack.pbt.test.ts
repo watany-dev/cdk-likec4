@@ -91,7 +91,10 @@ function checkStack(project: string, stage: Stage) {
     "cdkLikec4Sample.artifactsBucket": "CdkLikec4Sample/Artifacts/Bucket",
     "cdkLikec4Sample.artifactsCatalog": "CdkLikec4Sample/Artifacts/Catalog",
   });
-  expect(relations).toEqual([]);
+  // INV-5: the catalog names the bucket by its Ref, so the generated diagram draws catalog → bucket.
+  expect(relations).toEqual([
+    { source: "cdkLikec4Sample.artifactsCatalog", target: "cdkLikec4Sample.artifactsBucket" },
+  ]);
 }
 
 describe("synth / diagram contract", () => {

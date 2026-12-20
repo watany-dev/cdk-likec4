@@ -260,6 +260,35 @@ describe("nested stacks", () => {
         /^Parameters, Outputs or exports reference each other in a cycle\.\nFix: Re-run `cdk synth`/,
       );
   });
+  it("stops on circular references whose values never change, which resolve to nothing", () => {
+    // P = N.Outputs.O and O = Ref P; x = ImportValue y and y = ImportValue x.
+    const nestedLoop = multiStackAssembly({
+      S: {
+        resources: { B: { type: "AWS::S3::Bucket", path: "B/Resource" } },
+        nested: {
+          N: {
+            parameters: { P: { "Fn::GetAtt": [nestedStackId("N"), "Outputs.O"] } },
+            resources: queue(),
+            outputs: { O: { Value: { Ref: "P" } } },
+          },
+        },
+      },
+    });
+    const exportLoop = multiStackAssembly({
+      A: {
+        resources: queue(),
+        outputs: { X: { Value: { "Fn::ImportValue": "y" }, Export: { Name: "x" } } },
+      },
+      B: {
+        resources: queue(),
+        outputs: { Y: { Value: { "Fn::ImportValue": "x" }, Export: { Name: "y" } } },
+      },
+    });
+    for (const input of [nestedLoop, exportLoop])
+      expect(() => generate(input)).toThrow(
+        /^Parameters, Outputs or exports reference each other in a cycle\.\nFix: Re-run `cdk synth`/,
+      );
+  });
   const nested = (overrides: Partial<TestNestedStack> = {}): TestStack => ({
     resources: {},
     nested: { Inner: { resources: queue(), ...overrides } },
@@ -625,7 +654,7 @@ describe("relations of one direction across Stages", () => {
     );
   });
 
-  it("keeps only the first relation's evidence when the kind or the via differs", () => {
+  it("keeps only the first relation's evidence when the via differs, and joins the kinds of IAM relations", () => {
     const key = { type: "AWS::KMS::Key", path: "Key/Resource" };
     const bucket = { type: "AWS::S3::Bucket", path: "Bucket/Resource" };
     const byVia = generate(
@@ -671,8 +700,108 @@ describe("relations of one direction across Stages", () => {
         },
       }),
     ).model;
-    expect(byKind).toContain("    fn -[read]-> bucket {");
-    expect(byKind).not.toContain("s3:PutObject");
+    // As the Stage-free union of both policies draws it (INV-21).
+    expect(byKind).toContain("    fn -[readwrite]-> bucket {");
+    expect(byKind).toContain(
+      "        evidence 'P: s3:GetObject'\n        evidence 'Q: s3:PutObject'\n",
+    );
+  });
+});
+
+describe("joining relations of one direction from Stages", () => {
+  const fn = {
+    type: "AWS::Lambda::Function",
+    path: "Fn/Resource",
+    properties: { Role: { "Fn::GetAtt": ["Role", "Arn"] } },
+  };
+  const role = { type: "AWS::IAM::Role", path: "Fn/Role/Resource" };
+  const bucket = {
+    type: "AWS::S3::Bucket",
+    path: "Bucket/Resource",
+    properties: { BucketName: "site-bucket" },
+  };
+  const grant = (id: string, action: string, resource: Json): Record<string, TestResource> => ({
+    [id]: {
+      type: "AWS::IAM::Policy",
+      path: `Fn/Role/${id}/Resource`,
+      properties: {
+        Roles: [{ Ref: "Role" }],
+        PolicyDocument: { Statement: [{ Effect: "Allow", Action: action, Resource: resource }] },
+      },
+    },
+  });
+  const action = (category: string, provider: string, configuration: Json): Json => ({
+    Name: `${category}${provider}`,
+    ActionTypeId: { Category: category, Owner: "AWS", Provider: provider, Version: "1" },
+    Configuration: configuration,
+  });
+  const pipeline = (stage: Json): Record<string, TestResource> => ({
+    SiteBucket: { type: "AWS::S3::Bucket", path: "Site/Resource" },
+    SiteTests: { type: "AWS::CodeBuild::Project", path: "Site/Tests/Resource" },
+    Pipeline: {
+      type: "AWS::CodePipeline::Pipeline",
+      path: "Pipeline/Resource",
+      properties: { Stages: [stage] },
+    },
+  });
+
+  it("keeps an IAM relation of higher confidence as it is when another Stage grants other actions by name", () => {
+    const prod: TestStack = {
+      resources: {
+        Fn: fn,
+        Role: role,
+        Bucket: bucket,
+        ...grant("ByName", "s3:PutObject", {
+          "Fn::Join": ["", ["arn:", { Ref: "AWS::Partition" }, ":s3:::site-bucket/*"]],
+        }),
+      },
+    };
+    const { model } = generate(
+      stagedAssembly({
+        Dev: {
+          S: {
+            resources: {
+              Fn: fn,
+              Role: role,
+              Bucket: bucket,
+              ...grant("ByRef", "s3:GetObject", { "Fn::GetAtt": ["Bucket", "Arn"] }),
+            },
+          },
+        },
+        Prod: { S: prod },
+      }),
+    );
+    expect(model).toContain("    fn -[read]-> bucket {");
+    expect(model).not.toContain("s3:PutObject");
+    // The medium relation by name does exist; it only loses to the one by reference.
+    expect(generate(stagedAssembly({ Prod: { S: prod } })).model).toContain(
+      "    fn -[write]-> bucket {",
+    );
+  });
+
+  it("keeps a pipeline's deploy when another Stage's pipeline only builds the target", () => {
+    const { model } = generate(
+      stagedAssembly({
+        Dev: {
+          S: {
+            resources: pipeline({
+              Name: "Deploy",
+              Actions: [action("Deploy", "S3", { BucketName: { Ref: "SiteBucket" } })],
+            }),
+          },
+        },
+        Prod: {
+          S: {
+            resources: pipeline({
+              Name: "Test",
+              Actions: [action("Test", "CodeBuild", { ProjectName: { Ref: "SiteTests" } })],
+            }),
+          },
+        },
+      }),
+    );
+    expect(model).toContain("    pipeline -[deploy]-> site {");
+    expect(model).not.toContain("CodeBuild ProjectName");
   });
 });
 

@@ -1,6 +1,6 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { generate } from "../src/core/index.js";
+import { generate } from "./output-contract.js";
 import type { Json } from "../src/core/ir.js";
 import { multiStackAssembly } from "./helpers.js";
 import type { TestResource, TestStack } from "./helpers.js";
@@ -151,6 +151,143 @@ describe("references by name", () => {
           expect(named.warnings).toEqual(unnamed.warnings);
           expect(relationsTo(named.model)).toEqual([]);
         }
+      }),
+    );
+  });
+
+  it("INV-45, INV-38: naming a bucket next to a pipeline by ARN draws what its Fn::GetAtt does, apart from confidence and the name evidence; only the artifact store itself is never a target", () => {
+    // Each bucket sits inside the pipeline's construct (folding into its element) or beside it,
+    // and either one may be the pipeline's artifact store.
+    const caseArb = fc.record({
+      target: fc.constantFrom("Store", "Other"),
+      storeInside: fc.boolean(),
+      otherInside: fc.boolean(),
+      action: fc.constantFrom("s3:GetObject", "s3:PutObject"),
+    });
+    fc.assert(
+      fc.property(caseArb, ({ target, storeInside, otherInside, action }) => {
+        const bucket = (id: string, inside: boolean): TestResource => ({
+          type: "AWS::S3::Bucket",
+          path: inside ? `Pipeline/${id}/Resource` : `${id}/Resource`,
+          properties: { BucketName: id.toLowerCase() },
+        });
+        const run = (resource: Json) =>
+          generate(
+            multiStackAssembly({
+              S: {
+                ...environment(HERE),
+                resources: {
+                  Pipeline: {
+                    type: "AWS::CodePipeline::Pipeline",
+                    path: "Pipeline/Resource",
+                    properties: { ArtifactStore: { Type: "S3", Location: { Ref: "Store" } } },
+                  },
+                  Store: bucket("Store", storeInside),
+                  Other: bucket("Other", otherInside),
+                  Fn: {
+                    type: "AWS::Lambda::Function",
+                    path: "Fn/Resource",
+                    properties: { Role: { "Fn::GetAtt": ["Role", "Arn"] } },
+                  },
+                  Role: { type: "AWS::IAM::Role", path: "Fn/Role/Resource" },
+                  Policy: {
+                    type: "AWS::IAM::Policy",
+                    path: "Fn/Role/Policy/Resource",
+                    properties: {
+                      Roles: [{ Ref: "Role" }],
+                      PolicyDocument: {
+                        Statement: [{ Effect: "Allow", Action: action, Resource: resource }],
+                      },
+                    },
+                  },
+                },
+              },
+            }),
+          );
+        const named = run(`arn:aws:s3:::${target.toLowerCase()}/*`);
+        const byRef = run({ "Fn::Join": ["", [{ "Fn::GetAtt": [target, "Arn"] }, "/*"]] });
+        const isStore = target === "Store" && storeInside;
+        expect(relationsTo(byRef.model)).toHaveLength(isStore ? 0 : 1);
+        expect(
+          named.model
+            .replace("confidence 'medium'", "confidence 'high'")
+            .replace(/\n\s+evidence '\w+: AWS::S3::Bucket BucketName [^\n]*/, ""),
+        ).toBe(byRef.model);
+        expect(named.warnings).toEqual(byRef.warnings);
+      }),
+    );
+  });
+
+  it("INV-45: a name matches only as a whole, whatever characters a Glue database's name holds", () => {
+    // CloudFormation lets a Glue database's name hold any character, `$` included.
+    const nameArb = fc.string({
+      unit: fc.constantFrom("a", "$", "&", "'", "`", "{", "}"),
+      minLength: 1,
+      maxLength: 4,
+    });
+    const caseArb = fc.record({
+      name: nameArb,
+      other: fc.option(nameArb, { nil: undefined }),
+      table: fc.boolean(),
+    });
+    fc.assert(
+      fc.property(caseArb, ({ name, other, table }) => {
+        const named = other ?? name;
+        const resource = table ? `table/${named}/t` : `database/${named}`;
+        const { model, warnings } = generate(
+          multiStackAssembly({
+            S: {
+              resources: {
+                Db: {
+                  type: "AWS::Glue::Database",
+                  path: "Db/Resource",
+                  properties: {
+                    CatalogId: { Ref: "AWS::AccountId" },
+                    DatabaseInput: { Name: name },
+                  },
+                },
+                Fn: {
+                  type: "AWS::Lambda::Function",
+                  path: "Fn/Resource",
+                  properties: { Role: { "Fn::GetAtt": ["Role", "Arn"] } },
+                },
+                Role: { type: "AWS::IAM::Role", path: "Fn/Role/Resource" },
+                Policy: {
+                  type: "AWS::IAM::Policy",
+                  path: "Fn/Role/Policy/Resource",
+                  properties: {
+                    Roles: [{ Ref: "Role" }],
+                    PolicyDocument: {
+                      Statement: [
+                        {
+                          Effect: "Allow",
+                          Action: "glue:GetTable",
+                          Resource: {
+                            "Fn::Join": [
+                              "",
+                              [
+                                "arn:",
+                                { Ref: "AWS::Partition" },
+                                ":glue:",
+                                { Ref: "AWS::Region" },
+                                ":",
+                                { Ref: "AWS::AccountId" },
+                                `:${resource}`,
+                              ],
+                            ],
+                          },
+                        },
+                      ],
+                    },
+                  },
+                },
+              },
+            },
+          }),
+        );
+        const matches = named === name;
+        expect(relationsTo(model)).toEqual(matches ? ["fn -> db"] : []);
+        expect(warnings.some((w) => w.includes("not in this stack"))).toBe(!matches);
       }),
     );
   });

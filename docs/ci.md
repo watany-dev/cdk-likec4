@@ -7,7 +7,7 @@
 | ci.yml       | main push / PR / 手動 | 両 npm lock の install、typecheck、lint、format、INV trace、unit+ゴールデン+PBT+coverage、fold の有界全探索+negative control、既定 fixture の synth、全 fixture の LikeC4 validate、formal 型+モデル検査+negative control、Vite+ build、公開用 CLI の build、npm pack の tarball を repo 外に入れた gen/check、1,000リソース超の合成 assembly での gen の性能（中央値5秒以内） |
 | mutation.yml | 手動 / 日曜04:17 UTC  | src 全体の Stryker（`--force`）を12の shard に分けて4並列で回し、report job が統合して src 全体の90%を判定。shard ごとの HTML/JSON と統合 JSON の artifact                                                                                                                                                                                                                     |
 | compat.yml   | 手動 / 月曜03:41 UTC  | node_modules の likec4 だけを npm の最新版（`likec4@latest`）に差し替え、unit+ゴールデン+PBT（`check` が使う LikeC4 の API とパーステストを含む）と全 fixture の LikeC4 validate。版は job summary に出す                                                                                                                                                                      |
-| diagram.yml  | main push / PR / 手動 | 全 fixture の validate、LikeC4 DOT → 同梱 Graphviz WASM SVG、LikeC4 UI → AWS アイコン付き PNG、artifact                                                                                                                                                                                                                                                                        |
+| diagram.yml  | main push / PR / 手動 | 全 fixture の validate、LikeC4 DOT → 同梱 Graphviz WASM SVG、LikeC4 UI → AWS アイコン付き PNG（view ごとにアイコン数と空でないことを検査）、artifact、zip なしの代表 PNG と取り直しの照合                                                                                                                                                                                      |
 | release.yml  | 手動（タグから）      | タグと package.json の version の一致、`npm run check`、`npm run pack:smoke`、`npm publish`（trusted publishing、provenance 付き）                                                                                                                                                                                                                                             |
 
 いずれも timeout / concurrency を設定し、権限は job の contents:read のみ（release.yml だけ OIDC 用の id-token:write を足す）。
@@ -31,12 +31,14 @@ npx playwright install chromium   # 初回のみ
 npm run diagram:png
 ```
 
-カバレッジは `src/`（生成器）全体95%以上、mutation は `src/` 全体90%以上を要求する。mutation は PR ごとの CI では回さず、PR 前は変更したファイルに絞って手元で回し（AGENTS.md の「必要環境とコマンド」）、src 全体は週次の mutation.yml とリリース前に確かめる。src 全体は6897 mutant（2026-12-14）あり 1 job では2時間を超えるので、mutation.yml は `scripts/mutation-shards.mjs` の表で src を mutant 数がほぼ均等な12に分ける（表にないファイルは最後の shard に入る）。shard 単体ではスコアで落とさず、report job が shard の数・重複・未完了の mutant を確かめてから src 全体のスコアを `stryker.config.json` の break と比べる。大きなファイルを足して shard が偏ったら表を組み替える。`fixtures/` のサンプルアプリは対象外。
+カバレッジは `src/`（生成器）全体95%以上、mutation は `src/` 全体90%以上を要求する。mutation は PR ごとの CI では回さず、PR 前は変更したファイルに絞って手元で回し（AGENTS.md の「必要環境とコマンド」）、src 全体は週次の mutation.yml とリリース前に確かめる。src 全体は6897 mutant（2026-12-14）あり 1 job では2時間を超えるので、mutation.yml は `scripts/mutation-shards.mjs` の表で src を mutant 数がほぼ均等な12に分ける（表にないファイルは最後の shard に入る）。shard 単体ではスコアで落とさず、report job が shard の数・重複・未完了の mutant を確かめてから src 全体のスコアを `stryker.config.json` の break と比べる。大きなファイルを足して shard が偏ったら表を組み替える。モジュール読み込み時に評価される表の mutant（static mutant。`registry.ts` はほぼすべて）は、mutant ごとに全テストを回し、最初に落ちたテストで打ち切られる。そこで Stryker のテストランナーの中（`STRYKER_MUTATOR_WORKER` がある）だけ、`vite.config.ts` がテストファイルをゴールデンテスト → ほかの単体テスト → PBT の順に回し、`tests/setup.ts` が fast-check の反例の縮小を止める（`endOnFailure`）。どちらも mutant が死ぬかどうかは変えず、死ぬまでの時間だけを縮める。以前は単体テストでしか落ちない mutant が PBT の後まで待たされ、4並列の負荷で Stryker の時間切れ（Timeout）になって shard の90分の上限にかかっていた。`fixtures/` のサンプルアプリは対象外。
 ゴールデンテストは Vitest の globalSetup で全 fixture を一度だけ in-process synth する。
 formal は別プロジェクトで検査し、通常の Vitest や Stryker の対象に混ぜない。
 fold の有界全探索（`npm run verify:fold`、1コアで約30秒）も Vitest の外の tsx スクリプトで、coverage と Stryker の対象に入れない。
 性能（`npm run perf`）も tsx スクリプトで、build:cli、synth、5回の `gen` を合わせて4 vCPU で約7秒かかる。時間は子プロセスの起動から終了までの wall time で、Node の起動と `lib/` の読み込みを含む。
 図 SVG は Graphviz の表現であり LikeC4 UI の screenshot ではなく、アイコンを描かない。アイコン付きの確認は `diagram:png` の PNG（LikeC4 UI を Playwright の Chromium で撮影）で行う。Chromium は Playwright の配布元から取得し、AWS やクラウドへの publish は行わない。
+`diagram:png` は、view ごとに描いたアイコンの数が LikeC4 の computed view でアイコンを持つノードの数と一致しないとき（30秒待っても揃わないとき）と、書く PNG を読み直して寸法が100px未満か色が16色未満のときに失敗する。PNG のピクセル比較はしない（runner のフォントや LikeC4 のレイアウトで揺れるため）。
+diagram.yml は `api-lambda-dynamodb` の `index` view を `archive: false` で zip なしの artifact にも上げ、job summary にリンクを書く。この artifact は GitHub の実行ページからブラウザで画像として開ける（GitHub にログインした人だけ）。後続の preview job が展開なし（`skip-decompress`）で取り直し、sha256 が export job の PNG と一致することを確かめる。zip で上がっていれば一致しない。画像を PR や summary に埋め込むには公開 URL と `contents: write` が要るので、ここではしない（ロードマップ P3 の GitHub Action で扱う）。
 
 ## リリース
 

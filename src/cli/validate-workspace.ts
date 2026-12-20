@@ -1,5 +1,5 @@
 import { join, relative, sep } from "node:path";
-import { compare, InputError, oneLine } from "../core/index.js";
+import { compare, InputError, maskAccountIds, oneLine } from "../core/index.js";
 
 export interface WorkspaceError {
   readonly file: string;
@@ -30,10 +30,11 @@ export async function validateWorkspace(
   try {
     const workspace = await LikeC4.fromWorkspace(root);
     try {
+      // Masked before the dedupe and the sort, which go by what check prints.
       const errors = workspace.getErrors().map((error) => ({
-        file: join(shown, relative(root, error.sourceFsPath)).replaceAll(sep, "/"),
+        file: maskAccountIds(join(shown, relative(root, error.sourceFsPath)).replaceAll(sep, "/")),
         line: error.line + 1,
-        message: oneLine(error.message.replaceAll(root, shown)),
+        message: maskAccountIds(oneLine(error.message.replaceAll(root, () => shown))),
       }));
       const unique = new Map(
         errors.map((error) => [`${error.file}:${error.line}:${error.message}`, error]),
