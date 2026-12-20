@@ -303,6 +303,31 @@ describe("event pattern inference", () => {
     expect(relations).toEqual([fromDetector]);
   });
 
+  const defaultBusArn = (partition: Json, region: Json, account: Json): Json => ({
+    "Fn::Join": ["", ["arn:", partition, ":events:", region, ":", account, ":event-bus/default"]],
+  });
+  it.each<[string, Json]>([
+    ["a literal ARN", "arn:aws:events:us-east-1:123456789012:event-bus/default"],
+    ["an ARN in another partition", "arn:aws-cn:events:cn-north-1:123456789012:event-bus/default"],
+    [
+      "an ARN joined from pseudo parameters, as CfnRule synthesizes it",
+      defaultBusArn({ Ref: "AWS::Partition" }, { Ref: "AWS::Region" }, { Ref: "AWS::AccountId" }),
+    ],
+    [
+      "an ARN substituted from pseudo parameters",
+      {
+        "Fn::Sub":
+          "arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-bus/default",
+      },
+    ],
+  ])("reads the default bus named by %s as the default bus", (_, name) => {
+    const { relations } = inferred({
+      Detector: detector("Detector/Resource"),
+      Findings: rule(findings, { EventBusName: name }),
+    });
+    expect(relations).toEqual([fromDetector]);
+  });
+
   it("starts a rule whose source names Security Hub at the stack's one hub", () => {
     const { relations } = inferred({
       Hub: hub("Hub/Resource"),
@@ -367,6 +392,42 @@ describe("event pattern inference", () => {
     ["two detectors in two elements", { Other: detector("Other/Resource") }, findings],
     ["a custom event bus", {}, findings, { EventBusName: "audit" }],
     ["a custom event bus by Ref", {}, findings, { EventBusName: { Ref: "Bus" } }],
+    [
+      "a custom event bus by ARN",
+      {},
+      findings,
+      { EventBusName: "arn:aws:events:us-east-1:123456789012:event-bus/audit" },
+    ],
+    [
+      "a bus ARN of another service",
+      {},
+      findings,
+      { EventBusName: "arn:aws:sns:us-east-1:123456789012:event-bus/default" },
+    ],
+    [
+      "a default bus ARN with text before it",
+      {},
+      findings,
+      { EventBusName: "x-arn:aws:events:us-east-1:123456789012:event-bus/default" },
+    ],
+    [
+      "a bus ARN with a resource after default",
+      {},
+      findings,
+      { EventBusName: "arn:aws:events:us-east-1:123456789012:event-bus/default-2" },
+    ],
+    [
+      "a bus ARN joined from a resource's attribute",
+      {},
+      findings,
+      {
+        EventBusName: defaultBusArn(
+          "aws",
+          { Ref: "AWS::Region" },
+          { "Fn::GetAtt": ["Bus", "Name"] },
+        ),
+      },
+    ],
     [
       "only CloudTrail API calls",
       {},
