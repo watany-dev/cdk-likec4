@@ -52,10 +52,14 @@ export function subParts(sub: Json): { placeholders: string[]; variables: Json |
 /**
  * Logical ids named by `Ref`, `Fn::GetAtt` and `${...}` in `Fn::Sub`, the `importKey` of each
  * literal `Fn::ImportValue` and each cross-region reader attribute, and the `outputKey` of each
- * `Fn::GetAtt` or `${...}` of a stack output, anywhere inside a value.
+ * `Fn::GetAtt` or `${...}` of a stack output, anywhere inside a value. `AWS::Region` and other
+ * pseudo parameters are not logical ids, so they are left out.
  */
-export function referencedIds(value: Json | undefined): string[] {
-  if (Array.isArray(value)) return value.flatMap(referencedIds);
+export const referencedIds = (value: Json | undefined): string[] =>
+  namedIds(value).filter((id) => !id.startsWith("AWS::"));
+
+function namedIds(value: Json | undefined): string[] {
+  if (Array.isArray(value)) return value.flatMap(namedIds);
   if (!isJsonObject(value)) return [];
   return Object.entries(value).flatMap(([key, inner]): string[] => {
     if (key === "Ref" && typeof inner === "string") return [inner];
@@ -67,9 +71,9 @@ export function referencedIds(value: Json | undefined): string[] {
     }
     if (key === "Fn::Sub") {
       const { placeholders, variables } = subParts(inner);
-      return [...placeholders.flatMap(dottedIds), ...referencedIds(variables)];
+      return [...placeholders.flatMap(dottedIds), ...namedIds(variables)];
     }
-    return referencedIds(inner);
+    return namedIds(inner);
   });
 }
 
