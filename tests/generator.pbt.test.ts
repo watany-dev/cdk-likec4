@@ -1426,8 +1426,21 @@ describe("generator invariants", () => {
       primary: fc.constantFrom("Resource", "Handler"),
       layer: fc.boolean(),
       pointer: fc.option(fc.constantFrom("rule", "grant"), { nil: undefined }),
+      // How the user's value names the handler: pseudo parameters are not resources (#182).
+      form: fc.constantFrom("getAtt", "join", "sub"),
     });
     const getAtt = (id: string): Json => ({ "Fn::GetAtt": [id, "Arn"] });
+    const named = (form: string, id: string): Json =>
+      form === "getAtt"
+        ? getAtt(id)
+        : form === "join"
+          ? {
+              "Fn::Join": [
+                ":",
+                ["arn", { Ref: "AWS::Partition" }, "lambda", { Ref: "AWS::Region" }, { Ref: id }],
+              ],
+            }
+          : { "Fn::Sub": `arn:\${AWS::Partition}:lambda:\${AWS::AccountId}:function:\${${id}}` };
     const policy = (path: string, role: string, to: string | Json[]): TestResource => ({
       type: "AWS::IAM::Policy",
       path,
@@ -1445,12 +1458,12 @@ describe("generator invariants", () => {
       },
     });
     const pointers = (
-      handlers: readonly { pointer: string | undefined }[],
-      targetsOf: (i: number) => Json[],
+      handlers: readonly { pointer: string | undefined; form: string }[],
+      targetsOf: (i: number, form: string) => Json[],
     ) =>
       Object.fromEntries(
-        handlers.flatMap(({ pointer }, i): [string, TestResource][] => {
-          const to = targetsOf(i);
+        handlers.flatMap(({ pointer, form }, i): [string, TestResource][] => {
+          const to = targetsOf(i, form);
           if (pointer === "rule")
             return [
               [
@@ -1486,7 +1499,10 @@ describe("generator invariants", () => {
               : { FnPolicy: policy("Fn/ServiceRole/DefaultPolicy/Resource", "FnRole", userGrant) }),
           };
           const withHandlers = (rename: (id: string, i: number) => string) => {
-            const resources = { ...user, ...pointers(handlers, (i) => [getAtt(`H${i}Fn`)]) };
+            const resources = {
+              ...user,
+              ...pointers(handlers, (i, form) => [named(form, `H${i}Fn`)]),
+            };
             handlers.forEach(({ id, target: to, userPolicy, primary, layer }, i) => {
               const at = rename(id, i);
               resources[`H${i}Fn`] = {

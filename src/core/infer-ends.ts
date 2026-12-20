@@ -20,8 +20,7 @@ export interface End {
 export type Ends = (resource: CfnResource) => readonly [from: End, to: End];
 
 /** Whether a value names a stack resource; `AWS::Region` and other pseudo parameters name none. */
-export const namesStackResource = (value: Json | undefined) =>
-  referencedIds(value).some((id) => !id.startsWith("AWS::"));
+export const namesStackResource = (value: Json | undefined) => referencedIds(value).length > 0;
 
 export const self = (resource: CfnResource): End => ({
   values: [{ property: "self", value: { Ref: resource.logicalId } }],
