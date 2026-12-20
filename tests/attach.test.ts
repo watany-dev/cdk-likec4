@@ -5,7 +5,13 @@ import { describe, expect, it } from "vite-plus/test";
 import type { Json } from "../src/core/ir.js";
 import { generate } from "../src/core/index.js";
 import { PART_RULES } from "../src/core/registry.js";
-import { assembly, attachOnly, multiStackAssembly, nestedStackId } from "./helpers.js";
+import {
+  assembly,
+  attachOnly,
+  multiStackAssembly,
+  nestedStackId,
+  stagedAssembly,
+} from "./helpers.js";
 import type { TestResource } from "./helpers.js";
 import { relations } from "./relations.js";
 
@@ -1329,6 +1335,40 @@ describe("attach: owners in another stack or a traffic swap", () => {
         }),
       }),
     ).toEqual(["A", "A/Lb", "B", "B/Service"]);
+  });
+
+  it("counts an import as a user only where it resolves to exactly one export, nearest Stage first", () => {
+    const importer = {
+      resources: {
+        Other: at("AWS::ElasticLoadBalancingV2::LoadBalancer", "Other/Resource"),
+        Listener: at("AWS::ElasticLoadBalancingV2::Listener", "Other/Listener/Resource", {
+          LoadBalancerArn: ref("Other"),
+          DefaultActions: [{ Type: "fixed-response" }],
+        }),
+        Rule: at("AWS::ElasticLoadBalancingV2::ListenerRule", "Other/Rule/Resource", {
+          ListenerArn: ref("Listener"),
+          Actions: [{ Type: "forward", TargetGroupArn: imported("Tg") }],
+        }),
+      },
+    };
+    const owner = { resources: lbStack(), outputs: { TgArn: exported("Tg") } };
+    const twice = generate(multiStackAssembly({ A: owner, B: importer, C: owner }));
+    expect(twice.warnings.join("\n")).toContain("is not in this stack");
+    expect(elementsOf(twice.model)).toEqual(["A", "A/Lb", "B", "B/Other", "C", "C/Lb"]);
+    const staged = generate(stagedAssembly({ P: { A: owner, B: importer }, "": { C: owner } }));
+    // P, P/A and P/B are the deployment model's Stage and stacks.
+    expect(elementsOf(staged.model)).toEqual([
+      "A",
+      "A/Lb",
+      "A/Tg",
+      "B",
+      "B/Other",
+      "C",
+      "C/Lb",
+      "P",
+      "P/A",
+      "P/B",
+    ]);
   });
 
   it("keeps a target group that CodeDeploy in another stack swaps", () => {

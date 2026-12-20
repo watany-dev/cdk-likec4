@@ -3061,9 +3061,12 @@ describe("generator invariants", () => {
       users: fc.integer({ min: 0, max: 3 }),
       swap: fc.constantFrom("none" as const, "codedeploy" as const, "ecs" as const),
       elsewhere: fc.boolean(),
+      // Another stack U exports the same name: beside S (INV-16, the import names nothing) or
+      // outside the Stage of S and T (INV-21, the import still names S's export).
+      rival: fc.constantFrom("none" as const, "beside" as const, "outside" as const),
     });
     fc.assert(
-      fc.property(specArb, ({ family, users, swap, elsewhere }) => {
+      fc.property(specArb, ({ family, users, swap, elsewhere, rival }) => {
         const draw = (inside: boolean) => {
           const resources: Record<string, TestResource> = {
             Group: { type: family.accessory, path: inside ? "A/Group/Resource" : "Group/Resource" },
@@ -3071,21 +3074,31 @@ describe("generator invariants", () => {
           };
           for (const name of ["A", "B", "C"].slice(0, users))
             Object.assign(resources, family.user(name, ref("Group")));
+          const exportGroup = { Group: { Value: ref("Group"), Export: { Name: "S:Group" } } };
+          const stacks: Record<string, TestStack> = {
+            S: { resources, outputs: exportGroup },
+            T: {
+              resources: elsewhere ? family.user("D", { "Fn::ImportValue": "S:Group" }) : {},
+            },
+          };
+          const u: TestStack = {
+            resources: { Group: { type: family.accessory, path: "Group/Resource" } },
+            outputs: exportGroup,
+          };
           return generate(
-            multiStackAssembly({
-              S: {
-                resources,
-                outputs: { Group: { Value: ref("Group"), Export: { Name: "S:Group" } } },
-              },
-              T: {
-                resources: elsewhere ? family.user("D", { "Fn::ImportValue": "S:Group" }) : {},
-              },
-            }),
+            stagedAssembly(
+              rival === "none"
+                ? { "": stacks }
+                : rival === "beside"
+                  ? { "": { ...stacks, U: u } }
+                  : { P: stacks, "": { U: u } },
+            ),
           );
         };
         const swapped = swap !== "none" && family.accessory.includes("TargetGroup");
+        const imported = elsewhere && rival !== "beside";
         const beside = draw(false);
-        if (users === 1 && !swapped && !elsewhere) expect(beside).toEqual(draw(true));
+        if (users === 1 && !swapped && !imported) expect(beside).toEqual(draw(true));
         else expect(beside.model).toContain("cdkPath 'S/Group'");
       }),
     );
