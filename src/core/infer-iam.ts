@@ -5,7 +5,7 @@ import { isJsonObject } from "./ir.js";
 import type { ConstructPath, Edge, EdgeKind, InferResult, Json, JsonObject } from "./ir.js";
 import type { NameLookup } from "./names.js";
 import { matches } from "./registry.js";
-import { hasNoResourceTypes, isWildcardArn } from "./unspecific.js";
+import { hasNoResourceTypes, isBootstrapAsset, isWildcardArn } from "./unspecific.js";
 
 type ActionClass = "read" | "write" | "publish" | "invoke";
 
@@ -78,7 +78,8 @@ export const NAME_THE_RESOURCE =
 export const BUILD_THE_ARN =
   "If it is in this stack, build the ARN from the resource (Ref or Fn::GetAtt, such as a construct's ARN attribute), or fix the name so that it matches the resource.";
 
-type SumUpOnRoles = "any" | "library" | "none";
+/** Where a warning goes: listed, summed up on any role or on library roles, or with the bootstrap ones. */
+type SumUpOnRoles = "any" | "library" | "none" | "bootstrap";
 
 interface Grant {
   readonly from: ConstructPath;
@@ -226,6 +227,8 @@ export interface IamResult extends InferResult {
   readonly triggers: readonly Edge[];
   readonly cdkPipelines: readonly (readonly [pipeline: ConstructPath, warning: string])[];
   readonly unspecificWarnings: readonly string[];
+  /** Warnings on ARNs of the bootstrap stack's asset bucket and repository, from `isBootstrapAsset`. */
+  readonly bootstrapWarnings: readonly string[];
 }
 
 /** The roles and policies of a template that a library construct creates, from `libraryIam`. */
@@ -308,6 +311,7 @@ export function inferIam(
   const warnings: string[] = [];
   const cdkPipelines: (readonly [pipeline: ConstructPath, warning: string])[] = [];
   const unspecificWarnings: string[] = [];
+  const bootstrapWarnings: string[] = [];
   const grants = new Map<string, Grant>();
 
   const referredToOutsidePolicies = new Set([
@@ -353,6 +357,7 @@ export function inferIam(
       (policy.inline === true || libraryIam.policies.has(policy.logicalId));
     const warn = (warning: string, sumUpOn: SumUpOnRoles = "none") => {
       if (pipeline !== undefined) cdkPipelines.push([pipeline, warning]);
+      else if (sumUpOn === "bootstrap") bootstrapWarnings.push(warning);
       else if (sumUpOn === "any" || (sumUpOn === "library" && fromLibrary))
         unspecificWarnings.push(warning);
       else warnings.push(warning);
@@ -400,7 +405,7 @@ export function inferIam(
           warn(
             `IAM policy ${policy.logicalId}: resource ${JSON.stringify(resource)} is not in this stack; no relation inferred. ` +
               BUILD_THE_ARN,
-            isWildcardArn(resource) ? "library" : "none",
+            isBootstrapAsset(resource) ? "bootstrap" : isWildcardArn(resource) ? "library" : "none",
           );
           continue;
         }
@@ -468,5 +473,12 @@ export function inferIam(
     confidence: "high",
     evidence: [...actionsByPolicy].map(([id, actions]) => `${id}: ${listed(actions)}`),
   }));
-  return { edges, triggers: triggerEdges, warnings, cdkPipelines, unspecificWarnings };
+  return {
+    edges,
+    triggers: triggerEdges,
+    warnings,
+    cdkPipelines,
+    unspecificWarnings,
+    bootstrapWarnings,
+  };
 }

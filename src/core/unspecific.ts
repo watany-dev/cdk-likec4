@@ -70,3 +70,23 @@ export function isWildcardArn(value: Json): boolean {
 export function isAwsManagedKey(value: Json): boolean {
   return aliasName(value)?.startsWith("alias/aws/") === true;
 }
+
+/** `<account>-<region>` that ends a bootstrap resource's name, either part a pseudo parameter. */
+const ACCOUNT_REGION = `(?:\\d{12}|${PSEUDO})-(?:[a-z]{2}(?:-[a-z]+)+-\\d|${PSEUDO})`;
+/** `cdk bootstrap` allows these qualifiers (the template's `Qualifier` parameter). */
+const QUALIFIER = "[A-Za-z0-9_-]{1,10}";
+/** The bootstrap bucket (and its objects) and container repository, under any qualifier. */
+const BOOTSTRAP_ASSET = new RegExp(
+  `^arn:[^:]+:(?:s3:::cdk-${QUALIFIER}-assets-${ACCOUNT_REGION}(?:/.*)?` +
+    `|ecr:[^:]+:[^:]+:repository/cdk-${QUALIFIER}-container-assets-${ACCOUNT_REGION})$`,
+);
+
+/**
+ * Whether the value is an ARN, built only from text and pseudo parameters, of the file asset bucket
+ * `cdk-<qualifier>-assets-<account>-<region>` or the container asset repository
+ * `cdk-<qualifier>-container-assets-<account>-<region>` that `cdk bootstrap` creates: the bootstrap
+ * stack holds them, never a stack of the app.
+ */
+export function isBootstrapAsset(value: Json): boolean {
+  return BOOTSTRAP_ASSET.test(literalText(value, () => PSEUDO) ?? "");
+}

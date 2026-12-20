@@ -169,7 +169,7 @@ function cdkPipelinesSummary(
   );
 }
 
-function unlistedSummary(unspecific: number, keys: number): string[] {
+function unlistedSummary(unspecific: number, keys: number, bootstrap: number): string[] {
   const lines: string[] = [];
   if (unspecific > 0)
     lines.push(
@@ -184,6 +184,12 @@ function unlistedSummary(unspecific: number, keys: number): string[] {
     lines.push(
       `References to AWS managed KMS keys (alias/aws/*) are not listed (${keys}); ` +
         "those keys are in no stack. Run with --verbose to list them.",
+    );
+  if (bootstrap > 0)
+    lines.push(
+      "References to CDK bootstrap resources (cdk-<qualifier>-assets-*, cdk-<qualifier>-container-assets-*) " +
+        `are not listed (${bootstrap}); those resources are in the bootstrap stack, in no stack of the app. ` +
+        "Run with --verbose to list them.",
     );
   return lines;
 }
@@ -489,6 +495,7 @@ function build(
   const model = emit(merged.stacks, relations, naming, placements, placeInVpcs(placed, logicalOf));
   const unspecific = iam.flatMap((result) => result.unspecificWarnings);
   const keys = results.flatMap((result) => result.unlisted ?? []);
+  const bootstrap = iam.flatMap((result) => result.bootstrapWarnings);
   const distinct = (list: readonly string[]) => [...new Set(list.map(maskAccountIds))].sort();
   const listed = distinct([
     ...warnings,
@@ -503,17 +510,19 @@ function build(
   const pipelines = iam.flatMap((result) => result.cdkPipelines);
   const unspecificUnlisted = unlisted(unspecific);
   const keysUnlisted = unlisted(keys);
+  const bootstrapUnlisted = unlisted(bootstrap);
   const result = {
     model: model.text,
     warnings: distinct([
       ...listed,
       ...cdkPipelinesSummary(pipelines),
-      ...unlistedSummary(unspecificUnlisted.length, keysUnlisted.length),
+      ...unlistedSummary(unspecificUnlisted.length, keysUnlisted.length, bootstrapUnlisted.length),
     ]),
     unlisted: unlisted([
       ...pipelines.map(([, warning]) => warning),
       ...unspecificUnlisted,
       ...keysUnlisted,
+      ...bootstrapUnlisted,
     ]),
   };
   return {
