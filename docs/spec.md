@@ -366,6 +366,7 @@ TargetGroup とパラメータグループ・オプショングループは、1�
 - readとwriteの両方があれば `readwrite` にまとめる
 - 1つの関係にinvokeがあれば `invoke`、なければpublishがあれば `publish` を優先する
 - `*` と `<service>:*` はreadとwriteの両方として扱う
+- ほかのワイルドカードは展開しない。アクション名(`:` の後ろ)を文字列として上の表のパターンに当てる。`s3:GetObject*` は `Get*` に前方一致するので `read` になり、`lambda:Invoke*`・`states:Start*`・`s3:G*` は完全一致の `InvokeFunction`・`StartExecution` にも前方一致のパターンにも当たらないので分類されない。表はサービスを区別しないため、ワイルドカードが含むアクションで分類すると `s3:Put*` が `PutEvents` に当たって誤ってpublishになる
 - メタデータ取得の `Describe*`、`GetQueueUrl`、`GetQueueAttributes`、`GetBucketLocation` は、grantが書き込み権限にも付けるためどの分類にも数えない。`grantWriteData` は `write`、`grantSendMessages` は `write`、`s3:PutObject` と `s3:GetBucketLocation` だけの権限は `write`、KMSキーだけへの権限(`kms:Describe*` を含む)は `uses` になる
 - どの分類にも当たらないアクション(`kms:Decrypt`、`dynamodb:BatchGetItem`、`s3:Abort*` など)はkindを決めないが、根拠には残す。当たらないアクションだけの関係は `uses` にする
 

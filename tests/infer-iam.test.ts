@@ -69,6 +69,11 @@ describe("IAM action classification", () => {
     ["dynamodb:QueryX", []],
     ["s3:Abort*", []],
     ["lambda:InvokeFunctionUrl", []],
+    ["lambda:Invoke*", []],
+    ["states:Start*", []],
+    ["s3:G*", []],
+    ["s3:Put*", ["write"]],
+    ["events:Put*", ["write"]],
   ])("%s → %j", (action, classes) => {
     expect(classify(action)).toEqual(classes);
   });
