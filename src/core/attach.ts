@@ -329,11 +329,13 @@ export interface StageStack {
  * when every stack that has it folds it into the same element, and otherwise stays in each.
  * Keeping one accessory can change where others fold, so this keeps every accessory that disagrees
  * until all agree, then lets each one fold again where the rest still agree without it (an SG that
- * disagrees only because its launch template does).
+ * disagrees only because its launch template does). `drawn` gives the paths of the elements that a
+ * stack draws besides its folded ones (CDK's internals), which stay at their own path.
  */
 export function attachAcrossStages<S extends StageStack>(
   stacks: readonly S[],
   shared: ReadonlySet<string> = new Set(),
+  drawn: (stack: S, folded: Folded) => readonly ConstructPath[] = () => [],
 ): (S & { readonly attached: Attached })[] {
   const keyOf = (logicalModule: ConstructPath, path: ConstructPath) =>
     JSON.stringify([logicalModule, path]);
@@ -352,11 +354,16 @@ export function attachAcrossStages<S extends StageStack>(
       ),
     }));
     const fates = new Map<string, Set<ConstructPath>>();
-    for (const { logicalModule, folded, attached: each } of attached)
-      for (const { path } of folded.elements) {
-        const key = keyOf(logicalModule, path);
-        fates.set(key, (fates.get(key) ?? new Set()).add(each.foldedInto.get(path) ?? path));
-      }
+    const fate = (logicalModule: ConstructPath, path: ConstructPath, into: ConstructPath) => {
+      const key = keyOf(logicalModule, path);
+      fates.set(key, (fates.get(key) ?? new Set()).add(into));
+    };
+    for (const stack of attached) {
+      const { logicalModule, folded, attached: each } = stack;
+      for (const { path } of folded.elements)
+        fate(logicalModule, path, each.foldedInto.get(path) ?? path);
+      for (const path of drawn(stack, each.folded)) fate(logicalModule, path, path);
+    }
     const disagree = [...fates].flatMap(([key, seen]) => (seen.size > 1 ? [key] : []));
     return { attached, disagree };
   };
