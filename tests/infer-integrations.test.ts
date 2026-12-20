@@ -319,8 +319,8 @@ describe("integration inference", () => {
     });
     expect(edges).toEqual([]);
     expect(warnings).toEqual([
-      "Integration Proxy (AWS::ApiGateway::Method): Integration is not in this stack; no relation inferred.",
-      "Integration Tg (AWS::ElasticLoadBalancingV2::TargetGroup): Targets is not in this stack; no relation inferred.",
+      "Integration Proxy (AWS::ApiGateway::Method): Integration.Uri is not in this stack; no relation inferred.",
+      "Integration Tg (AWS::ElasticLoadBalancingV2::TargetGroup): Targets.Id is not in this stack; no relation inferred.",
     ]);
     expect(warnings.join("\n")).not.toMatch(/example\.com|10\.0\.0\.12/);
   });

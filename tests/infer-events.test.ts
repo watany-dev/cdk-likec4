@@ -223,8 +223,8 @@ describe("event-source inference", () => {
     });
     expect(edges).toEqual([]);
     expect(warnings).toEqual([
-      "Event source Bucket (AWS::S3::Bucket): NotificationConfiguration is not in this stack; no relation inferred.",
-      "Event source Rule (AWS::Events::Rule): Targets is not in this stack; no relation inferred.",
+      "Event source Bucket (AWS::S3::Bucket): NotificationConfiguration.QueueConfigurations.Queue is not in this stack; no relation inferred.",
+      "Event source Rule (AWS::Events::Rule): Targets.Arn is not in this stack; no relation inferred.",
     ]);
   });
 

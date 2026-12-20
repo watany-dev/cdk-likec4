@@ -897,24 +897,85 @@ describe("generator invariants", () => {
     T: "AWS::SNS::Topic",
   };
   const namesOnlyStackResources = new Set(["canary", "dimension", "ssm"]);
+  /** Referrer shapes: the type, the table's kind, the property paths that may hold the reference. */
+  const REFERRERS = {
+    alarm: {
+      type: "AWS::CloudWatch::Alarm",
+      kind: "trigger",
+      paths: ["AlarmActions", "OKActions", "InsufficientDataActions"],
+      wrap: (value: Json): Json => [value],
+    },
+    db: {
+      type: "AWS::RDS::DBInstance",
+      kind: "uses",
+      paths: ["KmsKeyId", "PerformanceInsightsKMSKeyId", "MasterUserSecret.KmsKeyId"],
+    },
+    cluster: {
+      type: "AWS::RDS::DBCluster",
+      kind: "uses",
+      paths: ["KmsKeyId", "PerformanceInsightsKmsKeyId", "MasterUserSecret.KmsKeyId"],
+    },
+    queue: { type: "AWS::SQS::Queue", kind: "uses", paths: ["KmsMasterKeyId"] },
+    dlq: { type: "AWS::SQS::Queue", kind: "write", paths: ["RedrivePolicy.deadLetterTargetArn"] },
+    bucket: {
+      type: "AWS::S3::Bucket",
+      kind: "write",
+      paths: ["LoggingConfiguration.DestinationBucketName"],
+    },
+    chat: {
+      type: "AWS::Chatbot::SlackChannelConfiguration",
+      kind: "trigger",
+      paths: ["SnsTopicArns"],
+      wrap: (value: Json): Json => [value],
+    },
+    ssm: {
+      type: "AWS::SSM::Parameter",
+      kind: "uses",
+      paths: ["Value"],
+      extra: { Type: "String" },
+    },
+    described: {
+      type: "AWS::SSM::Parameter",
+      kind: undefined,
+      paths: ["Description"],
+      extra: { Type: "String", Value: "v1" },
+    },
+    dimension: {
+      type: "AWS::CloudWatch::Alarm",
+      kind: "monitor",
+      paths: ["Dimensions"],
+      wrap: (value: Json): Json => [{ Name: "Id", Value: value }],
+      extra: { Namespace: "AWS/X", MetricName: "Y" },
+    },
+    trail: { type: "AWS::CloudTrail::Trail", kind: "write", paths: ["S3BucketName"] },
+    service: { type: "AWS::ECS::Service", kind: "hosts", paths: ["Cluster"] },
+    canary: {
+      type: "AWS::Synthetics::Canary",
+      kind: "uses",
+      paths: ["RunConfig.EnvironmentVariables"],
+      wrap: (value: Json): Json => ({ TARGETHOST: value, MODE: "probe" }),
+    },
+  } satisfies Record<
+    string,
+    {
+      type: string;
+      kind: string | undefined;
+      paths: readonly string[];
+      wrap?: (value: Json) => Json;
+      extra?: Record<string, Json>;
+    }
+  >;
+  const nest = (path: string, value: Json): Record<string, Json> => {
+    const [head, ...rest] = path.split(".") as [string, ...string[]];
+    return { [head]: rest.length === 0 ? value : nest(rest.join("."), value) };
+  };
   const referrerArb = fc.record({
-    type: fc.constantFrom(
-      "alarm",
-      "queue",
-      "dlq",
-      "bucket",
-      "chat",
-      "ssm",
-      "described",
-      "canary",
-      "dimension",
-      "trail",
-      "service",
-    ),
+    type: fc.constantFrom(...(Object.keys(REFERRERS) as (keyof typeof REFERRERS)[])),
     target: fc.option(fc.constantFrom(...REF_TARGETS), { nil: undefined }),
+    held: fc.subarray([0, 1, 2], { minLength: 1 }),
   });
 
-  it("INV-20: listed property references point the owner of the relation → the other end with the table's kind, high confidence and evidence; canary environment variables with medium; unlisted ones make nothing", () => {
+  it("INV-20: listed property references point the owner of the relation → the other end with the table's kind, high confidence and evidence; canary environment variables with medium; unlisted ones make nothing; one outside the stack warns once for each property that holds it, by that property's name", () => {
     fc.assert(
       fc.property(fc.array(referrerArb, { maxLength: 6 }), (referrers) => {
         const resources: Record<string, TestResource> = {};
@@ -924,45 +985,27 @@ describe("generator invariants", () => {
           string,
           { kind: string; via: string; confidence: string; evidence: string[] }
         >();
-        let outside = 0;
-        referrers.forEach(({ type: shape, target }, g) => {
+        const expectedWarnings: string[] = [];
+        referrers.forEach(({ type: shape, target, held }, g) => {
           const id = `Ref${g}`;
           const value: Json =
             target === undefined ? "arn:aws:sns:us-east-1:123456789012:outside" : { Ref: target };
-          const shapes = {
-            alarm: ["AWS::CloudWatch::Alarm", { AlarmActions: [value] }, "trigger"],
-            queue: ["AWS::SQS::Queue", { KmsMasterKeyId: value }, "uses"],
-            dlq: ["AWS::SQS::Queue", { RedrivePolicy: { deadLetterTargetArn: value } }, "write"],
-            bucket: [
-              "AWS::S3::Bucket",
-              { LoggingConfiguration: { DestinationBucketName: value } },
-              "write",
-            ],
-            chat: ["AWS::Chatbot::SlackChannelConfiguration", { SnsTopicArns: [value] }, "trigger"],
-            ssm: ["AWS::SSM::Parameter", { Type: "String", Value: value }, "uses"],
-            described: [
-              "AWS::SSM::Parameter",
-              { Type: "String", Value: "v1", Description: value },
-              undefined,
-            ],
-            dimension: [
-              "AWS::CloudWatch::Alarm",
-              { Namespace: "AWS/X", MetricName: "Y", Dimensions: [{ Name: "Id", Value: value }] },
-              "monitor",
-            ],
-            trail: ["AWS::CloudTrail::Trail", { S3BucketName: value }, "write"],
-            service: ["AWS::ECS::Service", { Cluster: value }, "hosts"],
-            canary: [
-              "AWS::Synthetics::Canary",
-              { RunConfig: { EnvironmentVariables: { TARGETHOST: value, MODE: "probe" } } },
-              "uses",
-            ],
-          } satisfies Record<string, readonly [string, Record<string, Json>, string | undefined]>;
-          const [type, properties, kind] = shapes[shape];
+          const referrer: (typeof REFERRERS)[keyof typeof REFERRERS] = REFERRERS[shape];
+          const { type, kind, paths } = referrer;
+          const wrap = "wrap" in referrer ? referrer.wrap : (each: Json) => each;
+          const used = [...new Set(held.map((i) => paths[i % paths.length] as string))];
+          const properties = Object.assign(
+            { ...("extra" in referrer ? referrer.extra : {}) },
+            ...used.map((path) => nest(path, wrap(value))),
+          ) as Record<string, Json>;
           resources[id] = { type, path: `${id}/Resource`, properties };
           if (kind === undefined) return;
           if (target === undefined) {
-            if (!namesOnlyStackResources.has(shape)) outside++;
+            if (!namesOnlyStackResources.has(shape))
+              for (const path of used)
+                expectedWarnings.push(
+                  `Reference ${id} (${type}): ${path} is not in this stack; no relation inferred.`,
+                );
             return;
           }
           const [from, to] = shape === "chat" || shape === "service" ? [target, id] : [id, target];
@@ -980,8 +1023,7 @@ describe("generator invariants", () => {
           ),
         ).toEqual(expected);
         expect(edges).toHaveLength(expected.size);
-        expect(warnings).toHaveLength(outside);
-        for (const warning of warnings) expect(warning).not.toMatch(/arn:|\d{12}/);
+        expect([...warnings].sort()).toEqual(expectedWarnings.sort());
       }),
     );
   });
@@ -1002,21 +1044,28 @@ describe("generator invariants", () => {
       fc.property(
         fc.array(filterArb, { maxLength: 4 }),
         fc.array(alarmArb, { maxLength: 4 }),
-        fc.array(fc.constantFrom("G0", "G1", "G2"), { maxLength: 3 }),
-        (filters, alarms, trailGroups) => {
+        // A trail in the nested stack Audit gets the parent's log group through its Parameters.
+        fc.array(fc.record({ group: fc.constantFrom("G0", "G1", "G2"), nested: fc.boolean() }), {
+          maxLength: 3,
+        }),
+        (filters, alarms, trails) => {
           const namespaceOf = (namespace: string | undefined): Json =>
             namespace ?? { "Fn::Join": ["", ["Tr", "ail"]] };
           const resources: Record<string, TestResource> = {};
+          const audit: Record<string, TestResource> = {};
           for (const group of ["G0", "G1", "G2"])
             resources[group] = { type: "AWS::Logs::LogGroup", path: `${group}/Resource` };
           const writers = new Map<string, string[]>();
-          trailGroups.forEach((group, t) => {
-            resources[`Trail${t}`] = {
+          trails.forEach(({ group, nested }, t) => {
+            const [into, logs, element]: [Record<string, TestResource>, Json, string] = nested
+              ? [audit, { Ref: `${group}Arn` }, `Audit/Trail${t}`]
+              : [resources, { "Fn::GetAtt": [group, "Arn"] }, `Trail${t}`];
+            into[`Trail${t}`] = {
               type: "AWS::CloudTrail::Trail",
               path: `Trail${t}/Resource`,
-              properties: { CloudWatchLogsLogGroupArn: { "Fn::GetAtt": [group, "Arn"] } },
+              properties: { CloudWatchLogsLogGroupArn: logs },
             };
-            writers.set(group, [...(writers.get(group) ?? []), `Trail${t}`]);
+            writers.set(group, [...(writers.get(group) ?? []), element]);
           });
           const expected = new Map<
             string,
@@ -1069,7 +1118,28 @@ describe("generator invariants", () => {
                 });
             });
           });
-          const { model, warnings } = generate(assembly(resources));
+          const { model, warnings } = generate(
+            multiStackAssembly({
+              S: {
+                resources,
+                ...(Object.keys(audit).length === 0
+                  ? {}
+                  : {
+                      nested: {
+                        Audit: {
+                          parameters: Object.fromEntries(
+                            ["G0", "G1", "G2"].map((g) => [
+                              `${g}Arn`,
+                              { "Fn::GetAtt": [g, "Arn"] },
+                            ]),
+                          ),
+                          resources: audit,
+                        },
+                      },
+                    }),
+              },
+            }),
+          );
           const found = relations(model);
           expect(new Map(found.map(({ from, to, ...rest }) => [`${from}->${to}`, rest]))).toEqual(
             expected,

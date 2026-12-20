@@ -393,7 +393,7 @@ TargetGroup とパラメータグループ・オプショングループは、1�
   - `Custom::S3BucketNotifications`(CDKの `addEventNotification`): `BucketName` → `NotificationConfiguration` の `LambdaFunctionArn`・`QueueArn`・`TopicArn`。`ServiceToken` のハンドラは端点にしない
   - `AWS::Events::Rule`: ルール自身 → `Targets[].Arn`。`DeadLetterConfig` と `RoleArn` は端点にしない
 - 根拠は `<logicalId>: <CloudFormationの型>`。同じ両端の根拠は1本の関係にまとめる
-- 端点がスタック外なら警告して飛ばす。警告にはプロパティ名だけを出し、値(メールアドレスやARN)は出さない。宛先を書いていないバケットとルールは警告しない
+- 端点がスタック外なら警告して飛ばす。警告には値を持つプロパティのパス(`Targets.Arn`、アラームの `OKActions` など)だけを、そのプロパティごとに1件出し、値(メールアドレスやARN)は出さない。宛先を書いていないバケットとルールは警告しない
 - `AWS::Events::Rule` の `EventPattern.source` がAWSのサービスを指すときは、そのサービスのイベントを出す要素 → ルールの関係も作る。表は `src/core/infer-events.ts` の `EMITTER_TYPES_BY_SOURCE` で、`aws.guardduty` → `AWS::GuardDuty::Detector`、`aws.securityhub` → `AWS::SecurityHub::Hub` の2行。ルールと同じスタック(NestedStackを含む)で表の型のリソースが入る要素がちょうど1つで、ルール自身の要素でないときだけ、その要素 → ルールの要素を kind `trigger`、via `event-source` で結ぶ。テンプレートの参照でなく型の対応から決めるので、確度はmedium
   - `source` はリテラルの文字列(1つの文字列か、配列の要素)だけを読む。`prefix`・`anything-but` などの条件は読まない
   - 根拠は `<ルールのlogicalId>: AWS::Events::Rule` と、合ったリソースごとの `<logicalId>: <型> source <source>`。同じ両端の根拠は1本の関係にまとめて辞書順に並べる
@@ -503,7 +503,7 @@ TargetGroup とパラメータグループ・オプショングループは、1�
 - ポリシーのResourceが `*` の場合は関係を作らず、警告を出す
 - スタック間の参照は、リテラルの `Fn::ImportValue` の名前を、assemblyの全スタックの `Outputs.<キー>.Export.Name`(リテラルの文字列だけ)と照合して解決する。その名前のexportがassembly全体でちょうど1つあり、その `Value` の `Ref`・`Fn::GetAtt`・`Fn::Join`・`Fn::Sub` が出力元スタックのちょうど1つの要素を指すときだけ、importはその要素を指す(`AWS::Region` などの疑似パラメータは数えない)。IAMのResource、イベントソースと統合設定の端点は、どれもこの1つの規則で解決する(`src/core/cross-stack.ts`)
 - Stageを含むassemblyでは、exportの名前はまず参照するテンプレートと同じStage(ネストしたassembly)の中で照合する。そのStageにその名前のexportがなければ、外側のStage(入れ子のStageの場合。外側のStageには、その中の入れ子のStageのスタックも含む)を内から順に、最後にassembly全体で照合する。StageごとにaccountかStack名が違えば同じexport名を使えるため
-- Parameters・Outputs・exportが互いを循環して参照する壊れたassemblyは、原因を示して終了コード2で止める
+- Parameters・Outputs・exportが互いを循環して参照する壊れたassemblyは、原因を示して終了コード2で止める。値が変わらず何も解決しない循環も、参照のつながりから見つけて止める(INV-56)
 - ネストしたスタックとの参照も同じ「ちょうど1つの要素を指すときだけ」の規則で解決する。ネストしたスタックの `Ref` のパラメータは、親の `AWS::CloudFormation::Stack` の `Parameters` にある同名の値を指し、親の `Fn::GetAtt: [<スタック>, "Outputs.<名前>"]` は、ネストしたスタックの `Outputs.<名前>.Value` を指す。兄弟のネストしたスタックの間の参照(片方のOutputsを親が読み、もう片方のParametersに渡す)は、変化がなくなるまで解決を繰り返してたどる
 - 解決しないimportは関係を作らず、スタック外の参照と同じ警告を出す。どのスタックもexportしていない名前、同じ名前のexportが2つ以上(同じスタックの中でも)、`Value` が要素を指さない(リテラルや捨てた補助リソース)か2つ以上の要素を指す場合がこれに当たる。名前を組み込み関数(`Fn::Sub` など)で作るimportはexportと照合しない
 - ポリシーの呼び出す側(ロールを使う要素)は、ポリシーと同じスタックのロールだけで決める。他スタックからimportしたロールに付けたポリシーは、使う要素がないと警告する。ネストしたスタックの `Parameters`・`Outputs` を通して同じスタック(親や兄弟のネストしたスタック)のロールを指すポリシーは、同じテンプレートのポリシーと同じく、そのロールを使う要素(なければロール自身の要素)を呼び出す側にする(NestedStackを普通のconstructにした図と同じにするため。INV-22)
