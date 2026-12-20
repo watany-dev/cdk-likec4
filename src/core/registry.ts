@@ -323,19 +323,27 @@ export const PART_RULES: readonly PartRule[] = [
   {
     parentId: "FileSystemId",
     parents: ["AWS::FSx::FileSystem"],
-    parts: ["AWS::FSx::DataRepositoryAssociation", "AWS::FSx::StorageVirtualMachine"],
+    parts: [
+      "AWS::FSx::ClusterPeer",
+      "AWS::FSx::DataRepositoryAssociation",
+      "AWS::FSx::StorageVirtualMachine",
+    ],
     domainMappings: [],
   },
   {
     parentId: "StorageVirtualMachineId",
     parents: ["AWS::FSx::StorageVirtualMachine"],
-    parts: ["AWS::FSx::Volume"],
+    parts: ["AWS::FSx::StorageVirtualMachinePeer", "AWS::FSx::Volume"],
     domainMappings: [],
   },
   {
     parentId: "VolumeId",
     parents: ["AWS::FSx::Volume", "AWS::FSx::FileSystem"],
-    parts: ["AWS::FSx::S3AccessPointAttachment", "AWS::FSx::Snapshot"],
+    parts: [
+      "AWS::FSx::S3AccessPointAttachment",
+      "AWS::FSx::SnapmirrorRelationship",
+      "AWS::FSx::Snapshot",
+    ],
     domainMappings: [],
   },
   {
