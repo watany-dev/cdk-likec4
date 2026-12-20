@@ -377,6 +377,38 @@ describe("emitted model.c4 is accepted by the LikeC4 parser", () => {
     }
   }, 60000);
 
+  it("for a relation between a stack and its element when an element has the module's id: LikeC4 rejects it instead of drawing it to that element", async () => {
+    const el = (path: string): Folded["elements"][number] => ({
+      path: constructPath(path),
+      primaryType: "T",
+      kind: "function",
+      icon: undefined,
+      cfnTypes: ["AWS::Lambda::Function"],
+    });
+    const relation = (from: string, to: string) => ({
+      from: constructPath(from),
+      to: constructPath(to),
+      kind: "deploy" as const,
+      via: "ref" as const,
+      confidence: "high" as const,
+      evidence: ["Pipe: AWS::CodePipeline::Pipeline"],
+    });
+    const orders: Folded = {
+      stackPath: constructPath("Orders"),
+      elements: [el("Orders"), el("Pipe")],
+      absorbedBy: new Map(),
+    };
+    for (const [from, to] of [
+      ["Orders/Pipe", "Orders"],
+      ["Orders", "Orders/Pipe"],
+    ] as const) {
+      const text = emitText([orders], [relation(from, to)]);
+      expect(await errorsOf(text)).toEqual([
+        expect.stringContaining("Invalid parent-child relationship"),
+      ]);
+    }
+  }, 60000);
+
   it("INV-46: for every rename value that the config accepts, as a module id, the view it names and an element id: each id of up to three of a, A, _ and 1, and each keyword as written and capitalized", async () => {
     const small: string[] = [];
     const grow = (id: string): void => {
