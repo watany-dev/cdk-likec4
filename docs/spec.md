@@ -26,7 +26,7 @@ cdk-likec4(仮称)は、CDKアプリのcloud assemblyからLikeC4 DSLを生成�
 
 1. **Loader**: cloud assemblyを読む。既存の `cdk.out` を `node:fs` で読むだけで、synthは実行しない
 2. **Extractor**: construct木とテンプレートを突き合わせ、中間モデル(IR)を作る
-3. **Inference**: リソース間の関係を推論し、IRにエッジを足す
+3. **Inference**: IRからリソース間の関係(エッジ)を推論する
 4. **Mapper**: 設定ルールでIRを畳み、LikeC4の要素・関係・デプロイノードに写像する
 5. **Emitter**: `.c4` ファイルを決定的な順序で出力する
 6. **LikeC4**: 生成物と手書きファイルを読み、描画・エクスポートする(本ツールの範囲外)
@@ -79,23 +79,18 @@ IRは、出力形式に依存しない型付きグラフです。生成器の内
 
 ```ts
 interface Model {
-  schemaVersion: 1;
-  stages: string[]; // Stageなしのアプリは ['default']
-  nodes: Node[];
-  edges: Edge[];
+  nodes: Node[]; // 1スタック分。Stageは StackLayout.stagePath が持つ
 }
 
 interface Node {
   id: string; // construct path。例: 'Prod/ApiStack/Handler'
   parent?: string;
-  level: "stage" | "stack" | "construct" | "resource";
+  level: "stack" | "construct" | "resource";
   fqn?: string; // constructInfo.fqn
   cfnType?: string; // 例: 'AWS::Lambda::Function'
   logicalId?: string;
   templateFile?: string; // リソースを宣言したテンプレート。NestedStackとProductStackは親と別のファイル
-  env?: { account?: string; region?: string };
-  hints?: Hints; // CDK側ヒント
-  props?: Record<string, unknown>; // 許可リストにある項目だけ
+  namedByRef?: true; // 補助型でないリソースが Ref で名前を指すカスタムリソース(INV-39)
 }
 
 interface Edge {
@@ -126,15 +121,22 @@ interface Edge {
     | "cache"
     | "pipeline"
     | "product"
-    | "hint";
+    | "service-token"
+    | "hint"; // CDK側ヒントAPI(8章)の予定。今は作らない
   confidence: "high" | "medium" | "low";
   evidence: string[]; // 根拠にしたlogicalIdやポリシー文
 }
+
+interface InferResult {
+  edges: Edge[];
+  warnings: string[];
+  unlisted?: string[]; // どのスタックにも載らない警告。--verbose のときだけ1件ずつ出す
+}
 ```
 
-- `props` には環境変数の値やシークレットを入れない。許可リストはランタイム、メモリ、エンジン種別など図に出す価値のある項目に限る
+- Inferenceは `Model` を変えず、関係を `InferResult` で返す
 - すべてのエッジは `evidence` を持つ。`explain` コマンドはこれを表示する
-- IRは公開しないので凍結しない。`schemaVersion` は内部の目印で、予告なく変わる
+- IRは公開しないので凍結しない。予告なく変わる
 
 ## 5. マッピング仕様
 

@@ -14,16 +14,13 @@ export function isJsonObject(value: Json | undefined): value is JsonObject {
 }
 
 export interface Model {
-  readonly schemaVersion: 1;
-  readonly stages: readonly string[];
   readonly nodes: readonly Node[];
-  readonly edges: readonly Edge[];
 }
 
 export interface Node {
   readonly id: ConstructPath;
   readonly parent?: ConstructPath;
-  readonly level: "stage" | "stack" | "construct" | "resource";
+  readonly level: "stack" | "construct" | "resource";
   readonly fqn?: string;
   readonly cfnType?: string;
   readonly logicalId?: string;
