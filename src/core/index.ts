@@ -39,6 +39,8 @@ export { DEFAULT_CONFIG, parseConfig } from "./config.js";
 export type { Config } from "./config.js";
 export { firstDifferentLine } from "./diff.js";
 export { compare } from "./compare.js";
+export { findAssemblies, isAssemblyManifest } from "./discover.js";
+export type { Entry, FoundAssembly, Tree } from "./discover.js";
 export { InputError } from "./errors.js";
 export { maskAccountIds } from "./mask.js";
 export type { ExplainIndex } from "./explain.js";
