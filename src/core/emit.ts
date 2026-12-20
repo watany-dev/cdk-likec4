@@ -512,7 +512,8 @@ function resolveRelations(
     .map((edge) => {
       const from = ends.get(edge.from) as End;
       const to = ends.get(edge.to) as End;
-      const inner = from.module === to.module;
+      // Inside its block, a module's own id names an element with that id, if it has one.
+      const inner = from.module === to.module && from.id !== undefined && to.id !== undefined;
       const ref = (end: End) =>
         inner ? dotted(end, "a relation in its module", true) : dotted(end);
       return {
