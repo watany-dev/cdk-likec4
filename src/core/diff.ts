@@ -1,8 +1,7 @@
+/** 1-based line holding the first character where the texts differ, or undefined when equal. */
 export function firstDifferentLine(a: string, b: string): number | undefined {
   if (a === b) return undefined;
-  const left = a.split("\n");
-  const right = b.split("\n");
-  let line = 0;
-  while (left[line] === right[line]) line++;
-  return line + 1;
+  let at = 0;
+  while (a[at] === b[at]) at++;
+  return a.slice(0, at).split("\n").length;
 }

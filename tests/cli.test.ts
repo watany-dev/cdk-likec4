@@ -284,6 +284,17 @@ describe("cdk-likec4 check", () => {
     expect(out).toEqual([]);
     expect(readFileSync(file, "utf8")).toBe(stale);
   });
+  it("names the appended blank line, not the line after it, when model.c4 gains a trailing blank line", async () => {
+    const assemblyDir = writeTestAssembly();
+    await generateInto("o", assemblyDir);
+    const file = join(dir, "o", "model.c4");
+    const generated = readFileSync(file, "utf8");
+    expect(generated.endsWith("\n")).toBe(true);
+    const lines = generated.split("\n").length - 1;
+    writeFileSync(file, `${generated}\n`);
+    expect(await main(["check", "--assembly", assemblyDir, "--out", "o"], io, dir)).toBe(1);
+    expect(err[0]).toContain(`(first difference at line ${lines + 1}).`);
+  });
   it("quotes the paths in the gen command so that running it as shown regenerates the same model.c4", async () => {
     // --out= is the working directory, so the LikeC4 workspace check reads is its parent, dir.
     const cwd = join(dir, "app");
