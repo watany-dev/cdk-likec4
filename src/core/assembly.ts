@@ -7,9 +7,9 @@ import type { ConstructPath, Json, JsonObject } from "./ir.js";
 /**
  * Manifest schema majors whose fields the generator reads (artifacts' `type`, `displayName`,
  * `environment`, `dependencies`, `properties`, and asset manifests' `files[].source`) were
- * checked to be the same. 53 is the oldest: docs/spec.md §5.
+ * checked to be the same. 15 is the one aws-cdk-lib 2.0.0 writes: docs/spec.md §5.
  */
-export const SUPPORTED_MANIFEST_MAJORS: readonly number[] = [53, 54, 55];
+export const SUPPORTED_MANIFEST_MAJORS = { oldest: 15, newest: 55 } as const;
 
 const RESYNTH = "Re-run `cdk synth` and pass the resulting cdk.out directory.";
 
@@ -372,11 +372,12 @@ export function manifestWarnings(manifest: Json): string[] {
     "manifest.json version",
   );
   const major = Number(/^(\d+)\./.exec(version)?.[1]);
-  return SUPPORTED_MANIFEST_MAJORS.includes(major)
+  const { oldest, newest } = SUPPORTED_MANIFEST_MAJORS;
+  return major >= oldest && major <= newest
     ? []
     : [
         `manifest.json schema version ${version} is not one this generator was checked against ` +
-          `(${SUPPORTED_MANIFEST_MAJORS.map((m) => `${m}.x`).join(", ")}); output may be incomplete.`,
+          `(${oldest}.x to ${newest}.x); output may be incomplete.`,
       ];
 }
 

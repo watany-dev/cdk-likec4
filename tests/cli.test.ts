@@ -86,7 +86,7 @@ describe("cdk-likec4 gen", () => {
     ]);
     expect(readFileSync(join(dir, "o", "model.c4"), "utf8")).not.toContain("99.0.0");
   });
-  it.each(["53.0.0", "54.0.0"])(
+  it.each(["15.0.0", "53.0.0", "54.0.0"])(
     "reads a fixture's assembly whose manifest is schema %s like 55.0.0",
     async (version) => {
       const assemblyDir = join(dir, "cdk.out");

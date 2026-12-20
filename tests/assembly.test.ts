@@ -254,14 +254,17 @@ describe("readAssembly", () => {
 });
 
 describe("manifestWarnings", () => {
-  it.each(["53.0.0", "54.26.0", "55.0.0", "55.12.3"])("accepts %s", (version) => {
-    expect(manifestWarnings({ version })).toEqual([]);
-  });
-  it.each(["52.2.0", "56.0.0", "5.0.0", "155.0.0", "x", "55", "v55.0.0"])(
+  it.each(["15.0.0", "21.0.0", "38.0.1", "53.0.0", "54.26.0", "55.0.0", "55.12.3"])(
+    "accepts %s",
+    (version) => {
+      expect(manifestWarnings({ version })).toEqual([]);
+    },
+  );
+  it.each(["14.0.0", "56.0.0", "5.0.0", "155.0.0", "x", "55", "v55.0.0"])(
     "warns for %s",
     (version) => {
       expect(manifestWarnings({ version })).toEqual([
-        `manifest.json schema version ${version} is not one this generator was checked against (53.x, 54.x, 55.x); output may be incomplete.`,
+        `manifest.json schema version ${version} is not one this generator was checked against (15.x to 55.x); output may be incomplete.`,
       ]);
     },
   );
