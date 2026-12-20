@@ -1,7 +1,7 @@
 import type { CfnResource, Template, TreeNode } from "./assembly.js";
 import { referencedIds } from "./cfn-values.js";
 import type { ScopedTemplate } from "./extract.js";
-import { POLICY_TYPES, PRINCIPAL_PROPERTY } from "./infer-iam.js";
+import { POLICY_TYPES, PRINCIPAL_PROPERTY, roleReferences } from "./infer-iam.js";
 import type { LibraryIam } from "./infer-iam.js";
 import { NESTED_STACK_FQN, PRODUCT_STACK_FQN, STACK_FQN } from "./extract.js";
 import { constructPath } from "./ir.js";
@@ -180,8 +180,10 @@ const POLICY_FQNS: readonly string[] = [
 ];
 
 /**
- * The IAM roles and policies of a template that a library construct creates, by construct path and
- * fqn: user code puts its own constructs into an app, a stage, a stack, or a plain `Construct`.
+ * The IAM roles and policies of a template that a library construct creates or writes to, by
+ * construct path and fqn: user code puts its own constructs into an app, a stage, a stack, or a
+ * plain `Construct`. A user's role that a library construct's resource names in a role property
+ * is passed to that construct, which adds its statements to the role's `DefaultPolicy`.
  */
 export function libraryIam({ root: stack, paths }: TemplateScope, template: Template): LibraryIam {
   const parentOf = new Map<ConstructPath, TreeNode>();
@@ -191,20 +193,27 @@ export function libraryIam({ root: stack, paths }: TemplateScope, template: Temp
     node?.fqn !== undefined && !APP_SCOPE_FQNS.includes(node.fqn);
   const libraryRole = (node: TreeNode | undefined) =>
     node?.fqn === ROLE_FQN && isLibrary(parentOf.get(node.path));
+  const constructOf = (logicalId: string) => {
+    const path = paths.get(logicalId);
+    return path === undefined ? undefined : parentOf.get(path);
+  };
   const roles = new Set<string>();
-  const policies = new Set<string>();
+  const passed = new Set<string>();
   for (const resource of template.resources) {
-    const path = paths.get(resource.logicalId);
-    const construct = path === undefined ? undefined : parentOf.get(path);
-    if (construct === undefined) continue;
+    const construct = constructOf(resource.logicalId);
     if (libraryRole(construct)) roles.add(resource.logicalId);
-    const owner = parentOf.get(construct.path);
-    if (
-      construct.fqn !== undefined &&
-      POLICY_FQNS.includes(construct.fqn) &&
-      (owner?.fqn === ROLE_FQN ? libraryRole(owner) : isLibrary(owner))
-    )
-      policies.add(resource.logicalId);
+    else if (isLibrary(construct))
+      for (const id of roleReferences(resource))
+        if (constructOf(id)?.fqn === ROLE_FQN && !libraryRole(constructOf(id))) passed.add(id);
   }
-  return { roles, policies };
+  const passedRoles = new Set([...passed].map((id) => constructOf(id)));
+  const policies = new Set<string>();
+  for (const { logicalId } of template.resources) {
+    const construct = constructOf(logicalId);
+    if (construct?.fqn === undefined || !POLICY_FQNS.includes(construct.fqn)) continue;
+    const owner = parentOf.get(construct.path);
+    if (owner?.fqn === ROLE_FQN ? libraryRole(owner) || passedRoles.has(owner) : isLibrary(owner))
+      policies.add(logicalId);
+  }
+  return { roles, passed, policies };
 }

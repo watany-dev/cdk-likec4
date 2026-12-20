@@ -175,10 +175,10 @@ function unlistedSummary(unspecific: number, keys: number): string[] {
     lines.push(
       `IAM warnings on statements that name no specific resource are not listed (${unspecific}); ` +
         'they are Resource "*" for actions that take no resource, on any role, and ARNs with a ' +
-        "wildcard in the resource name, on roles that library constructs create. Those actions " +
-        'take only Resource "*", and those ARNs come from the constructs and from any such ' +
-        "statement your code adds to their roles (addToRolePolicy, rolePolicyStatements, grants). " +
-        "Run with --verbose to list them.",
+        "wildcard in the resource name, on roles that library constructs create or are given. Those " +
+        'actions take only Resource "*", and those ARNs come from the constructs and from any such ' +
+        "statement your code adds to those roles (addToRolePolicy, addToPolicy, rolePolicyStatements, " +
+        "grants). Run with --verbose to list them.",
     );
   if (keys > 0)
     lines.push(
