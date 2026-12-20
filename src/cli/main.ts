@@ -59,6 +59,12 @@ interface Paths {
   readonly config?: string | undefined;
 }
 
+/** `--name value` that POSIX sh splits back into the same option, a value with a leading dash as `--name=value`. */
+function option(name: string, value: string): string {
+  const word = /^[\w./-]+$/.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`;
+  return `--${name}${value.startsWith("-") ? "=" : " "}${word}`;
+}
+
 async function check(io: Io, model: string, out: string, shown: Paths): Promise<number> {
   const file = join(shown.out, "model.c4");
   const committed = readModel(out, shown.out);
@@ -88,8 +94,8 @@ async function check(io: Io, model: string, out: string, shown: Paths): Promise<
   io.stderr(
     maskAccountIds(
       `cdk-likec4: ${file} ${cause}\n` +
-        `Fix: Run \`cdk-likec4 gen --assembly ${shown.assembly} --out ${shown.out}` +
-        `${shown.config === undefined ? "" : ` --config ${shown.config}`}\` and commit the result.`,
+        `Fix: Run \`cdk-likec4 gen ${option("assembly", shown.assembly)} ${option("out", shown.out)}` +
+        `${shown.config === undefined ? "" : ` ${option("config", shown.config)}`}\` and commit the result.`,
     ),
   );
   return 1;

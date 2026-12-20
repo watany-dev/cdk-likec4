@@ -1,7 +1,15 @@
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { logicalPart } from "./helpers.js";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { assembly, fixCommand, logicalPart } from "./helpers.js";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import fc from "fast-check";
 import { afterAll, describe, expect, inject, it } from "vite-plus/test";
 import { FIXTURE_NAMES } from "../fixtures/fixtures.js";
@@ -142,6 +150,35 @@ describe("check command invariants", () => {
         },
       ),
       { numRuns },
+    );
+  });
+
+  it("check's Fix line is a gen command that sh runs on the same --assembly and --out, whatever characters the paths hold", async () => {
+    const files = assembly({ Q: { type: "AWS::SQS::Queue", path: "Queue/Resource" } }).files;
+    // Characters sh treats specially and a leading dash. Without `.` and a leading `/`, --out stays
+    // inside cwd and cannot reach a file of the assembly.
+    const unit = fc.constantFrom(...Array.from(" \t'\"\\$`*?~#;&|()<>!=-aé"));
+    const name = fc.string({ unit, minLength: 1, maxLength: 8 });
+    const out = fc
+      .array(fc.string({ unit, maxLength: 4 }), { maxLength: 3 })
+      .map((segments) => segments.join("/"))
+      .filter((path) => !path.startsWith("/"));
+    await fc.assert(
+      fc.asyncProperty(name, out, async (assemblyDir, outDir) => {
+        const cwd = mkdtempSync(join(dir, "fix-"));
+        mkdirSync(join(cwd, assemblyDir));
+        for (const [file, json] of Object.entries(files))
+          writeFileSync(join(cwd, assemblyDir, file), JSON.stringify(json));
+        const err: string[] = [];
+        const io = { ...quiet, stderr: (line: string) => err.push(line) };
+        expect(await main(["check", `--assembly=${assemblyDir}`, `--out=${outDir}`], io, cwd)).toBe(
+          1,
+        );
+        const [bin, command, ...args] = fixCommand(err.join("\n"));
+        expect([bin, command]).toEqual(["cdk-likec4", "gen"]);
+        expect(await main([command as string, ...args], quiet, cwd)).toBe(0);
+        expect(existsSync(resolve(cwd, outDir, "model.c4"))).toBe(true);
+      }),
     );
   });
 });
