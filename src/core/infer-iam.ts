@@ -274,6 +274,14 @@ function newGrant(from: ConstructPath, to: ConstructPath): Grant {
   return { from, to, actionsByPolicy: new Map(), nameEvidence: new Set(), byRef: false };
 }
 
+// IAM action names ignore case: list each once, as its first spelling in code-point order.
+function listed(actions: ReadonlySet<string>): string {
+  const byName = new Map<string, string>();
+  for (const action of [...actions].sort())
+    if (!byName.has(action.toLowerCase())) byName.set(action.toLowerCase(), action);
+  return [...byName.values()].join(", ");
+}
+
 export function inferIam(
   template: Template,
   absorbedBy: ReadonlyMap<string, ConstructPath>,
@@ -444,7 +452,7 @@ export function inferIam(
         via: "iam",
         confidence: byRef ? "high" : "medium",
         evidence: [
-          ...policies.map(([id, actions]) => `${id}: ${[...actions].sort().join(", ")}`),
+          ...policies.map(([id, actions]) => `${id}: ${listed(actions)}`),
           ...[...nameEvidence].sort(),
         ],
       };
@@ -458,9 +466,7 @@ export function inferIam(
     kind: "trigger",
     via: "event-source",
     confidence: "high",
-    evidence: [...actionsByPolicy].map(
-      ([id, actions]) => `${id}: ${[...actions].sort().join(", ")}`,
-    ),
+    evidence: [...actionsByPolicy].map(([id, actions]) => `${id}: ${listed(actions)}`),
   }));
   return { edges, triggers: triggerEdges, warnings, cdkPipelines, unspecificWarnings };
 }
