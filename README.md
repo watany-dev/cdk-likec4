@@ -5,7 +5,7 @@ AWS CDK アプリの cloud assembly（`cdk.out`）から [LikeC4](https://likec4
 
 ![BLEA の 9 つの CDK アプリから生成した図を LikeC4 で順に表示するデモ](docs/images/demo.gif)
 
-[BLEA（Baseline Environment on AWS）](https://github.com/aws-samples/baseline-environment-on-aws) の 9 つの CDK アプリを `cdk synth` し、`cdk-likec4 gen` の出力をそのまま `likec4 start` で開いた画面です。図は手で描いていません。
+[BLEA（Baseline Environment on AWS）](https://github.com/aws-samples/baseline-environment-on-aws) の 9 つの CDK アプリを `cdk synth` しておき、`cdk-likec4 gen` から `likec4 start` で開くまでをノーカットで撮った画面です。図は手で描いていません。
 
 - **生成は `cdk.out` を読むだけ**です。synth の実行、AWS 認証、ネットワークアクセス、CDK アプリのソースコードは使いません。CDK の記述言語は問いません。
 - **出力は決定的**です。同じ `cdk.out` からはバイト単位で同じ `model.c4` ができるので、Git で差分をレビューできます。
