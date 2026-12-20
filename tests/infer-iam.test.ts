@@ -188,6 +188,24 @@ describe("IAM policy inference", () => {
       ],
     });
   });
+  it("lists an action once in the evidence whatever its case, as its first spelling in code-point order", () => {
+    const resources = base([
+      allow(["dynamodb:getitem", "dynamodb:PutItem"], arn("Table")),
+      allow(["dynamodb:GetItem", "dynamodb:GETITEM"], arn("Table")),
+      allow(["sqs:receivemessage", "sqs:ReceiveMessage"], arn("Queue")),
+    ]);
+    resources.Queue = { type: "AWS::SQS::Queue", path: "Queue/Resource" };
+    resources.Mapping = {
+      type: "AWS::Lambda::EventSourceMapping",
+      path: "Fn/SqsEventSource/Resource",
+      properties: { FunctionName: { Ref: "Fn" }, EventSourceArn: arn("Queue") },
+    };
+    const { edges, triggers } = infer(resources);
+    expect(edges.map((e) => e.evidence)).toEqual([
+      ["FnPolicy: dynamodb:GETITEM, dynamodb:PutItem"],
+    ]);
+    expect(triggers.map((e) => e.evidence)).toEqual([["FnPolicy: sqs:ReceiveMessage"]]);
+  });
   it("draws invoke between functions and uses for unclassified actions", () => {
     const resources = base([
       allow("lambda:InvokeFunction", [arn("Other"), { "Fn::Join": ["", [arn("Other"), ":*"]] }]),
