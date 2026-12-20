@@ -69,7 +69,8 @@ function sameRefs(a: ReadonlyMap<string, Refs>, b: ReadonlyMap<string, Refs>): b
  * - a nested stack's parameter, to the value its parent passes in `Parameters`;
  * - the `outputKey` of a parent's `Fn::GetAtt` of a nested stack's output, to the output's value.
  * Chains, such as one nested stack's output passed to a sibling's parameter, resolve by repeating
- * until nothing changes. Every other reference stays unresolved.
+ * until nothing changes, so references that name each other in a cycle, even through values that
+ * never change, are an `InputError`. Every other reference stays unresolved.
  *
  * `resolve(target)` gives each template's references, by template file, resolved to what `target`
  * gives for the resource each names; the work that does not depend on `target`, such as finding
@@ -111,15 +112,49 @@ export function resolveStacks(stacks: readonly FoldedStack[]): Resolver {
       scopesOf(stage).find((scope) => exporters.has(JSON.stringify([scope, name]))) ?? null,
       name,
     ]);
-  /** Every key a round can resolve; chains longer than this many rounds mean a cycle. */
-  const keys = shared.reduce(
-    (sum, { template, parent }) =>
-      sum +
-      template.exports.length +
-      template.outputs.length +
-      Object.keys(parent?.parameters ?? {}).length,
-    0,
-  );
+  /**
+   * The references that each resolved reference's value names, both as `[file, id]` keys: a nested
+   * stack's parameter names its parent's, a parent's `outputKey` names the nested stack's, and an
+   * import names those of the one export it resolves to.
+   */
+  const dependsOn = new Map<string, string[]>();
+  const link = (file: string, key: string, from: string, value: Json) =>
+    dependsOn.set(
+      JSON.stringify([file, key]),
+      referencedIds(value).map((id) => JSON.stringify([from, id])),
+    );
+  const exported = new Map<string, readonly [file: string, value: Json]>();
+  for (const { file, stage, template, parent } of shared) {
+    for (const [name, value] of template.exports)
+      for (const scope of scopesOf(stage))
+        exported.set(JSON.stringify([scope, name]), [file, value]);
+    if (parent === undefined) continue;
+    for (const [name, value] of Object.entries(parent.parameters))
+      link(file, name, parent.file, value);
+    for (const [key, value] of template.outputs)
+      link(parent.file, outputKey(parent.logicalId, key), file, value);
+  }
+  for (const { file, stage, importNames } of shared)
+    for (const name of importNames) {
+      const key = keyOf(stage, name.slice(importKey("").length));
+      if (exporters.get(key) === 1)
+        link(file, name, ...(exported.get(key) as readonly [string, Json]));
+    }
+  const done = new Set<string>();
+  const path = new Set<string>();
+  const visit = (key: string): void => {
+    if (path.has(key))
+      throw new InputError(
+        "Parameters, Outputs or exports reference each other in a cycle.",
+        "Re-run `cdk synth`; CloudFormation rejects circular references, so the assembly is damaged.",
+      );
+    if (done.has(key)) return;
+    path.add(key);
+    for (const next of dependsOn.get(key) ?? []) visit(next);
+    path.delete(key);
+    done.add(key);
+  };
+  for (const key of dependsOn.keys()) visit(key);
 
   const resolve = (target: Target = toElement): ((file: string) => Refs) => {
     const templates = shared.map(({ model, folded, ...each }) => ({
@@ -140,12 +175,7 @@ export function resolveStacks(stacks: readonly FoldedStack[]): Resolver {
     let derived = new Map<string, Refs>();
     const refsOf = (file: string): Refs =>
       new Map([...(localOf.get(file) ?? []), ...(derived.get(file) ?? [])]);
-    for (let round = 0; ; round++) {
-      if (round > keys + 1)
-        throw new InputError(
-          "Parameters, Outputs or exports reference each other in a cycle.",
-          "Re-run `cdk synth`; CloudFormation rejects circular references, so the assembly is damaged.",
-        );
+    for (;;) {
       const next = new Map(templates.map(({ file }) => [file, new Map<string, ConstructPath>()]));
       const into = (file: string) => next.get(file) as Map<string, ConstructPath>;
       const imports = new Map<string, ConstructPath>();
