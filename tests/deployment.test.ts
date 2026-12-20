@@ -1,5 +1,7 @@
+import { join } from "node:path";
 import { LikeC4 } from "likec4";
 import { describe, expect, it } from "vite-plus/test";
+import { FIXTURE_NAMES } from "../fixtures/fixtures.js";
 import { InputError } from "../src/core/errors.js";
 import { generate } from "../src/core/index.js";
 import { stagedAssembly } from "./helpers.js";
@@ -21,7 +23,66 @@ async function errorsOf(source: string): Promise<string[]> {
   }
 }
 
+/**
+ * Per deployment view, the instances of its environment that LikeC4 does not draw, alarms and
+ * keys left aside: the views exclude those on purpose.
+ */
+async function undrawnInstances(likec4: LikeC4): Promise<Record<string, string[]>> {
+  try {
+    expect(likec4.getErrors()).toEqual([]);
+    const model = await likec4.computedModel();
+    const instances = [...model.deployment.instances()].filter(
+      (instance) => !["alarm", "key"].includes(instance.element.kind),
+    );
+    return Object.fromEntries(
+      [...model.views()]
+        .filter((view) => view.isDeploymentView())
+        .map((view) => {
+          const drawn = new Set<string>([...view.nodes()].map((node) => node.id));
+          return [
+            view.id,
+            instances
+              .map((instance): string => instance.id)
+              .filter((id) => id.startsWith(`${view.id}.`) && !drawn.has(id)),
+          ];
+        }),
+    );
+  } finally {
+    await likec4.dispose();
+  }
+}
+
 describe("deployment model", () => {
+  it("INV-43: each deployment view, as LikeC4 computes it, draws every instance of its environment but alarms and keys, related or not", async () => {
+    for (const name of FIXTURE_NAMES) {
+      const undrawn = await undrawnInstances(
+        await LikeC4.fromWorkspace(join("fixtures", name, "expected")),
+      );
+      for (const instances of Object.values(undrawn)) expect(instances).toEqual([]);
+    }
+    const { model } = generate(
+      stagedAssembly({
+        "": { Tools: queue() },
+        Dev: {
+          Api: {
+            resources: {
+              ...queue().resources,
+              T: { type: "AWS::DynamoDB::Table", path: "T/Resource" },
+              A: { type: "AWS::CloudWatch::Alarm", path: "A/Resource" },
+              K: { type: "AWS::KMS::Key", path: "K/Resource" },
+            },
+            environment: "aws://unknown-account/us-east-1",
+          },
+          Data: queue(),
+        },
+      }),
+    );
+    expect(await undrawnInstances(await LikeC4.fromSource(model))).toEqual({
+      default: [],
+      dev: [],
+    });
+  }, 120000);
+
   it("puts the stacks outside Stages in the environment default, beside one environment per Stage", async () => {
     const { model, warnings } = generate(
       stagedAssembly({
@@ -123,8 +184,10 @@ describe("deployment model", () => {
         "      default,",
         "      default.apNortheast1,",
         "      default.apNortheast1.tools,",
+        "      default.apNortheast1.tools.*,",
         "      default.usEast1,",
         "      default.usEast1.crossRegionStackUsEast1,",
+        "      default.usEast1.crossRegionStackUsEast1.*,",
         "      default.**",
         "  }",
         "",
@@ -133,6 +196,7 @@ describe("deployment model", () => {
         "    include",
         "      toolsDev,",
         "      toolsDev.api,",
+        "      toolsDev.api.*,",
         "      toolsDev.**",
         "  }",
         "",
@@ -142,6 +206,7 @@ describe("deployment model", () => {
         "      toolsProdEu,",
         "      toolsProdEu.euWest1,",
         "      toolsProdEu.euWest1.api,",
+        "      toolsProdEu.euWest1.api.*,",
         "      toolsProdEu.**",
         "  }",
         "}",
@@ -171,7 +236,7 @@ describe("deployment model", () => {
       }),
     );
     expect(model).toContain(
-      "  deployment view dev {\n    title 'Dev'\n    include\n      dev,\n      dev.api,\n      dev.**\n" +
+      "  deployment view dev {\n    title 'Dev'\n    include\n      dev,\n      dev.api,\n      dev.api.*,\n      dev.**\n" +
         "    exclude * where kind is alarm\n    exclude * where kind is key\n  }\n",
     );
     expect(model).toContain("      instanceOf api.a\n      instanceOf api.k\n");
@@ -244,7 +309,7 @@ describe("deployment model", () => {
 
   it("names no stack whose id starts with _ and a digit in a deployment view, which LikeC4 cannot resolve", async () => {
     const { model } = generate(stagedAssembly({ S: { "1Api": queue(), Data: queue() } }));
-    expect(model).toContain("    include\n      s,\n      s.data,\n      s.**\n");
+    expect(model).toContain("    include\n      s,\n      s.data,\n      s.data.*,\n      s.**\n");
     expect(model).toContain("      instanceOf _1Api.q\n");
     expect(await errorsOf(model)).toEqual([]);
   }, 60000);
@@ -291,6 +356,8 @@ describe("deployment model", () => {
     );
     expect(warnings).toEqual([]);
     expect(model).toContain("      instanceOf data_1.a_1\n      instanceOf data_1.zed\n");
-    expect(model).toContain("    include\n      s,\n      s.api,\n      s.data_1,\n      s.**\n");
+    expect(model).toContain(
+      "    include\n      s,\n      s.api,\n      s.api.*,\n      s.data_1,\n      s.data_1.*,\n      s.**\n",
+    );
   });
 });

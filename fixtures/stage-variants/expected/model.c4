@@ -410,6 +410,7 @@ views {
     include
       dev,
       dev.app,
+      dev.app.*,
       dev.**
     exclude * where kind is key
   }
@@ -419,6 +420,7 @@ views {
     include
       prod,
       prod.app,
+      prod.app.*,
       prod.**
     exclude * where kind is key
   }
