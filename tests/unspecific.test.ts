@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 import { actionsWithoutResourceTypes, arnResourceFormats } from "../src/core/iam-actions.js";
-import { hasNoResourceTypes, isAwsManagedKey, isWildcardArn } from "../src/core/unspecific.js";
+import {
+  hasNoResourceTypes,
+  isAwsManagedKey,
+  isBootstrapAsset,
+  isWildcardArn,
+} from "../src/core/unspecific.js";
 
 const pseudo = (name: string) => ({ Ref: `AWS::${name}` });
 const join = (...parts: unknown[]) => ({ "Fn::Join": ["", parts] }) as never;
@@ -124,5 +129,69 @@ describe("isAwsManagedKey", () => {
     expect(isAwsManagedKey("arn:aws:kms:us-east-1:123456789012:key/alias/aws/x")).toBe(false);
     expect(isAwsManagedKey("arn:aws:s3:us-east-1:123456789012:alias/aws/x")).toBe(false);
     expect(isAwsManagedKey({ Ref: "Key" })).toBe(false);
+  });
+});
+
+describe("isBootstrapAsset", () => {
+  const sub = (text: string) => ({ "Fn::Sub": text }) as never;
+
+  it("is true for the bootstrap bucket, its objects and the container repository, with any qualifier", () => {
+    expect(isBootstrapAsset("arn:aws:s3:::cdk-hnb659fds-assets-123456789012-ap-northeast-1")).toBe(
+      true,
+    );
+    expect(isBootstrapAsset("arn:aws:s3:::cdk-custom1-assets-123456789012-us-east-1/*")).toBe(true);
+    expect(
+      isBootstrapAsset(
+        "arn:aws:ecr:us-east-1:123456789012:repository/cdk-hnb659fds-container-assets-123456789012-us-east-1",
+      ),
+    ).toBe(true);
+    expect(
+      isBootstrapAsset(
+        sub("arn:${AWS::Partition}:s3:::cdk-my_q-1-assets-${AWS::AccountId}-${AWS::Region}/*"),
+      ),
+    ).toBe(true);
+    expect(
+      isBootstrapAsset(
+        join(
+          "arn:",
+          pseudo("Partition"),
+          ":ecr:",
+          pseudo("Region"),
+          ":",
+          pseudo("AccountId"),
+          ":repository/cdk-q-container-assets-",
+          pseudo("AccountId"),
+          "-",
+          pseudo("Region"),
+        ),
+      ),
+    ).toBe(true);
+  });
+
+  it("is false for other names, services, and names built from references", () => {
+    expect(isBootstrapAsset("arn:aws:s3:::my-assets-123456789012-us-east-1")).toBe(false);
+    expect(isBootstrapAsset("arn:aws:s3:::cdk-q-assets-123456789012-us-east-1-copy")).toBe(false);
+    expect(isBootstrapAsset("arn:aws:s3:::cdk-q-assets-12345-us-east-1")).toBe(false);
+    expect(isBootstrapAsset("arn:aws:s3:::cdk--assets-123456789012-us-east-1")).toBe(false);
+    expect(isBootstrapAsset("arn:aws:s3:::xcdk-q-assets-123456789012-us-east-1")).toBe(false);
+    expect(isBootstrapAsset("arn:aws:s3:::cdk-q-container-assets-123456789012-us-east-1")).toBe(
+      false,
+    );
+    expect(
+      isBootstrapAsset(
+        "arn:aws:ecr:us-east-1:123456789012:repository/cdk-q-assets-123456789012-us-east-1",
+      ),
+    ).toBe(false);
+    expect(
+      isBootstrapAsset(
+        "arn:aws:ecr:us-east-1:123456789012:repository/cdk-q-container-assets-123456789012-us-east-1/x",
+      ),
+    ).toBe(false);
+    expect(isBootstrapAsset("cdk-q-assets-123456789012-us-east-1")).toBe(false);
+    expect(isBootstrapAsset(sub("arn:aws:s3:::cdk-q-assets-${Account}-us-east-1"))).toBe(false);
+    expect(isBootstrapAsset(join("arn:aws:s3:::cdk-q-assets-", { Ref: "Account" }, "-r"))).toBe(
+      false,
+    );
+    expect(isBootstrapAsset({ Ref: "Bucket" })).toBe(false);
   });
 });

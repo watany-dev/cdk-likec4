@@ -102,6 +102,7 @@ describe("IAM policy inference", () => {
       triggers: [],
       cdkPipelines: [],
       unspecificWarnings: [],
+      bootstrapWarnings: [],
       edges: [
         {
           from: "Fn",
@@ -208,6 +209,7 @@ describe("IAM policy inference", () => {
           allow(["xray:PutTraceSegments", "xray:PutTelemetryRecords"], "*"),
           allow(["xray:PutTraceSegments", "s3:GetObject"], "*"),
           allow("s3:GetObject", ["arn:aws:s3:::elsewhere/*", { Ref: "BootstrapVersion" }]),
+          allow("s3:GetObject", "arn:aws:s3:::cdk-q-assets-123456789012-us-east-1/*"),
         ]),
       ),
     ).toEqual({
@@ -216,6 +218,9 @@ describe("IAM policy inference", () => {
       unspecificWarnings: [
         'IAM policy FnPolicy: Resource "*" for xray:PutTraceSegments, xray:PutTelemetryRecords; ' +
           'no relation inferred. If the statement is for a resource in this stack, name that resource in Resource instead of "*".',
+      ],
+      bootstrapWarnings: [
+        `IAM policy FnPolicy: resource "arn:aws:s3:::cdk-q-assets-123456789012-us-east-1/*" is not in this stack; no relation inferred. ${BUILD_THE_ARN}`,
       ],
       edges: [],
       warnings: [
@@ -244,6 +249,7 @@ describe("IAM policy inference", () => {
       warnings: [],
       cdkPipelines: [],
       unspecificWarnings: [],
+      bootstrapWarnings: [],
     });
   });
   it("warns about NotAction and NotResource statements", () => {
@@ -269,7 +275,14 @@ describe("IAM policy inference", () => {
           allow([], "arn:aws:s3:::elsewhere/*"),
         ]),
       ),
-    ).toEqual({ edges: [], triggers: [], warnings: [], cdkPipelines: [], unspecificWarnings: [] });
+    ).toEqual({
+      edges: [],
+      triggers: [],
+      warnings: [],
+      cdkPipelines: [],
+      unspecificWarnings: [],
+      bootstrapWarnings: [],
+    });
   });
   it("skips null statements and actions that are not text", () => {
     const writes = { "Fn::If": ["Writes", "dynamodb:PutItem", { Ref: "AWS::NoValue" }] };
@@ -312,6 +325,7 @@ describe("IAM policy inference", () => {
       ],
       cdkPipelines: [],
       unspecificWarnings: [],
+      bootstrapWarnings: [],
     });
   });
   it("accepts a single statement object", () => {
@@ -444,6 +458,7 @@ describe("IAM policy inference", () => {
       triggers: [],
       cdkPipelines: [],
       unspecificWarnings: [],
+      bootstrapWarnings: [],
     });
     const referredTo = loose([{ Ref: "LooseRole" }]);
     referredTo.Param = {
@@ -473,6 +488,7 @@ describe("IAM policy inference", () => {
       warnings: [],
       cdkPipelines: [],
       unspecificWarnings: [],
+      bootstrapWarnings: [],
     });
   });
   it("does not warn about a policy held only by people and by roles nothing here acts with", () => {
@@ -594,6 +610,7 @@ describe("IAM policy inference", () => {
       triggers: [],
       cdkPipelines: [],
       unspecificWarnings: [],
+      bootstrapWarnings: [],
       edges: [
         edge("Bucket", "write", "ByRoles: s3:PutObject"),
         edge("Queue", "write", "FnRole/Inline: sqs:SendMessage"),
