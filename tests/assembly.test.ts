@@ -254,15 +254,17 @@ describe("readAssembly", () => {
 });
 
 describe("manifestWarnings", () => {
-  it("accepts the checked schema major", () => {
-    expect(manifestWarnings({ version: "55.0.0" })).toEqual([]);
-    expect(manifestWarnings({ version: "55.12.3" })).toEqual([]);
+  it.each(["53.0.0", "54.26.0", "55.0.0", "55.12.3"])("accepts %s", (version) => {
+    expect(manifestWarnings({ version })).toEqual([]);
   });
-  it.each(["56.0.0", "5.0.0", "155.0.0", "x", "55", "v55.0.0"])("warns for %s", (version) => {
-    expect(manifestWarnings({ version })).toEqual([
-      `manifest.json schema version ${version} is not one this generator was checked against (55.x); output may be incomplete.`,
-    ]);
-  });
+  it.each(["52.2.0", "56.0.0", "5.0.0", "155.0.0", "x", "55", "v55.0.0"])(
+    "warns for %s",
+    (version) => {
+      expect(manifestWarnings({ version })).toEqual([
+        `manifest.json schema version ${version} is not one this generator was checked against (53.x, 54.x, 55.x); output may be incomplete.`,
+      ]);
+    },
+  );
   it("requires a version string", () => {
     expect(inputError(() => manifestWarnings({})).message).toMatch(
       /version must be a non-empty string/,

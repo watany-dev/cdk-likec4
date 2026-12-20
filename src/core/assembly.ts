@@ -4,7 +4,12 @@ import { constructPath, isJsonObject } from "./ir.js";
 import { refAliases } from "./kms-alias.js";
 import type { ConstructPath, Json, JsonObject } from "./ir.js";
 
-export const SUPPORTED_MANIFEST_MAJORS: readonly number[] = [55];
+/**
+ * Manifest schema majors whose fields the generator reads (artifacts' `type`, `displayName`,
+ * `environment`, `dependencies`, `properties`, and asset manifests' `files[].source`) were
+ * checked to be the same. 53 is the oldest: docs/spec.md §5.
+ */
+export const SUPPORTED_MANIFEST_MAJORS: readonly number[] = [53, 54, 55];
 
 const RESYNTH = "Re-run `cdk synth` and pass the resulting cdk.out directory.";
 
