@@ -440,7 +440,11 @@ function build(
   const warnings = assembly.manifests.flatMap(manifestWarnings);
   const tree = parseTree(assembly.tree);
   const drawn = assembly.stacks.map((stack) => ({ stack, ...withProducts(tree, stack) }));
-  const shared = sharedAcrossStacks(drawn.flatMap(({ templates }) => templates));
+  const shared = sharedAcrossStacks(
+    drawn.flatMap(({ stack, templates }) =>
+      templates.map((each) => ({ ...each, stage: stack.layout.stagePath ?? "" })),
+    ),
+  );
   const prepared = drawn.map(({ stack, ...products }) => prepareStack(tree, stack, products));
   const stacks: Stack[] = attachAcrossStages(
     prepared.map((stack) => ({

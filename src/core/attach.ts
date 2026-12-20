@@ -1,6 +1,8 @@
 import type { StackTemplate, Template } from "./assembly.js";
 import type { Element, Folded } from "./fold.js";
 import { importKey, outputKey, referencedIds } from "./cfn-values.js";
+import { exportLookup } from "./cross-stack.js";
+import type { StagedTemplate } from "./cross-stack.js";
 import { isJsonObject } from "./ir.js";
 import { constructPath } from "./ir.js";
 import type { ConstructPath, Edge, Json } from "./ir.js";
@@ -98,34 +100,34 @@ const resourceKey = (file: string | undefined, logicalId: string) =>
 /**
  * The resources, by `resourceKey`, that another stack names through `Fn::ImportValue` in a
  * `TRAFFIC_SWAPS` setting or in a property a `soleOwner` rule counts. `attach` sees one stack, so
- * it would miss that owner and fold the resource into the one in its own stack.
+ * it would miss that owner and fold the resource into the one in its own stack. An import names
+ * the resources of the one export it resolves to by INV-16 and INV-21, and an import that resolves
+ * to none names nothing.
  */
-export function sharedAcrossStacks(
-  templates: readonly { readonly file?: string; readonly template: Template }[],
-): Set<string> {
-  const exported = new Map<string, string[]>();
-  for (const { file, template } of templates)
-    for (const [name, value] of template.exports)
-      for (const id of referencedIds(value))
-        exported.set(importKey(name), [
-          ...(exported.get(importKey(name)) ?? []),
-          resourceKey(file, id),
-        ]);
+export function sharedAcrossStacks(templates: readonly StagedTemplate[]): Set<string> {
+  const lookup = exportLookup(templates);
   const typeOf = new Map(
     templates.flatMap(({ file, template }) =>
       template.resources.map(({ logicalId, type }) => [resourceKey(file, logicalId), type]),
     ),
   );
   const shared = new Set<string>();
-  for (const { template } of templates)
+  for (const { stage, template } of templates) {
+    const exported = (id: string) => {
+      const found = id.startsWith(importKey(""))
+        ? lookup(stage, id.slice(importKey("").length))
+        : undefined;
+      return found === undefined
+        ? []
+        : referencedIds(found.value).map((each) => resourceKey(found.file, each));
+    };
     for (const resource of template.resources) {
       for (const value of TRAFFIC_SWAPS[resource.type]?.(resource.properties) ?? [])
-        for (const target of referencedIds(value).flatMap((id) => exported.get(id) ?? []))
-          shared.add(target);
+        for (const target of referencedIds(value).flatMap(exported)) shared.add(target);
       const found: Reference[] = [];
       keyedIds(resource.properties, "", found, resource.logicalId);
       for (const { key, to } of found)
-        for (const target of exported.get(to) ?? []) {
+        for (const target of exported(to)) {
           const rule = attachRuleOf(typeOf.get(target) ?? "");
           if (
             rule?.soleOwner === true &&
@@ -135,6 +137,7 @@ export function sharedAcrossStacks(
             shared.add(target);
         }
     }
+  }
   return shared;
 }
 
