@@ -1,4 +1,4 @@
-import { dirname, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import {
   explainAssembly,
@@ -7,6 +7,7 @@ import {
   InputError,
   maskAccountIds,
 } from "../core/index.js";
+import { discoverAssemblies } from "./discover.js";
 import { loadAssembly } from "./load.js";
 import { loadConfig } from "./load-config.js";
 import { readModel } from "./read-model.js";
@@ -15,6 +16,7 @@ import { writeModel } from "./write.js";
 
 export const USAGE = [
   "Usage: cdk-likec4 <gen|check> [--assembly <dir>] [--out <dir>] [--config <file>] [--verbose]",
+  "       cdk-likec4 <gen|check> --root <dir> [--out <dir>] [--verbose]",
   "       cdk-likec4 explain <id> [<to>] [--assembly <dir>] [--config <file>]",
   "",
   "  gen               write model.c4 from the cloud assembly",
@@ -26,6 +28,10 @@ export const USAGE = [
   "                    print the kind, via, confidence and evidence of the relation from <from>",
   "                    to <to>; '<from> -> <to>' as one argument works too",
   "  --assembly <dir>  cloud assembly to read (default: cdk.out)",
+  "  -r, --root <dir>  run gen or check for each cloud assembly under <dir>, in the folder of its",
+  "                    app (the assembly's parent when that holds cdk.json, else the assembly),",
+  "                    so --out and cdk-likec4.config.ts are the app's; prefixes each line with",
+  "                    the app's folder; exits with the highest exit code",
   "  --out <dir>       directory for model.c4 (default: architecture/generated)",
   "  --config <file>   config file to read (default: cdk-likec4.config.ts if it exists)",
   "  --verbose         also list each warning that a summary line counts",
@@ -53,11 +59,8 @@ function isCommand(value: string | undefined): value is Command {
   return COMMANDS.some((command) => command === value);
 }
 
-interface Paths {
-  readonly assembly: string;
-  readonly out: string;
-  readonly config?: string | undefined;
-}
+const DEFAULT_ASSEMBLY = "cdk.out";
+const DEFAULT_OUT = "architecture/generated";
 
 /** `--name value` that POSIX sh splits back into the same option, a value with a leading dash as `--name=value`. */
 function option(name: string, value: string): string {
@@ -65,13 +68,31 @@ function option(name: string, value: string): string {
   return `--${name}${value.startsWith("-") ? "=" : " "}${word}`;
 }
 
-async function check(io: Io, model: string, out: string, shown: Paths): Promise<number> {
-  const file = join(shown.out, "model.c4");
-  const committed = readModel(out, shown.out);
+/** Prints an `InputError` as exit 2, and rethrows any other error instead of hiding it. */
+async function exitOnInputError(io: Io, run: () => Promise<number>): Promise<number> {
+  try {
+    return await run();
+  } catch (error) {
+    if (!(error instanceof InputError)) throw error;
+    io.stderr(`cdk-likec4: error: ${maskAccountIds(error.message)}`);
+    return 2;
+  }
+}
+
+/** `fix` is the gen command, without `cdk-likec4`, that a stale model.c4 asks to run. */
+async function check(
+  io: Io,
+  model: string,
+  out: string,
+  shownOut: string,
+  fix: string,
+): Promise<number> {
+  const file = join(shownOut, "model.c4");
+  const committed = readModel(out, shownOut);
   const generated = Buffer.from(model);
   if (committed?.equals(generated)) {
     const workspaceRoot = dirname(out);
-    const shownWorkspaceRoot = join(shown.out, "..");
+    const shownWorkspaceRoot = join(shownOut, "..");
     const errors = await validateWorkspace(workspaceRoot, shownWorkspaceRoot);
     if (errors.length === 0) {
       io.stdout(`${file} is up to date`);
@@ -93,15 +114,104 @@ async function check(io: Io, model: string, out: string, shown: Paths): Promise<
       : `is out of date (first difference at line ${firstDifferentLine(committed.toString("latin1"), generated.toString("latin1"))}).`;
   io.stderr(
     maskAccountIds(
-      `cdk-likec4: ${file} ${cause}\n` +
-        `Fix: Run \`cdk-likec4 gen ${option("assembly", shown.assembly)} ${option("out", shown.out)}` +
-        `${shown.config === undefined ? "" : ` ${option("config", shown.config)}`}\` and commit the result.`,
+      `cdk-likec4: ${file} ${cause}\nFix: Run \`cdk-likec4 ${fix}\` and commit the result.`,
     ),
   );
   return 1;
 }
 
-/** `cwd` resolves relative --assembly and --out; messages show the paths as given. */
+interface Run {
+  readonly command: Command;
+  /** The ids that explain takes. */
+  readonly args: readonly string[];
+  readonly assembly: string;
+  readonly out: string;
+  readonly config: string | undefined;
+  readonly verbose: boolean;
+  /** The gen command that check names when model.c4 is stale. */
+  readonly fix: string;
+}
+
+/** One app: `cwd` resolves the relative paths of `run`, and messages show them as given. */
+function runApp(io: Io, cwd: string, run: Run): Promise<number> {
+  return exitOnInputError(io, async () => {
+    const config = await loadConfig(cwd, run.config);
+    const input = loadAssembly(resolve(cwd, run.assembly), run.assembly);
+    if (run.command === "explain") {
+      for (const line of explainAssembly(input, run.args, config)) io.stdout(line);
+      return 0;
+    }
+    const result = generate(input, config);
+    const warnings = run.verbose
+      ? [...result.warnings, ...result.unlisted].sort()
+      : result.warnings;
+    for (const warning of warnings) io.stderr(`cdk-likec4: warning: ${warning}`);
+    const out = resolve(cwd, run.out);
+    if (run.command === "check") return await check(io, result.model, out, run.out, run.fix);
+    writeModel(out, result.model, run.out);
+    io.stdout(`Wrote ${join(run.out, "model.c4")}`);
+    return 0;
+  });
+}
+
+const prefixed = (prefix: string, write: (line: string) => void) => (text: string) =>
+  write(
+    text
+      .split("\n")
+      .map((line) => `${prefix}${line}`)
+      .join("\n"),
+  );
+
+/**
+ * Runs `run` for each cloud assembly under `root`, in the folder of its app, as if run there with
+ * --assembly, and exits with the highest exit code. Each line names the app, unless `root` is it.
+ */
+function runRoot(
+  io: Io,
+  cwd: string,
+  root: string,
+  run: Omit<Run, "assembly" | "config">,
+): Promise<number> {
+  return exitOnInputError(io, async () => {
+    const found = discoverAssemblies(resolve(cwd, root), root);
+    if (found.length === 0)
+      throw new InputError(
+        `Found no cloud assembly under ${root}.`,
+        "Run `cdk synth` in each CDK app under it first, or pass with --root the folder that holds them.",
+      );
+    const byOut = new Map<string, { readonly shown: string; readonly assemblies: string[] }>();
+    for (const { app, assembly } of found) {
+      const out = resolve(cwd, root, app, run.out);
+      const shown = isAbsolute(run.out) ? run.out : join(root, app, run.out);
+      const same = byOut.get(out) ?? { shown, assemblies: [] };
+      same.assemblies.push(join(root, assembly));
+      byOut.set(out, same);
+    }
+    for (const { shown, assemblies } of byOut.values())
+      if (assemblies.length > 1)
+        throw new InputError(
+          `The cloud assemblies ${assemblies.join(", ")} would all write ${join(shown, "model.c4")}.`,
+          "Keep one cloud assembly per app under --root, or pass each with --assembly and its own --out.",
+        );
+    let code = 0;
+    for (const { app, assembly } of found) {
+      const prefix = app === "." ? "" : `${app}: `;
+      const appIo = { stdout: prefixed(prefix, io.stdout), stderr: prefixed(prefix, io.stderr) };
+      const relativeAssembly = relative(app, assembly) || ".";
+      code = Math.max(
+        code,
+        await runApp(appIo, resolve(cwd, root, app), {
+          ...run,
+          assembly: relativeAssembly,
+          config: undefined,
+        }),
+      );
+    }
+    return code;
+  });
+}
+
+/** `cwd` resolves relative --assembly, --out and --root; messages show the paths as given. */
 export async function main(
   argv: readonly string[],
   io: Io = processIo,
@@ -113,8 +223,9 @@ export async function main(
       args: [...argv],
       allowPositionals: true,
       options: {
-        assembly: { type: "string", default: "cdk.out" },
-        out: { type: "string", default: "architecture/generated" },
+        assembly: { type: "string" },
+        root: { type: "string", short: "r" },
+        out: { type: "string" },
         config: { type: "string" },
         verbose: { type: "boolean", default: false },
         help: { type: "boolean", short: "h", default: false },
@@ -139,26 +250,26 @@ export async function main(
       io,
       `explain takes an id, or the two ends of a relation, got ${args.length} arguments`,
     );
-  try {
-    const config = await loadConfig(cwd, values.config);
-    const input = loadAssembly(resolve(cwd, values.assembly), values.assembly);
-    if (command === "explain") {
-      for (const line of explainAssembly(input, args, config)) io.stdout(line);
-      return 0;
-    }
-    const result = generate(input, config);
-    const warnings = values.verbose
-      ? [...result.warnings, ...result.unlisted].sort()
-      : result.warnings;
-    for (const warning of warnings) io.stderr(`cdk-likec4: warning: ${warning}`);
-    const out = resolve(cwd, values.out);
-    if (command === "check") return await check(io, result.model, out, values);
-    writeModel(out, result.model, values.out);
-    io.stdout(`Wrote ${join(values.out, "model.c4")}`);
-    return 0;
-  } catch (error) {
-    if (!(error instanceof InputError)) throw error;
-    io.stderr(`cdk-likec4: error: ${maskAccountIds(error.message)}`);
-    return 2;
+  const out = values.out ?? DEFAULT_OUT;
+  const { root, config, verbose } = values;
+  if (root === undefined) {
+    const assembly = values.assembly ?? DEFAULT_ASSEMBLY;
+    const fix = `gen ${option("assembly", assembly)} ${option("out", out)}${config === undefined ? "" : ` ${option("config", config)}`}`;
+    return runApp(io, cwd, { command, args, assembly, out, config, verbose, fix });
   }
+  // The config's ids are an app's construct paths, so one file cannot serve every app under --root.
+  for (const [name, given] of [
+    ["assembly", values.assembly],
+    ["config", config],
+  ] as const)
+    if (given !== undefined) return usageError(io, `--root and --${name} cannot be used together`);
+  if (command === "explain") return usageError(io, "explain does not take --root");
+  const fix = `gen ${option("root", root)}${values.out === undefined ? "" : ` ${option("out", out)}`}`;
+  return runRoot(io, cwd, root, {
+    command,
+    args,
+    out,
+    verbose,
+    fix,
+  });
 }
