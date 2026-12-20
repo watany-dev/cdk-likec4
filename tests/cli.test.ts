@@ -495,6 +495,23 @@ describe("cdk-likec4 check with hand-written files in the parent of --out", () =
       "Fix: Update the listed lines so the hand-written files reference only ids in architecture/generated/model.c4.",
     ]);
   });
+  it("shows a workspace path with $& and $' as given, not as a replacement pattern", async () => {
+    const shown = "a$&b$'c";
+    writeTestAssembly();
+    mkdirSync(join(dir, shown));
+    writeFileSync(
+      join(dir, shown, "hand.c4"),
+      "specification {\n  element actor\n}\nmodel {\n  u = actor 'U' {\n    descriptionFile ./missing.md\n  }\n}\n",
+    );
+    const out = join(shown, "generated");
+    expect(await main(["gen", "--out", out], io, dir)).toBe(0);
+    err = [];
+    expect(await main(["check", "--out", out], io, dir)).toBe(1);
+    expect(err.join("\n").split("\n")).toEqual([
+      `cdk-likec4: ${shown}/hand.c4:6: ENOENT: no such file or directory, open '${shown}/missing.md'`,
+      `Fix: Update the listed lines so the hand-written files reference only ids in ${shown}/generated/model.c4.`,
+    ]);
+  });
   it("keeps LikeC4 off the console and reports what it would print as errors", async () => {
     await workspace({
       "sub/likec4.config.json": '{"name":"sub"}',
