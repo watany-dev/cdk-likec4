@@ -88,6 +88,5 @@ const BOOTSTRAP_ASSET = new RegExp(
  * stack holds them, never a stack of the app.
  */
 export function isBootstrapAsset(value: Json): boolean {
-  const text = literalText(value, () => PSEUDO);
-  return text !== undefined && BOOTSTRAP_ASSET.test(text);
+  return BOOTSTRAP_ASSET.test(literalText(value, () => PSEUDO) ?? "");
 }
