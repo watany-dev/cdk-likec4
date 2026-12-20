@@ -68,9 +68,9 @@ CI は `docs/ci.md` を参照。ローカル成功と GitHub Actions 実行を�
 bin/cdk-likec4.ts             CLI の薄い入口
 lib/                          build:cli の出力 (npm に載せる CLI、コミットしない)
 tsconfig.build.json           build:cli 用。bin と src だけを lib/ に出力
-src/core/                     I/O なしの生成器 (assembly 解析、CDK 内部リソースの除去と internals ビュー用の要素、IR、extract、fold、付属物の畳み込み、スタック間参照（crossRegionReferences を含む）の解決、IAM・イベントソース・統合設定・プロパティ参照・SG 規則・Canary の環境変数・メトリクスフィルタ・CodePipeline のデプロイ先の推論、設定ファイルのデータの検査と ID・タイトル・説明文の決定、論理モデル・デプロイモデル・ビューの emit)
+src/core/                     I/O なしの生成器 (assembly 解析、親フォルダの下で cloud assembly とみなすディレクトリの判定、CDK 内部リソースの除去と internals ビュー用の要素、IR、extract、fold、付属物の畳み込み、スタック間参照（crossRegionReferences を含む）の解決、IAM・イベントソース・統合設定・プロパティ参照・SG 規則・Canary の環境変数・メトリクスフィルタ・CodePipeline のデプロイ先の推論、設定ファイルのデータの検査と ID・タイトル・説明文の決定、論理モデル・デプロイモデル・ビューの emit)
 src/index.ts                  パッケージの入口。設定ファイル用の defineConfig
-src/cli/                      Loader (cdk.out と設定ファイルの読み込み)、model.c4 の読み書き、LikeC4 ワークスペースの検証、gen と check コマンド
+src/cli/                      Loader (cdk.out と設定ファイルの読み込み、親フォルダの下の cloud assembly の探索)、model.c4 の読み書き、LikeC4 ワークスペースの検証、gen と check コマンド
 fixtures/<name>/app.ts        環境に依存しないサンプル CDK app (インラインコード、lookup なし)
 fixtures/<name>/expected/     生成済み期待図 model.c4 (1 fixture = 1 LikeC4 workspace)
 fixtures/fixtures.ts          fixture 一覧と in-process synth
