@@ -16,13 +16,12 @@ const alarmDimensions: Ends = (r) => [
 const chatChannel: Ends = (r) => [at(r, "SnsTopicArns"), self(r)];
 const selfTo =
   (path: string): Ends =>
-  (r) => [self(r), { name: path, values: at(r, path).values }];
+  (r) => [self(r), at(r, path)];
 
 /** Access, connection and health check logs; the other attributes are literal settings. */
 const logBuckets = (r: CfnResource): End => ({
-  name: "LoadBalancerAttributes",
   values: at(r, "LoadBalancerAttributes").values.filter(
-    (attribute) =>
+    ({ value: attribute }) =>
       isJsonObject(attribute) &&
       typeof attribute.Key === "string" &&
       attribute.Key.endsWith(".s3.bucket"),
@@ -153,8 +152,9 @@ const ENV: Readonly<Record<string, Ends>> = {
   "AWS::Synthetics::Canary": (r) => [
     self(r),
     {
-      name: "RunConfig.EnvironmentVariables",
-      values: at(r, "RunConfig.EnvironmentVariables").values.filter(namesStackResource),
+      values: at(r, "RunConfig.EnvironmentVariables").values.filter(({ value }) =>
+        namesStackResource(value),
+      ),
     },
   ],
 };

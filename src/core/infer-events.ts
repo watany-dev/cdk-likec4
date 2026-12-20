@@ -1,7 +1,7 @@
 import type { Template } from "./assembly.js";
 import { compare } from "./compare.js";
 import type { ResolvedTemplate } from "./cross-stack.js";
-import { at, inferFromEnds, quiet, self } from "./infer-ends.js";
+import { at, inferFromEnds, quiet, self, valuesAt } from "./infer-ends.js";
 import type { Ends } from "./infer-ends.js";
 import { placed } from "./infer-metrics.js";
 import type { ConstructPath, Edge, Json, InferResult } from "./ir.js";
@@ -71,10 +71,10 @@ export function inferEventPatterns(stack: readonly ResolvedTemplate[]): InferRes
   for (const { resource: rule, element: to } of placed(stack, "AWS::Events::Rule")) {
     // AWS services send their events only to the default bus.
     if ((rule.properties.EventBusName ?? "default") !== "default") continue;
-    const detailTypes = at(rule, "EventPattern.detail-type").values;
+    const detailTypes = valuesAt(rule, "EventPattern.detail-type");
     if (detailTypes.length > 0 && detailTypes.every((each) => each === CLOUDTRAIL_API_CALL))
       continue;
-    const sources = at(rule, "EventPattern.source").values;
+    const sources = valuesAt(rule, "EventPattern.source");
     for (const [source, types] of Object.entries(EMITTER_TYPES_BY_SOURCE)) {
       if (!sources.includes(source)) continue;
       const emitters = types.flatMap((type) => placed(stack, type));
