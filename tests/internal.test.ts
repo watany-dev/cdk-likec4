@@ -507,6 +507,41 @@ describe("hiding CDK internal handlers", () => {
     expect(model).not.toContain(" -[");
   });
 
+  it("drops a user's reference to a hidden handler that is built with pseudo parameters without a warning", () => {
+    const values: Json[] = [
+      {
+        "Fn::Join": [
+          "",
+          [
+            "arn:",
+            { Ref: "AWS::Partition" },
+            ":lambda:",
+            { Ref: "AWS::Region" },
+            ":",
+            { Ref: "AWS::AccountId" },
+            ":function:",
+            { Ref: "LrFn" },
+          ],
+        ],
+      },
+      {
+        "Fn::Sub": "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${LrFn}",
+      },
+    ];
+    for (const value of values) {
+      const rule: TestResource = {
+        type: "AWS::Events::Rule",
+        path: "Rule/Resource",
+        properties: { Targets: [{ Id: "t", Arn: value }] },
+      };
+      const grant = policy("Fn/ServiceRole/DefaultPolicy/Resource", ["FnRole"], value);
+      const input = asm({ ...user, ...handler("Lr", `LogRetention${HEX}`), Rule: rule, grant });
+      const { model, warnings } = generate(input);
+      expect(warnings).toEqual([]);
+      expect(model).not.toContain(" -[");
+    }
+  });
+
   it("drops an import of a hidden handler from another stack without a warning", () => {
     const outputs = {
       HandlerArn: { Value: getAtt("LrFn"), Export: { Name: "Lr:Arn" } },
@@ -530,6 +565,24 @@ describe("hiding CDK internal handlers", () => {
       }),
     );
     expect(warnings).toEqual([]);
+    const pseudo = {
+      HandlerArn: {
+        Value: { "Fn::Sub": "${LrFn.Arn}:${AWS::Region}" },
+        Export: { Name: "Lr:Arn" },
+      },
+    };
+    expect(
+      generate(
+        multiStackAssembly({
+          Prov: {
+            resources: { ...handler("Lr", `LogRetention${HEX}`) },
+            fqns: FQNS,
+            outputs: pseudo,
+          },
+          Use: consumer,
+        }),
+      ).warnings,
+    ).toEqual([]);
 
     const mixed = {
       Value: { "Fn::Join": [",", [getAtt("LrFn"), getAtt("Bucket"), getAtt("Fn")]] },

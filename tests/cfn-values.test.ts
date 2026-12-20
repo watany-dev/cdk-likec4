@@ -26,7 +26,7 @@ describe("referencedIds", () => {
     ]);
     expect(
       referencedIds({ "Fn::Sub": "arn:${AWS::Partition}:x:${E}/${F.Arn}/${!Literal}" }),
-    ).toEqual(["AWS::Partition", "E", "F"]);
+    ).toEqual(["E", "F"]);
     expect(referencedIds({ "Fn::Sub": ["${G}/${Local}", { Local: { Ref: "H" } }] })).toEqual([
       "G",
       "H",
@@ -36,6 +36,12 @@ describe("referencedIds", () => {
       ["I"],
     );
     expect(referencedIds(["*", 1, null, true])).toEqual([]);
+    // A pseudo parameter is not a logical id.
+    expect(
+      referencedIds({
+        "Fn::Join": ["", [{ Ref: "AWS::Region" }, { "Fn::Sub": "${AWS::AccountId}" }]],
+      }),
+    ).toEqual([]);
     expect(referencedIds(undefined)).toEqual([]);
   });
   it("names a literal Fn::ImportValue by a key no logical id can equal, and reads inside a computed one", () => {
