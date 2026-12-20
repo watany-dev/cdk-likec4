@@ -39,6 +39,8 @@ export { DEFAULT_CONFIG, parseConfig } from "./config.js";
 export type { Config } from "./config.js";
 export { firstDifferentLine } from "./diff.js";
 export { compare } from "./compare.js";
+export { findAssemblies, isAssemblyManifest } from "./discover.js";
+export type { Entry, FoundAssembly, Tree } from "./discover.js";
 export { InputError } from "./errors.js";
 export { maskAccountIds } from "./mask.js";
 export type { ExplainIndex } from "./explain.js";
@@ -97,7 +99,7 @@ const logicalStackPath = ({ stackPath, stagePath }: StackLayout) =>
 /**
  * Stacks with the same path below their Stage are one stack of the logical model: its elements are
  * the union over the Stages. Returns the merged stacks by stack path, and each element's logical
- * construct path by its full one.
+ * construct path by its full one, and the logical module of each element by its logical path.
  */
 function mergeStages(
   stacks: readonly {
@@ -112,6 +114,7 @@ function mergeStages(
   const stackNames = new Map<ConstructPath, string>();
   const firstFullPath = new Map<ConstructPath, string>();
   const logical = new Map<ConstructPath, ConstructPath>();
+  const moduleOf = new Map<ConstructPath, ConstructPath>();
   for (const { layout, folded, containers: drawn } of stacks) {
     const { stagePath, stackName } = layout;
     const stackPath = logicalStackPath(layout);
@@ -137,6 +140,7 @@ function mergeStages(
           "Give the construct the same primary resource type in every Stage, or rename it in one Stage.",
         );
       logical.set(constructPath(full), path);
+      moduleOf.set(path, stackPath);
       if (other === undefined) firstFullPath.set(path, full);
       elements.set(element.path, {
         ...element,
@@ -152,6 +156,7 @@ function mergeStages(
       containers: [...(containers.get(stackPath) as Set<ConstructPath>)].sort(compare),
     })),
     logical,
+    moduleOf,
   };
 }
 
@@ -435,7 +440,11 @@ function build(
   const warnings = assembly.manifests.flatMap(manifestWarnings);
   const tree = parseTree(assembly.tree);
   const drawn = assembly.stacks.map((stack) => ({ stack, ...withProducts(tree, stack) }));
-  const shared = sharedAcrossStacks(drawn.flatMap(({ templates }) => templates));
+  const shared = sharedAcrossStacks(
+    drawn.flatMap(({ stack, templates }) =>
+      templates.map((each) => ({ ...each, stage: stack.layout.stagePath ?? "" })),
+    ),
+  );
   const prepared = drawn.map(({ stack, ...products }) => prepareStack(tree, stack, products));
   const stacks: Stack[] = attachAcrossStages(
     prepared.map((stack) => ({
@@ -471,8 +480,9 @@ function build(
     result.edges
       .map((edge) => ({ ...edge, from: logicalOf(edge.from), to: logicalOf(edge.to) }))
       // A relation into the logical module that holds its source is a parent-child relation,
-      // which LikeC4 rejects; a Stage's stack and its top-level namesake are one module.
-      .filter((edge) => edge.from !== edge.to && !edge.from.startsWith(`${edge.to}/`)),
+      // which LikeC4 rejects; a Stage's stack and its top-level namesake are one module, and a
+      // Stack inside a Stack is a module of its own, though its path is below the other's.
+      .filter(({ from, to }) => from !== to && merged.moduleOf.get(from) !== to),
   );
   // CDK's internals stay out of the deployment model, as out of every view but `internals`.
   const placements = stacks.map(({ layout, folded }) => ({
