@@ -1002,21 +1002,28 @@ describe("generator invariants", () => {
       fc.property(
         fc.array(filterArb, { maxLength: 4 }),
         fc.array(alarmArb, { maxLength: 4 }),
-        fc.array(fc.constantFrom("G0", "G1", "G2"), { maxLength: 3 }),
-        (filters, alarms, trailGroups) => {
+        // A trail in the nested stack Audit gets the parent's log group through its Parameters.
+        fc.array(fc.record({ group: fc.constantFrom("G0", "G1", "G2"), nested: fc.boolean() }), {
+          maxLength: 3,
+        }),
+        (filters, alarms, trails) => {
           const namespaceOf = (namespace: string | undefined): Json =>
             namespace ?? { "Fn::Join": ["", ["Tr", "ail"]] };
           const resources: Record<string, TestResource> = {};
+          const audit: Record<string, TestResource> = {};
           for (const group of ["G0", "G1", "G2"])
             resources[group] = { type: "AWS::Logs::LogGroup", path: `${group}/Resource` };
           const writers = new Map<string, string[]>();
-          trailGroups.forEach((group, t) => {
-            resources[`Trail${t}`] = {
+          trails.forEach(({ group, nested }, t) => {
+            const [into, logs, element]: [Record<string, TestResource>, Json, string] = nested
+              ? [audit, { Ref: `${group}Arn` }, `Audit/Trail${t}`]
+              : [resources, { "Fn::GetAtt": [group, "Arn"] }, `Trail${t}`];
+            into[`Trail${t}`] = {
               type: "AWS::CloudTrail::Trail",
               path: `Trail${t}/Resource`,
-              properties: { CloudWatchLogsLogGroupArn: { "Fn::GetAtt": [group, "Arn"] } },
+              properties: { CloudWatchLogsLogGroupArn: logs },
             };
-            writers.set(group, [...(writers.get(group) ?? []), `Trail${t}`]);
+            writers.set(group, [...(writers.get(group) ?? []), element]);
           });
           const expected = new Map<
             string,
@@ -1069,7 +1076,28 @@ describe("generator invariants", () => {
                 });
             });
           });
-          const { model, warnings } = generate(assembly(resources));
+          const { model, warnings } = generate(
+            multiStackAssembly({
+              S: {
+                resources,
+                ...(Object.keys(audit).length === 0
+                  ? {}
+                  : {
+                      nested: {
+                        Audit: {
+                          parameters: Object.fromEntries(
+                            ["G0", "G1", "G2"].map((g) => [
+                              `${g}Arn`,
+                              { "Fn::GetAtt": [g, "Arn"] },
+                            ]),
+                          ),
+                          resources: audit,
+                        },
+                      },
+                    }),
+              },
+            }),
+          );
           const found = relations(model);
           expect(new Map(found.map(({ from, to, ...rest }) => [`${from}->${to}`, rest]))).toEqual(
             expected,
