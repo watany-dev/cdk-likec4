@@ -13,7 +13,8 @@ import {
   ServicePrincipal,
 } from "aws-cdk-lib/aws-iam";
 import { Alias } from "aws-cdk-lib/aws-kms";
-import { Code, Function, Runtime, Tracing } from "aws-cdk-lib/aws-lambda";
+import { AgentRuntimeArtifact, Runtime as AgentRuntime } from "aws-cdk-lib/aws-bedrockagentcore";
+import { CfnFunction, Code, Function, Runtime, Tracing } from "aws-cdk-lib/aws-lambda";
 import { Topic } from "aws-cdk-lib/aws-sns";
 import { afterAll, describe, expect, it } from "vite-plus/test";
 import { loadAssembly } from "../src/cli/load.js";
@@ -25,7 +26,7 @@ import { libraryIam } from "../src/core/internal.js";
 import { inferIam } from "../src/core/infer-iam.js";
 import type { Template, TreeNode } from "../src/core/assembly.js";
 import { constructPath } from "../src/core/ir.js";
-import type { Json } from "../src/core/ir.js";
+import type { Json, JsonObject } from "../src/core/ir.js";
 import { assembly, foldOnly, onlyStack } from "./helpers.js";
 import type { TestResource } from "./helpers.js";
 
@@ -47,6 +48,15 @@ const lambda = {
   code: Code.fromInline("exports.handler = async () => {};"),
 };
 const env = { account: "123456789012", region: "us-east-1" };
+const arn = (id: string): Json => ({ "Fn::GetAtt": [id, "Arn"] });
+/** A function the user writes as an L1, so no library construct names its role. */
+const rawFunction = (scope: Construct, id: string, role: Role) =>
+  new CfnFunction(scope, id, {
+    role: role.roleArn,
+    runtime: "nodejs22.x",
+    handler: "index.handler",
+    code: { zipFile: "exports.handler = async () => {};" },
+  });
 
 /**
  * A traced function whose role CDK creates, with statements the user adds to it, next to roles and
@@ -102,7 +112,7 @@ describe("warnings on roles that library constructs create", () => {
   const iam = (id: string, rest: string) =>
     `IAM policy ${id}: ${rest}; no relation inferred. ${rest.startsWith("Resource") ? NAME_THE_RESOURCE : BUILD_THE_ARN}`;
 
-  it('sums up Resource "*" for actions that take no resource on any role, and wildcard ARNs on the library\'s role', () => {
+  it('sums up Resource "*" for actions that take no resource on any role, and wildcard ARNs on roles a library creates or is passed', () => {
     const { warnings, unlisted } = generated();
     expect(unlisted).toEqual([
       iam("Extra6C4EAC05", 'Resource "*" for sts:GetCallerIdentity'),
@@ -118,15 +128,19 @@ describe("warnings on roles that library constructs create", () => {
       iam("Managed658ACE2E", 'Resource "*" for s3:ListAllMyBuckets'),
       iam("Own30425842/Inline", 'Resource "*" for xray:PutTraceSegments, xray:PutTelemetryRecords'),
       iam("OwnDefaultPolicy498E40D6", 'Resource "*" for ecr:GetAuthorizationToken'),
+      iam(
+        "OwnDefaultPolicy498E40D6",
+        'resource "arn:aws:kms:us-east-1:************:key/*" is not in this stack',
+      ),
       "Reference TopicBFC7AF6E (AWS::SNS::Topic): KmsMasterKeyId is not in this stack; no relation inferred.",
     ]);
     expect(warnings).toContain(
-      "IAM warnings on statements that name no specific resource are not listed (7); they are " +
+      "IAM warnings on statements that name no specific resource are not listed (8); they are " +
         'Resource "*" for actions that take no resource, on any role, and ARNs with a wildcard in ' +
-        "the resource name, on roles that library constructs create. Those actions take only " +
-        'Resource "*", and those ARNs come from the constructs and from any such statement your ' +
-        "code adds to their roles (addToRolePolicy, rolePolicyStatements, grants). Run with " +
-        "--verbose to list them.",
+        "the resource name, on roles that library constructs create or are given. Those actions " +
+        'take only Resource "*", and those ARNs come from the constructs and from any such ' +
+        "statement your code adds to those roles (addToRolePolicy, addToPolicy, " +
+        "rolePolicyStatements, grants). Run with --verbose to list them.",
     );
     expect(warnings).toContain(
       "References to AWS managed KMS keys (alias/aws/*) are not listed (1); those keys are in no " +
@@ -134,16 +148,12 @@ describe("warnings on roles that library constructs create", () => {
     );
   });
 
-  it("lists what names a resource or takes one, and wildcard ARNs on the user's roles", () => {
+  it("lists what names a resource or takes one", () => {
     expect(generated().warnings.filter((warning) => warning.startsWith("IAM policy"))).toEqual([
       iam("FnServiceRoleDefaultPolicyC6A839BF", 'Resource "*" for s3:GetObject'),
       iam(
         "FnServiceRoleDefaultPolicyC6A839BF",
         'resource "arn:aws:s3:::other-bucket/*" is not in this stack',
-      ),
-      iam(
-        "OwnDefaultPolicy498E40D6",
-        'resource "arn:aws:kms:us-east-1:************:key/*" is not in this stack',
       ),
     ]);
   });
@@ -165,6 +175,56 @@ describe("warnings on roles that library constructs create", () => {
   });
 });
 
+describe("warnings on user roles that a library construct names", () => {
+  /**
+   * An AgentCore runtime on a role the user creates, which it adds statements to, next to the
+   * role's inline policy, a policy the user attaches to it, and a user role only a user's L1 names.
+   */
+  function synthPassed(): string {
+    const outdir = mkdtempSync(join(tmpdir(), "cdk-likec4-passed-iam-"));
+    dirs.push(outdir);
+    const app = new App({ outdir, analyticsReporting: false });
+    const stack = new Stack(app, "S", { env });
+    const wildcard = () => statement("kms:Decrypt", `arn:aws:kms:us-east-1:${env.account}:key/*`);
+    const agent = new Construct(stack, "Agent");
+    const role = new Role(agent, "Role", {
+      assumedBy: new ServicePrincipal("bedrock-agentcore.amazonaws.com"),
+      inlinePolicies: { Inline: new PolicyDocument({ statements: [wildcard()] }) },
+    });
+    role.addToPolicy(wildcard());
+    new AgentRuntime(agent, "Runtime", {
+      runtimeName: "agent",
+      agentRuntimeArtifact: AgentRuntimeArtifact.fromImageUri(
+        `${env.account}.dkr.ecr.us-east-1.amazonaws.com/agent:latest`,
+      ),
+      executionRole: role,
+    });
+    new Policy(agent, "Extra", { roles: [role], statements: [wildcard()] });
+    const loose = new Role(stack, "Loose", {
+      assumedBy: new ServicePrincipal("lambda.amazonaws.com"),
+    });
+    loose.addToPolicy(wildcard());
+    rawFunction(stack, "Raw", loose);
+    app.synth();
+    return outdir;
+  }
+
+  it("sums up wildcard ARNs in the DefaultPolicy of a role that a library construct names, and lists the user's own policies", () => {
+    const { warnings, unlisted } = generate(loadAssembly(synthPassed()));
+    const ids = (lines: readonly string[]) =>
+      lines
+        .filter((line) => line.startsWith("IAM policy") && line.includes(":key/*"))
+        .map((line) => line.slice("IAM policy ".length, line.indexOf(":")));
+    expect(ids(warnings)).toEqual([
+      "AgentExtra19DAC8BB",
+      "AgentRole9D587F56/Inline",
+      "LooseDefaultPolicyF443A18C",
+    ]);
+    expect(ids(unlisted)).toEqual(["AgentRoleDefaultPolicyA34CCA36"]);
+    expect(unlisted.join("\n")).toContain("log-group:/aws/bedrock-agentcore/runtimes/*");
+  });
+});
+
 describe("the same warning text from two stacks", () => {
   it("is listed once, and not counted in the summary when one stack lists it", () => {
     const outdir = mkdtempSync(join(tmpdir(), "cdk-likec4-library-iam-twice-"));
@@ -177,7 +237,7 @@ describe("the same warning text from two stacks", () => {
     });
     const wildcard = () => statement("kms:Decrypt", `arn:aws:kms:us-east-1:${env.account}:key/*`);
     role.addToPolicy(wildcard());
-    new Function(worker, "Fn", { ...lambda, role });
+    rawFunction(worker, "Fn", role);
     new Function(new Stack(app, "B", { env }), "Worker", lambda).addToRolePolicy(wildcard());
     app.synth();
     const { warnings, unlisted } = generate(loadAssembly(outdir));
@@ -189,13 +249,18 @@ describe("the same warning text from two stacks", () => {
 });
 
 describe("libraryIam", () => {
-  it("names the roles a library construct creates, their DefaultPolicy, and no user role or policy", () => {
+  it("names the roles a library construct creates or is passed, their DefaultPolicy, and no user policy", () => {
     const outdir = synthApp();
     const { layout, tree, templates, template } = onlyStack(loadAssembly(outdir));
     const [scope] = scopeTemplates(layout, tree, templates);
-    const { roles, policies } = libraryIam(scope as ScopedTemplate, template);
+    const { roles, passed, policies } = libraryIam(scope as ScopedTemplate, template);
     expect([...roles]).toEqual(["FnServiceRoleB9001A96"]);
-    expect([...policies]).toEqual(["FnServiceRoleDefaultPolicyC6A839BF"]);
+    expect([...passed].sort()).toEqual(["GroupNested47AB43E2", "Own30425842"]);
+    expect([...policies].sort()).toEqual([
+      "FnServiceRoleDefaultPolicyC6A839BF",
+      "GroupNestedDefaultPolicy0DF8E5E1",
+      "OwnDefaultPolicy498E40D6",
+    ]);
   });
 });
 
@@ -256,6 +321,43 @@ describe("libraryIam on construct trees", () => {
     expect([...policies].sort()).toEqual(["LibPolicy", "SvcPolicy"]);
   });
 
+  it("takes a user role that a library construct's resource names in a role property, and only its DefaultPolicy", () => {
+    const withMore = (scope: TreeNode, ...more: TreeNode[]) => ({
+      ...scope,
+      children: [...scope.children, ...more],
+    });
+    const stack = node("S", "aws-cdk-lib.Stack", [
+      withMore(
+        roleWithPolicy("S/Agent", "constructs.Construct", "Passed"),
+        node("S/Agent/Runtime", "some-lib.Runtime", [cfn("S/Agent/Runtime", "Runtime")]),
+        node("S/Agent/Extra", POLICY, [cfn("S/Agent/Extra", "ExtraPolicy")]),
+      ),
+      withMore(
+        roleWithPolicy("S/Raw", "constructs.Construct", "Raw"),
+        node("S/Raw/Fn", "x.Cfn", [], "RawFn"),
+      ),
+      withMore(roleWithPolicy("S/Fn", "aws-cdk-lib.aws_lambda.Function", "Lib"), cfn("S/Fn", "Fn")),
+      node("S/Lib", "some-lib.Thing", [cfn("S/Lib", "Thing")]),
+    ]);
+    const named: Record<string, JsonObject> = {
+      Runtime: { RoleArn: arn("PassedRole") },
+      RawFn: { Role: arn("RawRole") },
+      Fn: { Role: arn("LibRole") },
+      Thing: { ExecutionRole: { Ref: "Runtime" }, TaskRoleArn: arn("Gone") },
+    };
+    const template = templateOf(stack);
+    const { roles, passed, policies } = libraryIam(scopeOf(stack), {
+      ...template,
+      resources: template.resources.map((each) => ({
+        ...each,
+        properties: named[each.logicalId] ?? {},
+      })),
+    });
+    expect([...roles]).toEqual(["LibRole"]);
+    expect([...passed]).toEqual(["PassedRole"]);
+    expect([...policies].sort()).toEqual(["LibPolicy", "PassedPolicy"]);
+  });
+
   it("leaves out roles and policies in an app, stage, stack, nested stack or plain construct", () => {
     for (const fqn of [
       "constructs.Construct",
@@ -308,7 +410,6 @@ describe("libraryIam on construct trees", () => {
   });
 });
 
-const arn = (id: string): Json => ({ "Fn::GetAtt": [id, "Arn"] });
 const wildcardStatement: Json = {
   Effect: "Allow",
   Action: ["kms:Decrypt"],
@@ -340,7 +441,11 @@ describe("inferIam with library roles", () => {
     },
   };
   const folded = () => foldOnly(assembly(resources));
-  const library = { roles: new Set(["LibRole"]), policies: new Set(["Shared"]) };
+  const library = {
+    roles: new Set(["LibRole"]),
+    passed: new Set<string>(),
+    policies: new Set(["Shared"]),
+  };
   const line = (id: string) =>
     `IAM policy ${id}: resource "arn:aws:kms:us-east-1:123456789012:key/*" is not in this stack; no relation inferred. ${BUILD_THE_ARN}`;
 
@@ -353,7 +458,11 @@ describe("inferIam with library roles", () => {
 
   it("lists a policy on library roles alone that no library construct created", () => {
     const { template, absorbedBy } = folded();
-    const own = { roles: new Set(["LibRole", "UserRole"]), policies: new Set<string>() };
+    const own = {
+      roles: new Set(["LibRole", "UserRole"]),
+      passed: new Set<string>(),
+      policies: new Set<string>(),
+    };
     const result = inferIam(template, absorbedBy, new Set(), new Map(), own);
     expect(result.unspecificWarnings).toEqual([line("LibRole/Own")]);
     expect(result.warnings).toEqual([line("Shared")]);
@@ -415,7 +524,11 @@ describe("inferIam with library roles", () => {
           },
         }),
       );
-    const managed = { roles: new Set(["LibRole"]), policies: new Set(["Managed", "Shared"]) };
+    const managed = {
+      roles: new Set(["LibRole"]),
+      passed: new Set<string>(),
+      policies: new Set(["Managed", "Shared"]),
+    };
     const lib = attached(["LibRole"]);
     expect(inferIam(lib.template, lib.absorbedBy, new Set(), new Map(), managed)).toMatchObject({
       unspecificWarnings: [line("Managed")],
@@ -441,7 +554,11 @@ describe("inferIam with library roles", () => {
         },
       }),
     );
-    const managed = { roles: new Set(["LibRole"]), policies: new Set(["Managed", "Shared"]) };
+    const managed = {
+      roles: new Set(["LibRole"]),
+      passed: new Set<string>(),
+      policies: new Set(["Managed", "Shared"]),
+    };
     expect(inferIam(template, absorbedBy, new Set(), new Map(), managed)).toMatchObject({
       unspecificWarnings: [line("LibRole/Own"), line("Managed")],
       warnings: [line("Shared")],
@@ -512,7 +629,7 @@ describe("a user role whose logical id a nested stack's library role shares", ()
       assumedBy: new ServicePrincipal("lambda.amazonaws.com"),
     });
     role.addToPolicy(statement("kms:Decrypt", `arn:aws:kms:us-east-1:${env.account}:key/*`));
-    new Function(stack, "Fn", { ...lambda, role });
+    rawFunction(stack, "Fn", role);
     new Function(new NestedStack(stack, "Zone"), "Worker", lambda).addToRolePolicy(
       statement("kms:Decrypt", `arn:aws:kms:us-east-1:${env.account}:key/nested-*`),
     );

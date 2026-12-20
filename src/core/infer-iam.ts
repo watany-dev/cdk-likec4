@@ -235,8 +235,26 @@ export interface IamResult extends InferResult {
 export interface LibraryIam {
   /** Roles whose construct a library construct (a jsii class such as `lambda.Function`) creates as its child. */
   readonly roles: ReadonlySet<string>;
-  /** Policies whose construct is the child of such a role (its `DefaultPolicy`) or of a library construct. */
+  /**
+   * User roles that a library construct's resource names in a role property (an AgentCore
+   * runtime's `RoleArn`): the construct adds its statements to their `DefaultPolicy`.
+   */
+  readonly passed: ReadonlySet<string>;
+  /**
+   * Policies whose construct is the child of such a role (its `DefaultPolicy`) or of a library
+   * construct.
+   */
   readonly policies: ReadonlySet<string>;
+}
+
+/** The logical ids that a resource's role properties (`*Role`, `*RoleArn`, `NESTED_ROLE_PROPERTIES`) refer to. */
+export function roleReferences({ type, properties }: CfnResource): string[] {
+  return [
+    ...Object.entries(properties)
+      .filter(([key]) => PRINCIPAL_PROPERTY.test(key))
+      .flatMap(([, value]) => referencedIds(value)),
+    ...referencedIds(NESTED_ROLE_PROPERTIES[type]?.(properties)),
+  ];
 }
 
 /**
@@ -248,17 +266,10 @@ export function principalsOfRoles(
   absorbedBy: ReadonlyMap<string, ConstructPath>,
 ): (role: string) => ConstructPath[] {
   const ids = new Set(template.resources.map((resource) => resource.logicalId));
-  const resolve = (value: Json | undefined) =>
-    [...new Set(referencedIds(value))].filter((id) => ids.has(id));
   const usersByRole = new Map<string, string[]>();
-  for (const { logicalId, type, properties } of template.resources) {
-    const roles = [
-      ...Object.entries(properties)
-        .filter(([key]) => PRINCIPAL_PROPERTY.test(key))
-        .flatMap(([, value]) => resolve(value)),
-      ...resolve(NESTED_ROLE_PROPERTIES[type]?.(properties)),
-    ];
-    for (const role of new Set(roles)) {
+  for (const resource of template.resources) {
+    const { logicalId } = resource;
+    for (const role of new Set(roleReferences(resource).filter((id) => ids.has(id)))) {
       const users = usersByRole.get(role) ?? [];
       users.push(logicalId);
       usersByRole.set(role, users);
@@ -290,7 +301,7 @@ export function inferIam(
   absorbedBy: ReadonlyMap<string, ConstructPath>,
   hidden: ReadonlySet<string> = new Set(),
   pipelineByDefaultPolicy: ReadonlyMap<string, ConstructPath | undefined> = new Map(),
-  libraryIam: LibraryIam = { roles: new Set(), policies: new Set() },
+  libraryIam: LibraryIam = { roles: new Set(), passed: new Set(), policies: new Set() },
   named: NameLookup = () => undefined,
   actors: ReadonlyMap<string, readonly ConstructPath[]> = new Map(),
 ): IamResult {
@@ -351,10 +362,13 @@ export function inferIam(
   for (const policy of policySources(template, resolve)) {
     const pipeline =
       policy.roles.length === 1 ? pipelineByDefaultPolicy.get(policy.logicalId) : undefined;
+    // A library construct writes no inline policy of a role it is passed.
     const fromLibrary =
       policy.roles.length > 0 &&
-      policy.roles.every((role) => libraryIam.roles.has(role)) &&
-      (policy.inline === true || libraryIam.policies.has(policy.logicalId));
+      (policy.inline === true
+        ? policy.roles.every((role) => libraryIam.roles.has(role))
+        : libraryIam.policies.has(policy.logicalId) &&
+          policy.roles.every((role) => libraryIam.roles.has(role) || libraryIam.passed.has(role)));
     const warn = (warning: string, sumUpOn: SumUpOnRoles = "none") => {
       if (pipeline !== undefined) cdkPipelines.push([pipeline, warning]);
       else if (sumUpOn === "bootstrap") bootstrapWarnings.push(warning);
