@@ -4,6 +4,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -13,7 +14,7 @@ import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, inject, it, vi } from "vite-plus/test";
 import { asEsModule, loadConfig } from "../src/cli/load-config.js";
 import { main, USAGE } from "../src/cli/main.js";
-import { assembly, multiStackAssembly } from "./helpers.js";
+import { assembly, fixCommand, multiStackAssembly } from "./helpers.js";
 
 let dir: string;
 let out: string[];
@@ -282,6 +283,31 @@ describe("cdk-likec4 check", () => {
     );
     expect(out).toEqual([]);
     expect(readFileSync(file, "utf8")).toBe(stale);
+  });
+  it("quotes the paths in the gen command so that running it as shown regenerates the same model.c4", async () => {
+    // --out= is the working directory, so the LikeC4 workspace check reads is its parent, dir.
+    const cwd = join(dir, "app");
+    mkdirSync(cwd);
+    renameSync(writeTestAssembly(), join(cwd, "-cdk out's"));
+    writeFileSync(join(cwd, "my $config.ts"), "export default {};\n");
+    const args = ["--assembly=-cdk out's", "--out=", "--config", "my $config.ts"];
+    expect(await main(["check", ...args], io, cwd)).toBe(1);
+    expect(err.at(-1)).toBe(
+      `cdk-likec4: model.c4 does not exist.\n` +
+        "Fix: Run `cdk-likec4 gen --assembly='-cdk out'\\''s' --out '' --config 'my $config.ts'` and commit the result.",
+    );
+    const [bin, ...gen] = fixCommand(err.join("\n"));
+    expect([bin, ...gen]).toEqual([
+      "cdk-likec4",
+      "gen",
+      "--assembly=-cdk out's",
+      "--out",
+      "",
+      "--config",
+      "my $config.ts",
+    ]);
+    expect(await main(gen, io, cwd)).toBe(0);
+    expect(await main(["check", ...args], io, cwd)).toBe(0);
   });
   it("exits 0 right after gen when a construct id holds a lone surrogate", async () => {
     const assemblyDir = writeTestAssembly(undefined, "B\uD83D/Resource");
