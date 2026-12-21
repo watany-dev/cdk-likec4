@@ -132,7 +132,7 @@ formal だけを独立で回すときは `cd formal && npm ci && npm test`。
 VPC への配置か、同じファイルの `OPEN` に理由つきで載っているかを検査します。`OPEN` はまだ決めていない参照の一覧で、
 どの fixture も使わなくなった行はテストが落とします。生成器の PBT は、JSON のキー順・リソース順を入れ替えても出力が変わらないこと、
 補助型でないリソースがちょうど1つの葉要素に入ること、ID 衝突がエラーになること、関係がすべて根拠と確度を持ち
-IAM の関係は principal → 対象、イベントソースの関係はイベントを出す側 → 受け取る側を向き、受け取る側がポーリングに使うだけの IAM 許可が逆向きの関係にならないこと、GuardDuty・Security Hub を `source` に書いた既定のバスのルールへの関係が、スタックにイベントを出す型の要素がちょうど1つのときだけ確度 medium で出ること、統合設定の関係は振り分ける側 → 振り分け先を向くこと、プロパティ参照の関係は表に載ったプロパティからだけ作られること、
+IAM の関係は principal → 対象、イベントソースの関係はイベントを出す側 → 受け取る側を向き、受け取る側がポーリングに使うだけの IAM 許可が逆向きの関係にならないこと、GuardDuty・Security Hub を `source` に書いた、自分の account・region の既定のバスのルールへの関係が、スタックにイベントを出す型の要素がちょうど1つのときだけ確度 medium で出ること、統合設定の関係は振り分ける側 → 振り分け先を向くこと、プロパティ参照の関係は表に載ったプロパティからだけ作られること、
 スタックが2つ以上なら要素が自分のスタックの module にだけ入り、import（crossRegionReferences の読む側の属性も、SSM パラメータのパスを名前とする import として）がちょうど1つの export の要素にだけ解決されること、
 スタックごとのビューの `group` の枠が construct path どおりで、枠を除いた出力と要素の ID・箱・矢印が同じになること、Stage ごとのスタックが Stage なしの和集合と同じ図になり、NestedStack が普通の construct と同じ図になる（Parameters・Outputs 経由の参照も直接参照と同じ関係になる）こと、API・AppSync の部品を親の construct の外に置いても中に置いたのと同じ図になること、Service Catalog の製品が読む ProductStack の今のテンプレートが普通の construct と同じ図になり、ほかのバージョン（古いスナップショット、URL）がちょうど1件ずつ警告になること、CodePipeline のデプロイアクションの関係がテンプレートを指されたスタックの論理 module にだけ1本ずつ出て、ほかの出力と警告を変えないこと、CDK が足すハンドラと吸収されないカスタムリソースが kind `internal` の要素として `internals` ビューにだけ出て、それを除いた出力がハンドラのない assembly と同じこと、Stage ごと（Stage の外は `default`）のデプロイモデルの `cfnStack` がその Stage のスタックの要素をちょうど `instanceOf` し、manifest がリージョンを書くときだけ `region` ノードの下に入り、デプロイモデルを除いた出力を変えないことを検査します。artifact-store の PBT は、生成した project/stage ごとに synth し、
 タグ、S3 の保護設定、SSM 名、CloudFormation Ref と生成図の関係を検査します。
