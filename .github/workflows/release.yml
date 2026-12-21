@@ -6,8 +6,43 @@ concurrency:
   group: release
   cancel-in-progress: false
 jobs:
-  # install・テスト・smoke は OIDC の権限なしで行い、smoke した tarball を artifact に上げる
+  # 公開する tarball を作る。依存は lifecycle script なしで入れ、動かすのは tsc（prepack の build:cli）と npm pack だけ
+  pack:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      tarball: ${{ steps.pack.outputs.tarball }}
+      sha256: ${{ steps.pack.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts
+      - name: Pack
+        id: pack
+        run: |
+          mkdir "$RUNNER_TEMP/dist"
+          tarball=$(npm pack --json --pack-destination "$RUNNER_TEMP/dist" | node -p "JSON.parse(require('fs').readFileSync(0, 'utf8'))[0].filename")
+          sha256=$(sha256sum "$RUNNER_TEMP/dist/$tarball" | cut -d' ' -f1)
+          echo "tarball=$tarball" >> "$GITHUB_OUTPUT"
+          echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
+          echo "作った tarball: \`$tarball\` sha256 \`$sha256\`" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tarball
+          path: ${{ runner.temp }}/dist/${{ steps.pack.outputs.tarball }}
+          if-no-files-found: error
+          retention-days: 30 # environment の承認を待てる上限（30日）に合わせる
+
+  # install・テスト・smoke は OIDC の権限なしで行う。pack の tarball を smoke し、tarball は作らない
   verify:
+    needs: pack
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -16,9 +51,6 @@ jobs:
       AWS_EC2_METADATA_DISABLED: "true"
       FC_RUNS: "100"
       FC_SEED: "42"
-    outputs:
-      tarball: ${{ steps.pack.outputs.tarball }}
-      sha256: ${{ steps.pack.outputs.sha256 }}
     steps:
       - name: Require a version tag
         if: github.ref_type != 'tag'
@@ -55,26 +87,17 @@ jobs:
       - run: npm ci
       - run: npm run formal:install
       - run: npm run check
-      - run: npm run pack:smoke -- --pack-destination "$RUNNER_TEMP/dist"
-      - name: Record the tarball
-        id: pack
-        working-directory: ${{ runner.temp }}/dist
-        run: |
-          tarball=$(ls)
-          sha256=$(sha256sum "$tarball" | cut -d' ' -f1)
-          echo "tarball=$tarball" >> "$GITHUB_OUTPUT"
-          echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
-          echo "smoke した tarball: \`$tarball\` sha256 \`$sha256\`" >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: tarball
-          path: ${{ runner.temp }}/dist/${{ steps.pack.outputs.tarball }}
-          if-no-files-found: error
-          retention-days: 1
+          path: ${{ runner.temp }}/dist
+      - run: npm run pack:smoke -- --tarball "$RUNNER_TEMP/dist/$TARBALL"
+        env:
+          TARBALL: ${{ needs.pack.outputs.tarball }}
 
-  # OIDC の権限を持つのはこの job だけ。verify の tarball を取り出して公開する以外は何も実行しない
+  # OIDC の権限を持つのはこの job だけ。pack の tarball を取り出して公開する以外は何も実行しない
   publish:
-    needs: verify
+    needs: [pack, verify]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: npm
@@ -96,20 +119,20 @@ jobs:
         with:
           name: tarball
           path: ${{ runner.temp }}/dist
-      - name: Tarball must be the one verify tested
+      - name: Tarball must be the one pack made
         working-directory: ${{ runner.temp }}/dist
         env:
-          TARBALL: ${{ needs.verify.outputs.tarball }}
-          EXPECTED: ${{ needs.verify.outputs.sha256 }}
+          TARBALL: ${{ needs.pack.outputs.tarball }}
+          EXPECTED: ${{ needs.pack.outputs.sha256 }}
         run: |
           sha256=$(sha256sum "$TARBALL" | cut -d' ' -f1)
           echo "公開する tarball: \`$TARBALL\` sha256 \`$sha256\`" >> "$GITHUB_STEP_SUMMARY"
           if [ "$sha256" != "$EXPECTED" ]; then
-            echo "::error::$TARBALL の sha256 $sha256 が verify の $EXPECTED と一致しません"
+            echo "::error::$TARBALL の sha256 $sha256 が pack の $EXPECTED と一致しません"
             exit 1
           fi
       - name: Publish
         working-directory: ${{ runner.temp }}/dist
         env:
-          TARBALL: ${{ needs.verify.outputs.tarball }}
+          TARBALL: ${{ needs.pack.outputs.tarball }}
         run: npm publish "./$TARBALL" --access public --ignore-scripts
