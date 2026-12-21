@@ -511,6 +511,16 @@ describe("event pattern inference", () => {
       },
     ],
     [
+      "a default bus ARN with an empty partition",
+      {},
+      findings,
+      {
+        EventBusName: {
+          "Fn::Sub": "arn::events:${AWS::Region}:${AWS::AccountId}:event-bus/default",
+        },
+      },
+    ],
+    [
       "a bus ARN with a resource after default",
       {},
       findings,
