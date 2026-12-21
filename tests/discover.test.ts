@@ -198,6 +198,36 @@ describe("findAssemblies", () => {
     expect(() => one(dirs, "cdk.out/manifest.json", "")).toThrow(InputError);
   });
 
+  it("names every manifest.json that is not JSON, sorted by path, in one input error", () => {
+    const tree = memoryTree(
+      {
+        ".": [
+          ["a", "directory"],
+          ["a-b", "directory"],
+          ["ok", "directory"],
+        ],
+        a: [
+          ["cdk.json", "file"],
+          ["cdk.out", "directory"],
+        ],
+        "a/cdk.out": [["manifest.json", "file"]],
+        "a-b": [
+          ["manifest.json", "file"],
+          ["tree.json", "file"],
+        ],
+        ok: [["manifest.json", "file"]],
+      },
+      { "ok/manifest.json": MANIFEST },
+    );
+    const reason = "is not valid JSON (Unexpected end of JSON input).";
+    expect(() => findAssemblies(tree)).toThrow(
+      new InputError(
+        `a-b/manifest.json ${reason}\na/cdk.out/manifest.json ${reason}`,
+        "Re-run `cdk synth` in each app, or correct the file if it is not a cloud assembly's.",
+      ),
+    );
+  });
+
   it("skips a manifest.json that is not JSON when nothing else says cloud assembly", () => {
     const dirs = {
       ".": [
@@ -252,6 +282,19 @@ describe("findAssemblies", () => {
     expect(warnings).toEqual([
       expect.stringMatching(/^root\/a-b\/cdk\.out is a symbolic link, .* --assembly\.$/),
       expect.stringMatching(/^root\/a\/cdk\.out is a symbolic link, .* --assembly\.$/),
+    ]);
+  });
+
+  it("masks account IDs in the warning of a link", () => {
+    const tree = memoryTree({
+      ".": [["123456789012", "directory"]],
+      "123456789012": [
+        ["cdk.json", "file"],
+        ["cdk.out", "link"],
+      ],
+    });
+    expect(findAssemblies(tree).warnings).toEqual([
+      expect.stringMatching(/^\*{12}\/cdk\.out is a symbolic link, /),
     ]);
   });
 

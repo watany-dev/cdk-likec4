@@ -138,13 +138,19 @@ function expected(root: Node): { found: FoundAssembly[]; broken: string[] } {
       });
       return;
     }
-    if (isBroken(node, parent?.[1])) broken.push(child(path, "manifest.json"));
+    if (isBroken(node, parent?.[1])) {
+      broken.push(child(path, "manifest.json"));
+      return;
+    }
     for (const [entry, each] of node.entries)
       if (entry !== "node_modules" && !entry.startsWith("."))
         visit(child(path, entry), each, [path, node]);
   };
   visit(".", root, undefined);
-  return { found: found.sort((a, b) => compare(a.assembly, b.assembly)), broken };
+  return {
+    found: found.sort((a, b) => compare(a.assembly, b.assembly)),
+    broken: broken.sort(compare),
+  };
 }
 
 const outcome = (tree: Tree) => {
@@ -169,17 +175,16 @@ describe("findAssemblies", () => {
     );
   });
 
-  it("is an input error naming a broken assembly's manifest.json when there is one", () => {
+  it("is an input error naming every broken assembly's manifest.json, sorted by path, when there is one", () => {
     fc.assert(
       fc.property(trees(0), (root) => {
         const { broken } = expected(root);
         fc.pre(broken.length > 0);
         const find = () => findAssemblies(treeOf(root));
         expect(find).toThrow(InputError);
-        const message = outcome(treeOf(root));
-        expect(broken.map((file) => `${file} is not valid JSON`)).toContain(
-          typeof message === "string" ? message.split(" (")[0] : message,
-        );
+        const message = String(outcome(treeOf(root)));
+        const named = [...message.matchAll(/^(.*) is not valid JSON \(/gm)].map(([, file]) => file);
+        expect(named).toEqual(broken);
       }),
     );
   });
