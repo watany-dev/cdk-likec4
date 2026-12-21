@@ -9,8 +9,8 @@ const kind = (entry: Dirent) =>
 
 /**
  * Reads the tree under `root` and finds its cloud assemblies. A directory or manifest.json that
- * cannot be read is an `InputError`, so a diagram is never left out without a word. `shown` is the
- * root as the user gave it, for messages.
+ * cannot be read, or an assembly's manifest.json that is not JSON, is an `InputError`, so a diagram
+ * is never left out without a word. `shown` is the root as the user gave it, for messages.
  */
 export function discoverAssemblies(root: string, shown = root): FoundAssembly[] {
   const readable = <T>(path: string, read: (full: string) => T): T => {
@@ -32,5 +32,6 @@ export function discoverAssemblies(root: string, shown = root): FoundAssembly[] 
         })),
       ),
     read: (file) => readable(file, (full) => readFileSync(full, "utf8")),
+    shown: (path) => join(shown, path),
   });
 }

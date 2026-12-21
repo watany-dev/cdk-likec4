@@ -71,6 +71,7 @@ function memoryTree(
   return {
     list: (path) => (dirs[path] ?? []).map(([name, kind]) => ({ name, kind })),
     read: (path) => files[path] ?? "",
+    shown: (path) => path,
   };
 }
 
@@ -231,6 +232,7 @@ describe("findAssemblies", () => {
         return order.map((name) => ({ name, kind: "directory" }));
       },
       read: () => "",
+      shown: (path) => path,
     });
     expect(() => findAssemblies(failing(["b", "a"]))).toThrow(/^a$/);
     expect(() => findAssemblies(failing(["a", "b"]))).toThrow(/^a$/);
