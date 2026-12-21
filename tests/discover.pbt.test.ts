@@ -182,7 +182,8 @@ describe("findAssemblies", () => {
         fc.pre(broken.length > 0);
         const find = () => findAssemblies(treeOf(root));
         expect(find).toThrow(InputError);
-        const message = String(outcome(treeOf(root)));
+        const result = outcome(treeOf(root));
+        const message = typeof result === "string" ? result : "";
         const named = [...message.matchAll(/^(.*) is not valid JSON \(/gm)].map(([, file]) => file);
         expect(named).toEqual(broken);
       }),
