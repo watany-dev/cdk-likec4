@@ -47,4 +47,5 @@ jobs:
       - run: npm run formal:install
       - run: npm run check
       - run: npm run pack:smoke
+      - run: npm run perf
       - run: npm publish --access public

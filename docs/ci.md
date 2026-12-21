@@ -8,10 +8,11 @@
 | mutation.yml | 手動 / 日曜04:17 UTC  | src 全体の Stryker（`--force`）を12の shard に分けて4並列で回し、report job が統合して src 全体の90%を判定。shard ごとの HTML/JSON と統合 JSON の artifact                                                                                                                                                                                                                     |
 | compat.yml   | 手動 / 月曜03:41 UTC  | node_modules の likec4 だけを npm の最新版（`likec4@latest`）に差し替え、unit+ゴールデン+PBT（`check` が使う LikeC4 の API とパーステストを含む）と全 fixture の LikeC4 validate。版は job summary に出す                                                                                                                                                                      |
 | diagram.yml  | main push / PR / 手動 | 全 fixture の validate、LikeC4 DOT → 同梱 Graphviz WASM SVG、LikeC4 UI → AWS アイコン付き PNG（view ごとにアイコン数と空でないことを検査）、artifact、zip なしの代表 PNG と取り直しの照合                                                                                                                                                                                      |
-| release.yml  | 手動（タグから）      | タグと package.json の version の一致、`npm run check`、`npm run pack:smoke`、`npm publish`（trusted publishing、provenance 付き）                                                                                                                                                                                                                                             |
+| release.yml  | 手動（タグから）      | タグと package.json の version の一致、`npm run check`、`npm run pack:smoke`、`npm run perf`、`npm publish`（trusted publishing、provenance 付き）                                                                                                                                                                                                                             |
 
 いずれも timeout / concurrency を設定し、権限は job の contents:read のみ（release.yml だけ OIDC 用の id-token:write を足す）。
 Actions は commit SHA 固定、checkout の資格情報永続化は無効。
+検査の一覧は `package.json` の `check` が正本で、`tests/ci-steps.test.ts` が ci.yml の step にそのコマンドが同じ順で並ぶことと、release.yml が ci.yml と同じ検証（`check` を展開した順）をしてから `npm publish` することを確かめる。`check` か片方の workflow だけを変えると `npm test` が落ちる。
 AWS 認証・デプロイ・CloudFormation API 呼び出し・外部クラウドへの図 publish は不要。
 Dependabot は npm ルート、npm formal、github-actions を週次更新する。
 ci.yml と diagram.yml は lock の likec4 で検証するので、新しい LikeC4 の破壊的変更は compat.yml が週次で見つける。失敗はスケジュール実行の失敗として GitHub が cron を最後に変えた人に通知する（issue は作らず、権限は contents:read のまま）。対応範囲（peerDependency の `^1.61.1`）を変えるときは README と spec 9章も直す。
