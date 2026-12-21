@@ -270,8 +270,12 @@ describe("event pattern inference", () => {
     "Detector: AWS::GuardDuty::Detector source aws.guardduty",
     "Findings: AWS::Events::Rule",
   );
-  const inferred = (resources: Record<string, TestResource>) => {
-    const { model, warnings } = generate(assembly(resources));
+  const inferred = (resources: Record<string, TestResource>, environment?: string) => {
+    const { model, warnings } = generate(
+      multiStackAssembly({
+        S: { resources, ...(environment === undefined ? {} : { environment }) },
+      }),
+    );
     return { relations: relations(model), warnings };
   };
 
@@ -306,13 +310,27 @@ describe("event pattern inference", () => {
   const defaultBusArn = (partition: Json, region: Json, account: Json): Json => ({
     "Fn::Join": ["", ["arn:", partition, ":events:", region, ":", account, ":event-bus/default"]],
   });
-  it.each<[string, Json]>([
-    ["a literal ARN", "arn:aws:events:us-east-1:123456789012:event-bus/default"],
-    ["an ARN in another partition", "arn:aws-cn:events:cn-north-1:123456789012:event-bus/default"],
+  const joined = defaultBusArn(
+    { Ref: "AWS::Partition" },
+    { Ref: "AWS::Region" },
+    { Ref: "AWS::AccountId" },
+  );
+  const HERE = "aws://123456789012/us-east-1";
+  const literalBusArn = "arn:aws:events:us-east-1:123456789012:event-bus/default";
+  it.each<[string, Json, string?]>([
+    ["a literal ARN of the stack's account and region", literalBusArn, HERE],
     [
-      "an ARN joined from pseudo parameters, as CfnRule synthesizes it",
-      defaultBusArn({ Ref: "AWS::Partition" }, { Ref: "AWS::Region" }, { Ref: "AWS::AccountId" }),
+      "a literal ARN in another partition",
+      "arn:aws-cn:events:cn-north-1:123456789012:event-bus/default",
+      "aws://123456789012/cn-north-1",
     ],
+    [
+      "an ARN of the stack's literal region and the pseudo account",
+      defaultBusArn("aws", "us-east-1", { Ref: "AWS::AccountId" }),
+      "aws://unknown-account/us-east-1",
+    ],
+    ["an ARN joined from pseudo parameters, as CfnRule synthesizes it", joined],
+    ["an ARN joined from pseudo parameters in a stack of a known environment", joined, HERE],
     [
       "an ARN substituted from pseudo parameters",
       {
@@ -320,12 +338,41 @@ describe("event pattern inference", () => {
           "arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-bus/default",
       },
     ],
-  ])("reads the default bus named by %s as the default bus", (_, name) => {
-    const { relations } = inferred({
-      Detector: detector("Detector/Resource"),
-      Findings: rule(findings, { EventBusName: name }),
-    });
+  ])("reads the default bus named by %s as the default bus", (_, name, environment) => {
+    const { relations } = inferred(
+      {
+        Detector: detector("Detector/Resource"),
+        Findings: rule(findings, { EventBusName: name }),
+      },
+      environment,
+    );
     expect(relations).toEqual([fromDetector]);
+  });
+
+  it.each<[string, Json, string?]>([
+    ["another account", "arn:aws:events:us-east-1:999999999999:event-bus/default", HERE],
+    ["another region", "arn:aws:events:eu-west-1:123456789012:event-bus/default", HERE],
+    [
+      "another literal account in the stack's pseudo region",
+      defaultBusArn("aws", { Ref: "AWS::Region" }, "999999999999"),
+      HERE,
+    ],
+    ["a literal account and region in a stack that does not say its own", literalBusArn],
+    [
+      "a literal account in a stack that says only its region",
+      literalBusArn,
+      "aws://unknown-account/us-east-1",
+    ],
+  ])("draws nothing to a rule on the default bus of %s", (_, name, environment) => {
+    expect(
+      inferred(
+        {
+          Detector: detector("Detector/Resource"),
+          Findings: rule(findings, { EventBusName: name }),
+        },
+        environment,
+      ),
+    ).toEqual({ relations: [], warnings: [] });
   });
 
   it("starts a rule whose source names Security Hub at the stack's one hub", () => {
@@ -444,11 +491,14 @@ describe("event pattern inference", () => {
     ["a pattern that is not an object", {}, "aws.guardduty"],
   ])("draws no relation and warns of nothing for %s", (_, more, pattern, props = {}) => {
     expect(
-      inferred({
-        Detector: detector("Detector/Resource"),
-        ...more,
-        Findings: rule(pattern, props),
-      }),
+      inferred(
+        {
+          Detector: detector("Detector/Resource"),
+          ...more,
+          Findings: rule(pattern, props),
+        },
+        HERE,
+      ),
     ).toEqual({ relations: [], warnings: [] });
   });
 
