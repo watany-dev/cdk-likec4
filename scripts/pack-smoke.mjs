@@ -6,10 +6,12 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
+import { parseArgs } from "node:util";
 
 const fixture = process.env.FIXTURE ?? "artifact-store";
 const assembly = resolve("cdk.out");
@@ -18,6 +20,8 @@ if (!existsSync(join(assembly, "manifest.json")))
 const npm = process.platform === "win32" ? "npm.cmd" : "npm";
 const npx = process.platform === "win32" ? "npx.cmd" : "npx";
 const work = mkdtempSync(join(tmpdir(), "cdk-likec4-pack-"));
+// --tarball <file> tests a tarball packed elsewhere (release.yml publishes that same file).
+const { values } = parseArgs({ options: { tarball: { type: "string" } } });
 
 function run(command, args, cwd, expectedStatus) {
   console.log(`$ ${[command, ...args].join(" ")}`);
@@ -32,19 +36,29 @@ function run(command, args, cwd, expectedStatus) {
 }
 
 try {
-  const [packed] = JSON.parse(
-    execFileSync(npm, ["pack", "--json", "--pack-destination", work], { encoding: "utf8" }),
-  );
+  let tarball = values.tarball === undefined ? undefined : resolve(values.tarball);
+  if (tarball === undefined) {
+    const [packed] = JSON.parse(
+      execFileSync(npm, ["pack", "--json", "--pack-destination", work], { encoding: "utf8" }),
+    );
+    tarball = join(work, packed.filename);
+  }
+  const files = execFileSync("tar", ["-tzf", tarball], { encoding: "utf8" })
+    .split("\n")
+    .filter((line) => line !== "")
+    .map((line) => line.replace(/^package\//, ""));
   const allowed =
     /^(package\.json|README\.md|LICENSE|lib\/(bin\/|src\/((cli|core)\/)?)[\w-]+\.(js|d\.ts))$/;
-  const unexpected = packed.files.map((file) => file.path).filter((path) => !allowed.test(path));
+  const unexpected = files.filter((path) => !allowed.test(path));
   if (unexpected.length > 0) throw new Error(`Unexpected files in the tarball: ${unexpected}`);
-  console.log(`Packed ${packed.filename}: ${packed.files.length} files, ${packed.size} bytes`);
+  console.log(
+    `Testing ${basename(tarball)}: ${files.length} files, ${statSync(tarball).size} bytes`,
+  );
 
   const app = join(work, "app");
   cpSync(assembly, join(app, "cdk.out"), { recursive: true });
   writeFileSync(join(app, "package.json"), `${JSON.stringify({ private: true }, null, 2)}\n`);
-  run(npm, ["install", "--no-audit", "--no-fund", join(work, packed.filename)], app, 0);
+  run(npm, ["install", "--no-audit", "--no-fund", tarball], app, 0);
 
   run(npx, ["--no-install", "cdk-likec4", "gen"], app, 0);
   const model = join(app, "architecture", "generated", "model.c4");
