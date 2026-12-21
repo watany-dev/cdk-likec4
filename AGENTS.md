@@ -11,7 +11,8 @@ Node 24 / npm / strict TypeScript / Vite+。単一 npm パッケージで始め�
 - 図のモデル部分の正本は CDK（cloud assembly）。人が書くのはビュー・説明文・外部システムと利用者だけ。
 - 処理は Loader → Extractor → Inference → Mapper → Emitter の一方向。I/O は Loader と Emitter に限り、
   ほかは純粋関数にする。`src/core/`（I/O なし）と `src/cli/`（Loader・Emitter・CLI）に分ける。
-  `src/core/` では `node:crypto` 以外の `node:` と `cli/` の import、`process`・`Date`・`performance`・`Math.random`・`console` を
+  `src/core/` では Node の組み込みモジュール（`node:` の有無とサブパスを問わない。`node:crypto` の `createHash` だけは許す）と
+  `cli/` の import、`globalThis`・`process`・`Date`・`performance`・`fetch`・`crypto`・`Math.random`・`console` を
   `vite.config.ts` の lint の overrides が禁じる。
 - `fixtures/<name>/` はゴールデンテスト用サンプル CDK アプリで、`expected/model.c4` はその生成済み期待図。
   期待図は手編集せず `npm run golden:update` で再生成し、差分をレビューする。
@@ -43,7 +44,7 @@ npm ci
 npm run formal:install
 npm run check        # typecheck/lint/format/trace/unit+PBT/verify:fold/synth/validate/formal/build/build:cli
 npm run pack:smoke   # npm pack の tarball を別ディレクトリに入れて gen/check（check の synth の後）
-npm run perf         # 1,000リソース超の合成 assembly で gen を測り、中央値が5秒を超えたら失敗
+npm run perf         # 1,000リソース超の合成 assembly で gen を測り、中央値が5秒を超えるか、3倍の大きさで4倍を超えて伸びたら失敗
 npm run diagram:export
 npm run diagram:png    # AWS アイコン付き PNG（初回は npx playwright install chromium）
 FC_RUNS=1000 FC_SEED=42 npm run test:pbt
@@ -101,7 +102,7 @@ CLAUDE.md                     Claude Code 用。AGENTS.md の import と pstack 
 | `npm run cli -- gen [--assembly <dir>] [--out <dir>]`   | `cdk-likec4 gen`。既定は `cdk.out` → `architecture/generated/model.c4`                                                                          |
 | `npm run cli -- check [--assembly <dir>] [--out <dir>]` | `cdk-likec4 check`。再生成して `model.c4` と比べ、一致したら `--out` の親を LikeC4 で検証する。差分かエラーがあれば終了コード 1（書き込まない） |
 | `npm run golden:update`                                 | 全 fixture を in-process synth し、CLI で `expected/model.c4` を再生成                                                                          |
-| `npm run perf`                                          | build:cli の後、1,000リソース超の合成アプリを synth し、`lib/` の CLI の `gen` を5回測る。中央値が5秒を超えたら終了コード 1（`-- <回数>`）      |
+| `npm run perf`                                          | build:cli の後、1,000リソース超の合成アプリと3倍の版を synth し、`gen` を5回ずつ測る。中央値が5秒超か、伸びが4倍超で終了コード 1（`-- <回数>`） |
 | `npm run iam-actions:update`                            | AWS の Service Authorization Reference から `src/core/iam-actions.ts`（リソースタイプのない IAM アクションと ARN 形式）を再生成。要ネットワーク |
 | `npm run typecheck`                                     | strict tsc、生成器/fixture/test/web/config                                                                                                      |
 | `npm run lint`                                          | `vp lint`、Oxlint + type-aware/typecheck                                                                                                        |
