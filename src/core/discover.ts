@@ -1,7 +1,8 @@
-import { parseJson } from "./assembly.js";
 import { compare } from "./compare.js";
+import { InputError } from "./errors.js";
 import type { Json } from "./ir.js";
 import { isJsonObject } from "./ir.js";
+import { maskAccountIds } from "./mask.js";
 
 /**
  * A directory entry as `lstat` sees it, never the kind a symbolic link points to: `link` is a
@@ -56,6 +57,16 @@ export function isAssemblyManifest(text: string): boolean {
   );
 }
 
+/** Why a text is not JSON, or undefined when it is. */
+function jsonError(text: string): string | undefined {
+  try {
+    JSON.parse(text);
+    return undefined;
+  } catch (error) {
+    return (error as Error).message;
+  }
+}
+
 /** Whether an entry may lead to an app's assembly: not node_modules, not a dot directory. */
 const searched = ({ name }: Entry) => name !== "node_modules" && !name.startsWith(".");
 
@@ -77,26 +88,31 @@ const child = (dir: string, name: string) => (dir === "." ? name : `${dir}/${nam
  * no parent in the tree, so a root assembly is its own app.
  *
  * A manifest.json that is not JSON is an `InputError` when its directory holds synth output or its
- * parent holds cdk.json: it is then a broken assembly, not some other tool's manifest. The walk does
- * not follow symbolic links, and warns of a `link` next to cdk.json, which may be the app's cdk.out.
+ * parent holds cdk.json: it is then a broken assembly, not some other tool's manifest. The error
+ * names every one, and the walk does not enter them. Nor does it follow symbolic links: it warns of a
+ * `link` next to cdk.json, which may be the app's cdk.out.
  */
 export function findAssemblies(tree: Tree): Discovery {
   const found: FoundAssembly[] = [];
   const links: string[] = [];
-  const isAssembly = (dir: string, entries: readonly Entry[], inCdkApp: boolean) => {
-    if (!hasFile(entries, "manifest.json")) return false;
-    const file = child(dir, "manifest.json");
-    const text = tree.read(file);
-    if (inCdkApp || hasSynthOutput(entries)) parseJson(text, tree.shown(file));
-    return isAssemblyManifest(text);
-  };
+  const broken: { readonly file: string; readonly reason: string }[] = [];
   /** `app` is the directory, when it holds cdk.json, that an assembly directly inside it runs in. */
   const walk = (dir: string, app: string | undefined) => {
     // Sorted so that the first unreadable directory, and so the error, does not depend on readdir order.
     const entries = [...tree.list(dir)].sort((a, b) => compare(a.name, b.name));
-    if (isAssembly(dir, entries, app !== undefined)) {
-      found.push({ assembly: dir, app: app ?? dir });
-      return;
+    if (hasFile(entries, "manifest.json")) {
+      const file = child(dir, "manifest.json");
+      const text = tree.read(file);
+      if (isAssemblyManifest(text)) {
+        found.push({ assembly: dir, app: app ?? dir });
+        return;
+      }
+      const inCdkApp = app !== undefined;
+      const reason = inCdkApp || hasSynthOutput(entries) ? jsonError(text) : undefined;
+      if (reason !== undefined) {
+        broken.push({ file, reason });
+        return;
+      }
     }
     const childApp = hasFile(entries, "cdk.json") ? dir : undefined;
     for (const { name, kind } of entries.filter(searched)) {
@@ -105,14 +121,23 @@ export function findAssemblies(tree: Tree): Discovery {
     }
   };
   walk(".", undefined);
+  if (broken.length > 0)
+    throw new InputError(
+      broken
+        .sort((a, b) => compare(a.file, b.file))
+        .map(({ file, reason }) => `${tree.shown(file)} is not valid JSON (${reason}).`)
+        .join("\n"),
+      "Re-run `cdk synth` in each app, or correct the file if it is not a cloud assembly's.",
+    );
   return {
     assemblies: found.sort((a, b) => compare(a.assembly, b.assembly)),
     warnings: links
       .sort(compare)
-      .map(
-        (link) =>
+      .map((link) =>
+        maskAccountIds(
           `${tree.shown(link)} is a symbolic link, which the search for cloud assemblies does not follow; ` +
-          "if it is the app's cloud assembly, replace it with the directory, or pass it with --assembly.",
+            "if it is the app's cloud assembly, replace it with the directory, or pass it with --assembly.",
+        ),
       ),
   };
 }
