@@ -94,6 +94,7 @@ jobs:
       - run: npm run pack:smoke -- --tarball "$RUNNER_TEMP/dist/$TARBALL"
         env:
           TARBALL: ${{ needs.pack.outputs.tarball }}
+      - run: npm run perf
 
   # OIDC の権限を持つのはこの job だけ。pack の tarball を取り出して公開する以外は何も実行しない
   publish:
