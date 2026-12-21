@@ -3,6 +3,7 @@ import {
   cpSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -64,7 +65,7 @@ describe("isAssemblyManifest", () => {
 
 /** A tree from `path -> entries` and `path -> text`, the root as `.`. */
 function memoryTree(
-  dirs: Record<string, readonly [string, "directory" | "file" | "other"][]>,
+  dirs: Record<string, readonly (readonly [string, "directory" | "file" | "other"])[]>,
   files: Record<string, string> = {},
 ): Tree {
   return {
@@ -150,6 +151,79 @@ describe("findAssemblies", () => {
     expect(findAssemblies({ ...tree, read: () => MANIFEST })).toEqual([]);
   });
 
+  const TRUNCATED = MANIFEST.slice(0, -1);
+  const one = (
+    dirs: Parameters<typeof memoryTree>[0],
+    manifest: string,
+    text: string,
+  ): ReturnType<typeof findAssemblies> => findAssemblies(memoryTree(dirs, { [manifest]: text }));
+
+  it.each(["tree.json", "App.template.json"])(
+    "is an input error naming a manifest.json that is not JSON next to %s",
+    (name) => {
+      const entries = [
+        ["manifest.json", "file"],
+        [name, "file"],
+        ["assembly-Dev", "directory"],
+      ] as const;
+      const find = () =>
+        findAssemblies(
+          memoryTree(
+            {
+              ".": [["asm", "directory"]],
+              asm: entries,
+              "asm/assembly-Dev": [["manifest.json", "file"]],
+            },
+            { "asm/manifest.json": TRUNCATED, "asm/assembly-Dev/manifest.json": MANIFEST },
+          ),
+        );
+      expect(find).toThrow(InputError);
+      expect(find).toThrow(/^asm\/manifest\.json is not valid JSON/);
+    },
+  );
+
+  it("is an input error when a manifest.json that is not JSON is in a directory next to cdk.json", () => {
+    const dirs = {
+      ".": [
+        ["cdk.json", "file"],
+        ["cdk.out", "directory"],
+      ],
+      "cdk.out": [["manifest.json", "file"]],
+    } as const;
+    expect(() => one(dirs, "cdk.out/manifest.json", "")).toThrow(InputError);
+  });
+
+  it("skips a manifest.json that is not JSON when nothing else says cloud assembly", () => {
+    const dirs = {
+      ".": [
+        ["cdk.json", "file"],
+        ["web", "directory"],
+      ],
+      web: [["public", "directory"]],
+      "web/public": [
+        ["manifest.json", "file"],
+        ["template.json", "file"],
+        ["tree.json", "directory"],
+        ["App.template.json", "other"],
+      ],
+    } as const;
+    expect(one(dirs, "web/public/manifest.json", TRUNCATED)).toEqual([]);
+  });
+
+  it("skips a manifest.json that is JSON but not an assembly's, next to cdk.json and tree.json", () => {
+    const dirs = {
+      ".": [
+        ["cdk.json", "file"],
+        ["public", "directory"],
+      ],
+      public: [
+        ["manifest.json", "file"],
+        ["tree.json", "file"],
+      ],
+    } as const;
+    expect(one(dirs, "public/manifest.json", json({ name: "Web" }))).toEqual([]);
+  });
+
   it("names the first unreadable directory in byte order, whatever order readdir gives", () => {
     const failing = (order: readonly string[]): Tree => ({
       list: (path) => {
@@ -191,6 +265,21 @@ describe("discoverAssemblies", () => {
     expect(discoverAssemblies(join(root, "apps/staged/cdk.out"))).toEqual([
       { assembly: ".", app: "." },
     ]);
+  });
+
+  it("is an input error, with the path under the root as given, when an assembly is truncated", () => {
+    const truncated = join(dir, "truncated");
+    file(join(truncated, "apps/staged/cdk.json"), "{}");
+    cpSync(synthesized("stage-variants"), join(truncated, "apps/staged/cdk.out"), {
+      recursive: true,
+    });
+    cpSync(synthesized("artifact-store"), join(truncated, "asm"), { recursive: true });
+    const manifest = join(truncated, "apps/staged/cdk.out/manifest.json");
+    writeFileSync(manifest, readFileSync(manifest, "utf8").slice(0, -10));
+    expect(() => discoverAssemblies(truncated, "root")).toThrow(InputError);
+    expect(() => discoverAssemblies(truncated, "root")).toThrow(
+      /^root\/apps\/staged\/cdk\.out\/manifest\.json is not valid JSON .*\nFix: .*cdk synth/,
+    );
   });
 
   it("finds nothing in a directory without assemblies", () => {
