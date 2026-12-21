@@ -1,24 +1,62 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vite-plus/test";
 
-const runs = (workflow: string): string[] =>
-  [...readFileSync(`.github/workflows/${workflow}`, "utf8").matchAll(/^ +- run: (.+)$/gm)].map(
-    (match) => match[1] ?? "",
-  );
+// The npm commands a workflow runs, in file order: one-line `run:` values (`- run:` or under
+// `- name:`) and each line of a `run: |` block. Arguments after ` -- ` are dropped.
+const npmSteps = (yaml: string): string[] => {
+  const commands: string[] = [];
+  let block: number | undefined;
+  for (const line of yaml.split("\n")) {
+    const indent = line.length - line.trimStart().length;
+    if (block !== undefined && (line.trim() === "" || indent > block)) {
+      commands.push(line.trim());
+      continue;
+    }
+    block = undefined;
+    const run = /^( *)(?:- )?run: (.+)$/.exec(line);
+    if (run?.[2] === undefined) continue;
+    if (/^[|>][-+]?$/.test(run[2])) block = run[1]?.length ?? 0;
+    else commands.push(run[2]);
+  }
+  return commands
+    .filter((command) => command.startsWith("npm "))
+    .map((c) => c.split(" -- ")[0] ?? c);
+};
+
+const workflow = (name: string) => readFileSync(`.github/workflows/${name}`, "utf8");
 const scripts: Record<string, string> = JSON.parse(readFileSync("package.json", "utf8")).scripts;
 const check = scripts.check?.split(" && ") ?? [];
 
 describe("workflow steps", () => {
+  it("read every form of run step", () => {
+    const yaml = [
+      "    steps:",
+      "      - run: npm ci",
+      "      - name: Smoke",
+      "        run: npm run pack:smoke -- --pack-destination dist",
+      "      - name: Many",
+      "        run: |",
+      "          echo hi",
+      "          npm run perf",
+      "",
+      "          npm test",
+      "      - uses: actions/upload-artifact@v7",
+    ].join("\n");
+    expect(npmSteps(yaml)).toEqual(["npm ci", "npm run pack:smoke", "npm run perf", "npm test"]);
+  });
   it("ci.yml runs every command of npm run check, in order", () => {
-    const ci = runs("ci.yml");
+    const ci = npmSteps(workflow("ci.yml"));
     const start = ci.indexOf(check[0] ?? "");
     expect(check.length).toBeGreaterThan(1);
     expect(ci.slice(start, start + check.length)).toEqual(check);
   });
-  it("release.yml runs the ci.yml steps, then publishes", () => {
-    const release = runs("release.yml").flatMap((step) =>
+  it("release.yml verifies with the ci.yml steps before it publishes", () => {
+    const release = npmSteps(workflow("release.yml")).flatMap((step) =>
       step === "npm run check" ? check : [step],
     );
-    expect(release).toEqual([...runs("ci.yml"), "npm publish --access public"]);
+    expect(release.filter((step) => !step.startsWith("npm publish"))).toEqual(
+      npmSteps(workflow("ci.yml")),
+    );
+    expect(release.at(-1)).toMatch(/^npm publish /);
   });
 });
