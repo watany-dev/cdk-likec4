@@ -203,6 +203,24 @@ describe("findAssemblies", () => {
     expect(broken).toEqual([]);
   });
 
+  it("reports every broken manifest.json, sorted by path", () => {
+    const cdkOut: readonly [string, Entry["kind"]][] = [["cdk.out", "directory"]];
+    const broken: readonly [string, Entry["kind"]][] = [
+      ["manifest.json", "file"],
+      ["tree.json", "file"],
+    ];
+    const tree = memoryTree({
+      ".": [
+        ["a", "directory"],
+        ["a-b", "directory"],
+      ],
+      a: cdkOut,
+      "a/cdk.out": broken,
+      "a-b": broken,
+    });
+    expect(findAssemblies(tree).broken).toEqual(["a-b/manifest.json", "a/cdk.out/manifest.json"]);
+  });
+
   it("reports links beside a cdk.json, sorted by path, except those it would not search", () => {
     const tree = memoryTree({
       ".": [
