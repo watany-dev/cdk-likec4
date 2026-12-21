@@ -110,7 +110,7 @@ function treeOf(root: Node, order: (entries: Listing) => Listing = (entries) => 
   };
 }
 
-/** The rule of #256, from every directory at once rather than by walking. */
+/** The rule of #256, with the app of #268, from every directory at once rather than by walking. */
 function expected(root: Node): FoundAssembly[] {
   const found: FoundAssembly[] = [];
   const isAssembly = (node: Node) =>
@@ -122,18 +122,16 @@ function expected(root: Node): FoundAssembly[] {
   const hasCdkJson = (node: Node) =>
     node.kind === "directory" &&
     node.entries.some(([entry, each]) => entry === "cdk.json" && each.kind === "file");
-  const visit = (path: string, node: Node, parent: [string, Node] | undefined) => {
+  /** `app` is the nearest directory above `path` that holds cdk.json. */
+  const visit = (path: string, node: Node, app: string | undefined) => {
     if (node.kind !== "directory") return;
     if (isAssembly(node)) {
-      found.push({
-        assembly: path,
-        app: parent !== undefined && hasCdkJson(parent[1]) ? parent[0] : path,
-      });
+      found.push({ assembly: path, app: app ?? path });
       return;
     }
     for (const [entry, each] of node.entries)
       if (entry !== "node_modules" && !entry.startsWith("."))
-        visit(child(path, entry), each, [path, node]);
+        visit(child(path, entry), each, hasCdkJson(node) ? path : app);
   };
   visit(".", root, undefined);
   return found.sort((a, b) => compare(a.assembly, b.assembly));

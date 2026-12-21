@@ -17,7 +17,11 @@ export interface Tree {
 export interface FoundAssembly {
   /** The cloud assembly directory, relative to the root. */
   readonly assembly: string;
-  /** The directory the app runs in: the assembly's parent when it holds cdk.json, else the assembly. */
+  /**
+   * The directory the app runs in: the nearest directory above the assembly that holds cdk.json, so
+   * an app whose cdk.json sets `"output": "build/cdk.out"` is still the folder of cdk.json; else the
+   * assembly.
+   */
   readonly app: string;
 }
 
@@ -61,7 +65,7 @@ const child = (dir: string, name: string) => (dir === "." ? name : `${dir}/${nam
  */
 export function findAssemblies(tree: Tree): FoundAssembly[] {
   const found: FoundAssembly[] = [];
-  /** `app` is the directory, when it holds cdk.json, that an assembly directly inside it runs in. */
+  /** `app` is the nearest directory above `dir` that holds cdk.json, which an assembly under it runs in. */
   const walk = (dir: string, app: string | undefined) => {
     // Sorted so that the first unreadable directory, and so the error, does not depend on readdir order.
     const entries = [...tree.list(dir)].sort((a, b) => compare(a.name, b.name));
@@ -72,7 +76,7 @@ export function findAssemblies(tree: Tree): FoundAssembly[] {
       found.push({ assembly: dir, app: app ?? dir });
       return;
     }
-    const childApp = hasFile(entries, "cdk.json") ? dir : undefined;
+    const childApp = hasFile(entries, "cdk.json") ? dir : app;
     for (const entry of entries.filter(entered)) walk(child(dir, entry.name), childApp);
   };
   walk(".", undefined);

@@ -89,6 +89,26 @@ describe("cdk-likec4 gen --root", () => {
     );
   });
 
+  it("masks an account id in the app's folder at the head of each line", async () => {
+    fixtureApp(join("accounts", "123456789012"), "artifact-store");
+    expect(await main(["gen", "--root", "."], io, dir)).toBe(0);
+    expect(out).toEqual([`${join("accounts", "************")}: Wrote ${MODEL}`]);
+    expect([...out, ...err].join("\n")).not.toContain("123456789012");
+  });
+
+  it("runs an app whose cdk.json writes the assembly deeper in the folder of cdk.json", async () => {
+    const a = fixtureApp("a", "artifact-store", join("build", "cdk.out"));
+    writeFileSync(join(a, "cdk.json"), JSON.stringify({ output: "build/cdk.out" }));
+    writeFileSync(
+      join(a, "cdk-likec4.config.ts"),
+      'export default { title: { cdkLikec4Sample: "From the config" } };\n',
+    );
+    expect(await main(["gen", "--root", "."], io, dir)).toBe(0);
+    expect(out).toEqual([`a: Wrote ${MODEL}`]);
+    expect(read(join(a, MODEL))).toContain("'From the config'");
+    expect(existsSync(join(a, "build", "cdk.out", "architecture"))).toBe(false);
+  });
+
   it("names an assembly that is its own app as . in its errors", async () => {
     mkdirSync(join(dir, "asm", "broken"), { recursive: true });
     writeFileSync(

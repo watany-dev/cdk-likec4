@@ -29,7 +29,7 @@ export const USAGE = [
   "                    to <to>; '<from> -> <to>' as one argument works too",
   "  --assembly <dir>  cloud assembly to read (default: cdk.out)",
   "  -r, --root <dir>  run gen or check for each cloud assembly under <dir>, in the folder of its",
-  "                    app (the assembly's parent when that holds cdk.json, else the assembly),",
+  "                    app (the nearest folder above it that holds cdk.json, else the assembly),",
   "                    so --out and cdk-likec4.config.ts are the app's; prefixes each line with",
   "                    the app's folder; exits with the highest exit code",
   "  --out <dir>       directory for model.c4 (default: architecture/generated)",
@@ -195,7 +195,7 @@ function runRoot(
         );
     let code = 0;
     for (const { app, assembly } of found) {
-      const prefix = app === "." ? "" : `${app}: `;
+      const prefix = app === "." ? "" : maskAccountIds(`${app}: `);
       const appIo = { stdout: prefixed(prefix, io.stdout), stderr: prefixed(prefix, io.stderr) };
       const relativeAssembly = relative(app, assembly) || ".";
       code = Math.max(

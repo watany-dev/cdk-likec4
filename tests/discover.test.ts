@@ -90,7 +90,7 @@ describe("findAssemblies", () => {
     expect(findAssemblies(tree)).toEqual([{ assembly: ".", app: "." }]);
   });
 
-  it("takes the parent as the app only when the parent holds cdk.json as a file", () => {
+  it("takes as the app the nearest folder above that holds cdk.json as a file", () => {
     const tree = memoryTree(
       {
         ".": [
@@ -123,7 +123,7 @@ describe("findAssemblies", () => {
       },
     );
     expect(findAssemblies(tree)).toEqual([
-      { assembly: "a/cdk.out", app: "a/cdk.out" },
+      { assembly: "a/cdk.out", app: "." },
       { assembly: "b/x/build/cdk.out", app: "b/x/build" },
       { assembly: "cdk.out", app: "." },
     ]);
