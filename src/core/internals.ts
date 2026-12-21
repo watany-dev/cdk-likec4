@@ -50,7 +50,10 @@ export function internals(folded: Folded, templates: readonly InternalsTemplate[
   const key = (file: string, logicalId: string) => JSON.stringify([file, logicalId]);
   const hold = (file: string, { logicalId, type }: CfnResource, at: string) => {
     holderOf.set(key(file, logicalId), at);
-    members.set(file, (members.get(file) ?? new Map()).set(logicalId, constructPath(at)));
+    members.set(
+      file,
+      (members.get(file) ?? new Map<string, ConstructPath>()).set(logicalId, constructPath(at)),
+    );
     typesAt.set(at, (typesAt.get(at) ?? new Set()).add(type));
   };
   for (const { file, template, paths, hidden } of templates)

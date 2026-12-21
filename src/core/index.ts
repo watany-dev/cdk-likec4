@@ -120,7 +120,7 @@ function mergeStages(
     const stackPath = logicalStackPath(layout);
     if (stagePath === undefined && stackName !== undefined) stackNames.set(stackPath, stackName);
     logical.set(folded.stackPath, stackPath);
-    const elements = merged.get(stackPath) ?? new Map();
+    const elements = merged.get(stackPath) ?? new Map<ConstructPath, Element>();
     merged.set(stackPath, elements);
     const inStack = containers.get(stackPath) ?? new Set();
     containers.set(stackPath, inStack);
