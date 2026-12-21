@@ -58,7 +58,43 @@ export default defineConfig({
     ignorePatterns: generated,
     env: { node: true },
     options: { typeAware: true, typeCheck: true },
-    rules: { "typescript/no-explicit-any": "error", "no-var": "error" },
+    plugins: ["unicorn", "typescript", "oxc", "vitest", "import"],
+    rules: {
+      "typescript/no-explicit-any": "error",
+      "no-var": "error",
+      "vitest/no-focused-tests": "error",
+      "vitest/no-disabled-tests": "error",
+      "vitest/no-commented-out-tests": "error",
+      "vitest/no-identical-title": "error",
+      "typescript/ban-ts-comment": "error",
+      eqeqeq: "error",
+      "typescript/switch-exhaustiveness-check": "error",
+      "typescript/no-misused-promises": "error",
+      "typescript/only-throw-error": "error",
+      "import/no-cycle": "error",
+      // vitest プラグインを入れると correctness の次の5つも有効になるが、このリポジトリのテストとは合わない。
+      // PBT は生成した入力の場合分けの中で expect する。expect の第2引数（失敗時のメッセージ）は Vitest の仕様。
+      // fc.assert だけのテスト、tests/output-contract.ts の共有の検査関数、メッセージを問わない toThrow もある。
+      "vitest/no-conditional-expect": "off",
+      "vitest/valid-expect": "off",
+      "vitest/expect-expect": "off",
+      "vitest/no-standalone-expect": "off",
+      "vitest/require-to-throw-message": "off",
+    },
+    // 生成器にだけかける。tests と scripts の `!` は、値がなければその場で落ちてよい箇所にある。
+    overrides: [
+      {
+        files: ["src/**/*.ts"],
+        rules: {
+          "typescript/no-non-null-assertion": "error",
+          "typescript/no-unsafe-argument": "error",
+          "typescript/no-unsafe-assignment": "error",
+          "typescript/no-unsafe-member-access": "error",
+          "typescript/no-unsafe-call": "error",
+          "typescript/no-unsafe-return": "error",
+        },
+      },
+    ],
   },
   fmt: {
     ignorePatterns: [...generated, "**/package-lock.json", "formal/src/*.tla", "formal/src/*.cfg"],
