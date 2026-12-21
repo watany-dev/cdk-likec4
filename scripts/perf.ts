@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { App, Stack } from "aws-cdk-lib";
+import { App, CfnOutput, Stack } from "aws-cdk-lib";
 import { AttributeType, BillingMode, Table } from "aws-cdk-lib/aws-dynamodb";
 import { Peer, Port, SecurityGroup, Vpc } from "aws-cdk-lib/aws-ec2";
 import type { IVpc } from "aws-cdk-lib/aws-ec2";
@@ -20,14 +20,14 @@ if (!Number.isInteger(RUNS) || RUNS < 1)
 const MIN_RESOURCES = 1_000;
 const TARGET_MS = 5_000;
 /**
- * How many times larger in one dimension each scaled app is than BASE. 3 keeps a stack under
+ * How many times larger in one dimension each scaled app is than its base. 3 keeps a stack under
  * CloudFormation's 500 resources.
  */
 const SCALE = 3;
 /**
  * Most that scaling one dimension by SCALE may multiply gen's time beyond the shared stack only.
- * Linear work measured 2.4 to 2.7 and quadratic work gives about 9, so this fails once the
- * quadratic part is about a quarter of BASE's time beyond the shared stack only.
+ * Linear work measured 2.4 to 3.0 and quadratic work gives about 9, so this fails once the
+ * quadratic part is about a quarter of the base's time beyond the shared stack only.
  */
 const MAX_GROWTH = 4;
 
@@ -35,25 +35,39 @@ interface Size {
   readonly name: string;
   readonly stacks: number;
   readonly servicesPerStack: number;
+  readonly exportsPerStack: number;
 }
 /** Only the shared stack: gen's time that does not grow with the app, such as Node's start. */
-const SHARED_ONLY: Size = { name: "shared stack only", stacks: 0, servicesPerStack: 0 };
-const BASE: Size = { name: "base", stacks: 8, servicesPerStack: 12 };
-/** Each scales one dimension of BASE, so a quadratic regression in either shows. */
-const SCALED: readonly Size[] = [
+const SHARED_ONLY: Size = {
+  name: "shared stack only",
+  stacks: 0,
+  servicesPerStack: 0,
+  exportsPerStack: 0,
+};
+const BASE: Size = { name: "base", stacks: 8, servicesPerStack: 12, exportsPerStack: 0 };
+/**
+ * Many small stacks with many exports, so work on every export for every stack (#295) outweighs
+ * the linear work, which it does not at BASE's few stacks.
+ */
+const EXPORTS: Size = { name: "exports", stacks: 40, servicesPerStack: 1, exportsPerStack: 100 };
+/** Each scales one dimension of its base, so a quadratic regression in any of them shows. */
+const SCALED: readonly { readonly from: Size; readonly to: Size }[] = [
+  { from: BASE, to: { ...BASE, name: `${SCALE}x stacks`, stacks: BASE.stacks * SCALE } },
   {
-    name: `${SCALE}x stacks`,
-    stacks: BASE.stacks * SCALE,
-    servicesPerStack: BASE.servicesPerStack,
+    from: BASE,
+    to: {
+      ...BASE,
+      name: `${SCALE}x services per stack`,
+      servicesPerStack: BASE.servicesPerStack * SCALE,
+    },
   },
   {
-    name: `${SCALE}x services per stack`,
-    stacks: BASE.stacks,
-    servicesPerStack: BASE.servicesPerStack * SCALE,
+    from: EXPORTS,
+    to: { ...EXPORTS, name: `exports, ${SCALE}x stacks`, stacks: EXPORTS.stacks * SCALE },
   },
 ];
 
-function synthScaleApp(outdir: string, { stacks, servicesPerStack }: Size): void {
+function synthScaleApp(outdir: string, { stacks, servicesPerStack, exportsPerStack }: Size): void {
   const app = new App({
     outdir,
     analyticsReporting: false,
@@ -70,6 +84,7 @@ function synthScaleApp(outdir: string, { stacks, servicesPerStack }: Size): void
   const topic = new Topic(shared, "Events");
   for (let s = 0; s < stacks; s++) {
     const stack = new Stack(app, `Svc${s}`);
+    const tables: Table[] = [];
     let previousSg: SecurityGroup | undefined;
     for (let m = 0; m < servicesPerStack; m++) {
       const service = new Construct(stack, `S${m}`);
@@ -95,7 +110,13 @@ function synthScaleApp(outdir: string, { stacks, servicesPerStack }: Size): void
       table.grantReadWriteData(fn);
       bucket.grantRead(fn);
       topic.grantPublish(fn);
+      tables.push(table);
     }
+    for (let e = 0; e < exportsPerStack; e++)
+      new CfnOutput(stack, `Out${e}`, {
+        value: tables[e % tables.length]!.tableArn,
+        exportName: `Svc${s}:Out${e}`,
+      });
   }
   app.synth();
 }
@@ -152,8 +173,12 @@ if (base.median > TARGET_MS) {
   process.exitCode = 1;
 }
 const fixed = measure(SHARED_ONLY).median;
-for (const size of SCALED) {
-  const growth = (measure(size).median - fixed) / (base.median - fixed);
+const medians = new Map([
+  [BASE, base.median],
+  [EXPORTS, measure(EXPORTS).median],
+]);
+for (const { from, to: size } of SCALED) {
+  const growth = (measure(size).median - fixed) / (medians.get(from)! - fixed);
   console.log(`${size.name}: gen time, less the shared stack only, grew ${growth.toFixed(2)}x`);
   if (growth > MAX_GROWTH) {
     console.error(

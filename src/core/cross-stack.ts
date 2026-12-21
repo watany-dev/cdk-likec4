@@ -26,7 +26,7 @@ export interface Resolver {
   readonly resolve: (target?: Target) => (file: string) => ReadonlyMap<string, ConstructPath>;
   /**
    * The logical ids that a template hides, by template file, with the `importKey` of each export
-   * whose value names only hidden resources.
+   * it imports whose value names only hidden resources.
    */
   readonly hidden: (file: string) => ReadonlySet<string>;
 }
@@ -222,9 +222,6 @@ export function resolveStacks(stacks: readonly FoldedStack[]): Resolver {
     return refsOf;
   };
   const hiddenIn = new Map(shared.map(({ file, hidden: own }) => [file, own]));
-  const names = [
-    ...new Set(shared.flatMap(({ template }) => template.exports.map(([name]) => name))),
-  ];
   /** An export whose value names only resources its template hides. */
   const hides = ({ file, value }: Exported) => {
     const ids = referencedIds(value);
@@ -232,16 +229,14 @@ export function resolveStacks(stacks: readonly FoldedStack[]): Resolver {
     return ids.length > 0 && ids.every((id) => own.has(id));
   };
   const hidden = new Map(
-    shared.map(({ file, stage, hidden: own }) => [
+    shared.map(({ file, stage, importNames, hidden: own }) => [
       file,
       new Set([
         ...own,
-        ...names
-          .filter((name) => {
-            const found = lookup(stage, name);
-            return found !== undefined && hides(found);
-          })
-          .map(importKey),
+        ...importNames.filter((name) => {
+          const found = exportOf(stage, name);
+          return found !== undefined && hides(found);
+        }),
       ]),
     ]),
   );
