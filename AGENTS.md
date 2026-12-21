@@ -11,6 +11,8 @@ Node 24 / npm / strict TypeScript / Vite+。単一 npm パッケージで始め�
 - 図のモデル部分の正本は CDK（cloud assembly）。人が書くのはビュー・説明文・外部システムと利用者だけ。
 - 処理は Loader → Extractor → Inference → Mapper → Emitter の一方向。I/O は Loader と Emitter に限り、
   ほかは純粋関数にする。`src/core/`（I/O なし）と `src/cli/`（Loader・Emitter・CLI）に分ける。
+  `src/core/` では `node:crypto` 以外の `node:` と `cli/` の import、`process`・`Date`・`performance`・`Math.random`・`console` を
+  `vite.config.ts` の lint の overrides が禁じる。
 - `fixtures/<name>/` はゴールデンテスト用サンプル CDK アプリで、`expected/model.c4` はその生成済み期待図。
   期待図は手編集せず `npm run golden:update` で再生成し、差分をレビューする。
 - `tests/` unit/PBT、`formal/` 独立 npm プロジェクト（tla-ts）、`web/` 最小説明ページ。

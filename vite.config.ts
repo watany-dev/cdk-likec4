@@ -59,6 +59,22 @@ export default defineConfig({
     env: { node: true },
     options: { typeAware: true, typeCheck: true },
     rules: { "typescript/no-explicit-any": "error", "no-var": "error" },
+    overrides: [
+      {
+        // src/core は I/O なしで決定的にする（AGENTS.md）。node: は node:crypto（logical-id.ts の hash）だけを許す。
+        // no-restricted-imports の regex は先読みを受け付けないので、group の否定で node:crypto を通す。
+        files: ["src/core/**/*.ts"],
+        rules: {
+          "no-console": "error",
+          "no-restricted-imports": [
+            "error",
+            { patterns: [{ group: ["node:*", "!node:crypto"] }, { group: ["**/cli/**"] }] },
+          ],
+          "no-restricted-globals": ["error", "process", "Date", "performance"],
+          "no-restricted-properties": ["error", { object: "Math", property: "random" }],
+        },
+      },
+    ],
   },
   fmt: {
     ignorePatterns: [...generated, "**/package-lock.json", "formal/src/*.tla", "formal/src/*.cfg"],
