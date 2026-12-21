@@ -47,8 +47,6 @@ describe("extract", () => {
       },
     };
     expect(run({ Bucket: { type: "AWS::S3::Bucket", path: "B/Resource" } }, tree)).toStrictEqual({
-      schemaVersion: 1,
-      stages: ["default"],
       nodes: [
         { id: "S", level: "stack", fqn: "aws-cdk-lib.Stack" },
         { id: "S/B", parent: "S", level: "construct", fqn: "aws-cdk-lib.aws_s3.Bucket" },
@@ -61,7 +59,6 @@ describe("extract", () => {
           templateFile: "S.template.json",
         },
       ],
-      edges: [],
     });
   });
   it("stops with a fix when aws:cdk:path metadata is missing", () => {
