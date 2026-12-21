@@ -561,7 +561,7 @@ describe("generator invariants", () => {
     account: fc.constantFrom(undefined, "123456789012"),
   });
 
-  it("INV-55: a rule on the default bus whose EventPattern.source names GuardDuty or Security Hub starts at the stack's one element of that service's type, with trigger, medium confidence, evidence and no warning", () => {
+  it("INV-55: a rule on the default bus of the stack's own account and region whose EventPattern.source names GuardDuty or Security Hub starts at the stack's one element of that service's type, with trigger, medium confidence, evidence and no warning", () => {
     fc.assert(
       fc.property(
         fc.array(emitterArb, { maxLength: 3 }),

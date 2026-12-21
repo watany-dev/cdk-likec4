@@ -109,7 +109,7 @@ interface Arn {
 /** The fields of an ARN of literals and pseudo parameters, a pseudo parameter as its marker. */
 export function parseArn(value: Json): Arn | undefined {
   const text = literalText(value, pseudo);
-  const arn = text === undefined ? null : /^arn:([^:]*):([^:]*):([^:]*):([^:]*):(.*)$/s.exec(text);
+  const arn = text === undefined ? null : /^arn:([^:]+):([^:]*):([^:]*):([^:]*):(.*)$/s.exec(text);
   if (arn === null) return undefined;
   const [, partition, service, region, account, resource] = arn as unknown as [
     string,
