@@ -24,6 +24,9 @@ const npmSteps = (yaml: string): string[] => {
 };
 
 const workflow = (name: string) => readFileSync(`.github/workflows/${name}`, "utf8");
+// The text of each job under `jobs:`, keyed by job id.
+const jobs = (yaml: string): string[] =>
+  (yaml.split(/^jobs:$/m)[1] ?? "").split(/^ {2}[\w-]+:$/m).slice(1);
 const scripts: Record<string, string> = JSON.parse(readFileSync("package.json", "utf8")).scripts;
 const check = scripts.check?.split(" && ") ?? [];
 
@@ -50,13 +53,16 @@ describe("workflow steps", () => {
     expect(check.length).toBeGreaterThan(1);
     expect(ci.slice(start, start + check.length)).toEqual(check);
   });
-  it("release.yml verifies with the ci.yml steps before it publishes", () => {
-    const release = npmSteps(workflow("release.yml")).flatMap((step) =>
-      step === "npm run check" ? check : [step],
-    );
-    expect(release.filter((step) => !step.startsWith("npm publish"))).toEqual(
+  it("release.yml verifies with the ci.yml steps in one job, then publishes", () => {
+    const yaml = workflow("release.yml");
+    const verify = jobs(yaml)
+      .map(npmSteps)
+      .filter((steps) => steps.includes("npm run check"));
+    expect(verify).toHaveLength(1);
+    const steps = (verify[0] ?? []).flatMap((step) => (step === "npm run check" ? check : [step]));
+    expect(steps.filter((step) => !step.startsWith("npm publish"))).toEqual(
       npmSteps(workflow("ci.yml")),
     );
-    expect(release.at(-1)).toMatch(/^npm publish /);
+    expect(npmSteps(yaml).at(-1)).toMatch(/^npm publish /);
   });
 });
