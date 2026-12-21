@@ -285,7 +285,9 @@ views {
     include
       dev,
       dev.api,
+      dev.api.*,
       dev.data,
+      dev.data.*,
       dev.**
   }
 
@@ -295,7 +297,9 @@ views {
       prod,
       prod.apNortheast1,
       prod.apNortheast1.api,
+      prod.apNortheast1.api.*,
       prod.apNortheast1.data,
+      prod.apNortheast1.data.*,
       prod.**
     exclude * where kind is alarm
   }

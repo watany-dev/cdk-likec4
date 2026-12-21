@@ -282,6 +282,7 @@ views {
     include
       default,
       default.eventPipeline,
+      default.eventPipeline.*,
       default.**
   }
 }

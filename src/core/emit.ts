@@ -994,9 +994,10 @@ function deploymentLines(
       }
       for (const stack of inRegion) {
         const module = moduleOf.get(stack.stackPath) as { id: string; title: string };
-        // `.**` still draws a node that the view cannot name.
+        // `.*` draws every instance of the stack; `.**` draws only those with a relation in the
+        // view, and is all a stack gets that the view cannot name.
         const node = `${id}.${region === undefined ? "" : `${toId(region)}.`}${module.id}`;
-        if (resolvable(node)) nodes.push(node);
+        if (resolvable(node)) nodes.push(node, `${node}.*`);
         const instances = stack.elements
           .map((path) => ends.get(path) as End & { id: string })
           .filter((end) => {

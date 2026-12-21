@@ -154,6 +154,7 @@ views {
     include
       default,
       default.databases,
+      default.databases.*,
       default.**
   }
 }

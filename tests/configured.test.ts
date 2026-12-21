@@ -88,6 +88,7 @@ describe("rename", () => {
         .replace("    api = cfnStack 'Api' {", "    shop = cfnStack 'Api' {")
         .replaceAll("instanceOf api.", "instanceOf shop.")
         .replace("default.api,", "default.shop,")
+        .replace("default.api.*,", "default.shop.*,")
         .replaceAll("handler", "fn")
         .replaceAll("siteBucket", "site"),
     );

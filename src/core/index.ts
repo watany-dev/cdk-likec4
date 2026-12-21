@@ -120,7 +120,7 @@ function mergeStages(
     const stackPath = logicalStackPath(layout);
     if (stagePath === undefined && stackName !== undefined) stackNames.set(stackPath, stackName);
     logical.set(folded.stackPath, stackPath);
-    const elements = merged.get(stackPath) ?? new Map();
+    const elements = merged.get(stackPath) ?? new Map<ConstructPath, Element>();
     merged.set(stackPath, elements);
     const inStack = containers.get(stackPath) ?? new Set();
     containers.set(stackPath, inStack);
@@ -446,6 +446,17 @@ function build(
     ),
   );
   const prepared = drawn.map(({ stack, ...products }) => prepareStack(tree, stack, products));
+  const internalsOf = (stack: (typeof prepared)[number], folded: Folded) =>
+    internals(
+      folded,
+      stack.templates.map((each) => ({
+        ...each,
+        template: each.synthesized,
+        paths: each.declared,
+      })),
+    );
+  // An internal element counts as drawn at its path, so an accessory at that path in another Stage
+  // stays and meets it in `mergeStages` (INV-50).
   const stacks: Stack[] = attachAcrossStages(
     prepared.map((stack) => ({
       ...stack,
@@ -453,18 +464,12 @@ function build(
       folded: stack.prefolded,
     })),
     shared,
+    (stack, folded) => internalsOf(stack, folded).elements.map(({ path }) => path),
   ).map(({ attached: { folded, uses }, ...stack }) => ({
     ...stack,
     folded,
     uses,
-    internals: internals(
-      folded,
-      stack.templates.map((each) => ({
-        ...each,
-        template: each.synthesized,
-        paths: each.declared,
-      })),
-    ),
+    internals: internalsOf(stack, folded),
   }));
   const { results, iam, placed } = inferRelations(stacks);
   // Only the model gets CDK's internals; inference above sees none of them.

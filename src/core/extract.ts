@@ -321,12 +321,7 @@ export function extract(
     for (const child of node.children) visit(child, node.path);
   };
   visit(stack);
-  return {
-    schemaVersion: 1,
-    stages: [layout.stagePath ?? "default"],
-    nodes: nodes.sort((a, b) => compare(a.id, b.id)),
-    edges: [],
-  };
+  return { nodes: nodes.sort((a, b) => compare(a.id, b.id)) };
 }
 
 /** Construct path of each resource node that `file` declares, by logical id. */

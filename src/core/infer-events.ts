@@ -1,4 +1,5 @@
 import type { Template } from "./assembly.js";
+import { literalText } from "./cfn-values.js";
 import { compare } from "./compare.js";
 import type { ResolvedTemplate } from "./cross-stack.js";
 import { at, inferFromEnds, quiet, self, valuesAt } from "./infer-ends.js";
@@ -66,11 +67,18 @@ const EMITTER_TYPES_BY_SOURCE: Readonly<Record<string, readonly string[]>> = {
 /** The `detail-type` of the events that CloudTrail, not the resource, sends for API calls. */
 const CLOUDTRAIL_API_CALL = "AWS API Call via CloudTrail";
 
+/** `EventBusName` takes a name or an ARN; absent, the rule is on the default bus. */
+function onDefaultBus(name: Json | undefined): boolean {
+  if (name === undefined) return true;
+  const text = literalText(name) ?? "";
+  return text === "default" || /^arn:[^:]+:events:[^:]*:[^:]*:event-bus\/default$/.test(text);
+}
+
 export function inferEventPatterns(stack: readonly ResolvedTemplate[]): InferResult {
   const edges = new Map<string, Edge>();
   for (const { resource: rule, element: to } of placed(stack, "AWS::Events::Rule")) {
     // AWS services send their events only to the default bus.
-    if ((rule.properties.EventBusName ?? "default") !== "default") continue;
+    if (!onDefaultBus(rule.properties.EventBusName)) continue;
     const detailTypes = valuesAt(rule, "EventPattern.detail-type");
     if (detailTypes.length > 0 && detailTypes.every((each) => each === CLOUDTRAIL_API_CALL))
       continue;

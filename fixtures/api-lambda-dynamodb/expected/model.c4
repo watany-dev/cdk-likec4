@@ -225,6 +225,7 @@ views {
     include
       default,
       default.ordersApi,
+      default.ordersApi.*,
       default.**
     exclude * where kind is alarm
     exclude * where kind is key

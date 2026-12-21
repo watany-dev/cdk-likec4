@@ -7,7 +7,15 @@ import { literalText } from "./cfn-values.js";
 const NAMED: Readonly<
   Record<
     string,
-    { name: string; service: string; arns: readonly string[]; global?: true; catalog?: true }
+    {
+      name: string;
+      service: string;
+      arns: readonly string[];
+      global?: true;
+      catalog?: true;
+      /** The ARN drops the leading `/` of the name, so it never reads `parameter//a`. */
+      rooted?: true;
+    }
   >
 > = {
   "AWS::ECR::Repository": { name: "RepositoryName", service: "ecr", arns: ["repository/{}"] },
@@ -18,6 +26,7 @@ const NAMED: Readonly<
     catalog: true,
   },
   "AWS::S3::Bucket": { name: "BucketName", service: "s3", arns: ["{}", "{}/*"], global: true },
+  "AWS::SSM::Parameter": { name: "Name", service: "ssm", arns: ["parameter/{}"], rooted: true },
 };
 
 export interface Place {
@@ -44,6 +53,7 @@ export interface Named {
 export type NameLookup = (value: Json) => Named | undefined;
 
 interface Target extends Place, Named {
+  /** The name as the ARN's resource part spells it. */
   readonly name: string;
   readonly rule: (typeof NAMED)[string];
 }
@@ -106,7 +116,8 @@ export function nameLookup(templates: readonly NamedTemplate[]): (referrer: Plac
       if (typeof name !== "string" || element === undefined) return [];
       if (rule.catalog && !inOwnCatalog(properties.CatalogId, place.account)) return [];
       const evidence = `${logicalId}: ${type} ${rule.name} ${name}`;
-      return [{ ...place, rule, name, element, evidence, template, logicalId }];
+      const inArn = rule.rooted ? name.replace(/^\//, "") : name;
+      return [{ ...place, rule, name: inArn, element, evidence, template, logicalId }];
     }),
   );
   return (referrer) => (value) => {
