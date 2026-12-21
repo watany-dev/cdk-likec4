@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { App, Stack } from "aws-cdk-lib";
+import { App, CfnOutput, Stack } from "aws-cdk-lib";
 import { AttributeType, BillingMode, Table } from "aws-cdk-lib/aws-dynamodb";
 import { Peer, Port, SecurityGroup, Vpc } from "aws-cdk-lib/aws-ec2";
 import type { IVpc } from "aws-cdk-lib/aws-ec2";
@@ -20,16 +20,21 @@ if (!Number.isInteger(RUNS) || RUNS < 1)
 const MIN_RESOURCES = 1_000;
 const TARGET_MS = 5_000;
 /**
- * How many times larger in one dimension each scaled app is than BASE. 3 keeps a stack under
+ * How many times larger in one dimension each scaled app is than its base. 3 keeps a stack under
  * CloudFormation's 500 resources.
  */
 const SCALE = 3;
 /**
  * Most that scaling one dimension by SCALE may multiply gen's time beyond the shared stack only.
- * Linear work measured 2.4 to 2.7 and quadratic work gives about 9, so this fails once the
- * quadratic part is about a quarter of BASE's time beyond the shared stack only.
+ * Linear work measured 2.1 to 2.9 and quadratic work gives about 9, so this fails once the
+ * quadratic part is about a quarter of the base's time beyond the shared stack only.
  */
 const MAX_GROWTH = 4;
+/**
+ * Exports that each stack has beyond those CDK makes for its references. Half of CloudFormation's
+ * 200 outputs per stack.
+ */
+const EXPORTS_PER_STACK = 100;
 
 interface Size {
   readonly name: string;
@@ -39,17 +44,29 @@ interface Size {
 /** Only the shared stack: gen's time that does not grow with the app, such as Node's start. */
 const SHARED_ONLY: Size = { name: "shared stack only", stacks: 0, servicesPerStack: 0 };
 const BASE: Size = { name: "base", stacks: 8, servicesPerStack: 12 };
-/** Each scales one dimension of BASE, so a quadratic regression in either shows. */
-const SCALED: readonly Size[] = [
+/** Stacks with little but exports, so work per pair of stack and export is not lost in the rest. */
+const SMALL_STACKS: Size = { name: "small stacks", stacks: 40, servicesPerStack: 1 };
+/** Each scales one dimension of its base, so a quadratic regression in any shows. */
+const SCALED: readonly { readonly base: Size; readonly scaled: Size }[] = [
   {
-    name: `${SCALE}x stacks`,
-    stacks: BASE.stacks * SCALE,
-    servicesPerStack: BASE.servicesPerStack,
+    base: BASE,
+    scaled: { ...BASE, name: `${SCALE}x stacks`, stacks: BASE.stacks * SCALE },
   },
   {
-    name: `${SCALE}x services per stack`,
-    stacks: BASE.stacks,
-    servicesPerStack: BASE.servicesPerStack * SCALE,
+    base: BASE,
+    scaled: {
+      ...BASE,
+      name: `${SCALE}x services per stack`,
+      servicesPerStack: BASE.servicesPerStack * SCALE,
+    },
+  },
+  {
+    base: SMALL_STACKS,
+    scaled: {
+      ...SMALL_STACKS,
+      name: `${SCALE}x small stacks`,
+      stacks: SMALL_STACKS.stacks * SCALE,
+    },
   },
 ];
 
@@ -96,6 +113,8 @@ function synthScaleApp(outdir: string, { stacks, servicesPerStack }: Size): void
       bucket.grantRead(fn);
       topic.grantPublish(fn);
     }
+    for (let e = 0; e < EXPORTS_PER_STACK; e++)
+      new CfnOutput(stack, `Export${e}`, { value: stack.stackName, exportName: `Svc${s}:${e}` });
   }
   app.synth();
 }
@@ -152,12 +171,15 @@ if (base.median > TARGET_MS) {
   process.exitCode = 1;
 }
 const fixed = measure(SHARED_ONLY).median;
-for (const size of SCALED) {
-  const growth = (measure(size).median - fixed) / (base.median - fixed);
-  console.log(`${size.name}: gen time, less the shared stack only, grew ${growth.toFixed(2)}x`);
+const medians = new Map([[BASE, base.median]]);
+for (const { base: from, scaled } of SCALED) {
+  const before = medians.get(from) ?? measure(from).median;
+  medians.set(from, before);
+  const growth = (measure(scaled).median - fixed) / (before - fixed);
+  console.log(`${scaled.name}: gen time, less the shared stack only, grew ${growth.toFixed(2)}x`);
   if (growth > MAX_GROWTH) {
     console.error(
-      `${size.name}: gen time grew more than ${MAX_GROWTH}x; part of gen grows faster than linearly with the app.`,
+      `${scaled.name}: gen time grew more than ${MAX_GROWTH}x; part of gen grows faster than linearly with the app.`,
     );
     process.exitCode = 1;
   }
