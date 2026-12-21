@@ -161,7 +161,7 @@ describe("findAssemblies", () => {
       fc.property(trees(0), (root) => {
         const { found, broken } = expected(root);
         fc.pre(broken.length === 0);
-        expect(findAssemblies(treeOf(root))).toEqual(found);
+        expect(findAssemblies(treeOf(root)).assemblies).toEqual(found);
         expect(found.map(({ assembly }) => assembly)).toEqual(
           [...new Set(found.map(({ assembly }) => assembly))].sort(compare),
         );
@@ -176,7 +176,10 @@ describe("findAssemblies", () => {
         fc.pre(broken.length > 0);
         const find = () => findAssemblies(treeOf(root));
         expect(find).toThrow(InputError);
-        expect(broken).toContain(String(outcome(treeOf(root))).split(" is not valid JSON")[0]);
+        const message = outcome(treeOf(root));
+        expect(broken.map((file) => `${file} is not valid JSON`)).toContain(
+          typeof message === "string" ? message.split(" (")[0] : message,
+        );
       }),
     );
   });

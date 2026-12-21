@@ -3,10 +3,13 @@ import { compare } from "./compare.js";
 import type { Json } from "./ir.js";
 import { isJsonObject } from "./ir.js";
 
-/** A directory entry as `lstat` sees it: a symbolic link is `other`, never the kind it points to. */
+/**
+ * A directory entry as `lstat` sees it, never the kind a symbolic link points to: `link` is a
+ * symbolic link to a directory that holds manifest.json, and any other link is `other`.
+ */
 export interface Entry {
   readonly name: string;
-  readonly kind: "directory" | "file" | "other";
+  readonly kind: "directory" | "file" | "link" | "other";
 }
 
 /** Read access to the tree under `--root`. Paths are relative to it, joined with `/`, and `.` is the root itself. */
@@ -22,6 +25,12 @@ export interface FoundAssembly {
   readonly assembly: string;
   /** The directory the app runs in: the assembly's parent when it holds cdk.json, else the assembly. */
   readonly app: string;
+}
+
+export interface Discovery {
+  readonly assemblies: readonly FoundAssembly[];
+  /** Sorted by path; for stderr. */
+  readonly warnings: readonly string[];
 }
 
 const ASSEMBLY_ARTIFACTS: ReadonlySet<Json | undefined> = new Set([
@@ -47,10 +56,8 @@ export function isAssemblyManifest(text: string): boolean {
   );
 }
 
-/** Whether the walk enters an entry: no node_modules, no dot directories, no symbolic links. */
-function entered(entry: Entry): boolean {
-  return entry.kind === "directory" && entry.name !== "node_modules" && !entry.name.startsWith(".");
-}
+/** Whether an entry may lead to an app's assembly: not node_modules, not a dot directory. */
+const searched = ({ name }: Entry) => name !== "node_modules" && !name.startsWith(".");
 
 /** Whether a directory holds files that `cdk synth` writes next to manifest.json. */
 const hasSynthOutput = (entries: readonly Entry[]) =>
@@ -70,10 +77,12 @@ const child = (dir: string, name: string) => (dir === "." ? name : `${dir}/${nam
  * no parent in the tree, so a root assembly is its own app.
  *
  * A manifest.json that is not JSON is an `InputError` when its directory holds synth output or its
- * parent holds cdk.json: it is then a broken assembly, not some other tool's manifest.
+ * parent holds cdk.json: it is then a broken assembly, not some other tool's manifest. The walk does
+ * not follow symbolic links, and warns of a `link` next to cdk.json, which may be the app's cdk.out.
  */
-export function findAssemblies(tree: Tree): FoundAssembly[] {
+export function findAssemblies(tree: Tree): Discovery {
   const found: FoundAssembly[] = [];
+  const links: string[] = [];
   const isAssembly = (dir: string, entries: readonly Entry[], inCdkApp: boolean) => {
     if (!hasFile(entries, "manifest.json")) return false;
     const file = child(dir, "manifest.json");
@@ -90,8 +99,20 @@ export function findAssemblies(tree: Tree): FoundAssembly[] {
       return;
     }
     const childApp = hasFile(entries, "cdk.json") ? dir : undefined;
-    for (const entry of entries.filter(entered)) walk(child(dir, entry.name), childApp);
+    for (const { name, kind } of entries.filter(searched)) {
+      if (kind === "directory") walk(child(dir, name), childApp);
+      else if (kind === "link" && childApp !== undefined) links.push(child(dir, name));
+    }
   };
   walk(".", undefined);
-  return found.sort((a, b) => compare(a.assembly, b.assembly));
+  return {
+    assemblies: found.sort((a, b) => compare(a.assembly, b.assembly)),
+    warnings: links
+      .sort(compare)
+      .map(
+        (link) =>
+          `${tree.shown(link)} is a symbolic link, which the search for cloud assemblies does not follow; ` +
+          "if it is the app's cloud assembly, replace it with the directory, or pass it with --assembly.",
+      ),
+  };
 }
