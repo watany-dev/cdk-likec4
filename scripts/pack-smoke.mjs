@@ -10,6 +10,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { parseArgs } from "node:util";
 
 const fixture = process.env.FIXTURE ?? "artifact-store";
 const assembly = resolve("cdk.out");
@@ -18,6 +19,10 @@ if (!existsSync(join(assembly, "manifest.json")))
 const npm = process.platform === "win32" ? "npm.cmd" : "npm";
 const npx = process.platform === "win32" ? "npx.cmd" : "npx";
 const work = mkdtempSync(join(tmpdir(), "cdk-likec4-pack-"));
+// --pack-destination <dir> keeps the tarball that this script tested (release.yml publishes it).
+const { values } = parseArgs({ options: { "pack-destination": { type: "string" } } });
+const destination = resolve(values["pack-destination"] ?? work);
+mkdirSync(destination, { recursive: true });
 
 function run(command, args, cwd, expectedStatus) {
   console.log(`$ ${[command, ...args].join(" ")}`);
@@ -33,7 +38,7 @@ function run(command, args, cwd, expectedStatus) {
 
 try {
   const [packed] = JSON.parse(
-    execFileSync(npm, ["pack", "--json", "--pack-destination", work], { encoding: "utf8" }),
+    execFileSync(npm, ["pack", "--json", "--pack-destination", destination], { encoding: "utf8" }),
   );
   const allowed =
     /^(package\.json|README\.md|LICENSE|lib\/(bin\/|src\/((cli|core)\/)?)[\w-]+\.(js|d\.ts))$/;
@@ -44,7 +49,7 @@ try {
   const app = join(work, "app");
   cpSync(assembly, join(app, "cdk.out"), { recursive: true });
   writeFileSync(join(app, "package.json"), `${JSON.stringify({ private: true }, null, 2)}\n`);
-  run(npm, ["install", "--no-audit", "--no-fund", join(work, packed.filename)], app, 0);
+  run(npm, ["install", "--no-audit", "--no-fund", join(destination, packed.filename)], app, 0);
 
   run(npx, ["--no-install", "cdk-likec4", "gen"], app, 0);
   const model = join(app, "architecture", "generated", "model.c4");
