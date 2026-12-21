@@ -173,7 +173,8 @@ function runRoot(
   run: Omit<Run, "assembly" | "config">,
 ): Promise<number> {
   return exitOnInputError(io, async () => {
-    const found = discoverAssemblies(resolve(cwd, root), root);
+    const { assemblies: found, warnings } = discoverAssemblies(resolve(cwd, root), root);
+    for (const warning of warnings) io.stderr(`cdk-likec4: warning: ${warning}`);
     if (found.length === 0)
       throw new InputError(
         `Found no cloud assembly under ${root}.`,

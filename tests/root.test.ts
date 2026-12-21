@@ -5,6 +5,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -107,6 +108,26 @@ describe("cdk-likec4 gen --root", () => {
     expect(out).toEqual([`a: Wrote ${MODEL}`]);
     expect(read(join(a, MODEL))).toContain("'From the config'");
     expect(existsSync(join(a, "build", "cdk.out", "architecture"))).toBe(false);
+  });
+
+  it("warns of a linked cdk.out beside cdk.json and still runs the other apps", async () => {
+    const a = fixtureApp("a", "artifact-store");
+    mkdirSync(join(dir, "b"));
+    writeFileSync(join(dir, "b", "cdk.json"), "{}");
+    symlinkSync(join(a, "cdk.out"), join(dir, "b", "cdk.out"), "dir");
+    expect(await main(["gen", "--root", "."], io, dir)).toBe(0);
+    expect(err).toEqual([
+      expect.stringMatching(/^cdk-likec4: warning: b\/cdk\.out is a symbolic link, /),
+    ]);
+    expect(out).toEqual([`a: Wrote ${MODEL}`]);
+  });
+
+  it("skips a manifest.json that is not JSON deeper than the folder of cdk.json", async () => {
+    const a = fixtureApp("a", "artifact-store");
+    mkdirSync(join(a, "web", "public"), { recursive: true });
+    writeFileSync(join(a, "web", "public", "manifest.json"), "{");
+    expect(await main(["gen", "--root", "."], io, dir)).toBe(0);
+    expect(out).toEqual([`a: Wrote ${MODEL}`]);
   });
 
   it("names an assembly that is its own app as . in its errors", async () => {

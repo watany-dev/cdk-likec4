@@ -1,3 +1,4 @@
+import { builtinModules } from "node:module";
 import { defineConfig } from "vite-plus";
 import { BaseSequencer } from "vitest/node";
 import type { TestSpecification } from "vitest/node";
@@ -92,6 +93,35 @@ export default defineConfig({
           "typescript/no-unsafe-member-access": "error",
           "typescript/no-unsafe-call": "error",
           "typescript/no-unsafe-return": "error",
+        },
+      },
+      {
+        // src/core は I/O なしで決定的にする（AGENTS.md）。Node の組み込みモジュールは node:crypto の createHash
+        // （logical-id.ts の hash）だけを許す。node: の有無とサブパス（node:fs/promises）の両方を塞ぐ。
+        files: ["src/core/**/*.ts"],
+        rules: {
+          "no-console": "error",
+          "no-restricted-imports": [
+            "error",
+            {
+              paths: [{ name: "node:crypto", allowImportNames: ["createHash"] }],
+              patterns: [
+                { group: ["node:*", "node:*/**", "!node:crypto"] },
+                { regex: `^(${builtinModules.join("|")})(/|$)` },
+                { group: ["**/cli/**"] },
+              ],
+            },
+          ],
+          "no-restricted-globals": [
+            "error",
+            "globalThis",
+            "process",
+            "Date",
+            "performance",
+            "fetch",
+            "crypto",
+          ],
+          "no-restricted-properties": ["error", { object: "Math", property: "random" }],
         },
       },
     ],

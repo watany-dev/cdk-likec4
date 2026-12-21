@@ -1,7 +1,7 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 import { compare } from "../src/core/compare.js";
-import { findAssemblies } from "../src/core/index.js";
+import { findAssemblies, InputError } from "../src/core/index.js";
 import type { Entry, FoundAssembly, Tree } from "../src/core/index.js";
 
 type Node =
@@ -12,13 +12,14 @@ type Listing = readonly (readonly [string, Node])[];
 type Leaf = Exclude<Node, { kind: "directory" }>;
 
 const json = (value: unknown) => JSON.stringify(value);
+const NOT_JSON = "{";
 /** manifest.json texts, each with whether it is a cloud assembly's. */
 const MANIFESTS: readonly (readonly [string, boolean])[] = [
   [json({ version: "55.0.0", artifacts: { App: { type: "aws:cloudformation:stack" } } }), true],
   [json({ version: "55.0.0", artifacts: { Tree: { type: "cdk:tree" } } }), true],
   [json({ version: "55.0.0", artifacts: { Dev: { type: "cdk:cloud-assembly" } } }), false],
   [json({ name: "PWA", start_url: "/", icons: [] }), false],
-  ["{", false],
+  [NOT_JSON, false],
 ];
 const ASSEMBLY_TEXTS = new Set(MANIFESTS.filter(([, valid]) => valid).map(([text]) => text));
 
@@ -29,7 +30,10 @@ const leaf = fc.oneof(
   fc.constantFrom(...MANIFESTS).map(([text]) => ["manifest.json", { kind: "file", text }] as const),
   fc.constant(["cdk.json", { kind: "file", text: "{}" }] as const),
   fc
-    .constantFrom("manifest.json", "cdk.json", "a")
+    .constantFrom("tree.json", "App.template.json", "template.json")
+    .map((entry) => [entry, { kind: "file", text: "{}" }] as const),
+  fc
+    .constantFrom("manifest.json", "cdk.json", "tree.json", "a")
     .map((entry) => [entry, { kind: "other" }] as const),
 );
 
@@ -107,34 +111,44 @@ function treeOf(root: Node, order: (entries: Listing) => Listing = (entries) => 
       if (node?.kind !== "file") throw new Error(`read a non-file ${file}`);
       return node.text;
     },
+    shown: (file) => file,
   };
 }
 
-/** The rule of #256, with the app of #268, from every directory at once rather than by walking. */
-function expected(root: Node): FoundAssembly[] {
+/** The rules of #256, #268 and #296: the assemblies with their apps, and each broken assembly's manifest.json. */
+function expected(root: Node): { found: FoundAssembly[]; broken: string[] } {
   const found: FoundAssembly[] = [];
+  const broken: string[] = [];
+  const holdsFile = (node: Node, test: (name: string, text: string) => boolean) =>
+    node.kind === "directory" &&
+    node.entries.some(([entry, each]) => each.kind === "file" && test(entry, each.text));
   const isAssembly = (node: Node) =>
-    node.kind === "directory" &&
-    node.entries.some(
-      ([entry, each]) =>
-        entry === "manifest.json" && each.kind === "file" && ASSEMBLY_TEXTS.has(each.text),
-    );
-  const hasCdkJson = (node: Node) =>
-    node.kind === "directory" &&
-    node.entries.some(([entry, each]) => entry === "cdk.json" && each.kind === "file");
-  /** `app` is the nearest directory above `path` that holds cdk.json. */
-  const visit = (path: string, node: Node, app: string | undefined) => {
+    holdsFile(node, (entry, text) => entry === "manifest.json" && ASSEMBLY_TEXTS.has(text));
+  const hasCdkJson = (node: Node) => holdsFile(node, (entry) => entry === "cdk.json");
+  const isBroken = (node: Node, parent: Node | undefined) =>
+    holdsFile(node, (entry, text) => entry === "manifest.json" && text === NOT_JSON) &&
+    (holdsFile(node, (entry) => /^tree\.json$|\.template\.json$/.test(entry)) ||
+      (parent !== undefined && hasCdkJson(parent)));
+  /** `app` is the nearest directory above `path` that holds cdk.json; `parent` the directory above. */
+  const visit = (path: string, node: Node, app: string | undefined, parent: Node | undefined) => {
     if (node.kind !== "directory") return;
     if (isAssembly(node)) {
       found.push({ assembly: path, app: app ?? path });
       return;
     }
+    if (isBroken(node, parent)) {
+      broken.push(child(path, "manifest.json"));
+      return;
+    }
     for (const [entry, each] of node.entries)
       if (entry !== "node_modules" && !entry.startsWith("."))
-        visit(child(path, entry), each, hasCdkJson(node) ? path : app);
+        visit(child(path, entry), each, hasCdkJson(node) ? path : app, node);
   };
-  visit(".", root, undefined);
-  return found.sort((a, b) => compare(a.assembly, b.assembly));
+  visit(".", root, undefined, undefined);
+  return {
+    found: found.sort((a, b) => compare(a.assembly, b.assembly)),
+    broken: broken.sort(compare),
+  };
 }
 
 const outcome = (tree: Tree) => {
@@ -149,8 +163,9 @@ describe("findAssemblies", () => {
   it("finds every assembly outside node_modules, dot directories, links and other assemblies, sorted by path", () => {
     fc.assert(
       fc.property(trees(0), (root) => {
-        const found = findAssemblies(treeOf(root));
-        expect(found).toEqual(expected(root));
+        const { found, broken } = expected(root);
+        fc.pre(broken.length === 0);
+        expect(findAssemblies(treeOf(root)).assemblies).toEqual(found);
         expect(found.map(({ assembly }) => assembly)).toEqual(
           [...new Set(found.map(({ assembly }) => assembly))].sort(compare),
         );
@@ -158,7 +173,22 @@ describe("findAssemblies", () => {
     );
   });
 
-  it("gives the same assemblies, or the same unreadable directory, in any readdir order", () => {
+  it("is an input error naming every broken assembly's manifest.json, sorted by path, when there is one", () => {
+    fc.assert(
+      fc.property(trees(0), (root) => {
+        const { broken } = expected(root);
+        fc.pre(broken.length > 0);
+        const find = () => findAssemblies(treeOf(root));
+        expect(find).toThrow(InputError);
+        const result = outcome(treeOf(root));
+        const message = typeof result === "string" ? result : "";
+        const named = [...message.matchAll(/^(.*) is not valid JSON \(/gm)].map(([, file]) => file);
+        expect(named).toEqual(broken);
+      }),
+    );
+  });
+
+  it("gives the same assemblies, or the same error, in any readdir order", () => {
     fc.assert(
       fc.property(trees(3), fc.boolean(), (root, rotate) => {
         const reorder = (entries: Listing) =>
