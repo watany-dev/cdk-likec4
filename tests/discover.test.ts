@@ -3,6 +3,7 @@ import {
   cpSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -12,7 +13,7 @@ import { join } from "node:path";
 import { afterAll, describe, expect, inject, it } from "vite-plus/test";
 import { discoverAssemblies } from "../src/cli/discover.js";
 import { findAssemblies, InputError, isAssemblyManifest } from "../src/core/index.js";
-import type { Tree } from "../src/core/index.js";
+import type { Entry, Tree } from "../src/core/index.js";
 
 const dir = mkdtempSync(join(tmpdir(), "cdk-likec4-discover-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -64,7 +65,7 @@ describe("isAssemblyManifest", () => {
 
 /** A tree from `path -> entries` and `path -> text`, the root as `.`. */
 function memoryTree(
-  dirs: Record<string, readonly [string, "directory" | "file" | "other"][]>,
+  dirs: Record<string, readonly [string, Entry["kind"]][]>,
   files: Record<string, string> = {},
 ): Tree {
   return {
@@ -87,7 +88,7 @@ describe("findAssemblies", () => {
       },
       { "manifest.json": MANIFEST, "assembly-Prod/manifest.json": MANIFEST },
     );
-    expect(findAssemblies(tree)).toEqual([{ assembly: ".", app: "." }]);
+    expect(findAssemblies(tree).assemblies).toEqual([{ assembly: ".", app: "." }]);
   });
 
   it("takes the parent as the app only when the parent holds cdk.json as a file", () => {
@@ -122,7 +123,7 @@ describe("findAssemblies", () => {
         "b/x/build/cdk.out/manifest.json": MANIFEST,
       },
     );
-    expect(findAssemblies(tree)).toEqual([
+    expect(findAssemblies(tree).assemblies).toEqual([
       { assembly: "a/cdk.out", app: "a/cdk.out" },
       { assembly: "b/x/build/cdk.out", app: "b/x/build" },
       { assembly: "cdk.out", app: "." },
@@ -142,12 +143,90 @@ describe("findAssemblies", () => {
       },
       { "a/cdk.out/manifest.json": MANIFEST, "a-b/manifest.json": MANIFEST },
     );
-    expect(findAssemblies(tree).map(({ assembly }) => assembly)).toEqual(["a-b", "a/cdk.out"]);
+    expect(findAssemblies(tree).assemblies.map(({ assembly }) => assembly)).toEqual([
+      "a-b",
+      "a/cdk.out",
+    ]);
   });
 
   it("does not read a manifest.json that is not a file", () => {
     const tree = memoryTree({ ".": [["manifest.json", "other"]] });
-    expect(findAssemblies({ ...tree, read: () => MANIFEST })).toEqual([]);
+    expect(findAssemblies({ ...tree, read: () => MANIFEST }).assemblies).toEqual([]);
+  });
+
+  it.each<[string, readonly [string, Entry["kind"]][], readonly [string, Entry["kind"]][]]>([
+    ["tree.json beside it", [], [["tree.json", "file"]]],
+    ["a template beside it", [], [["App.template.json", "file"]]],
+    ["cdk.json in the parent", [["cdk.json", "file"]], []],
+  ])(
+    "reports a manifest.json that is not JSON with %s, and not its Stages",
+    (_, beside, inside) => {
+      const tree = memoryTree(
+        {
+          ".": [["cdk.out", "directory"], ...beside],
+          "cdk.out": [["manifest.json", "file"], ["assembly-Dev", "directory"], ...inside],
+          "cdk.out/assembly-Dev": [["manifest.json", "file"]],
+        },
+        { "cdk.out/manifest.json": "{", "cdk.out/assembly-Dev/manifest.json": MANIFEST },
+      );
+      expect(findAssemblies(tree)).toEqual({
+        assemblies: [],
+        broken: ["cdk.out/manifest.json"],
+        links: [],
+      });
+    },
+  );
+
+  it.each<[string, string, readonly [string, Entry["kind"]][]]>([
+    [
+      "is not JSON, with no file of an assembly near it",
+      "{",
+      [
+        ["tree.json", "directory"],
+        ["App.template.json", "other"],
+        ["App.template.json.bak", "file"],
+        ["cdk.json", "file"],
+      ],
+    ],
+    ["is another kind of JSON, even beside tree.json", "null", [["tree.json", "file"]]],
+  ])("passes over a manifest.json that %s", (_, text, inside) => {
+    const tree = memoryTree(
+      {
+        ".": [["web", "directory"]],
+        web: [["manifest.json", "file"], ["cdk.out", "directory"], ...inside],
+        "web/cdk.out": [["manifest.json", "file"]],
+      },
+      { "web/manifest.json": text, "web/cdk.out/manifest.json": MANIFEST },
+    );
+    const { assemblies, broken } = findAssemblies(tree);
+    expect(assemblies.map(({ assembly }) => assembly)).toEqual(["web/cdk.out"]);
+    expect(broken).toEqual([]);
+  });
+
+  it("reports links beside a cdk.json, sorted by path, except those it would not search", () => {
+    const tree = memoryTree({
+      ".": [
+        ["a", "directory"],
+        ["a-b", "directory"],
+        ["cdk.out", "link"],
+      ],
+      a: [
+        ["cdk.json", "file"],
+        ["cdk.out", "link"],
+        ["node_modules", "link"],
+        [".cache", "link"],
+        ["README.md", "other"],
+      ],
+      "a-b": [
+        ["cdk.json", "file"],
+        ["cdk.out", "link"],
+      ],
+    });
+    expect(findAssemblies(tree)).toEqual({
+      assemblies: [],
+      broken: [],
+      links: ["a-b/cdk.out", "a/cdk.out"],
+    });
   });
 
   it("names the first unreadable directory in byte order, whatever order readdir gives", () => {
@@ -180,7 +259,7 @@ describe("discoverAssemblies", () => {
   symlinkSync(join(root, "apps/plain/cdk.out/manifest.json"), join(root, "apps/web/manifest.json"));
 
   it("finds each app once, not the Stage assemblies, node_modules, dot directories or links", () => {
-    expect(discoverAssemblies(root)).toEqual([
+    expect(discoverAssemblies(root).assemblies).toEqual([
       { assembly: "apps/plain/cdk.out", app: "apps/plain" },
       { assembly: "apps/staged/cdk.out", app: "apps/staged" },
       { assembly: "asm/multi", app: "asm/multi" },
@@ -188,13 +267,40 @@ describe("discoverAssemblies", () => {
   });
 
   it("finds the root when the root is an assembly", () => {
-    expect(discoverAssemblies(join(root, "apps/staged/cdk.out"))).toEqual([
+    expect(discoverAssemblies(join(root, "apps/staged/cdk.out")).assemblies).toEqual([
       { assembly: ".", app: "." },
     ]);
   });
 
   it("finds nothing in a directory without assemblies", () => {
-    expect(discoverAssemblies(join(root, "apps/web"))).toEqual([]);
+    expect(discoverAssemblies(join(root, "apps/web"))).toEqual({ assemblies: [], warnings: [] });
+  });
+
+  it("is an input error naming every truncated manifest.json of an assembly", () => {
+    const broken = join(dir, "broken");
+    cpSync(join(root, "apps"), join(broken, "apps"), { recursive: true });
+    for (const app of ["staged", "plain"]) {
+      const manifest = join(broken, "apps", app, "cdk.out/manifest.json");
+      writeFileSync(manifest, readFileSync(manifest, "utf8").slice(0, 100));
+    }
+    expect(() => discoverAssemblies(broken, "root")).toThrow(InputError);
+    expect(() => discoverAssemblies(broken, "root")).toThrow(
+      /^Not valid JSON: root\/apps\/plain\/cdk\.out\/manifest\.json, root\/apps\/staged\/cdk\.out\/manifest\.json\.\nFix: Re-run `cdk synth`/,
+    );
+  });
+
+  it("warns of a linked cdk.out beside cdk.json, not of links to files or to nothing", () => {
+    const app = join(dir, "links/123456789012");
+    file(join(app, "cdk.json"), "{}");
+    symlinkSync(join(root, "apps/plain/cdk.out"), join(app, "cdk.out"), "dir");
+    symlinkSync(join(app, "cdk.json"), join(app, "linked.json"));
+    symlinkSync(join(dir, "nowhere"), join(app, "dangling"));
+    expect(discoverAssemblies(join(dir, "links"), "root")).toEqual({
+      assemblies: [],
+      warnings: [
+        "root/************/cdk.out is a symbolic link to a directory, so it was not searched for a cloud assembly.",
+      ],
+    });
   });
 
   it("is an input error, with the root as given, when the root cannot be read", () => {

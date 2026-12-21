@@ -2,11 +2,11 @@ import fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 import { compare } from "../src/core/compare.js";
 import { findAssemblies } from "../src/core/index.js";
-import type { Entry, FoundAssembly, Tree } from "../src/core/index.js";
+import type { Discovery, Entry, FoundAssembly, Tree } from "../src/core/index.js";
 
 type Node =
   | { readonly kind: "file"; readonly text: string }
-  | { readonly kind: "other" }
+  | { readonly kind: "link" | "other" }
   | { readonly kind: "directory"; readonly unreadable: boolean; readonly entries: Listing };
 type Listing = readonly (readonly [string, Node])[];
 type Leaf = Exclude<Node, { kind: "directory" }>;
@@ -27,10 +27,15 @@ const ASSEMBLY_TEXTS = new Set(MANIFESTS.filter(([, valid]) => valid).map(([text
 const segment = fc.constantFrom("a", "a-b", "cdk.out", "assembly-Prod", "node_modules", ".git");
 const leaf = fc.oneof(
   fc.constantFrom(...MANIFESTS).map(([text]) => ["manifest.json", { kind: "file", text }] as const),
-  fc.constant(["cdk.json", { kind: "file", text: "{}" }] as const),
+  fc
+    .constantFrom("cdk.json", "tree.json", "App.template.json")
+    .map((entry) => [entry, { kind: "file", text: "{}" }] as const),
   fc
     .constantFrom("manifest.json", "cdk.json", "a")
     .map((entry) => [entry, { kind: "other" }] as const),
+  fc
+    .constantFrom("cdk.out", "a", "node_modules", ".git")
+    .map((entry) => [entry, { kind: "link" }] as const),
 );
 
 interface Building {
@@ -110,33 +115,42 @@ function treeOf(root: Node, order: (entries: Listing) => Listing = (entries) => 
   };
 }
 
-/** The rule of #256, from every directory at once rather than by walking. */
-function expected(root: Node): FoundAssembly[] {
-  const found: FoundAssembly[] = [];
-  const isAssembly = (node: Node) =>
+/** The rules of #256 and #296, from every directory at once rather than by walking. */
+function expected(root: Node): Discovery {
+  const assemblies: FoundAssembly[] = [];
+  const broken: string[] = [];
+  const links: string[] = [];
+  const holds = (node: Node, matches: (entry: string, text: string) => boolean) =>
     node.kind === "directory" &&
-    node.entries.some(
-      ([entry, each]) =>
-        entry === "manifest.json" && each.kind === "file" && ASSEMBLY_TEXTS.has(each.text),
-    );
-  const hasCdkJson = (node: Node) =>
-    node.kind === "directory" &&
-    node.entries.some(([entry, each]) => entry === "cdk.json" && each.kind === "file");
+    node.entries.some(([entry, each]) => each.kind === "file" && matches(entry, each.text));
+  const hasCdkJson = (node: Node) => holds(node, (entry) => entry === "cdk.json");
   const visit = (path: string, node: Node, parent: [string, Node] | undefined) => {
     if (node.kind !== "directory") return;
-    if (isAssembly(node)) {
-      found.push({
-        assembly: path,
-        app: parent !== undefined && hasCdkJson(parent[1]) ? parent[0] : path,
-      });
+    const app = parent !== undefined && hasCdkJson(parent[1]) ? parent[0] : undefined;
+    if (holds(node, (entry, text) => entry === "manifest.json" && ASSEMBLY_TEXTS.has(text))) {
+      assemblies.push({ assembly: path, app: app ?? path });
       return;
     }
-    for (const [entry, each] of node.entries)
-      if (entry !== "node_modules" && !entry.startsWith("."))
-        visit(child(path, entry), each, [path, node]);
+    if (
+      holds(node, (entry, text) => entry === "manifest.json" && text === "{") &&
+      (app !== undefined ||
+        holds(node, (entry) => entry === "tree.json" || entry === "App.template.json"))
+    ) {
+      broken.push(child(path, "manifest.json"));
+      return;
+    }
+    for (const [entry, each] of node.entries) {
+      if (entry === "node_modules" || entry.startsWith(".")) continue;
+      if (each.kind === "link" && hasCdkJson(node)) links.push(child(path, entry));
+      visit(child(path, entry), each, [path, node]);
+    }
   };
   visit(".", root, undefined);
-  return found.sort((a, b) => compare(a.assembly, b.assembly));
+  return {
+    assemblies: assemblies.sort((a, b) => compare(a.assembly, b.assembly)),
+    broken: broken.sort(compare),
+    links: links.sort(compare),
+  };
 }
 
 const outcome = (tree: Tree) => {
@@ -148,19 +162,18 @@ const outcome = (tree: Tree) => {
 };
 
 describe("findAssemblies", () => {
-  it("finds every assembly outside node_modules, dot directories, links and other assemblies, sorted by path", () => {
+  it("finds every assembly, broken manifest.json and link beside cdk.json outside node_modules, dot directories and other assemblies, sorted by path", () => {
     fc.assert(
       fc.property(trees(0), (root) => {
         const found = findAssemblies(treeOf(root));
         expect(found).toEqual(expected(root));
-        expect(found.map(({ assembly }) => assembly)).toEqual(
-          [...new Set(found.map(({ assembly }) => assembly))].sort(compare),
-        );
+        const paths = found.assemblies.map(({ assembly }) => assembly);
+        expect(paths).toEqual([...new Set(paths)].sort(compare));
       }),
     );
   });
 
-  it("gives the same assemblies, or the same unreadable directory, in any readdir order", () => {
+  it("gives the same result, or the same unreadable directory, in any readdir order", () => {
     fc.assert(
       fc.property(trees(3), fc.boolean(), (root, rotate) => {
         const reorder = (entries: Listing) =>
