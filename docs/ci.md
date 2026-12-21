@@ -12,7 +12,7 @@
 
 いずれも timeout / concurrency を設定し、権限は job の contents:read のみ（release.yml だけ OIDC 用の id-token:write を足す）。
 Actions は commit SHA 固定、checkout の資格情報永続化は無効。
-検査の一覧は `package.json` の `check` が正本で、`tests/ci-steps.test.ts` が、ci.yml の step にそのコマンドが同じ順で並ぶことと、release.yml が ci.yml と同じ npm のコマンド（`check` を展開し、` -- ` 以降の引数を除く）を同じ順で回してから `npm publish` することを確かめる。`- run:`、`- name:` の下の `run:`、`run: |` の各行のどれに書いても読む。`check` か片方の workflow だけを変えると `npm test` が落ちる。
+検査の一覧は `package.json` の `check` が正本で、`tests/ci-steps.test.ts` が、ci.yml の step にそのコマンドが同じ順で並ぶことと、release.yml が ci.yml と同じ npm のコマンド（`check` を展開し、`--` 以降の引数を除く）を同じ順で回してから `npm publish` することを確かめる。`- run:`、`- name:` の下の `run:`、`run: |` の各行のどれに書いても読む。`check` か片方の workflow だけを変えると `npm test` が落ちる。
 AWS 認証・デプロイ・CloudFormation API 呼び出し・外部クラウドへの図 publish は不要。
 Dependabot は npm ルート、npm formal、github-actions を週次更新する。
 ci.yml と diagram.yml は lock の likec4 で検証するので、新しい LikeC4 の破壊的変更は compat.yml が週次で見つける。失敗はスケジュール実行の失敗として GitHub が cron を最後に変えた人に通知する（issue は作らず、権限は contents:read のまま）。対応範囲（peerDependency の `^1.61.1`）を変えるときは README と spec 9章も直す。
