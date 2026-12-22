@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-// @ts-expect-error The gate is deliberately plain ESM for direct Node execution.
-import { checkTrace, retiredIds } from "../scripts/check-invariants.mjs";
+import { checkTrace, retiredIds } from "../scripts/check-invariants.js";
 
 describe("invariant trace gate", () => {
   it("accepts numbered test titles", () => {

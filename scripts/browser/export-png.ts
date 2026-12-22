@@ -1,9 +1,10 @@
 import { spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { LikeC4 } from "likec4";
 import { chromium } from "playwright";
-import { fixtureWorkspaces, likec4 } from "./likec4-fixtures.mjs";
+import { fixtureWorkspaces, likec4 } from "../likec4-fixtures.js";
 
 // Renders each view in LikeC4's own UI, the only renderer that draws the bundled `aws:` icons.
 // `likec4 export png` screenshots before the icons load, so this waits for every icon's SVG and fails
@@ -13,7 +14,7 @@ const base = `http://localhost:${PORT}`;
 const fixtures = fixtureWorkspaces();
 
 /** Each view's id and how many of its nodes carry an icon, which the UI must draw. */
-async function viewIcons(workspace) {
+async function viewIcons(workspace: string) {
   const project = await LikeC4.fromWorkspace(workspace);
   try {
     return [...(await project.computedModel()).views()].map((view) => ({
@@ -29,20 +30,21 @@ async function viewIcons(workspace) {
 const MIN_COLORS = 16;
 
 /** Decodes the PNG in the browser and counts its distinct colors, so the check reads the file, not the DOM. */
-async function pixelStats(base64) {
+async function pixelStats(base64: string) {
   const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
   const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
   const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
   const context = canvas.getContext("2d");
+  if (context === null) throw new Error("OffscreenCanvas has no 2d context");
   context.drawImage(bitmap, 0, 0);
   const { data } = context.getImageData(0, 0, bitmap.width, bitmap.height);
-  const colors = new Set();
+  const colors = new Set<number>();
   for (let i = 0; i < data.length; i += 4)
-    colors.add((data[i] << 16) | (data[i + 1] << 8) | data[i + 2]);
+    colors.add((data[i]! << 16) | (data[i + 1]! << 8) | data[i + 2]!);
   return { width: bitmap.width, height: bitmap.height, colors: colors.size };
 }
 
-async function waitForServer(server) {
+async function waitForServer(server: ChildProcess) {
   for (let attempt = 0; attempt < 120; attempt++) {
     if (server.exitCode !== null) throw new Error(`likec4 start exited with ${server.exitCode}`);
     try {

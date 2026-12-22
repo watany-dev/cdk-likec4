@@ -524,7 +524,7 @@ describe("Stage and nested stack invariants", () => {
                 const id = name.toLowerCase();
                 return [
                   id,
-                  <Placed>[
+                  [
                     named,
                     account === undefined ? undefined : "************",
                     [
@@ -534,7 +534,7 @@ describe("Stage and nested stack invariants", () => {
                         ),
                       ),
                     ].sort(),
-                  ],
+                  ] as Placed,
                 ];
               }),
             ),

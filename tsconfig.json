@@ -12,6 +12,7 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "verbatimModuleSyntax": true,
+    "erasableSyntaxOnly": true,
     "skipLibCheck": true,
     "noEmit": true,
     "types": ["node"]
@@ -24,5 +25,6 @@
     "tests/**/*.ts",
     "web/**/*.ts",
     "vite.config.ts"
-  ]
+  ],
+  "exclude": ["scripts/browser"]
 }

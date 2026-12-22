@@ -1,10 +1,10 @@
 import { readFileSync, readdirSync } from "node:fs";
 
-export function retiredIds(doc) {
-  return new Set([...doc.matchAll(/^\|\s*(INV-\d+)\s*\|\s*廃止/gm)].map((match) => match[1]));
+export function retiredIds(doc: string): Set<string> {
+  return new Set([...doc.matchAll(/^\|\s*(INV-\d+)\s*\|\s*廃止/gm)].map((match) => match[1]!));
 }
 
-export function checkTrace(doc, tests) {
+export function checkTrace(doc: string, tests: string): number {
   const retired = retiredIds(doc);
   const ids = [...new Set(doc.match(/INV-\d+/g) ?? [])].filter((id) => !retired.has(id));
   if (ids.length === 0) throw new Error("No invariants documented");
@@ -13,7 +13,7 @@ export function checkTrace(doc, tests) {
   return ids.length;
 }
 
-if (process.argv[1]?.endsWith("check-invariants.mjs")) {
+if (process.argv[1]?.endsWith("check-invariants.ts")) {
   const doc = readFileSync("docs/invariants.md", "utf8");
   const tests = readdirSync("tests")
     .filter((file) => file.endsWith(".pbt.test.ts"))
