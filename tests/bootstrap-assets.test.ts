@@ -93,6 +93,13 @@ describe("references to CDK bootstrap resources", () => {
     expect(bootstrapLines(unlisted)).toHaveLength(3);
   });
 
+  it("are summed up in a region of the European Sovereign Cloud", () => {
+    const env = { account: "123456789012", region: "eusc-de-east-1" };
+    const { warnings, unlisted } = generate(loadAssembly(synthApp("hnb659fds", env)));
+    expect(bootstrapLines(warnings)).toEqual([SUMMARY(3)]);
+    expect(bootstrapLines(unlisted)).toHaveLength(3);
+  });
+
   it("leave the other warnings as they were", () => {
     const env = { account: "123456789012", region: "ap-northeast-1" };
     const { warnings } = generate(loadAssembly(synthApp("custom1", env)));

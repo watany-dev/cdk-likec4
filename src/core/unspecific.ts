@@ -71,8 +71,11 @@ export function isAwsManagedKey(value: Json): boolean {
   return aliasName(value)?.startsWith("alias/aws/") === true;
 }
 
-/** `<account>-<region>` that ends a bootstrap resource's name, either part a pseudo parameter. */
-const ACCOUNT_REGION = `(?:\\d{12}|${PSEUDO})-(?:[a-z]{2}(?:-[a-z]+)+-\\d|${PSEUDO})`;
+/**
+ * `<account>-<region>` that ends a bootstrap resource's name, either part a pseudo parameter.
+ * Regions start with two letters, except for `eusc-…` in the European Sovereign Cloud.
+ */
+const ACCOUNT_REGION = `(?:\\d{12}|${PSEUDO})-(?:(?:[a-z]{2}|eusc)(?:-[a-z]+)+-\\d|${PSEUDO})`;
 /** `cdk bootstrap` allows these qualifiers (the template's `Qualifier` parameter). */
 const QUALIFIER = "[A-Za-z0-9_-]{1,10}";
 /** The bootstrap bucket (and its objects) and container repository, under any qualifier. */
