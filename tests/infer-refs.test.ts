@@ -943,6 +943,44 @@ describe("references from #235", () => {
     ]);
   });
 
+  it.each([
+    [
+      "its custom orchestration runs",
+      { CustomOrchestration: { Executor: { Lambda: arn("Handler") } } },
+    ],
+    [
+      "parses the model output for its prompts",
+      { PromptOverrideConfiguration: { OverrideLambda: arn("Handler") } },
+    ],
+  ])("points a Bedrock agent at the Lambda function that %s", (_, properties) => {
+    const { edges, warnings } = infer({
+      Handler: { type: "AWS::Lambda::Function", path: "Handler/Resource" },
+      Agent: { type: "AWS::Bedrock::Agent", path: "Agent/Resource", properties },
+    });
+    expect(edges).toEqual([ref("invoke", "Agent", "Handler", "Agent: AWS::Bedrock::Agent")]);
+    expect(warnings).toEqual([]);
+  });
+
+  it("warns about a Bedrock agent's Lambda function outside the stack even when another is inside", () => {
+    const { edges, warnings } = infer({
+      Search: { type: "AWS::Lambda::Function", path: "Search/Resource" },
+      Agent: {
+        type: "AWS::Bedrock::Agent",
+        path: "Agent/Resource",
+        properties: {
+          ActionGroups: [{ ActionGroupExecutor: { Lambda: arn("Search") } }],
+          PromptOverrideConfiguration: {
+            OverrideLambda: "arn:aws:lambda:us-east-1:111111111111:function:shared",
+          },
+        },
+      },
+    });
+    expect(edges).toEqual([ref("invoke", "Agent", "Search", "Agent: AWS::Bedrock::Agent")]);
+    expect(warnings).toEqual([
+      "Reference Agent (AWS::Bedrock::Agent): PromptOverrideConfiguration.OverrideLambda is not in this stack; no relation inferred.",
+    ]);
+  });
+
   it("points a Bedrock data source at the bucket it reads", () => {
     const { edges, warnings } = infer({
       Docs: bucket("Docs/Resource"),
