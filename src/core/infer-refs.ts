@@ -34,16 +34,7 @@ const credentialsSecretUnlessLiteral: Ends = (r) => [
 ];
 
 const REFS: readonly (readonly [EdgeKind, Readonly<Record<string, Ends | readonly Ends[]>>])[] = [
-  [
-    "invoke",
-    {
-      "AWS::Bedrock::Agent": [
-        selfTo("ActionGroups.ActionGroupExecutor.Lambda"),
-        selfTo("CustomOrchestration.Executor.Lambda"),
-        selfTo("PromptOverrideConfiguration.OverrideLambda"),
-      ],
-    },
-  ],
+  ["invoke", { "AWS::Bedrock::Agent": selfTo("ActionGroups.ActionGroupExecutor.Lambda") }],
   [
     "read",
     { "AWS::Bedrock::DataSource": selfTo("DataSourceConfiguration.S3Configuration.BucketArn") },
