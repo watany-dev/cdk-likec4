@@ -168,6 +168,24 @@ describe("isBootstrapAsset", () => {
     ).toBe(true);
   });
 
+  it("is true in every partition's region names", () => {
+    for (const region of ["us-gov-west-1", "cn-north-1", "us-isob-east-1", "eusc-de-east-1"]) {
+      const suffix = `123456789012-${region}`;
+      expect(isBootstrapAsset(`arn:aws:s3:::cdk-q-assets-${suffix}`)).toBe(true);
+      expect(isBootstrapAsset(`arn:aws:s3:::cdk-q-assets-${suffix}/*`)).toBe(true);
+      expect(
+        isBootstrapAsset(
+          `arn:aws:ecr:${region}:123456789012:repository/cdk-q-container-assets-${suffix}`,
+        ),
+      ).toBe(true);
+    }
+  });
+
+  it("is false for a name that ends in words shaped like a region but for its first part", () => {
+    for (const end of ["prod-copy-1", "eus-de-east-1", "xeusc-de-east-1", "eusc-1"])
+      expect(isBootstrapAsset(`arn:aws:s3:::cdk-q-assets-123456789012-${end}`)).toBe(false);
+  });
+
   it("is false for other names, services, and names built from references", () => {
     expect(isBootstrapAsset("arn:aws:s3:::my-assets-123456789012-us-east-1")).toBe(false);
     expect(isBootstrapAsset("arn:aws:s3:::cdk-q-assets-123456789012-us-east-1-copy")).toBe(false);
