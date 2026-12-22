@@ -5,7 +5,6 @@
     "rootDir": ".",
     "outDir": "lib",
     "declaration": true,
-    "lib": ["ES2023"],
     "removeComments": true
   },
   "include": ["bin/**/*.ts", "src/**/*.ts"]
