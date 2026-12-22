@@ -1,6 +1,7 @@
 import { byKey } from "./compare.js";
 import { InputError } from "./errors.js";
 import type { Edge } from "./ir.js";
+import { must } from "./must.js";
 import { CONTROL_CHARACTERS, RESERVED_IDS } from "./naming.js";
 import { keyLines } from "./nearest.js";
 
@@ -89,8 +90,11 @@ function strings(file: string, key: string, value: unknown): Map<string, string>
       `${file} sets ${key} to ${what(value)}.`,
       `Set ${key} to an object whose values are strings, or leave it out.`,
     );
-  const entries = Object.entries(value);
-  const bad = entries.filter(([, each]) => typeof each !== "string").map(([name]) => name);
+  const found = new Map<string, string>();
+  const bad: string[] = [];
+  for (const [name, each] of Object.entries(value))
+    if (typeof each === "string") found.set(name, each);
+    else bad.push(name);
   if (bad.length > 0)
     throw new InputError(
       `${file} sets ${key} ${bad
@@ -99,7 +103,7 @@ function strings(file: string, key: string, value: unknown): Map<string, string>
         .join(", ")}.`,
       `Give each key of ${key} a string.`,
     );
-  return new Map(entries as [string, string][]);
+  return found;
 }
 
 /** Title or description text: LikeC4 drops one that is blank once control characters are spaces. */
@@ -127,7 +131,7 @@ function parseRename(file: string, key: string, value: string): Rename {
         "or <module>.<id> for an element.",
     );
   const module = match[1];
-  const id = match[2] as string;
+  const id = must(match[2]);
   const reserved = [module, id].find((part) => part !== undefined && RESERVED_IDS.has(part));
   if (reserved !== undefined)
     throw new InputError(

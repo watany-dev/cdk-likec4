@@ -7,8 +7,9 @@ import type { ConstructPath, Edge, EdgeKind } from "./ir.js";
 import { TIERS } from "./infer-placement.js";
 import type { Tier, VpcPlace } from "./infer-placement.js";
 import { maskAccountIds } from "./mask.js";
+import { must } from "./must.js";
 import { CONTROL_CHARACTERS, names, toId } from "./naming.js";
-import type { Name, Names } from "./naming.js";
+import type { Names } from "./naming.js";
 import { KIND_STYLES, RELATION_STYLES } from "./registry.js";
 import type { ElementKind } from "./registry.js";
 import { splitRow } from "./rows.js";
@@ -355,7 +356,7 @@ export function emit(
   const relations = resolveRelations(unmaskedEdges, ends);
   const deployment = deploymentLines(
     placements,
-    new Map(unmaskedStacks.map(({ stackPath }, i) => [stackPath, modules[i] as Module])),
+    new Map(unmaskedStacks.map(({ stackPath }, i) => [stackPath, must(modules[i])])),
     ends,
     new Set([...SEVERAL_STACK_VIEWS, ...(several ? modules.map(({ id }) => id) : [])]),
   );
@@ -390,8 +391,8 @@ function resolveModules(
   const ends = new Map<ConstructPath, End>();
   const modules = unmaskedStacks.map((unmasked): Module => {
     const stackPath = mask(unmasked.stackPath);
-    const constructId = stackPath.split("/").at(-1) as string;
-    const name = named.modules.get(unmasked.stackPath) as Name;
+    const constructId = must(stackPath.split("/").at(-1));
+    const name = must(named.modules.get(unmasked.stackPath));
     const moduleId = name.id;
     const { stackName } = unmasked;
     // A masked account ID means nothing to a reader; the stack name says what the stack is.
@@ -430,9 +431,9 @@ function resolveModules(
     const containers = (unmasked.containers ?? [])
       .map((unmaskedPath): Container => {
         const path = mask(unmaskedPath);
-        const { id, title, description } = named.elements.get(
-          constructPath(`${unmasked.stackPath}/${unmaskedPath}`),
-        ) as Name;
+        const { id, title, description } = must(
+          named.elements.get(constructPath(`${unmasked.stackPath}/${unmaskedPath}`)),
+        );
         claim(id, path);
         const cdkPath = constructPath(`${stackPath}/${path}`);
         const end = { module: moduleId, id, scope: moduleId, path: cdkPath };
@@ -440,7 +441,7 @@ function resolveModules(
         dotted(end, "the views of its module");
         ends.set(constructPath(`${unmasked.stackPath}/${unmaskedPath}`), end);
         const parents = path.split("/");
-        const last = parents.pop() as string;
+        const last = must(parents.pop());
         return {
           id,
           title: title ?? last,
@@ -453,9 +454,9 @@ function resolveModules(
     const instances = new Map<string, ConstructPath>();
     const elements = unmasked.elements.map((element): ModuleElement => {
       const path = mask(element.path);
-      const elementName = named.elements.get(
-        constructPath(`${unmasked.stackPath}/${element.path}`),
-      ) as Name;
+      const elementName = must(
+        named.elements.get(constructPath(`${unmasked.stackPath}/${element.path}`)),
+      );
       const { id } = elementName;
       claim(id, path);
       const container = id.includes(".") ? id.slice(0, id.indexOf(".")) : undefined;
@@ -510,8 +511,8 @@ function resolveRelations(
 ): Relation[] {
   return unmaskedEdges
     .map((edge) => {
-      const from = ends.get(edge.from) as End;
-      const to = ends.get(edge.to) as End;
+      const from = must(ends.get(edge.from));
+      const to = must(ends.get(edge.to));
       const inner = from.module === to.module;
       const ref = (end: End) =>
         inner ? dotted(end, "a relation in its module", true) : dotted(end);
@@ -577,12 +578,12 @@ function specificationLines(
 
 function elementLines(indent: string, element: ModuleElement): string[] {
   const segments = element.path.split("/");
-  const title = segments.pop() as string;
+  const title = must(segments.pop());
   const description =
     element.description ?? (segments.length === 0 ? undefined : segments.join("/"));
   return [
     "",
-    `${indent}${element.id.split(".").at(-1) as string} = ${element.kind} ${quote(element.title ?? title)} {`,
+    `${indent}${must(element.id.split(".").at(-1))} = ${element.kind} ${quote(element.title ?? title)} {`,
     `${indent}  #generated`,
     ...(description === undefined ? [] : [`${indent}  description ${quote(description)}`]),
     ...(element.icon === undefined ? [] : [`${indent}  icon ${element.icon}`]),
@@ -841,7 +842,7 @@ function moduleView(
 /** The view of a split kind, with an `include` per module that has an element of it. */
 function splitView(split: Split, earlier: readonly Split[], several: boolean): View {
   return {
-    head: several ? split.view : `${split.view} of ${(split.owners[0] as { id: string }).id}`,
+    head: several ? split.view : `${split.view} of ${must(split.owners[0]).id}`,
     graph: split.graph,
     body: [
       `title '${split.title}'`,
@@ -977,13 +978,11 @@ function deploymentLines(
     for (const [region, inRegion] of [...byRegion].sort(([a], [b]) => compare(a ?? "", b ?? ""))) {
       const indent = region === undefined ? "    " : "      ";
       const clash = (byRegion.get(undefined) ?? []).find(
-        (stack) =>
-          region !== undefined &&
-          (moduleOf.get(stack.stackPath) as { id: string }).id === toId(region),
+        (stack) => region !== undefined && must(moduleOf.get(stack.stackPath)).id === toId(region),
       );
       if (clash !== undefined)
         throw new InputError(
-          `Stack ${mask(clash.cdkPath)} has the LikeC4 id ${toId(region as string)}, which names the ` +
+          `Stack ${mask(clash.cdkPath)} has the LikeC4 id ${toId(must(region))}, which names the ` +
             `node of the region ${region} beside it.`,
           "Rename the stack, or give it a region.",
         );
@@ -993,15 +992,15 @@ function deploymentLines(
         model.push("", `    ${toId(region)} = region ${quote(region)} {`, "      #generated");
       }
       for (const stack of inRegion) {
-        const module = moduleOf.get(stack.stackPath) as { id: string; title: string };
+        const module = must(moduleOf.get(stack.stackPath));
         // `.*` draws every instance of the stack; `.**` draws only those with a relation in the
         // view, and is all a stack gets that the view cannot name.
         const node = `${id}.${region === undefined ? "" : `${toId(region)}.`}${module.id}`;
         if (resolvable(node)) nodes.push(node, `${node}.*`);
         const instances = stack.elements
-          .map((path) => ends.get(path) as End & { id: string })
+          .map((path) => must(ends.get(path)))
           .filter((end) => {
-            placed.add(end.kind as ElementKind);
+            placed.add(must(end.kind));
             if (resolvable(`${end.module}.${end.id}`)) return true;
             warnings.add(
               `Construct ${end.path} has the LikeC4 id ${end.id}, which instanceOf cannot reference, ` +
@@ -1010,7 +1009,7 @@ function deploymentLines(
             );
             return false;
           })
-          .map((end) => ({ ref: `${end.module}.${end.id}`, id: end.id }))
+          .map((end) => ({ ref: `${end.module}.${end.id}`, id: must(end.id) }))
           .sort((a, b) => compare(a.ref, b.ref))
           .map(({ ref, id: instance }) =>
             instance.includes(".")

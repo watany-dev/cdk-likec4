@@ -1,4 +1,5 @@
 import { compare } from "./compare.js";
+import { must } from "./must.js";
 
 function caseInsensitiveLevenshtein(a: string, b: string): number {
   const x = a.toLowerCase();
@@ -9,14 +10,14 @@ function caseInsensitiveLevenshtein(a: string, b: string): number {
     for (let j = 1; j <= y.length; j++)
       next.push(
         Math.min(
-          (row[j] as number) + 1,
-          (next[j - 1] as number) + 1,
-          (row[j - 1] as number) + (x[i - 1] === y[j - 1] ? 0 : 1),
+          must(row[j]) + 1,
+          must(next[j - 1]) + 1,
+          must(row[j - 1]) + (x[i - 1] === y[j - 1] ? 0 : 1),
         ),
       );
     row = next;
   }
-  return row[y.length] as number;
+  return must(row[y.length]);
 }
 
 const tail = (name: string) =>
