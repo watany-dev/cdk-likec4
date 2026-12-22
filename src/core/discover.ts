@@ -24,7 +24,11 @@ export interface Tree {
 export interface FoundAssembly {
   /** The cloud assembly directory, relative to the root. */
   readonly assembly: string;
-  /** The directory the app runs in: the assembly's parent when it holds cdk.json, else the assembly. */
+  /**
+   * The directory the app runs in: the nearest directory above the assembly that holds cdk.json, so
+   * an app whose cdk.json sets `"output": "build/cdk.out"` is still the folder of cdk.json; else the
+   * assembly.
+   */
   readonly app: string;
 }
 
@@ -96,8 +100,11 @@ export function findAssemblies(tree: Tree): Discovery {
   const found: FoundAssembly[] = [];
   const links: string[] = [];
   const broken: { readonly file: string; readonly reason: string }[] = [];
-  /** `app` is the directory, when it holds cdk.json, that an assembly directly inside it runs in. */
-  const walk = (dir: string, app: string | undefined) => {
+  /**
+   * `app` is the nearest directory above `dir` that holds cdk.json, which an assembly under it runs
+   * in; `inCdkApp` is whether the parent of `dir` holds it, which makes a broken manifest.json an error.
+   */
+  const walk = (dir: string, app: string | undefined, inCdkApp: boolean) => {
     // Sorted so that the first unreadable directory, and so the error, does not depend on readdir order.
     const entries = [...tree.list(dir)].sort((a, b) => compare(a.name, b.name));
     if (hasFile(entries, "manifest.json")) {
@@ -107,20 +114,20 @@ export function findAssemblies(tree: Tree): Discovery {
         found.push({ assembly: dir, app: app ?? dir });
         return;
       }
-      const inCdkApp = app !== undefined;
       const reason = inCdkApp || hasSynthOutput(entries) ? jsonError(text) : undefined;
       if (reason !== undefined) {
         broken.push({ file, reason });
         return;
       }
     }
-    const childApp = hasFile(entries, "cdk.json") ? dir : undefined;
+    const holdsCdkJson = hasFile(entries, "cdk.json");
+    const childApp = holdsCdkJson ? dir : app;
     for (const { name, kind } of entries.filter(searched)) {
-      if (kind === "directory") walk(child(dir, name), childApp);
-      else if (kind === "link" && childApp !== undefined) links.push(child(dir, name));
+      if (kind === "directory") walk(child(dir, name), childApp, holdsCdkJson);
+      else if (kind === "link" && holdsCdkJson) links.push(child(dir, name));
     }
   };
-  walk(".", undefined);
+  walk(".", undefined, false);
   if (broken.length > 0)
     throw new InputError(
       broken

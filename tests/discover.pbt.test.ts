@@ -115,7 +115,7 @@ function treeOf(root: Node, order: (entries: Listing) => Listing = (entries) => 
   };
 }
 
-/** The rules of #256 and #296: the assemblies, and each broken assembly's manifest.json. */
+/** The rules of #256, #268 and #296: the assemblies with their apps, and each broken assembly's manifest.json. */
 function expected(root: Node): { found: FoundAssembly[]; broken: string[] } {
   const found: FoundAssembly[] = [];
   const broken: string[] = [];
@@ -129,24 +129,22 @@ function expected(root: Node): { found: FoundAssembly[]; broken: string[] } {
     holdsFile(node, (entry, text) => entry === "manifest.json" && text === NOT_JSON) &&
     (holdsFile(node, (entry) => /^tree\.json$|\.template\.json$/.test(entry)) ||
       (parent !== undefined && hasCdkJson(parent)));
-  const visit = (path: string, node: Node, parent: [string, Node] | undefined) => {
+  /** `app` is the nearest directory above `path` that holds cdk.json; `parent` the directory above. */
+  const visit = (path: string, node: Node, app: string | undefined, parent: Node | undefined) => {
     if (node.kind !== "directory") return;
     if (isAssembly(node)) {
-      found.push({
-        assembly: path,
-        app: parent !== undefined && hasCdkJson(parent[1]) ? parent[0] : path,
-      });
+      found.push({ assembly: path, app: app ?? path });
       return;
     }
-    if (isBroken(node, parent?.[1])) {
+    if (isBroken(node, parent)) {
       broken.push(child(path, "manifest.json"));
       return;
     }
     for (const [entry, each] of node.entries)
       if (entry !== "node_modules" && !entry.startsWith("."))
-        visit(child(path, entry), each, [path, node]);
+        visit(child(path, entry), each, hasCdkJson(node) ? path : app, node);
   };
-  visit(".", root, undefined);
+  visit(".", root, undefined, undefined);
   return {
     found: found.sort((a, b) => compare(a.assembly, b.assembly)),
     broken: broken.sort(compare),
