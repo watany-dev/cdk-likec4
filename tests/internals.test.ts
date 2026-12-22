@@ -1,11 +1,14 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { generate } from "../src/core/index.js";
 import type { GenerateInput } from "../src/core/index.js";
+import { internals as computeInternals } from "../src/core/internals.js";
 import type { Json } from "../src/core/ir.js";
 import { CDK_PROVIDER_FQN } from "../src/core/registry.js";
 import { assembly, multiStackAssembly, nestedStackId, stagedAssembly } from "./helpers.js";
 import type { TestResource } from "./helpers.js";
 import { relations } from "./relations.js";
+
+vi.mock("../src/core/internals.js", { spy: true });
 
 const HEX = "aae0aa3c5b4d4f87b02d85b201efdd8a";
 const LOG_RETENTION = `LogRetention${HEX}`;
@@ -313,5 +316,12 @@ describe("CDK internals", () => {
     expect(result.serviceTokens).toEqual([
       `fn -[invoke]-> logRetention${HEX} | high | Again: Custom::LogRetention | Retention: Custom::LogRetention`,
     ]);
+  });
+
+  it("computes the internals of a stack once when no accessory has to be folded again", () => {
+    vi.mocked(computeInternals).mockClear();
+    const result = run(assembly({ ...handler("Lr", LOG_RETENTION), Bucket: bucket }, "S", FQNS));
+    expect(result.internals).toHaveLength(1);
+    expect(computeInternals).toHaveBeenCalledTimes(1);
   });
 });
