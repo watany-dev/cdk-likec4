@@ -87,6 +87,7 @@ function synthScaleApp(outdir: string, { stacks, servicesPerStack }: Size): void
   const topic = new Topic(shared, "Events");
   for (let s = 0; s < stacks; s++) {
     const stack = new Stack(app, `Svc${s}`);
+    const tables: Table[] = [];
     let previousSg: SecurityGroup | undefined;
     for (let m = 0; m < servicesPerStack; m++) {
       const service = new Construct(stack, `S${m}`);
@@ -112,9 +113,13 @@ function synthScaleApp(outdir: string, { stacks, servicesPerStack }: Size): void
       table.grantReadWriteData(fn);
       bucket.grantRead(fn);
       topic.grantPublish(fn);
+      tables.push(table);
     }
     for (let e = 0; e < EXPORTS_PER_STACK; e++)
-      new CfnOutput(stack, `Export${e}`, { value: stack.stackName, exportName: `Svc${s}:${e}` });
+      new CfnOutput(stack, `Export${e}`, {
+        value: tables[e % tables.length]!.tableArn,
+        exportName: `Svc${s}:${e}`,
+      });
   }
   app.synth();
 }
