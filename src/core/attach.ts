@@ -3,6 +3,7 @@ import type { Element, Folded } from "./fold.js";
 import { importKey, outputKey, referencedIds } from "./cfn-values.js";
 import { exportLookup } from "./cross-stack.js";
 import type { StagedTemplate } from "./cross-stack.js";
+import type { Internals } from "./internals.js";
 import { isJsonObject } from "./ir.js";
 import { constructPath } from "./ir.js";
 import type { ConstructPath, Edge, Json } from "./ir.js";
@@ -329,20 +330,20 @@ export interface StageStack {
  * when every stack that has it folds it into the same element, and otherwise stays in each.
  * Keeping one accessory can change where others fold, so this keeps every accessory that disagrees
  * until all agree, then lets each one fold again where the rest still agree without it (an SG that
- * disagrees only because its launch template does). `drawn` gives the paths of the elements that a
- * stack draws besides its folded ones (CDK's internals), which stay at their own path.
+ * disagrees only because its launch template does). `internalsOf` gives CDK's internals that a stack
+ * draws besides its folded elements, which stay at their own path; each stack comes back with those
+ * of the fold it ends up with.
  */
 export function attachAcrossStages<S extends StageStack>(
   stacks: readonly S[],
-  shared: ReadonlySet<string> = new Set(),
-  drawn: (stack: S, folded: Folded) => readonly ConstructPath[] = () => [],
-): (S & { readonly attached: Attached })[] {
+  shared: ReadonlySet<string>,
+  internalsOf: (stack: S, folded: Folded) => Internals,
+): (S & { readonly attached: Attached; readonly internals: Internals })[] {
   const keyOf = (logicalModule: ConstructPath, path: ConstructPath) =>
     JSON.stringify([logicalModule, path]);
   const run = (kept: ReadonlySet<string>) => {
-    const attached = stacks.map((stack) => ({
-      ...stack,
-      attached: attach(
+    const attached = stacks.map((stack) => {
+      const each = attach(
         stack.folded,
         stack.templates,
         shared,
@@ -351,18 +352,18 @@ export function attachAcrossStages<S extends StageStack>(
             .map(({ path }) => path)
             .filter((path) => kept.has(keyOf(stack.logicalModule, path))),
         ),
-      ),
-    }));
+      );
+      return { ...stack, attached: each, internals: internalsOf(stack, each.folded) };
+    });
     const fates = new Map<string, Set<ConstructPath>>();
     const fate = (logicalModule: ConstructPath, path: ConstructPath, into: ConstructPath) => {
       const key = keyOf(logicalModule, path);
       fates.set(key, (fates.get(key) ?? new Set()).add(into));
     };
-    for (const stack of attached) {
-      const { logicalModule, folded, attached: each } = stack;
+    for (const { logicalModule, folded, attached: each, internals } of attached) {
       for (const { path } of folded.elements)
         fate(logicalModule, path, each.foldedInto.get(path) ?? path);
-      for (const path of drawn(stack, each.folded)) fate(logicalModule, path, path);
+      for (const { path } of internals.elements) fate(logicalModule, path, path);
     }
     const disagree = [...fates].flatMap(([key, seen]) => (seen.size > 1 ? [key] : []));
     return { attached, disagree };

@@ -464,13 +464,8 @@ function build(
       folded: stack.prefolded,
     })),
     shared,
-    (stack, folded) => internalsOf(stack, folded).elements.map(({ path }) => path),
-  ).map(({ attached: { folded, uses }, ...stack }) => ({
-    ...stack,
-    folded,
-    uses,
-    internals: internalsOf(stack, folded),
-  }));
+    internalsOf,
+  ).map(({ attached: { folded, uses }, ...stack }) => ({ ...stack, folded, uses }));
   const { results, iam, placed } = inferRelations(stacks);
   // Only the model gets CDK's internals; inference above sees none of them.
   const merged = mergeStages(
