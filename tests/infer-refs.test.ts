@@ -943,6 +943,49 @@ describe("references from #235", () => {
     ]);
   });
 
+  it("points a Bedrock agent at the Lambda functions that orchestrate it and parse its output", () => {
+    const { edges, warnings } = infer({
+      Search: { type: "AWS::Lambda::Function", path: "Search/Resource" },
+      Orchestrate: { type: "AWS::Lambda::Function", path: "Orchestrate/Resource" },
+      Parse: { type: "AWS::Lambda::Function", path: "Parse/Resource" },
+      Agent: {
+        type: "AWS::Bedrock::Agent",
+        path: "Agent/Resource",
+        properties: {
+          OrchestrationType: "CUSTOM_ORCHESTRATION",
+          CustomOrchestration: { Executor: { Lambda: arn("Orchestrate") } },
+          PromptOverrideConfiguration: {
+            OverrideLambda: arn("Parse"),
+            PromptConfigurations: [{ PromptType: "ORCHESTRATION", ParserMode: "OVERRIDDEN" }],
+          },
+        },
+      },
+      Outside: {
+        type: "AWS::Bedrock::Agent",
+        path: "Outside/Resource",
+        properties: {
+          ActionGroups: [{ ActionGroupExecutor: { Lambda: arn("Search") } }],
+          CustomOrchestration: {
+            Executor: { Lambda: "arn:aws:lambda:us-east-1:111111111111:function:orchestrate" },
+          },
+          PromptOverrideConfiguration: {
+            OverrideLambda: "arn:aws:lambda:us-east-1:111111111111:function:parse",
+            PromptConfigurations: [],
+          },
+        },
+      },
+    });
+    expect(edges).toEqual([
+      ref("invoke", "Agent", "Orchestrate", "Agent: AWS::Bedrock::Agent"),
+      ref("invoke", "Agent", "Parse", "Agent: AWS::Bedrock::Agent"),
+      ref("invoke", "Outside", "Search", "Outside: AWS::Bedrock::Agent"),
+    ]);
+    expect(warnings).toEqual([
+      "Reference Outside (AWS::Bedrock::Agent): CustomOrchestration.Executor.Lambda is not in this stack; no relation inferred.",
+      "Reference Outside (AWS::Bedrock::Agent): PromptOverrideConfiguration.OverrideLambda is not in this stack; no relation inferred.",
+    ]);
+  });
+
   it("points a Bedrock data source at the bucket it reads", () => {
     const { edges, warnings } = infer({
       Docs: bucket("Docs/Resource"),
