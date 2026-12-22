@@ -98,6 +98,41 @@ function sameField(
   return field !== "" && field === target;
 }
 
+interface Arn {
+  readonly partition: string;
+  readonly service: string;
+  readonly region: string;
+  readonly account: string;
+  readonly resource: string;
+}
+
+/** The fields of an ARN of literals and pseudo parameters, a pseudo parameter as its marker. */
+export function parseArn(value: Json): Arn | undefined {
+  const text = literalText(value, pseudo);
+  const arn = text === undefined ? null : /^arn:([^:]+):([^:]*):([^:]*):([^:]*):(.*)$/s.exec(text);
+  if (arn === null) return undefined;
+  const [, partition, service, region, account, resource] = arn as unknown as [
+    string,
+    string,
+    string,
+    string,
+    string,
+    string,
+  ];
+  return { partition, service, region, account, resource };
+}
+
+/**
+ * Whether an ARN written in a template at `place` names that same account and region. A literal
+ * field never matches a place that is unknown.
+ */
+export function isInPlace({ region, account }: Arn, place: Omit<Place, "deployGroup">): boolean {
+  return (
+    sameField(region, REGION, true, place.region, place.region) &&
+    sameField(account, ACCOUNT, true, place.account, place.account)
+  );
+}
+
 function matchesArn(rule: Target["rule"], name: string, resource: string): boolean {
   return rule.arns.some((arn) =>
     arn.endsWith("/*")
@@ -121,24 +156,16 @@ export function nameLookup(templates: readonly NamedTemplate[]): (referrer: Plac
     }),
   );
   return (referrer) => (value) => {
-    const text = literalText(value, pseudo);
-    const arn =
-      text === undefined ? null : /^arn:([^:]*):([^:]*):([^:]*):([^:]*):(.*)$/s.exec(text);
-    if (arn === null) return undefined;
-    const [, partition, service, region, account, resource] = arn as unknown as [
-      string,
-      ...string[],
-    ];
+    const arn = parseArn(value);
+    if (arn === undefined) return undefined;
+    const { partition, service, region, account, resource } = arn;
     const found = targets.filter((target) => {
       const together = target.deployGroup === referrer.deployGroup;
-      if (
-        service !== target.rule.service ||
-        !matchesArn(target.rule, target.name, resource as string)
-      )
+      if (service !== target.rule.service || !matchesArn(target.rule, target.name, resource))
         return false;
       if (
         !sameField(
-          partition as string,
+          partition,
           PARTITION,
           together,
           partitionOf(referrer.region),
@@ -148,8 +175,8 @@ export function nameLookup(templates: readonly NamedTemplate[]): (referrer: Plac
         return false;
       if (target.rule.global) return region === "" && account === "";
       return (
-        sameField(region as string, REGION, together, referrer.region, target.region) &&
-        sameField(account as string, ACCOUNT, together, referrer.account, target.account)
+        sameField(region, REGION, together, referrer.region, target.region) &&
+        sameField(account, ACCOUNT, together, referrer.account, target.account)
       );
     });
     if (found.length !== 1) return undefined;

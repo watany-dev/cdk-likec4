@@ -539,17 +539,35 @@ describe("generator invariants", () => {
   const patternRuleArb = fc.record({
     sources: fc.subarray<Json>([...Object.keys(EMITTER_TYPES), "aws.health", { prefix: "aws." }]),
     oneString: fc.boolean(),
-    bus: fc.constantFrom(undefined, "default", "audit"),
+    bus: fc.oneof(
+      fc.constantFrom(undefined, "default", "audit"),
+      fc.record({
+        region: fc.constantFrom("${AWS::Region}", "us-east-1", "eu-west-1"),
+        account: fc.constantFrom("${AWS::AccountId}", "123456789012", "999999999999"),
+      }),
+    ),
     detailTypes: fc.subarray(["GuardDuty Finding", CLOUDTRAIL_API_CALL]),
     slot: fc.option(fc.nat(2), { nil: undefined }),
   });
 
-  it("INV-55: a rule on the default bus whose EventPattern.source names GuardDuty or Security Hub starts at the stack's one element of that service's type, with trigger, medium confidence, evidence and no warning", () => {
+  const busName = (bus: string | { region: string; account: string }): Json =>
+    typeof bus === "string"
+      ? bus
+      : {
+          "Fn::Sub": `arn:\${AWS::Partition}:events:${bus.region}:${bus.account}:event-bus/default`,
+        };
+  const placeArb = fc.record({
+    region: fc.constantFrom(undefined, "us-east-1"),
+    account: fc.constantFrom(undefined, "123456789012"),
+  });
+
+  it("INV-55: a rule on the default bus of the stack's own account and region whose EventPattern.source names GuardDuty or Security Hub starts at the stack's one element of that service's type, with trigger, medium confidence, evidence and no warning", () => {
     fc.assert(
       fc.property(
         fc.array(emitterArb, { maxLength: 3 }),
         fc.array(patternRuleArb, { minLength: 1, maxLength: 3 }),
-        (emitters, rules) => {
+        placeArb,
+        (emitters, rules, place) => {
           const resources: Record<string, TestResource> = {};
           const primaryTaken = new Set<number>();
           emitters.forEach(({ source, slot }, i) => {
@@ -572,7 +590,7 @@ describe("generator invariants", () => {
                     rule.oneString && rule.sources.length === 1 ? (only as Json) : rule.sources,
                   ...(rule.detailTypes.length > 0 ? { "detail-type": rule.detailTypes } : {}),
                 },
-                ...(rule.bus === undefined ? {} : { EventBusName: rule.bus }),
+                ...(rule.bus === undefined ? {} : { EventBusName: busName(rule.bus) }),
               },
             };
             const to =
@@ -582,6 +600,14 @@ describe("generator invariants", () => {
                   ? `E${rule.slot}`
                   : `E${rule.slot}/${id}`;
             if (rule.bus === "audit") return;
+            if (
+              typeof rule.bus === "object" &&
+              !(
+                ["${AWS::Region}", place.region].includes(rule.bus.region) &&
+                ["${AWS::AccountId}", place.account].includes(rule.bus.account)
+              )
+            )
+              return;
             if (
               rule.detailTypes.length > 0 &&
               rule.detailTypes.every((t) => t === CLOUDTRAIL_API_CALL)
@@ -610,7 +636,13 @@ describe("generator invariants", () => {
           const input = assembly(resources);
           const { template, absorbedBy } = foldOnly(input);
           const { edges, warnings } = inferEventPatterns([
-            { file: "S.template.json", template, refs: absorbedBy, hidden: new Set() },
+            {
+              file: "S.template.json",
+              template,
+              refs: absorbedBy,
+              hidden: new Set(),
+              place: { deployGroup: "S", ...place },
+            },
           ]);
           expect(new Map(edges.map((e) => [`${e.from}->${e.to}`, [...e.evidence]]))).toEqual(
             expected,

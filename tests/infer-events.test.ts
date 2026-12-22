@@ -295,20 +295,21 @@ describe("event pattern inference", () => {
     },
   );
 
-  it("reads the default bus named by its name as the default bus", () => {
-    const { relations } = inferred({
-      Detector: detector("Detector/Resource"),
-      Findings: rule(findings, { EventBusName: "default" }),
-    });
-    expect(relations).toEqual([fromDetector]);
-  });
+  it.each<Json>(["default", { "Fn::Sub": "default" }])(
+    "reads the default bus named by its name as the default bus: %j",
+    (name) => {
+      const { relations } = inferred({
+        Detector: detector("Detector/Resource"),
+        Findings: rule(findings, { EventBusName: name }),
+      });
+      expect(relations).toEqual([fromDetector]);
+    },
+  );
 
   const defaultBusArn = (partition: Json, region: Json, account: Json): Json => ({
     "Fn::Join": ["", ["arn:", partition, ":events:", region, ":", account, ":event-bus/default"]],
   });
   it.each<[string, Json]>([
-    ["a literal ARN", "arn:aws:events:us-east-1:123456789012:event-bus/default"],
-    ["an ARN in another partition", "arn:aws-cn:events:cn-north-1:123456789012:event-bus/default"],
     [
       "an ARN joined from pseudo parameters, as CfnRule synthesizes it",
       defaultBusArn({ Ref: "AWS::Partition" }, { Ref: "AWS::Region" }, { Ref: "AWS::AccountId" }),
@@ -326,6 +327,93 @@ describe("event pattern inference", () => {
       Findings: rule(findings, { EventBusName: name }),
     });
     expect(relations).toEqual([fromDetector]);
+  });
+
+  const busIn = (region: Json, account: Json) => defaultBusArn("aws", region, account);
+  const ownRegion = { Ref: "AWS::Region" };
+  const ownAccount = { Ref: "AWS::AccountId" };
+  it.each<[string, string, Json, boolean]>([
+    ["the stack's own", "123456789012/us-east-1", busIn("us-east-1", "123456789012"), true],
+    [
+      "the stack's own, in another partition",
+      "123456789012/cn-north-1",
+      "arn:aws-cn:events:cn-north-1:123456789012:event-bus/default",
+      true,
+    ],
+    ["another account's", "123456789012/us-east-1", busIn("us-east-1", "999999999999"), false],
+    ["another region's", "123456789012/us-east-1", busIn("eu-west-1", "123456789012"), false],
+    [
+      "another account's in the stack's region",
+      "123456789012/us-east-1",
+      busIn(ownRegion, "999999999999"),
+      false,
+    ],
+    [
+      "another region's in the stack's account",
+      "123456789012/us-east-1",
+      busIn("eu-west-1", ownAccount),
+      false,
+    ],
+    [
+      "in a literal region that is the stack's, beside a pseudo account",
+      "unknown-account/us-east-1",
+      busIn("us-east-1", ownAccount),
+      true,
+    ],
+    [
+      "in a literal account that is the stack's, beside a pseudo region",
+      "123456789012/unknown-region",
+      busIn(ownRegion, "123456789012"),
+      true,
+    ],
+    [
+      "in a literal account the stack does not know as its own",
+      "unknown-account/us-east-1",
+      busIn("us-east-1", "123456789012"),
+      false,
+    ],
+    [
+      "in a literal region the stack does not know as its own",
+      "123456789012/unknown-region",
+      busIn("us-east-1", "123456789012"),
+      false,
+    ],
+    ["with its fields swapped", "123456789012/us-east-1", busIn(ownAccount, ownRegion), false],
+  ])("compares the place of a default bus that is %s", (_, environment, name, drawn) => {
+    const resources = {
+      Detector: detector("Detector/Resource"),
+      Findings: rule(findings, { EventBusName: name }),
+    };
+    const { model, warnings } = generate(
+      multiStackAssembly({ S: { environment: `aws://${environment}`, resources } }),
+    );
+    expect({ relations: relations(model), warnings }).toEqual({
+      relations: drawn ? [fromDetector] : [],
+      warnings: [],
+    });
+  });
+
+  it("compares a bus ARN in a nested stack with the place of its parent", () => {
+    const drawn = (account: string) =>
+      relations(
+        generate(
+          multiStackAssembly({
+            S: {
+              environment: "aws://123456789012/us-east-1",
+              resources: { Detector: detector("Detector/Resource") },
+              nested: {
+                Guard: {
+                  resources: {
+                    Findings: rule(findings, { EventBusName: busIn("us-east-1", account) }),
+                  },
+                },
+              },
+            },
+          }),
+        ).model,
+      );
+    expect(drawn("123456789012")).toHaveLength(1);
+    expect(drawn("999999999999")).toEqual([]);
   });
 
   it("starts a rule whose source names Security Hub at the stack's one hub", () => {
@@ -396,25 +484,51 @@ describe("event pattern inference", () => {
       "a custom event bus by ARN",
       {},
       findings,
-      { EventBusName: "arn:aws:events:us-east-1:123456789012:event-bus/audit" },
+      {
+        EventBusName: {
+          "Fn::Sub": "arn:aws:events:${AWS::Region}:${AWS::AccountId}:event-bus/audit",
+        },
+      },
     ],
     [
       "a bus ARN of another service",
       {},
       findings,
-      { EventBusName: "arn:aws:sns:us-east-1:123456789012:event-bus/default" },
+      {
+        EventBusName: {
+          "Fn::Sub": "arn:aws:sns:${AWS::Region}:${AWS::AccountId}:event-bus/default",
+        },
+      },
     ],
     [
       "a default bus ARN with text before it",
       {},
       findings,
-      { EventBusName: "x-arn:aws:events:us-east-1:123456789012:event-bus/default" },
+      {
+        EventBusName: {
+          "Fn::Sub": "x-arn:aws:events:${AWS::Region}:${AWS::AccountId}:event-bus/default",
+        },
+      },
+    ],
+    [
+      "a default bus ARN with an empty partition",
+      {},
+      findings,
+      {
+        EventBusName: {
+          "Fn::Sub": "arn::events:${AWS::Region}:${AWS::AccountId}:event-bus/default",
+        },
+      },
     ],
     [
       "a bus ARN with a resource after default",
       {},
       findings,
-      { EventBusName: "arn:aws:events:us-east-1:123456789012:event-bus/default-2" },
+      {
+        EventBusName: {
+          "Fn::Sub": "arn:aws:events:${AWS::Region}:${AWS::AccountId}:event-bus/default-2",
+        },
+      },
     ],
     [
       "a bus ARN joined from a resource's attribute",
