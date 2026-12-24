@@ -8,6 +8,8 @@ import {
   InputError,
   maskAccountIds,
 } from "../core/index.js";
+import type { FoundAssembly } from "../core/index.js";
+import { must } from "../core/must.js";
 import { discoverAssemblies } from "./discover.js";
 import { loadAssembly } from "./load.js";
 import { loadConfig } from "./load-config.js";
@@ -19,6 +21,7 @@ export const USAGE = [
   "Usage: cdk-likec4 <gen|check> [--assembly <dir>] [--out <dir>] [--config <file>] [--verbose]",
   "       cdk-likec4 <gen|check> --root <dir> [--out <dir>] [--verbose]",
   "       cdk-likec4 explain <id> [<to>] [--assembly <dir>] [--config <file>]",
+  "       cdk-likec4 explain <id> [<to>] --root <dir>",
   "",
   "  gen               write model.c4 from the cloud assembly",
   "  check             exit 1 if model.c4 differs from what gen would write, or if a .c4 file",
@@ -32,7 +35,8 @@ export const USAGE = [
   "  -r, --root <dir>  run gen or check for each cloud assembly under <dir>, in the folder of its",
   "                    app (the nearest folder above it that holds cdk.json, else the assembly),",
   "                    so --out and cdk-likec4.config.ts are the app's; prefixes each line with",
-  "                    the app's folder; exits with the highest exit code",
+  "                    the app's folder; exits with the highest exit code. explain takes the",
+  "                    one cloud assembly under <dir>, and prefixes no line",
   "  --out <dir>       directory for model.c4 (default: architecture/generated)",
   "  --config <file>   config file to read (default: cdk-likec4.config.ts if it exists)",
   "  --verbose         also list each warning that a summary line counts",
@@ -163,24 +167,62 @@ const prefixed = (prefix: string, write: (line: string) => void) => (text: strin
       .join("\n"),
   );
 
+/** The cloud assemblies under `root`, at least one. Prints the warnings of the search. */
+function assembliesUnder(io: Io, cwd: string, root: string): readonly FoundAssembly[] {
+  const { assemblies, warnings } = discoverAssemblies(resolve(cwd, root), root);
+  for (const warning of warnings) io.stderr(`cdk-likec4: warning: ${warning}`);
+  if (assemblies.length === 0)
+    throw new InputError(
+      `Found no cloud assembly under ${root}.`,
+      "Run `cdk synth` in each CDK app under it first, or pass with --root the folder that holds them.",
+    );
+  return assemblies;
+}
+
+type RootRun = Omit<Run, "assembly" | "config">;
+
+/** Runs `run` in the folder of the app, as if run there with --assembly. */
+function runFound(
+  io: Io,
+  cwd: string,
+  root: string,
+  { app, assembly }: FoundAssembly,
+  run: RootRun,
+): Promise<number> {
+  return runApp(io, resolve(cwd, root, app), {
+    ...run,
+    assembly: relative(app, assembly) || ".",
+    config: undefined,
+  });
+}
+
+/**
+ * Runs explain for the one cloud assembly under `root`. Its lines name no app, so they are the ones
+ * that explain prints with --assembly in the app's folder.
+ */
+function explainRoot(io: Io, cwd: string, root: string, run: RootRun): Promise<number> {
+  return exitOnInputError(io, async () => {
+    const found = assembliesUnder(io, cwd, root);
+    if (found.length > 1) {
+      const list = found.map(
+        ({ app, assembly }) => `${join(root, assembly)} (app ${join(root, app)})`,
+      );
+      throw new InputError(
+        `explain reads one cloud assembly, but found ${found.length} under ${root}: ${list.join(", ")}.`,
+        "Pass one app's folder with --root, or one of the cloud assemblies with --assembly.",
+      );
+    }
+    return await runFound(io, cwd, root, must(found[0]), run);
+  });
+}
+
 /**
  * Runs `run` for each cloud assembly under `root`, in the folder of its app, as if run there with
  * --assembly, and exits with the highest exit code. Each line names the app, unless `root` is it.
  */
-function runRoot(
-  io: Io,
-  cwd: string,
-  root: string,
-  run: Omit<Run, "assembly" | "config">,
-): Promise<number> {
+function runRoot(io: Io, cwd: string, root: string, run: RootRun): Promise<number> {
   return exitOnInputError(io, async () => {
-    const { assemblies: found, warnings } = discoverAssemblies(resolve(cwd, root), root);
-    for (const warning of warnings) io.stderr(`cdk-likec4: warning: ${warning}`);
-    if (found.length === 0)
-      throw new InputError(
-        `Found no cloud assembly under ${root}.`,
-        "Run `cdk synth` in each CDK app under it first, or pass with --root the folder that holds them.",
-      );
+    const found = assembliesUnder(io, cwd, root);
     const byOut = new Map<string, { readonly shown: string; readonly assemblies: string[] }>();
     for (const { app, assembly } of found) {
       const out = resolve(cwd, root, app, run.out);
@@ -196,18 +238,10 @@ function runRoot(
           "Keep one cloud assembly per app under --root, or pass each with --assembly and its own --out.",
         );
     let code = 0;
-    for (const { app, assembly } of found) {
-      const prefix = app === "." ? "" : maskAccountIds(`${app}: `);
+    for (const each of found) {
+      const prefix = each.app === "." ? "" : maskAccountIds(`${each.app}: `);
       const appIo = { stdout: prefixed(prefix, io.stdout), stderr: prefixed(prefix, io.stderr) };
-      const relativeAssembly = relative(app, assembly) || ".";
-      code = Math.max(
-        code,
-        await runApp(appIo, resolve(cwd, root, app), {
-          ...run,
-          assembly: relativeAssembly,
-          config: undefined,
-        }),
-      );
+      code = Math.max(code, await runFound(appIo, cwd, root, each, run));
     }
     return code;
   });
@@ -265,13 +299,7 @@ export async function main(
     ["config", config],
   ] as const)
     if (given !== undefined) return usageError(io, `--root and --${name} cannot be used together`);
-  if (command === "explain") return usageError(io, "explain does not take --root");
   const fix = `gen ${option("root", root)}${values.out === undefined ? "" : ` ${option("out", out)}`}`;
-  return runRoot(io, cwd, root, {
-    command,
-    args,
-    out,
-    verbose,
-    fix,
-  });
+  const run = { command, args, out, verbose, fix };
+  return command === "explain" ? explainRoot(io, cwd, root, run) : runRoot(io, cwd, root, run);
 }

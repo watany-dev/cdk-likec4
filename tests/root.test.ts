@@ -230,7 +230,14 @@ describe("cdk-likec4 gen --root", () => {
       "--root and --assembly cannot be used together",
     ],
     [["check", "-r", ".", "--config", "c.ts"], "--root and --config cannot be used together"],
-    [["explain", "x", "--root", "."], "explain does not take --root"],
+    [
+      ["explain", "x", "--root", ".", "--assembly", "cdk.out"],
+      "--root and --assembly cannot be used together",
+    ],
+    [
+      ["explain", "x", "-r", ".", "--config", "c.ts"],
+      "--root and --config cannot be used together",
+    ],
   ])("exits 2 with usage for %j", async (argv, message) => {
     fixtureApp("a", "artifact-store");
     expect(await main(argv, io, dir)).toBe(2);
@@ -276,5 +283,79 @@ describe("cdk-likec4 check --root", () => {
     fixtureApp("b", "artifact-store");
     expect(await main(["check", "--root", "."], io, dir)).toBe(2);
     expect(err.map((text) => text.split(": ")[0])).toEqual(["a", "b"]);
+  });
+});
+
+describe("cdk-likec4 explain --root", () => {
+  it("prints what explain prints for the one assembly under the root, with no prefix", async () => {
+    const a = fixtureApp(join("apps", "a"), "artifact-store");
+    const args = ["cdkLikec4Sample"];
+    expect(await main(["explain", ...args], io, a)).toBe(0);
+    const alone = out;
+    expect(alone[0]).toBe("module cdkLikec4Sample");
+    for (const root of [".", "apps", join("apps", "a")]) {
+      out = [];
+      expect(await main(["explain", ...args, "--root", root], io, dir)).toBe(0);
+      expect(out).toEqual(alone);
+    }
+    expect(err).toEqual([]);
+    expect(existsSync(join(a, MODEL))).toBe(false);
+  });
+
+  it("reads the config in the app's folder", async () => {
+    writeFileSync(
+      join(bucketApp("a"), "cdk-likec4.config.ts"),
+      'export default { rename: { "S/B": "renamed" } };\n',
+    );
+    expect(await main(["explain", "S/B", "--root", "."], io, dir)).toBe(0);
+    expect(err).toEqual([]);
+    expect(out[0]).toBe("element s.renamed");
+  });
+
+  it("exits 2 with the error of explain when the id matches nothing", async () => {
+    const a = bucketApp("a");
+    expect(await main(["explain", "s.bb"], io, a)).toBe(2);
+    const alone = err;
+    err = [];
+    expect(await main(["explain", "s.bb", "--root", "."], io, dir)).toBe(2);
+    expect(err).toEqual(alone);
+    expect(out).toEqual([]);
+  });
+
+  it("exits 2 and names each app when the root holds several assemblies", async () => {
+    bucketApp(join("apps", "b"));
+    const a = bucketApp(join("apps", "a"));
+    cpSync(join(a, "cdk.out"), join(a, "cdk.out.prod"), { recursive: true });
+    expect(await main(["explain", "S/B", "--root", "apps"], io, dir)).toBe(2);
+    const [appA, appB] = [join("apps", "a"), join("apps", "b")];
+    expect(err).toEqual([
+      "cdk-likec4: error: explain reads one cloud assembly, but found 3 under apps: " +
+        `${join(appA, "cdk.out")} (app ${appA}), ${join(appA, "cdk.out.prod")} (app ${appA}), ` +
+        `${join(appB, "cdk.out")} (app ${appB}).\n` +
+        "Fix: Pass one app's folder with --root, or one of the cloud assemblies with --assembly.",
+    ]);
+    expect(out).toEqual([]);
+  });
+
+  it("warns of a linked cdk.out, which it does not count", async () => {
+    const a = bucketApp("a");
+    mkdirSync(join(dir, "b"));
+    writeFileSync(join(dir, "b", "cdk.json"), "{}");
+    symlinkSync(join(a, "cdk.out"), join(dir, "b", "cdk.out"), "dir");
+    expect(await main(["explain", "S/B", "--root", "."], io, dir)).toBe(0);
+    expect(err).toEqual([
+      expect.stringMatching(/^cdk-likec4: warning: b\/cdk\.out is a symbolic link, /),
+    ]);
+    expect(out[0]).toBe("element s.b");
+  });
+
+  it("exits 2 with the error of gen --root when the root holds no cloud assembly", async () => {
+    mkdirSync(join(dir, "empty"));
+    expect(await main(["gen", "--root", "empty"], io, dir)).toBe(2);
+    const gen = err;
+    err = [];
+    expect(await main(["explain", "S/B", "--root", "empty"], io, dir)).toBe(2);
+    expect(err).toEqual(gen);
+    expect(err[0]).toContain("Found no cloud assembly under empty.");
   });
 });
