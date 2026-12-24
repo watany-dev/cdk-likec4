@@ -3,18 +3,27 @@ import ts from "typescript";
 
 const DISABLING = new Set(["skip", "todo", "skipIf", "runIf"]);
 
+interface Row {
+  readonly id: string;
+  readonly active: boolean;
+}
+interface Title {
+  readonly text: string;
+  readonly proves: boolean;
+}
+
 /** The rows of the invariant table, in order. A number out of use keeps a 廃止 or 欠番 row. */
-export function documentedRows(doc) {
+export function documentedRows(doc: string): Row[] {
   return [...doc.matchAll(/^\|\s*(INV-\d+)\s*\|\s*(廃止|欠番)?/gm)].map((match) => ({
-    id: match[1],
+    id: match[1]!,
     active: match[2] === undefined,
   }));
 }
 
 /** `describe.skip.each(rows)` → `{ root: "describe", modifiers: ["each", "skip"] }`. */
-function calleeOf(call) {
-  const modifiers = [];
-  let node = call.expression;
+function calleeOf(call: ts.CallExpression): { root: string | undefined; modifiers: string[] } {
+  const modifiers: string[] = [];
+  let node: ts.Expression = call.expression;
   for (;;) {
     if (ts.isPropertyAccessExpression(node)) {
       modifiers.push(node.name.text);
@@ -26,7 +35,7 @@ function calleeOf(call) {
 }
 
 /** `it("…", { skip: true }, …)`. Any value but a literal `false` counts as disabling. */
-function hasDisablingOption(call) {
+function hasDisablingOption(call: ts.CallExpression): boolean {
   return call.arguments.some(
     (argument) =>
       ts.isObjectLiteralExpression(argument) &&
@@ -47,9 +56,9 @@ function hasDisablingOption(call) {
  * The titles of the describe/it/test calls. `proves` holds only for a plain `it` that nothing
  * around it disables. The source is parsed, so comments and strings are never taken for tests.
  */
-function testTitles(source) {
-  const titles = [];
-  const visit = (node, disabled) => {
+function testTitles(source: string): Title[] {
+  const titles: Title[] = [];
+  const visit = (node: ts.Node, disabled: boolean): void => {
     let inner = disabled;
     if (ts.isCallExpression(node)) {
       const { root, modifiers } = calleeOf(node);
@@ -69,9 +78,9 @@ function testTitles(source) {
   return titles;
 }
 
-const idsIn = (text) => text.match(/\bINV-\d+\b/g) ?? [];
+const idsIn = (text: string): string[] => text.match(/\bINV-\d+\b/g) ?? [];
 
-export function checkTrace(doc, tests) {
+export function checkTrace(doc: string, tests: string): number {
   const rows = documentedRows(doc);
   const active = rows.filter((row) => row.active).map((row) => row.id);
   if (active.length === 0) throw new Error("No invariants documented");
@@ -104,7 +113,7 @@ export function checkTrace(doc, tests) {
   return active.length;
 }
 
-if (process.argv[1]?.endsWith("check-invariants.mjs")) {
+if (process.argv[1]?.endsWith("check-invariants.ts")) {
   const doc = readFileSync("docs/invariants.md", "utf8");
   const tests = readdirSync("tests")
     .filter((file) => file.endsWith(".pbt.test.ts"))

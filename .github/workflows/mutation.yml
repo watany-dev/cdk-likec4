@@ -9,7 +9,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   # src 全体の --force は6897 mutant あり、1 job では2時間を超える。
-  # scripts/mutation-shards.mjs の表で src を mutant 数がほぼ均等な12に分け、shard ごとに測る。
+  # scripts/mutation-shards.ts の表で src を mutant 数がほぼ均等な12に分け、shard ごとに測る。
   stryker:
     name: stryker (shard ${{ matrix.shard }})
     runs-on: ubuntu-24.04
@@ -41,7 +41,7 @@ jobs:
       # Stryker が途中で止まって JSON がなければ upload で落とす。runner の 4 vCPU に合わせて4並列にする。
       - name: Stryker
         run: |
-          files=$(node scripts/mutation-shards.mjs files "$SHARD")
+          files=$(node scripts/mutation-shards.ts files "$SHARD")
           echo "mutate: $files"
           npm run mutation -- --force --concurrency 4 --mutate "$files" || echo "stryker exited with $?"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -69,7 +69,7 @@ jobs:
           pattern: mutation-shard-*
           path: reports/shards
       # shard の数・重複・未完了の mutant を確かめ、src 全体のスコアを stryker.config.json の break と比べる
-      - run: node scripts/mutation-shards.mjs merge reports/shards
+      - run: node scripts/mutation-shards.ts merge reports/shards
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

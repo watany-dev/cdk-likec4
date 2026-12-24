@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-// @ts-expect-error The gate is deliberately plain ESM for direct Node execution.
-import { checkTrace } from "../scripts/check-invariants.mjs";
+import { checkTrace } from "../scripts/check-invariants.js";
 
 const table = (...rows: string[]) =>
   ["| ID | 守る条件 |", "| -- | -- |", ...rows.map((row) => `| ${row} |`)].join("\n");

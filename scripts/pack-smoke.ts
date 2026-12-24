@@ -24,7 +24,7 @@ const work = mkdtempSync(join(tmpdir(), "cdk-likec4-pack-"));
 // --tarball <file> tests a tarball packed elsewhere (release.yml publishes that same file).
 const { values } = parseArgs({ options: { tarball: { type: "string" } } });
 
-function run(command, args, cwd, expectedStatus) {
+function run(command: string, args: string[], cwd: string, expectedStatus: number) {
   console.log(`$ ${[command, ...args].join(" ")}`);
   const result = spawnSync(command, args, { cwd, encoding: "utf8", shell: false });
   process.stdout.write(result.stdout);
@@ -41,7 +41,8 @@ try {
   if (tarball === undefined) {
     const [packed] = JSON.parse(
       execFileSync(npm, ["pack", "--json", "--pack-destination", work], { encoding: "utf8" }),
-    );
+    ) as { filename: string }[];
+    if (packed === undefined) throw new Error("npm pack reported no tarball");
     tarball = join(work, packed.filename);
   }
   const files = execFileSync("tar", ["-tzf", tarball], { encoding: "utf8" })
@@ -51,7 +52,8 @@ try {
   const allowed =
     /^(package\.json|README\.md|LICENSE|lib\/(bin\/|src\/((cli|core)\/)?)[\w-]+\.(js|d\.ts))$/;
   const unexpected = files.filter((path) => !allowed.test(path));
-  if (unexpected.length > 0) throw new Error(`Unexpected files in the tarball: ${unexpected}`);
+  if (unexpected.length > 0)
+    throw new Error(`Unexpected files in the tarball: ${unexpected.join(", ")}`);
   console.log(
     `Testing ${basename(tarball)}: ${files.length} files, ${statSync(tarball).size} bytes`,
   );
