@@ -45,7 +45,7 @@ cd cdk-likec4
 npm ci
 npm run formal:install
 npm run check        # typecheck/lint/format/trace/unit+PBT/verify:fold/synth/validate/formal/build/build:cli
-npm run pack:smoke   # npm pack の tarball を別ディレクトリに入れて gen/check（check の synth の後）
+npm run pack:smoke   # npm pack の tarball を別ディレクトリに入れて型検査と gen/check（check の synth の後）
 npm run perf         # 1,000リソース超の合成 assembly で gen を測り、中央値が5秒を超えるか、3倍の大きさで4倍を超えて伸びたら失敗
 npm run diagram:export
 npm run diagram:png    # AWS アイコン付き PNG（初回は npx playwright install chromium）
@@ -100,7 +100,7 @@ CLAUDE.md                     Claude Code 用。AGENTS.md の import と pstack 
 | `npm run dev`                                           | `vp dev`、説明ページの dev server                                                                                                               |
 | `npm run build` / `npm run preview`                     | `vp build` / `vp preview`、説明ページを dist に生成/表示                                                                                        |
 | `npm run build:cli`                                     | 公開用の CLI を `lib/` に出力（`tsc -p tsconfig.build.json`、前回の `lib/` は消す）                                                             |
-| `npm run pack:smoke`                                    | `npm pack` の tarball を repo 外の空アプリに入れ、`npx cdk-likec4 gen`/`check` を実行（先に `npm run synth`、npm registry から likec4 を取得）  |
+| `npm run pack:smoke`                                    | `npm pack` の tarball を repo 外の空アプリに入れ、設定の型検査と `npx cdk-likec4 gen`/`check` を実行（先に `npm run synth`、要ネットワーク）    |
 | `npm run cli -- gen [--assembly <dir>] [--out <dir>]`   | `cdk-likec4 gen`。既定は `cdk.out` → `architecture/generated/model.c4`                                                                          |
 | `npm run cli -- check [--assembly <dir>] [--out <dir>]` | `cdk-likec4 check`。再生成して `model.c4` と比べ、一致したら `--out` の親を LikeC4 で検証する。差分かエラーがあれば終了コード 1（書き込まない） |
 | `npm run golden:update`                                 | 全 fixture を in-process synth し、CLI で `expected/model.c4` を再生成                                                                          |

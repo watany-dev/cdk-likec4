@@ -19,6 +19,7 @@ if (!existsSync(join(assembly, "manifest.json")))
   throw new Error(`No cloud assembly at ${assembly}. Run \`npm run synth\` first.`);
 const npm = process.platform === "win32" ? "npm.cmd" : "npm";
 const npx = process.platform === "win32" ? "npx.cmd" : "npx";
+const tsc = resolve("node_modules/typescript/bin/tsc");
 const work = mkdtempSync(join(tmpdir(), "cdk-likec4-pack-"));
 // --tarball <file> tests a tarball packed elsewhere (release.yml publishes that same file).
 const { values } = parseArgs({ options: { tarball: { type: "string" } } });
@@ -59,6 +60,9 @@ try {
   cpSync(assembly, join(app, "cdk.out"), { recursive: true });
   writeFileSync(join(app, "package.json"), `${JSON.stringify({ private: true }, null, 2)}\n`);
   run(npm, ["install", "--no-audit", "--no-fund", tarball], app, 0);
+  for (const path of ["lib/src/index.d.ts", "lib/src/core/config.d.ts"])
+    if (!readFileSync(join(app, "node_modules", "cdk-likec4", path), "utf8").includes("/**"))
+      throw new Error(`${path} in the tarball has no JSDoc`);
 
   run(npx, ["--no-install", "cdk-likec4", "gen"], app, 0);
   const model = join(app, "architecture", "generated", "model.c4");
@@ -82,11 +86,35 @@ try {
       "",
     ].join("\n"),
   );
+  const resolutions = ["nodenext", "bundler"];
+  for (const moduleResolution of resolutions)
+    writeFileSync(
+      join(app, `tsconfig.${moduleResolution}.json`),
+      `${JSON.stringify(
+        {
+          compilerOptions: {
+            target: "ES2023",
+            module: moduleResolution === "bundler" ? "preserve" : moduleResolution,
+            moduleResolution,
+            strict: true,
+            skipLibCheck: false,
+            types: [],
+            allowImportingTsExtensions: true,
+            noEmit: true,
+          },
+          files: ["cdk-likec4.config.ts"],
+        },
+        null,
+        2,
+      )}\n`,
+    );
   for (const type of [undefined, "commonjs", "module"]) {
     writeFileSync(
       join(app, "package.json"),
       `${JSON.stringify({ private: true, ...(type === undefined ? {} : { type }) }, null, 2)}\n`,
     );
+    for (const moduleResolution of resolutions)
+      run(process.execPath, [tsc, "-p", `tsconfig.${moduleResolution}.json`], app, 0);
     const { stderr } = run(npx, ["--no-install", "cdk-likec4", "gen"], app, 0);
     if (stderr !== "") throw new Error(`gen with a config file wrote to stderr: ${stderr}`);
     if (!readFileSync(model, "utf8").includes("    store = bucket 'Artifact store' {\n"))
