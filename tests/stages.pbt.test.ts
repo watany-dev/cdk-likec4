@@ -524,7 +524,7 @@ describe("Stage and nested stack invariants", () => {
                 const id = name.toLowerCase();
                 return [
                   id,
-                  <Placed>[
+                  [
                     named,
                     account === undefined ? undefined : "************",
                     [
@@ -534,7 +534,7 @@ describe("Stage and nested stack invariants", () => {
                         ),
                       ),
                     ].sort(),
-                  ],
+                  ] as Placed,
                 ];
               }),
             ),
@@ -560,13 +560,15 @@ describe("Stage and nested stack invariants", () => {
             ...[...stacks]
               .filter(([, [inRegion]]) => inRegion === undefined)
               .map(([stackId]) => `${id}.${stackId}`)
-              .sort(),
+              .sort()
+              .flatMap((node) => [node, `${node}.*`]),
             ...regions.flatMap((region) => [
               `${id}.${regionId(region)}`,
               ...[...stacks]
                 .filter(([, [inRegion]]) => inRegion === region)
                 .map(([stackId]) => `${id}.${regionId(region)}.${stackId}`)
-                .sort(),
+                .sort()
+                .flatMap((node) => [node, `${node}.*`]),
             ]),
             `${id}.**`,
           ];

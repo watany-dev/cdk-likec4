@@ -3,11 +3,20 @@ import { dig } from "./infer-ends.js";
 import { isJsonObject } from "./ir.js";
 import type { ConstructPath, Json } from "./ir.js";
 import { literalText } from "./cfn-values.js";
+import { must } from "./must.js";
 
 const NAMED: Readonly<
   Record<
     string,
-    { name: string; service: string; arns: readonly string[]; global?: true; catalog?: true }
+    {
+      name: string;
+      service: string;
+      arns: readonly string[];
+      global?: true;
+      catalog?: true;
+      /** The ARN drops the leading `/` of the name, so it never reads `parameter//a`. */
+      rooted?: true;
+    }
   >
 > = {
   "AWS::ECR::Repository": { name: "RepositoryName", service: "ecr", arns: ["repository/{}"] },
@@ -18,6 +27,7 @@ const NAMED: Readonly<
     catalog: true,
   },
   "AWS::S3::Bucket": { name: "BucketName", service: "s3", arns: ["{}", "{}/*"], global: true },
+  "AWS::SSM::Parameter": { name: "Name", service: "ssm", arns: ["parameter/{}"], rooted: true },
 };
 
 export interface Place {
@@ -44,6 +54,7 @@ export interface Named {
 export type NameLookup = (value: Json) => Named | undefined;
 
 interface Target extends Place, Named {
+  /** The name as the ARN's resource part spells it. */
   readonly name: string;
   readonly rule: (typeof NAMED)[string];
 }
@@ -88,6 +99,39 @@ function sameField(
   return field !== "" && field === target;
 }
 
+interface Arn {
+  readonly partition: string;
+  readonly service: string;
+  readonly region: string;
+  readonly account: string;
+  readonly resource: string;
+}
+
+/** The fields of an ARN of literals and pseudo parameters, a pseudo parameter as its marker. */
+export function parseArn(value: Json): Arn | undefined {
+  const text = literalText(value, pseudo);
+  const arn = text === undefined ? null : /^arn:([^:]+):([^:]*):([^:]*):([^:]*):(.*)$/s.exec(text);
+  if (arn === null) return undefined;
+  return {
+    partition: must(arn[1]),
+    service: must(arn[2]),
+    region: must(arn[3]),
+    account: must(arn[4]),
+    resource: must(arn[5]),
+  };
+}
+
+/**
+ * Whether an ARN written in a template at `place` names that same account and region. A literal
+ * field never matches a place that is unknown.
+ */
+export function isInPlace({ region, account }: Arn, place: Omit<Place, "deployGroup">): boolean {
+  return (
+    sameField(region, REGION, true, place.region, place.region) &&
+    sameField(account, ACCOUNT, true, place.account, place.account)
+  );
+}
+
 function matchesArn(rule: Target["rule"], name: string, resource: string): boolean {
   return rule.arns.some((arn) =>
     arn.endsWith("/*")
@@ -106,28 +150,21 @@ export function nameLookup(templates: readonly NamedTemplate[]): (referrer: Plac
       if (typeof name !== "string" || element === undefined) return [];
       if (rule.catalog && !inOwnCatalog(properties.CatalogId, place.account)) return [];
       const evidence = `${logicalId}: ${type} ${rule.name} ${name}`;
-      return [{ ...place, rule, name, element, evidence, template, logicalId }];
+      const inArn = rule.rooted ? name.replace(/^\//, "") : name;
+      return [{ ...place, rule, name: inArn, element, evidence, template, logicalId }];
     }),
   );
   return (referrer) => (value) => {
-    const text = literalText(value, pseudo);
-    const arn =
-      text === undefined ? null : /^arn:([^:]*):([^:]*):([^:]*):([^:]*):(.*)$/s.exec(text);
-    if (arn === null) return undefined;
-    const [, partition, service, region, account, resource] = arn as unknown as [
-      string,
-      ...string[],
-    ];
-    const found = targets.filter((target) => {
+    const arn = parseArn(value);
+    if (arn === undefined) return undefined;
+    const { partition, service, region, account, resource } = arn;
+    const [found, ...others] = targets.filter((target) => {
       const together = target.deployGroup === referrer.deployGroup;
-      if (
-        service !== target.rule.service ||
-        !matchesArn(target.rule, target.name, resource as string)
-      )
+      if (service !== target.rule.service || !matchesArn(target.rule, target.name, resource))
         return false;
       if (
         !sameField(
-          partition as string,
+          partition,
           PARTITION,
           together,
           partitionOf(referrer.region),
@@ -137,12 +174,12 @@ export function nameLookup(templates: readonly NamedTemplate[]): (referrer: Plac
         return false;
       if (target.rule.global) return region === "" && account === "";
       return (
-        sameField(region as string, REGION, together, referrer.region, target.region) &&
-        sameField(account as string, ACCOUNT, together, referrer.account, target.account)
+        sameField(region, REGION, together, referrer.region, target.region) &&
+        sameField(account, ACCOUNT, together, referrer.account, target.account)
       );
     });
-    if (found.length !== 1) return undefined;
-    const [{ element, evidence, template, logicalId }] = found as [Target];
+    if (found === undefined || others.length > 0) return undefined;
+    const { element, evidence, template, logicalId } = found;
     return { element, evidence, template, logicalId };
   };
 }

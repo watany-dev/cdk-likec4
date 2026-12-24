@@ -1,10 +1,11 @@
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+// mutation.yml の report job が npm ci なしの `node` で直接実行するので、import は Node の組み込みだけにする。
 // mutation.yml の matrix で src を分ける表。mutant 数（2026-12-14 時点、計6897）がほぼ均等になるように並べる。
 // 表にないファイルは最後の shard に入るので、src にファイルを足しても測り漏れない。
 // shard を足し引きしたら mutation.yml の matrix.shard も揃える（merge が数の違いを検出する）。
-export const SHARDS = [
+export const SHARDS: readonly (readonly string[])[] = [
   ["src/core/registry.ts"],
   ["src/core/emit.ts"],
   ["src/core/infer-iam.ts"],
@@ -38,22 +39,38 @@ export const SHARDS = [
   ],
 ];
 
+/** The parts of Stryker's mutation.json that this script reads; the rest is passed through. */
+interface Mutant {
+  readonly status: string;
+}
+interface FileReport {
+  readonly mutants: readonly Mutant[];
+}
+interface MutationReport {
+  readonly files: Readonly<Record<string, FileReport>>;
+}
+interface Tally {
+  readonly detected: number;
+  readonly undetected: number;
+  readonly score: number;
+}
+
 const UNDETECTED = new Set(["Survived", "NoCoverage"]);
 const DETECTED = new Set(["Killed", "Timeout"]);
 const INVALID = new Set(["CompileError", "RuntimeError", "Ignored"]);
 
-export function shardFiles(srcFiles, index) {
-  if (!Number.isInteger(index) || index < 0 || index >= SHARDS.length)
-    throw new Error(`shard must be 0..${SHARDS.length - 1}: ${index}`);
+export function shardFiles(srcFiles: readonly string[], index: number): readonly string[] {
+  const shard = SHARDS[index];
+  if (shard === undefined) throw new Error(`shard must be 0..${SHARDS.length - 1}: ${index}`);
   const listed = SHARDS.flat();
   const unknown = listed.filter((file) => !srcFiles.includes(file));
   if (unknown.length) throw new Error(`SHARDS lists missing files: ${unknown.join(", ")}`);
-  if (index < SHARDS.length - 1) return SHARDS[index];
-  return [...SHARDS[index], ...srcFiles.filter((file) => !listed.includes(file))];
+  if (index < SHARDS.length - 1) return shard;
+  return [...shard, ...srcFiles.filter((file) => !listed.includes(file))];
 }
 
 // Stryker と同じ数え方: (Killed + Timeout) / (CompileError・RuntimeError・Ignored を除いた全 mutant)
-export function tally(mutants) {
+export function tally(mutants: readonly Mutant[]): Tally {
   const counts = { detected: 0, undetected: 0 };
   for (const { status } of mutants) {
     if (DETECTED.has(status)) counts.detected++;
@@ -64,10 +81,13 @@ export function tally(mutants) {
   return { ...counts, score: valid === 0 ? 100 : (counts.detected / valid) * 100 };
 }
 
-export function mergeReports(reports, shardCount) {
+export function mergeReports(
+  reports: readonly MutationReport[],
+  shardCount: number,
+): MutationReport {
   if (reports.length !== shardCount)
     throw new Error(`expected ${shardCount} shard reports, got ${reports.length}`);
-  const files = {};
+  const files: Record<string, FileReport> = {};
   for (const report of reports) {
     for (const [name, file] of Object.entries(report.files)) {
       if (files[name]) throw new Error(`file reported by two shards: ${name}`);
@@ -78,32 +98,34 @@ export function mergeReports(reports, shardCount) {
   return { ...reports[0], files: sorted };
 }
 
-function listSrc() {
-  return readdirSync("src", { recursive: true })
+function listSrc(): string[] {
+  return readdirSync("src", { recursive: true, encoding: "utf8" })
     .filter((file) => file.endsWith(".ts"))
     .map((file) => `src/${file.split("\\").join("/")}`)
     .sort();
 }
 
-function readReports(dir) {
-  return readdirSync(dir, { recursive: true })
+function readReports(dir: string): MutationReport[] {
+  return readdirSync(dir, { recursive: true, encoding: "utf8" })
     .filter((file) => file.endsWith("mutation.json"))
     .sort()
-    .map((file) => JSON.parse(readFileSync(join(dir, file), "utf8")));
+    .map((file) => JSON.parse(readFileSync(join(dir, file), "utf8")) as MutationReport);
 }
 
-function main([command, arg]) {
+function main([command, arg]: readonly string[]): number {
   if (command === "files") {
     console.log(shardFiles(listSrc(), Number(arg)).join(","));
     return 0;
   }
-  if (command === "merge") {
+  if (command === "merge" && arg !== undefined) {
     const merged = mergeReports(readReports(arg), SHARDS.length);
     const missing = listSrc().filter((file) => !merged.files[file]);
     if (missing.length) throw new Error(`files missing from reports: ${missing.join(", ")}`);
     writeFileSync(join(arg, "mutation.json"), `${JSON.stringify(merged)}\n`);
-    const { thresholds } = JSON.parse(readFileSync("stryker.config.json", "utf8"));
-    const row = (label, { score, undetected }) =>
+    const { thresholds } = JSON.parse(readFileSync("stryker.config.json", "utf8")) as {
+      thresholds: { break: number };
+    };
+    const row = (label: string, { score, undetected }: Tally) =>
       `${score.toFixed(2).padStart(6)}  ${String(undetected).padStart(4)}  ${label}`;
     for (const [name, file] of Object.entries(merged.files))
       console.log(row(name, tally(file.mutants)));
@@ -117,8 +139,7 @@ function main([command, arg]) {
     }
     return 0;
   }
-  throw new Error("usage: node scripts/mutation-shards.mjs files <shard> | merge <dir>");
+  throw new Error("usage: node scripts/mutation-shards.ts files <shard> | merge <dir>");
 }
 
-if (process.argv[1]?.endsWith("mutation-shards.mjs"))
-  process.exitCode = main(process.argv.slice(2));
+if (process.argv[1]?.endsWith("mutation-shards.ts")) process.exitCode = main(process.argv.slice(2));

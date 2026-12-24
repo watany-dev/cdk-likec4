@@ -3,27 +3,31 @@ declare const constructPathBrand: unique symbol;
 export type ConstructPath = string & { readonly [constructPathBrand]: true };
 
 export function constructPath(value: string): ConstructPath {
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the only place that makes the brand
   return value as ConstructPath;
 }
 
 export type Json = null | boolean | number | string | Json[] | { readonly [key: string]: Json };
 export type JsonObject = { readonly [key: string]: Json };
 
+/** `JSON.parse`, typed as what it returns. Throws the SyntaxError of a text that is not JSON. */
+export function jsonOf(text: string): Json {
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- JSON.parse returns `any`, which is always a Json
+  return JSON.parse(text) as Json;
+}
+
 export function isJsonObject(value: Json | undefined): value is JsonObject {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 export interface Model {
-  readonly schemaVersion: 1;
-  readonly stages: readonly string[];
   readonly nodes: readonly Node[];
-  readonly edges: readonly Edge[];
 }
 
 export interface Node {
   readonly id: ConstructPath;
   readonly parent?: ConstructPath;
-  readonly level: "stage" | "stack" | "construct" | "resource";
+  readonly level: "stack" | "construct" | "resource";
   readonly fqn?: string;
   readonly cfnType?: string;
   readonly logicalId?: string;

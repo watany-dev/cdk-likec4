@@ -4,6 +4,7 @@ import type { Confidence } from "./config.js";
 import type { HideReason } from "./internal.js";
 import type { ConstructPath, Edge } from "./ir.js";
 import { maskAccountIds } from "./mask.js";
+import { must } from "./must.js";
 import { nearest } from "./nearest.js";
 import { attachRuleOf, PART_RULES } from "./registry.js";
 import type { ElementKind, Icon } from "./registry.js";
@@ -187,8 +188,7 @@ export function explain(index: ExplainIndex, args: readonly string[]): string[] 
     known.find((edge) => edge.from === pathOf(from) && edge.to === pathOf(to));
 
   const endText = (path: ConstructPath) =>
-    elementByPath.get(path)?.id ??
-    (index.modules.find((module) => module.path === path) as ExplainModule).id;
+    elementByPath.get(path)?.id ?? must(index.modules.find((module) => module.path === path)).id;
 
   const explainRelation = (from: End, to: End): string[] => {
     const edge = relationOf(from, to);
@@ -291,7 +291,7 @@ export function explain(index: ExplainIndex, args: readonly string[]): string[] 
     const { fate } = resource;
     switch (fate.drawn) {
       case "element": {
-        const element = elementByPath.get(fate.element) as ExplainElement;
+        const element = must(elementByPath.get(fate.element));
         return fate.attachedFrom === undefined
           ? [`  drawn in: ${element.id}, the element of the construct ${element.path} (INV-7)`]
           : [
@@ -309,7 +309,7 @@ export function explain(index: ExplainIndex, args: readonly string[]): string[] 
       case "hidden":
         return [`  hidden: ${hiddenText(fate.reason)}`];
       case "internal": {
-        const element = elementByPath.get(fate.element) as ExplainElement;
+        const element = must(elementByPath.get(fate.element));
         return [
           ...(fate.reason === undefined ? [] : [`  hidden: ${hiddenText(fate.reason)}`]),
           `  drawn in: ${element.id}, an internal element that only the internals view draws (INV-42)`,
@@ -348,15 +348,15 @@ export function explain(index: ExplainIndex, args: readonly string[]): string[] 
     ]);
   };
 
-  const pair = args.length === 1 ? RELATION.exec(args[0] as string) : null;
-  const [from, to] = pair === null ? args : [pair[1] as string, pair[2] as string];
-  if (to === undefined) return explainOne(from as string).map(maskAccountIds);
-  const ends = [from as string, to].map((query) => {
+  const pair = args.length === 1 ? RELATION.exec(must(args[0])) : null;
+  const [from, to] = pair === null ? args : [must(pair[1]), must(pair[2])];
+  if (to === undefined) return explainOne(must(from)).map(maskAccountIds);
+  const ends = [must(from), to].map((query) => {
     const end = findEnd(query);
     if (end === undefined) throw missing(query, "No element or module matches", endNames);
     return end;
   });
-  return explainRelation(ends[0] as End, ends[1] as End).map(maskAccountIds);
+  return explainRelation(must(ends[0]), must(ends[1])).map(maskAccountIds);
 }
 
 function hiddenText(reason: HideReason): string {

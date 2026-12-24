@@ -5,12 +5,17 @@
 ## 目的・構成
 
 CDK の cloud assembly（`cdk.out`）から LikeC4 DSL を生成し、インフラ変更と図を同じ PR で同期させる CLI。
-仕様は `docs/spec.md`、フェーズと完了条件は同ファイルの「ロードマップ」。現在は **P1（MVP）**。版番号はフェーズに結びつけない（npm の 0.1.0・0.2.0・0.2.1・0.2.2・0.2.3 はどれも P1 の途中）。
+仕様は `docs/spec.md`、フェーズと完了条件は同ファイルの「ロードマップ」。現在は **P1（MVP）**。版番号はフェーズに結びつけない（npm の 0.1.0・0.2.0・0.2.1・0.2.2・0.2.3・0.2.4 はどれも P1 の途中）。
 Node 24 / npm / strict TypeScript / Vite+。単一 npm パッケージで始め、分割は P3 で再検討する。
 
 - 図のモデル部分の正本は CDK（cloud assembly）。人が書くのはビュー・説明文・外部システムと利用者だけ。
 - 処理は Loader → Extractor → Inference → Mapper → Emitter の一方向。I/O は Loader と Emitter に限り、
   ほかは純粋関数にする。`src/core/`（I/O なし）と `src/cli/`（Loader・Emitter・CLI）に分ける。
+  `src/core/` では Node の組み込みモジュール（`node:` の有無とサブパスを問わない。`node:crypto` の `createHash` だけは許す）と
+  `cli/` の import、`globalThis`・`process`・`Date`・`performance`・`fetch`・`crypto`・`Math.random`・`console` を
+  `vite.config.ts` の lint の overrides が禁じる。
+- `src/` では型を狭める `as` も lint が禁じる。必ずある値（同じ一覧から作った Map の値など）は `src/core/must.ts` の `must()` で取り出し、
+  無ければ内部エラーで止める。入力しだいで無くなる値には使わず、`InputError` か分岐で扱う。
 - `fixtures/<name>/` はゴールデンテスト用サンプル CDK アプリで、`expected/model.c4` はその生成済み期待図。
   期待図は手編集せず `npm run golden:update` で再生成し、差分をレビューする。
 - `tests/` unit/PBT、`formal/` 独立 npm プロジェクト（tla-ts）、`web/` 最小説明ページ。
@@ -40,8 +45,8 @@ cd cdk-likec4
 npm ci
 npm run formal:install
 npm run check        # typecheck/lint/format/trace/unit+PBT/verify:fold/synth/validate/formal/build/build:cli
-npm run pack:smoke   # npm pack の tarball を別ディレクトリに入れて gen/check（check の synth の後）
-npm run perf         # 1,000リソース超の合成 assembly で gen を測り、中央値が5秒を超えたら失敗
+npm run pack:smoke   # npm pack の tarball を別ディレクトリに入れて型検査と gen/check（check の synth の後）
+npm run perf         # 1,000リソース超の合成 assembly で gen を測り、中央値が5秒を超えるか、3倍の大きさで4倍を超えて伸びたら失敗
 npm run diagram:export
 npm run diagram:png    # AWS アイコン付き PNG（初回は npx playwright install chromium）
 FC_RUNS=1000 FC_SEED=42 npm run test:pbt
@@ -68,15 +73,16 @@ CI は `docs/ci.md` を参照。ローカル成功と GitHub Actions 実行を�
 bin/cdk-likec4.ts             CLI の薄い入口
 lib/                          build:cli の出力 (npm に載せる CLI、コミットしない)
 tsconfig.build.json           build:cli 用。bin と src だけを lib/ に出力
-src/core/                     I/O なしの生成器 (assembly 解析、CDK 内部リソースの除去と internals ビュー用の要素、IR、extract、fold、付属物の畳み込み、スタック間参照（crossRegionReferences を含む）の解決、IAM・イベントソース・統合設定・プロパティ参照・SG 規則・Canary の環境変数・メトリクスフィルタ・CodePipeline のデプロイ先の推論、設定ファイルのデータの検査と ID・タイトル・説明文の決定、論理モデル・デプロイモデル・ビューの emit)
+src/core/                     I/O なしの生成器 (assembly 解析、親フォルダの下で cloud assembly とみなすディレクトリの判定、CDK 内部リソースの除去と internals ビュー用の要素、IR、extract、fold、付属物の畳み込み、スタック間参照（crossRegionReferences を含む）の解決、IAM・イベントソース・統合設定・プロパティ参照・SG 規則・Canary の環境変数・メトリクスフィルタ・CodePipeline のデプロイ先の推論、設定ファイルのデータの検査と ID・タイトル・説明文の決定、論理モデル・デプロイモデル・ビューの emit)
 src/index.ts                  パッケージの入口。設定ファイル用の defineConfig
-src/cli/                      Loader (cdk.out と設定ファイルの読み込み)、model.c4 の読み書き、LikeC4 ワークスペースの検証、gen と check コマンド
+src/cli/                      Loader (cdk.out と設定ファイルの読み込み、親フォルダの下の cloud assembly の探索)、model.c4 の読み書き、LikeC4 ワークスペースの検証、gen と check コマンド
 fixtures/<name>/app.ts        環境に依存しないサンプル CDK app (インラインコード、lookup なし)
 fixtures/<name>/expected/     生成済み期待図 model.c4 (1 fixture = 1 LikeC4 workspace)
 fixtures/fixtures.ts          fixture 一覧と in-process synth
 fixtures/cdk-app.ts           cdk.json 用の入口 (FIXTURE で選択、既定 artifact-store)
 tests/                        unit + ゴールデン + fast-check PBT
 scripts/                      IAM アクション表の再生成、INV trace、mutation の shard 分割と統合、fold の有界全探索、ゴールデン再生成、gen の性能計測、fixture ごとの LikeC4 validate/DOT、SVG/PNG export、npm pack の smoke test
+scripts/browser/              ブラウザで動くコードを含むスクリプト (DOM の型を使うので tsconfig を分ける)
 formal/                       別 npm/lock/tsconfig の tla-ts 仕様
 web/                          Vite+ の最小説明ページ
 docs/spec.md                  CLI の仕様とロードマップ
@@ -95,16 +101,17 @@ CLAUDE.md                     Claude Code 用。AGENTS.md の import と pstack 
 | `npm run dev`                                           | `vp dev`、説明ページの dev server                                                                                                               |
 | `npm run build` / `npm run preview`                     | `vp build` / `vp preview`、説明ページを dist に生成/表示                                                                                        |
 | `npm run build:cli`                                     | 公開用の CLI を `lib/` に出力（`tsc -p tsconfig.build.json`、前回の `lib/` は消す）                                                             |
-| `npm run pack:smoke`                                    | `npm pack` の tarball を repo 外の空アプリに入れ、`npx cdk-likec4 gen`/`check` を実行（先に `npm run synth`、npm registry から likec4 を取得）  |
+| `npm run pack:smoke`                                    | `npm pack` の tarball を repo 外の空アプリに入れ、設定の型検査と `gen`/`check`（`--root` も）を実行（先に `npm run synth`、要ネットワーク）     |
 | `npm run cli -- gen [--assembly <dir>] [--out <dir>]`   | `cdk-likec4 gen`。既定は `cdk.out` → `architecture/generated/model.c4`                                                                          |
 | `npm run cli -- check [--assembly <dir>] [--out <dir>]` | `cdk-likec4 check`。再生成して `model.c4` と比べ、一致したら `--out` の親を LikeC4 で検証する。差分かエラーがあれば終了コード 1（書き込まない） |
+| `npm run cli -- <gen\|check> --root <dir>`              | `<dir>` の下の cloud assembly をすべて見つけ、アプリのフォルダごとに `gen`・`check` を回す                                                      |
 | `npm run golden:update`                                 | 全 fixture を in-process synth し、CLI で `expected/model.c4` を再生成                                                                          |
-| `npm run perf`                                          | build:cli の後、1,000リソース超の合成アプリを synth し、`lib/` の CLI の `gen` を5回測る。中央値が5秒を超えたら終了コード 1（`-- <回数>`）      |
+| `npm run perf`                                          | build:cli の後、1,000リソース超の合成アプリと3倍の版を synth し、`gen` を5回ずつ測る。中央値が5秒超か、伸びが4倍超で終了コード 1（`-- <回数>`） |
 | `npm run iam-actions:update`                            | AWS の Service Authorization Reference から `src/core/iam-actions.ts`（リソースタイプのない IAM アクションと ARN 形式）を再生成。要ネットワーク |
 | `npm run typecheck`                                     | strict tsc、生成器/fixture/test/web/config                                                                                                      |
 | `npm run lint`                                          | `vp lint`、Oxlint + type-aware/typecheck                                                                                                        |
 | `npm run format` / `npm run format:check`               | Oxfmt の書き込み / チェック                                                                                                                     |
-| `npm run trace`                                         | docs の INV と PBT テスト名の対応                                                                                                               |
+| `npm run trace`                                         | docs の INV の番号（重複・抜け）と PBT テスト名の対応                                                                                           |
 | `npm run verify:fold`                                   | fold の有界全探索 (5ノードまでの全 construct ツリーで INV-7/INV-10/INV-26) + negative control                                                   |
 | `npm test`                                              | unit + ゴールデン + PBT + coverage (src 全体95%以上)                                                                                            |
 | `npm run test:watch` / `npm run test:pbt`               | watch / PBT のみ                                                                                                                                |
@@ -129,11 +136,12 @@ formal だけを独立で回すときは `cd formal && npm ci && npm test`。
 VPC への配置か、同じファイルの `OPEN` に理由つきで載っているかを検査します。`OPEN` はまだ決めていない参照の一覧で、
 どの fixture も使わなくなった行はテストが落とします。生成器の PBT は、JSON のキー順・リソース順を入れ替えても出力が変わらないこと、
 補助型でないリソースがちょうど1つの葉要素に入ること、ID 衝突がエラーになること、関係がすべて根拠と確度を持ち
-IAM の関係は principal → 対象、イベントソースの関係はイベントを出す側 → 受け取る側を向き、受け取る側がポーリングに使うだけの IAM 許可が逆向きの関係にならないこと、GuardDuty・Security Hub を `source` に書いた既定のバスのルールへの関係が、スタックにイベントを出す型の要素がちょうど1つのときだけ確度 medium で出ること、統合設定の関係は振り分ける側 → 振り分け先を向くこと、プロパティ参照の関係は表に載ったプロパティからだけ作られること、
+IAM の関係は principal → 対象、イベントソースの関係はイベントを出す側 → 受け取る側を向き、受け取る側がポーリングに使うだけの IAM 許可が逆向きの関係にならないこと、GuardDuty・Security Hub を `source` に書いた、自分の account・region の既定のバスのルールへの関係が、スタックにイベントを出す型の要素がちょうど1つのときだけ確度 medium で出ること、統合設定の関係は振り分ける側 → 振り分け先を向くこと、プロパティ参照の関係は表に載ったプロパティからだけ作られること、
 スタックが2つ以上なら要素が自分のスタックの module にだけ入り、import（crossRegionReferences の読む側の属性も、SSM パラメータのパスを名前とする import として）がちょうど1つの export の要素にだけ解決されること、
 スタックごとのビューの `group` の枠が construct path どおりで、枠を除いた出力と要素の ID・箱・矢印が同じになること、Stage ごとのスタックが Stage なしの和集合と同じ図になり、NestedStack が普通の construct と同じ図になる（Parameters・Outputs 経由の参照も直接参照と同じ関係になる）こと、API・AppSync の部品を親の construct の外に置いても中に置いたのと同じ図になること、Service Catalog の製品が読む ProductStack の今のテンプレートが普通の construct と同じ図になり、ほかのバージョン（古いスナップショット、URL）がちょうど1件ずつ警告になること、CodePipeline のデプロイアクションの関係がテンプレートを指されたスタックの論理 module にだけ1本ずつ出て、ほかの出力と警告を変えないこと、CDK が足すハンドラと吸収されないカスタムリソースが kind `internal` の要素として `internals` ビューにだけ出て、それを除いた出力がハンドラのない assembly と同じこと、Stage ごと（Stage の外は `default`）のデプロイモデルの `cfnStack` がその Stage のスタックの要素をちょうど `instanceOf` し、manifest がリージョンを書くときだけ `region` ノードの下に入り、デプロイモデルを除いた出力を変えないことを検査します。artifact-store の PBT は、生成した project/stage ごとに synth し、
 タグ、S3 の保護設定、SSM 名、CloudFormation Ref と生成図の関係を検査します。
 設定ファイルの PBT は、`rename` が ID だけを変え、`title`・`describe` が指した module と要素のタイトルと説明文の行だけを変え、`relations.minConfidence` が確度の低い関係だけを外し、設定のキーの順序と設定項目のない設定が出力を変えないことを検査します。
+`--root` の PBT は、fixture と、数えてはいけないもの（`node_modules` の中の assembly など）を任意のフォルダの木に置き、各アプリの `model.c4` と出力の行が単体実行と同じで、ほかに何も書かないことを検査します。
 fold の性質（INV-7 と、主リソースを持つ construct を分割しない INV-10、`custom_resources.Provider` を分割しない INV-26）は、5ノードまでの construct ツリーとリソース配置の
 全通り（777,105 通り、Provider の有無で2回）でも `npm run verify:fold` が実際の `extract`/`fold` を通して検査し、fold を壊した変種で反例が出ることも確かめます。
 INV 番号は再利用しません。[不変条件](docs/invariants.md)を参照してください。

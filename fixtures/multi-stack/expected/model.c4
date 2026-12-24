@@ -236,7 +236,9 @@ views {
     include
       default,
       default.api,
+      default.api.*,
       default.data,
+      default.data.*,
       default.**
     exclude * where kind is alarm
   }

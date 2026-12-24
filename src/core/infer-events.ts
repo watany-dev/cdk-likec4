@@ -1,10 +1,13 @@
 import type { Template } from "./assembly.js";
+import { literalText } from "./cfn-values.js";
 import { compare } from "./compare.js";
 import type { ResolvedTemplate } from "./cross-stack.js";
 import { at, inferFromEnds, quiet, self, valuesAt } from "./infer-ends.js";
 import type { Ends } from "./infer-ends.js";
 import { placed } from "./infer-metrics.js";
 import type { ConstructPath, Edge, Json, InferResult } from "./ir.js";
+import { isInPlace, parseArn } from "./names.js";
+import type { Place } from "./names.js";
 
 const ADDRESS_PROTOCOLS: readonly (Json | undefined)[] = [
   "email",
@@ -66,11 +69,34 @@ const EMITTER_TYPES_BY_SOURCE: Readonly<Record<string, readonly string[]>> = {
 /** The `detail-type` of the events that CloudTrail, not the resource, sends for API calls. */
 const CLOUDTRAIL_API_CALL = "AWS API Call via CloudTrail";
 
-export function inferEventPatterns(stack: readonly ResolvedTemplate[]): InferResult {
+/**
+ * Whether a rule is on the default bus of its own stack's account and region. `EventBusName` takes
+ * a name or an ARN; absent, the rule is on that bus. Every account and region has a `default` bus.
+ */
+function onOwnDefaultBus(name: Json | undefined, place: Place): boolean {
+  if (name === undefined || literalText(name) === "default") return true;
+  const arn = parseArn(name);
+  return (
+    arn !== undefined &&
+    arn.service === "events" &&
+    arn.resource === "event-bus/default" &&
+    isInPlace(arn, place)
+  );
+}
+
+interface PlacedTemplate extends ResolvedTemplate {
+  readonly place: Place;
+}
+
+export function inferEventPatterns(stack: readonly PlacedTemplate[]): InferResult {
   const edges = new Map<string, Edge>();
-  for (const { resource: rule, element: to } of placed(stack, "AWS::Events::Rule")) {
-    // AWS services send their events only to the default bus.
-    if ((rule.properties.EventBusName ?? "default") !== "default") continue;
+  // AWS services send their events only to the default bus of the account and region they are in.
+  const rules = stack.flatMap((each) =>
+    placed([each], "AWS::Events::Rule").filter(({ resource }) =>
+      onOwnDefaultBus(resource.properties.EventBusName, each.place),
+    ),
+  );
+  for (const { resource: rule, element: to } of rules) {
     const detailTypes = valuesAt(rule, "EventPattern.detail-type");
     if (detailTypes.length > 0 && detailTypes.every((each) => each === CLOUDTRAIL_API_CALL))
       continue;

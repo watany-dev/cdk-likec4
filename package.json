@@ -1,6 +1,6 @@
 {
   "name": "cdk-likec4",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "Generate LikeC4 diagrams from AWS CDK cloud assemblies",
   "keywords": [
     "architecture",
@@ -42,9 +42,9 @@
     "build:cli": "node -e \"fs.rmSync('lib',{recursive:true,force:true})\" && tsc -p tsconfig.build.json",
     "preview": "vp preview",
     "prepack": "npm run build:cli",
-    "pack:smoke": "node scripts/pack-smoke.mjs",
+    "pack:smoke": "tsx scripts/pack-smoke.ts",
     "cli": "tsx bin/cdk-likec4.ts",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p scripts/browser",
     "lint": "vp lint --deny-warnings",
     "format": "vp fmt",
     "format:check": "vp fmt --check",
@@ -52,18 +52,18 @@
     "test:watch": "vp test watch",
     "test:pbt": "vp test run pbt",
     "synth": "cdk synth --no-lookups --quiet",
-    "diagram:validate": "node scripts/fixture-diagrams.mjs validate",
-    "diagram:export": "node scripts/fixture-diagrams.mjs dot && node scripts/export-svg.mjs",
-    "diagram:png": "node scripts/export-png.mjs",
+    "diagram:validate": "tsx scripts/fixture-diagrams.ts validate",
+    "diagram:export": "tsx scripts/fixture-diagrams.ts dot && tsx scripts/export-svg.ts",
+    "diagram:png": "tsx scripts/browser/export-png.ts",
     "formal:install": "npm --prefix formal ci",
     "formal:check": "npm --prefix formal test",
-    "trace": "node scripts/check-invariants.mjs",
+    "trace": "tsx scripts/check-invariants.ts",
     "verify:fold": "tsx scripts/verify-fold.ts",
     "mutation": "stryker run",
     "check": "npm run typecheck && npm run lint && npm run format:check && npm run trace && npm test && npm run verify:fold && npm run synth && npm run diagram:validate && npm run formal:check && npm run build && npm run build:cli",
     "golden:update": "tsx scripts/update-goldens.ts",
     "perf": "npm run build:cli && tsx scripts/perf.ts",
-    "iam-actions:update": "node scripts/update-iam-actions.mjs"
+    "iam-actions:update": "tsx scripts/update-iam-actions.ts"
   },
   "devDependencies": {
     "@stryker-mutator/core": "10.1.1",

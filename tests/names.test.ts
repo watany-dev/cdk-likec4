@@ -557,4 +557,48 @@ describe("references by name", () => {
       expect.objectContaining({ from: "alarm", to: "logs", confidence: "high" }),
     ]);
   });
+
+  it("resolves an SSM parameter of another stack by ARN, whether or not its name starts with /", () => {
+    const param = (name: string) => ({
+      type: "AWS::SSM::Parameter",
+      path: "Config/Resource",
+      properties: { Type: "String", Name: name, Value: "{}" },
+    });
+    const readParam = (name: string, resource: string) =>
+      run({
+        Main: { environment: HERE, resources: { Config: param(name) } },
+        Agent: {
+          environment: EAST,
+          resources: policy(
+            `arn:aws:ssm:ap-northeast-1:123456789012:${resource}`,
+            "ssm:GetParameter",
+          ),
+        },
+      });
+    for (const [name, resource] of [
+      ["/app/runtime-config", "parameter/app/runtime-config"],
+      ["runtime-config", "parameter/runtime-config"],
+    ] as const) {
+      const { model, warnings } = readParam(name, resource);
+      expect(relations(model)).toEqual([
+        {
+          from: "agent.fn",
+          kind: "read",
+          to: "main.config",
+          confidence: "medium",
+          evidence: ["Policy: ssm:GetParameter", `Config: AWS::SSM::Parameter Name ${name}`],
+        },
+      ]);
+      expect(notInStack(warnings)).toEqual([]);
+    }
+    for (const [name, resource] of [
+      ["/app/runtime-config", "parameter//app/runtime-config"],
+      ["/app/runtime-config", "parameter/app/runtime"],
+      ["runtime-config", "parameter/other-config"],
+    ] as const) {
+      const { model, warnings } = readParam(name, resource);
+      expect(relations(model)).toEqual([]);
+      expect(notInStack(warnings)).toHaveLength(1);
+    }
+  });
 });

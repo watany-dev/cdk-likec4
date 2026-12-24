@@ -1,9 +1,13 @@
 import type { StackTemplate, Template } from "./assembly.js";
 import type { Element, Folded } from "./fold.js";
 import { importKey, outputKey, referencedIds } from "./cfn-values.js";
+import { exportLookup } from "./cross-stack.js";
+import type { StagedTemplate } from "./cross-stack.js";
+import type { Internals } from "./internals.js";
 import { isJsonObject } from "./ir.js";
 import { constructPath } from "./ir.js";
 import type { ConstructPath, Edge, Json } from "./ir.js";
+import { must } from "./must.js";
 import { attachRuleOf, isAuxiliary, matches, TRAFFIC_SWAPS } from "./registry.js";
 import type { AttachRule } from "./registry.js";
 
@@ -79,8 +83,8 @@ function linkedPaths(templates: readonly TemplatePaths[]): Map<string, Construct
     };
     templates.forEach(({ template, parent }, i) => {
       if (parent === undefined) return;
-      const theirs = linked[index.get(parent.file) as number] as Map<string, ConstructPath>;
-      const mine = linked[i] as Map<string, ConstructPath>;
+      const theirs = must(linked[must(index.get(parent.file))]);
+      const mine = must(linked[i]);
       for (const [name, value] of Object.entries(parent.parameters))
         add(mine, name, onlyPath(value, theirs));
       for (const [name, value] of template.outputs)
@@ -98,34 +102,34 @@ const resourceKey = (file: string | undefined, logicalId: string) =>
 /**
  * The resources, by `resourceKey`, that another stack names through `Fn::ImportValue` in a
  * `TRAFFIC_SWAPS` setting or in a property a `soleOwner` rule counts. `attach` sees one stack, so
- * it would miss that owner and fold the resource into the one in its own stack.
+ * it would miss that owner and fold the resource into the one in its own stack. An import names
+ * the resources of the one export it resolves to by INV-16 and INV-21, and an import that resolves
+ * to none names nothing.
  */
-export function sharedAcrossStacks(
-  templates: readonly { readonly file?: string; readonly template: Template }[],
-): Set<string> {
-  const exported = new Map<string, string[]>();
-  for (const { file, template } of templates)
-    for (const [name, value] of template.exports)
-      for (const id of referencedIds(value))
-        exported.set(importKey(name), [
-          ...(exported.get(importKey(name)) ?? []),
-          resourceKey(file, id),
-        ]);
+export function sharedAcrossStacks(templates: readonly StagedTemplate[]): Set<string> {
+  const lookup = exportLookup(templates);
   const typeOf = new Map(
     templates.flatMap(({ file, template }) =>
       template.resources.map(({ logicalId, type }) => [resourceKey(file, logicalId), type]),
     ),
   );
   const shared = new Set<string>();
-  for (const { template } of templates)
+  for (const { stage, template } of templates) {
+    const exported = (id: string) => {
+      const found = id.startsWith(importKey(""))
+        ? lookup(stage, id.slice(importKey("").length))
+        : undefined;
+      return found === undefined
+        ? []
+        : referencedIds(found.value).map((each) => resourceKey(found.file, each));
+    };
     for (const resource of template.resources) {
       for (const value of TRAFFIC_SWAPS[resource.type]?.(resource.properties) ?? [])
-        for (const target of referencedIds(value).flatMap((id) => exported.get(id) ?? []))
-          shared.add(target);
+        for (const target of referencedIds(value).flatMap(exported)) shared.add(target);
       const found: Reference[] = [];
       keyedIds(resource.properties, "", found, resource.logicalId);
       for (const { key, to } of found)
-        for (const target of exported.get(to) ?? []) {
+        for (const target of exported(to)) {
           const rule = attachRuleOf(typeOf.get(target) ?? "");
           if (
             rule?.soleOwner === true &&
@@ -135,6 +139,7 @@ export function sharedAcrossStacks(
             shared.add(target);
         }
     }
+  }
   return shared;
 }
 
@@ -159,7 +164,7 @@ export function attach(
   const linked = linkedPaths(templates);
   const sharedPaths = new Set(
     templates.flatMap(({ file, template }, i) => {
-      const paths = linked[i] as Map<string, ConstructPath>;
+      const paths = must(linked[i]);
       return template.resources.flatMap(({ logicalId, type, properties }) => [
         ...(shared.has(resourceKey(file, logicalId)) ? [paths.get(logicalId)] : []),
         ...(TRAFFIC_SWAPS[type]?.(properties) ?? [])
@@ -172,7 +177,7 @@ export function attach(
     [...sharedPaths].some((path) => path !== undefined && elementOf.get(path) === accessory.path);
   const references: (Reference & { readonly fromType: string; readonly evidence: string })[] = [];
   for (const [i, { template }] of templates.entries()) {
-    const paths = linked[i] as Map<string, ConstructPath>;
+    const paths = must(linked[i]);
     for (const resource of template.resources) {
       const found: Reference[] = [];
       keyedIds(resource.properties, "", found, resource.logicalId);
@@ -190,9 +195,10 @@ export function attach(
     }
   }
 
-  const byPath = new Map(folded.elements.map((element) => [element.path, element]));
-  const elementAt = (path: string) =>
-    byPath.get(elementOf.get(path as ConstructPath) as ConstructPath);
+  const byPath = new Map<ConstructPath | undefined, Element>(
+    folded.elements.map((element) => [element.path, element]),
+  );
+  const elementAt = (path: string) => byPath.get(elementOf.get(constructPath(path)));
   type Placed = (typeof references)[number] & {
     readonly user: Element | undefined;
     readonly target: Element | undefined;
@@ -226,16 +232,16 @@ export function attach(
       !accessory.cfnTypes.every((type) => isAuxiliary(type) || foldsOnlyWith.includes(type))
     )
       continue;
-    const users = new Set<Element | undefined>();
+    const users = new Set<Element>();
     const evidence: EvidenceByUser = new Map();
     for (const { key, fromType, user, evidence: source } of into.get(accessory) ?? [])
       if (
+        user !== undefined &&
         rule.incoming?.includes(key) &&
         (rule.incomingFrom?.some((pattern) => matches(pattern, fromType)) ?? true)
       ) {
         users.add(user);
-        if (user !== undefined)
-          evidence.set(user.path, (evidence.get(user.path) ?? new Set()).add(source));
+        evidence.set(user.path, (evidence.get(user.path) ?? new Set()).add(source));
       }
     const targets: EvidenceByUser = new Map();
     for (const { key, target, evidence: source } of outOf.get(accessory) ?? [])
@@ -243,13 +249,12 @@ export function attach(
         users.add(target);
         targets.set(target.path, (targets.get(target.path) ?? new Set()).add(source));
       }
-    users.delete(undefined);
     users.delete(accessory);
     accessories.push({
       path: accessory.path,
       rule,
       stays: kept.has(accessory.path) || (rule.soleOwner === true && stays(accessory)),
-      users: [...users].map((user) => (user as Element).path),
+      users: [...users].map((user) => user.path),
       evidence,
       targets,
     });
@@ -264,7 +269,7 @@ export function attach(
     for (const { path, rule, stays, users } of accessories) {
       const [owner, ...others] = new Set(users.map((user) => settled.get(user) ?? user));
       if (!stays && others.length === 0 && owner !== undefined && owner !== path)
-        if (ownsFor(rule, byPath.get(owner) as Element)) chosen.set(path, owner);
+        if (ownsFor(rule, must(byPath.get(owner)))) chosen.set(path, owner);
     }
     ownerOf = new Map([...chosen].filter(([, owner]) => !chosen.has(owner)));
     changed = JSON.stringify([...ownerOf]) !== JSON.stringify([...settled]);
@@ -326,18 +331,20 @@ export interface StageStack {
  * when every stack that has it folds it into the same element, and otherwise stays in each.
  * Keeping one accessory can change where others fold, so this keeps every accessory that disagrees
  * until all agree, then lets each one fold again where the rest still agree without it (an SG that
- * disagrees only because its launch template does).
+ * disagrees only because its launch template does). `internalsOf` gives CDK's internals that a stack
+ * draws besides its folded elements, which stay at their own path; each stack comes back with those
+ * of the fold it ends up with.
  */
 export function attachAcrossStages<S extends StageStack>(
   stacks: readonly S[],
-  shared: ReadonlySet<string> = new Set(),
-): (S & { readonly attached: Attached })[] {
+  shared: ReadonlySet<string>,
+  internalsOf: (stack: S, folded: Folded) => Internals,
+): (S & { readonly attached: Attached; readonly internals: Internals })[] {
   const keyOf = (logicalModule: ConstructPath, path: ConstructPath) =>
     JSON.stringify([logicalModule, path]);
   const run = (kept: ReadonlySet<string>) => {
-    const attached = stacks.map((stack) => ({
-      ...stack,
-      attached: attach(
+    const attached = stacks.map((stack) => {
+      const each = attach(
         stack.folded,
         stack.templates,
         shared,
@@ -346,14 +353,19 @@ export function attachAcrossStages<S extends StageStack>(
             .map(({ path }) => path)
             .filter((path) => kept.has(keyOf(stack.logicalModule, path))),
         ),
-      ),
-    }));
+      );
+      return { ...stack, attached: each, internals: internalsOf(stack, each.folded) };
+    });
     const fates = new Map<string, Set<ConstructPath>>();
-    for (const { logicalModule, folded, attached: each } of attached)
-      for (const { path } of folded.elements) {
-        const key = keyOf(logicalModule, path);
-        fates.set(key, (fates.get(key) ?? new Set()).add(each.foldedInto.get(path) ?? path));
-      }
+    const fate = (logicalModule: ConstructPath, path: ConstructPath, into: ConstructPath) => {
+      const key = keyOf(logicalModule, path);
+      fates.set(key, (fates.get(key) ?? new Set()).add(into));
+    };
+    for (const { logicalModule, folded, attached: each, internals } of attached) {
+      for (const { path } of folded.elements)
+        fate(logicalModule, path, each.foldedInto.get(path) ?? path);
+      for (const { path } of internals.elements) fate(logicalModule, path, path);
+    }
     const disagree = [...fates].flatMap(([key, seen]) => (seen.size > 1 ? [key] : []));
     return { attached, disagree };
   };

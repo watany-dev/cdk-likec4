@@ -236,6 +236,7 @@ views {
     include
       default,
       default.auditDetection,
+      default.auditDetection.*,
       default.**
     exclude * where kind is alarm
   }

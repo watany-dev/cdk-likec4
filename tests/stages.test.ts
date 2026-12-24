@@ -946,6 +946,30 @@ describe("accessories whose Stages disagree (INV-50)", () => {
     expect(model).toContain("    sgQueue = queue 'SG' {");
   });
 
+  it("stops on an accessory that one Stage folds where another draws a custom resource of CDK's internals at its path (issue #143)", () => {
+    const app = (sg: string): TestStack => ({
+      resources: {
+        Sg: { type: sg, path: "Sg/Resource" },
+        A: {
+          type: "AWS::EC2::Instance",
+          path: "A/Resource",
+          properties: { SecurityGroupIds: [{ "Fn::GetAtt": ["Sg", "GroupId"] }] },
+        },
+      },
+    });
+    const input = stagedAssembly({
+      "": { App: app("Custom::Thing") },
+      Dev: { App: app("AWS::EC2::SecurityGroup") },
+    });
+    expect(
+      generate(stagedAssembly({ Dev: { App: app("AWS::EC2::SecurityGroup") } })).model,
+    ).toContain("        cfnTypes 'AWS::EC2::Instance, AWS::EC2::SecurityGroup'");
+    expect(() => generate(input)).toThrow(InputError);
+    expect(() => generate(input)).toThrow(
+      /^Constructs App\/Sg and Dev\/App\/Sg are one element of the logical model, but their primary resources give different kinds or icons\./,
+    );
+  });
+
   it("draws Stages that agree as the Stage-less assembly, folding the target group into its load balancer", () => {
     const staged = generate(
       stagedAssembly({

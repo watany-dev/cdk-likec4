@@ -1,5 +1,6 @@
 import { isJsonObject } from "./ir.js";
 import type { Json } from "./ir.js";
+import { must } from "./must.js";
 
 /**
  * Reference to an export by name: `{"Fn::ImportValue": name}`, or a `crossRegionReferences` reader
@@ -43,8 +44,8 @@ export function subParts(sub: Json): { placeholders: string[]; variables: Json |
   const matches = typeof text === "string" ? [...text.matchAll(/\$\{([^!}][^}]*)/g)] : [];
   return {
     placeholders: matches
-      .map((match) => match[1] as string)
-      .filter((name) => !local.has(name.split(".")[0] as string)),
+      .map((match) => must(match[1]))
+      .filter((name) => !local.has(must(name.split(".")[0]))),
     variables,
   };
 }
@@ -87,9 +88,9 @@ export function literalText(
 ): string | undefined {
   if (typeof value === "string") return value;
   if (!isJsonObject(value)) return undefined;
-  const entries = Object.entries(value);
-  if (entries.length !== 1) return undefined;
-  const [[key, inner]] = entries as [[string, Json]];
+  const [entry, ...others] = Object.entries(value);
+  if (entry === undefined || others.length > 0) return undefined;
+  const [key, inner] = entry;
   if (key === "Ref")
     return typeof inner === "string" && inner.startsWith("AWS::") ? pseudo(inner) : undefined;
   if (key === "Fn::Sub")

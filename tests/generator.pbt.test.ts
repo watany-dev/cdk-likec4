@@ -539,17 +539,35 @@ describe("generator invariants", () => {
   const patternRuleArb = fc.record({
     sources: fc.subarray<Json>([...Object.keys(EMITTER_TYPES), "aws.health", { prefix: "aws." }]),
     oneString: fc.boolean(),
-    bus: fc.constantFrom(undefined, "default", "audit"),
+    bus: fc.oneof(
+      fc.constantFrom(undefined, "default", "audit"),
+      fc.record({
+        region: fc.constantFrom("${AWS::Region}", "us-east-1", "eu-west-1"),
+        account: fc.constantFrom("${AWS::AccountId}", "123456789012", "999999999999"),
+      }),
+    ),
     detailTypes: fc.subarray(["GuardDuty Finding", CLOUDTRAIL_API_CALL]),
     slot: fc.option(fc.nat(2), { nil: undefined }),
   });
 
-  it("INV-55: a rule on the default bus whose EventPattern.source names GuardDuty or Security Hub starts at the stack's one element of that service's type, with trigger, medium confidence, evidence and no warning", () => {
+  const busName = (bus: string | { region: string; account: string }): Json =>
+    typeof bus === "string"
+      ? bus
+      : {
+          "Fn::Sub": `arn:\${AWS::Partition}:events:${bus.region}:${bus.account}:event-bus/default`,
+        };
+  const placeArb = fc.record({
+    region: fc.constantFrom(undefined, "us-east-1"),
+    account: fc.constantFrom(undefined, "123456789012"),
+  });
+
+  it("INV-55: a rule on the default bus of the stack's own account and region whose EventPattern.source names GuardDuty or Security Hub starts at the stack's one element of that service's type, with trigger, medium confidence, evidence and no warning", () => {
     fc.assert(
       fc.property(
         fc.array(emitterArb, { maxLength: 3 }),
         fc.array(patternRuleArb, { minLength: 1, maxLength: 3 }),
-        (emitters, rules) => {
+        placeArb,
+        (emitters, rules, place) => {
           const resources: Record<string, TestResource> = {};
           const primaryTaken = new Set<number>();
           emitters.forEach(({ source, slot }, i) => {
@@ -572,7 +590,7 @@ describe("generator invariants", () => {
                     rule.oneString && rule.sources.length === 1 ? (only as Json) : rule.sources,
                   ...(rule.detailTypes.length > 0 ? { "detail-type": rule.detailTypes } : {}),
                 },
-                ...(rule.bus === undefined ? {} : { EventBusName: rule.bus }),
+                ...(rule.bus === undefined ? {} : { EventBusName: busName(rule.bus) }),
               },
             };
             const to =
@@ -582,6 +600,14 @@ describe("generator invariants", () => {
                   ? `E${rule.slot}`
                   : `E${rule.slot}/${id}`;
             if (rule.bus === "audit") return;
+            if (
+              typeof rule.bus === "object" &&
+              !(
+                ["${AWS::Region}", place.region].includes(rule.bus.region) &&
+                ["${AWS::AccountId}", place.account].includes(rule.bus.account)
+              )
+            )
+              return;
             if (
               rule.detailTypes.length > 0 &&
               rule.detailTypes.every((t) => t === CLOUDTRAIL_API_CALL)
@@ -610,7 +636,13 @@ describe("generator invariants", () => {
           const input = assembly(resources);
           const { template, absorbedBy } = foldOnly(input);
           const { edges, warnings } = inferEventPatterns([
-            { file: "S.template.json", template, refs: absorbedBy, hidden: new Set() },
+            {
+              file: "S.template.json",
+              template,
+              refs: absorbedBy,
+              hidden: new Set(),
+              place: { deployGroup: "S", ...place },
+            },
           ]);
           expect(new Map(edges.map((e) => [`${e.from}->${e.to}`, [...e.evidence]]))).toEqual(
             expected,
@@ -3061,9 +3093,12 @@ describe("generator invariants", () => {
       users: fc.integer({ min: 0, max: 3 }),
       swap: fc.constantFrom("none" as const, "codedeploy" as const, "ecs" as const),
       elsewhere: fc.boolean(),
+      // Another stack U exports the same name: beside S (INV-16, the import names nothing) or
+      // outside the Stage of S and T (INV-21, the import still names S's export).
+      rival: fc.constantFrom("none" as const, "beside" as const, "outside" as const),
     });
     fc.assert(
-      fc.property(specArb, ({ family, users, swap, elsewhere }) => {
+      fc.property(specArb, ({ family, users, swap, elsewhere, rival }) => {
         const draw = (inside: boolean) => {
           const resources: Record<string, TestResource> = {
             Group: { type: family.accessory, path: inside ? "A/Group/Resource" : "Group/Resource" },
@@ -3071,21 +3106,31 @@ describe("generator invariants", () => {
           };
           for (const name of ["A", "B", "C"].slice(0, users))
             Object.assign(resources, family.user(name, ref("Group")));
+          const exportGroup = { Group: { Value: ref("Group"), Export: { Name: "S:Group" } } };
+          const stacks: Record<string, TestStack> = {
+            S: { resources, outputs: exportGroup },
+            T: {
+              resources: elsewhere ? family.user("D", { "Fn::ImportValue": "S:Group" }) : {},
+            },
+          };
+          const u: TestStack = {
+            resources: { Group: { type: family.accessory, path: "Group/Resource" } },
+            outputs: exportGroup,
+          };
           return generate(
-            multiStackAssembly({
-              S: {
-                resources,
-                outputs: { Group: { Value: ref("Group"), Export: { Name: "S:Group" } } },
-              },
-              T: {
-                resources: elsewhere ? family.user("D", { "Fn::ImportValue": "S:Group" }) : {},
-              },
-            }),
+            stagedAssembly(
+              rival === "none"
+                ? { "": stacks }
+                : rival === "beside"
+                  ? { "": { ...stacks, U: u } }
+                  : { P: stacks, "": { U: u } },
+            ),
           );
         };
         const swapped = swap !== "none" && family.accessory.includes("TargetGroup");
+        const imported = elsewhere && rival !== "beside";
         const beside = draw(false);
-        if (users === 1 && !swapped && !elsewhere) expect(beside).toEqual(draw(true));
+        if (users === 1 && !swapped && !imported) expect(beside).toEqual(draw(true));
         else expect(beside.model).toContain("cdkPath 'S/Group'");
       }),
     );

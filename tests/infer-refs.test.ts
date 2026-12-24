@@ -901,3 +901,151 @@ describe("references from #110", () => {
     expect(model).not.toMatch(/svc = |-\[hosts\]->/);
   });
 });
+
+describe("references from #235", () => {
+  const pool: TestResource = { type: "AWS::Cognito::UserPool", path: "Pool/Resource" };
+
+  it("points a Bedrock agent at each Lambda function its action groups invoke", () => {
+    const { edges, warnings } = infer({
+      Search: { type: "AWS::Lambda::Function", path: "Search/Resource" },
+      Fetch: { type: "AWS::Lambda::Function", path: "Fetch/Resource" },
+      Agent: {
+        type: "AWS::Bedrock::Agent",
+        path: "Agent/Resource",
+        properties: {
+          ActionGroups: [
+            { ActionGroupName: "search", ActionGroupExecutor: { Lambda: arn("Search") } },
+            { ActionGroupName: "fetch", ActionGroupExecutor: { Lambda: arn("Fetch") } },
+            { ActionGroupName: "ask", ActionGroupExecutor: { CustomControl: "RETURN_CONTROL" } },
+          ],
+        },
+      },
+      Outside: {
+        type: "AWS::Bedrock::Agent",
+        path: "Outside/Resource",
+        properties: {
+          ActionGroups: [
+            {
+              ActionGroupExecutor: {
+                Lambda: "arn:aws:lambda:us-east-1:111111111111:function:shared",
+              },
+            },
+          ],
+        },
+      },
+    });
+    expect(edges).toEqual([
+      ref("invoke", "Agent", "Search", "Agent: AWS::Bedrock::Agent"),
+      ref("invoke", "Agent", "Fetch", "Agent: AWS::Bedrock::Agent"),
+    ]);
+    expect(warnings).toEqual([
+      "Reference Outside (AWS::Bedrock::Agent): ActionGroups.ActionGroupExecutor.Lambda is not in this stack; no relation inferred.",
+    ]);
+  });
+
+  it("points a Bedrock agent at the Lambda functions that orchestrate it and parse its output", () => {
+    const { edges, warnings } = infer({
+      Search: { type: "AWS::Lambda::Function", path: "Search/Resource" },
+      Orchestrate: { type: "AWS::Lambda::Function", path: "Orchestrate/Resource" },
+      Parse: { type: "AWS::Lambda::Function", path: "Parse/Resource" },
+      Agent: {
+        type: "AWS::Bedrock::Agent",
+        path: "Agent/Resource",
+        properties: {
+          OrchestrationType: "CUSTOM_ORCHESTRATION",
+          CustomOrchestration: { Executor: { Lambda: arn("Orchestrate") } },
+          PromptOverrideConfiguration: {
+            OverrideLambda: arn("Parse"),
+            PromptConfigurations: [{ PromptType: "ORCHESTRATION", ParserMode: "OVERRIDDEN" }],
+          },
+        },
+      },
+      Outside: {
+        type: "AWS::Bedrock::Agent",
+        path: "Outside/Resource",
+        properties: {
+          ActionGroups: [{ ActionGroupExecutor: { Lambda: arn("Search") } }],
+          CustomOrchestration: {
+            Executor: { Lambda: "arn:aws:lambda:us-east-1:111111111111:function:orchestrate" },
+          },
+          PromptOverrideConfiguration: {
+            OverrideLambda: "arn:aws:lambda:us-east-1:111111111111:function:parse",
+            PromptConfigurations: [],
+          },
+        },
+      },
+    });
+    expect(edges).toEqual([
+      ref("invoke", "Agent", "Orchestrate", "Agent: AWS::Bedrock::Agent"),
+      ref("invoke", "Agent", "Parse", "Agent: AWS::Bedrock::Agent"),
+      ref("invoke", "Outside", "Search", "Outside: AWS::Bedrock::Agent"),
+    ]);
+    expect(warnings).toEqual([
+      "Reference Outside (AWS::Bedrock::Agent): CustomOrchestration.Executor.Lambda is not in this stack; no relation inferred.",
+      "Reference Outside (AWS::Bedrock::Agent): PromptOverrideConfiguration.OverrideLambda is not in this stack; no relation inferred.",
+    ]);
+  });
+
+  it("points a Bedrock data source at the bucket it reads", () => {
+    const { edges, warnings } = infer({
+      Docs: bucket("Docs/Resource"),
+      Source: {
+        type: "AWS::Bedrock::DataSource",
+        path: "Source/Resource",
+        properties: {
+          DataSourceConfiguration: {
+            Type: "S3",
+            S3Configuration: { BucketArn: arn("Docs") },
+          },
+        },
+      },
+    });
+    expect(edges).toEqual([ref("read", "Source", "Docs", "Source: AWS::Bedrock::DataSource")]);
+    expect(warnings).toEqual([]);
+  });
+
+  it("points an AppSync Events API at each user pool its auth providers trust", () => {
+    const { edges, warnings } = infer({
+      Pool: pool,
+      Api: {
+        type: "AWS::AppSync::Api",
+        path: "Api/Resource",
+        properties: {
+          EventConfig: {
+            AuthProviders: [
+              { AuthType: "API_KEY" },
+              {
+                AuthType: "AMAZON_COGNITO_USER_POOLS",
+                CognitoConfig: { UserPoolId: { Ref: "Pool" }, AwsRegion: { Ref: "AWS::Region" } },
+              },
+            ],
+          },
+        },
+      },
+    });
+    expect(edges).toEqual([ref("uses", "Api", "Pool", "Api: AWS::AppSync::Api")]);
+    expect(warnings).toEqual([]);
+  });
+
+  it("points a Kendra index at the user pool whose tokens it trusts", () => {
+    const { edges, warnings } = infer({
+      Pool: pool,
+      Index: {
+        type: "AWS::Kendra::Index",
+        path: "Index/Resource",
+        properties: {
+          UserTokenConfigurations: [
+            {
+              JwtTokenTypeConfiguration: {
+                KeyLocation: "URL",
+                URL: { "Fn::GetAtt": ["Pool", "ProviderURL"] },
+              },
+            },
+          ],
+        },
+      },
+    });
+    expect(edges).toEqual([ref("uses", "Index", "Pool", "Index: AWS::Kendra::Index")]);
+    expect(warnings).toEqual([]);
+  });
+});

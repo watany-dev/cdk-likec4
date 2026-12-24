@@ -1,5 +1,6 @@
 import { isJsonObject } from "./ir.js";
 import type { EdgeKind, Json, JsonObject } from "./ir.js";
+import { must } from "./must.js";
 
 export type ElementKind =
   | "function"
@@ -352,13 +353,61 @@ export const PART_RULES: readonly PartRule[] = [
     parts: ["AWS::FSx::Volume"],
     domainMappings: [],
   },
+  {
+    parentId: "AgentId",
+    parents: ["AWS::Bedrock::Agent"],
+    parts: ["AWS::Bedrock::AgentAlias"],
+    domainMappings: [],
+  },
+  {
+    parentId: "KnowledgeBaseId",
+    parents: ["AWS::Bedrock::KnowledgeBase"],
+    parts: ["AWS::Bedrock::DataSource", "AWS::Bedrock::KnowledgeBasePolicy"],
+    domainMappings: [],
+  },
+  {
+    parentId: "IndexId",
+    parents: ["AWS::Kendra::Index"],
+    parts: [
+      "AWS::Kendra::DataSource",
+      "AWS::Kendra::Faq",
+      "AWS::Kendra::FeaturedResultsSet",
+      "AWS::Kendra::QuerySuggestionsBlockList",
+      "AWS::Kendra::Thesaurus",
+    ],
+    domainMappings: [],
+  },
+  {
+    parentId: "UserPoolId",
+    parents: ["AWS::Cognito::UserPool"],
+    parts: [
+      "AWS::Cognito::CIMDPolicy",
+      "AWS::Cognito::LogDeliveryConfiguration",
+      "AWS::Cognito::ManagedLoginBranding",
+      "AWS::Cognito::Terms",
+      "AWS::Cognito::UserPoolClient",
+      "AWS::Cognito::UserPoolClientSessionConfigurationAttachment",
+      "AWS::Cognito::UserPoolDomain",
+      "AWS::Cognito::UserPoolGroup",
+      "AWS::Cognito::UserPoolIdentityProvider",
+      "AWS::Cognito::UserPoolRegionalConfigurationAttachment",
+      "AWS::Cognito::UserPoolReplica",
+      "AWS::Cognito::UserPoolResourceServer",
+      "AWS::Cognito::UserPoolRiskConfigurationAttachment",
+      "AWS::Cognito::UserPoolSessionConfigurationAttachment",
+      "AWS::Cognito::UserPoolUICustomizationAttachment",
+      "AWS::Cognito::UserPoolUser",
+      "AWS::Cognito::UserPoolUserToGroupAttachment",
+    ],
+    domainMappings: [],
+  },
 ];
 
 const serviceOf = (type: string) => type.split("::")[1];
 
 const serviceRules = (rule: PartRule) =>
   PART_RULES.filter(
-    ({ parents }) => serviceOf(parents[0] as string) === serviceOf(rule.parents[0] as string),
+    ({ parents }) => serviceOf(must(parents[0])) === serviceOf(must(rule.parents[0])),
   );
 
 const PARAMETER_GROUP_NAMES = [

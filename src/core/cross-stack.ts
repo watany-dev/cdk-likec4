@@ -5,6 +5,7 @@ import type { Folded } from "./fold.js";
 import { importKey, outputKey, referencedIds } from "./cfn-values.js";
 import { constructPath } from "./ir.js";
 import type { ConstructPath, Json, Model, Node } from "./ir.js";
+import { must } from "./must.js";
 
 export interface FoldedStack {
   readonly layout: StackLayout;
@@ -26,7 +27,7 @@ export interface Resolver {
   readonly resolve: (target?: Target) => (file: string) => ReadonlyMap<string, ConstructPath>;
   /**
    * The logical ids that a template hides, by template file, with the `importKey` of each export
-   * whose value names only hidden resources.
+   * that it imports and whose value names only hidden resources.
    */
   readonly hidden: (file: string) => ReadonlySet<string>;
 }
@@ -58,6 +59,46 @@ function sameRefs(a: ReadonlyMap<string, Refs>, b: ReadonlyMap<string, Refs>): b
       [...refs].map(([file, each]) => [file, [...each].sort(([x], [y]) => compare(x, y))]),
     );
   return text(a) === text(b);
+}
+
+export interface StagedTemplate {
+  readonly file: string;
+  /** Construct path of the innermost Stage around the template's stack, `""` outside Stages. */
+  readonly stage: string;
+  readonly template: Template;
+}
+
+/** The export that an import resolves to: the exporting template's file and the export's value. */
+export interface Exported {
+  readonly file: string;
+  readonly value: Json;
+}
+
+/**
+ * The one export that an import of `name` from a template in `stage` resolves to (INV-16, INV-21):
+ * the nearest scope that exports `name` (the template's Stage, each Stage around it, then the whole
+ * assembly) must export it exactly once, or the import resolves to nothing.
+ */
+export function exportLookup(
+  templates: readonly StagedTemplate[],
+): (stage: string, name: string) => Exported | undefined {
+  const scopesOf = (stage: string): (string | null)[] => {
+    const parts = stage.split("/");
+    return [...parts.map((_, i) => parts.slice(0, parts.length - i).join("/")), null];
+  };
+  const byScope = new Map<string, Exported[]>();
+  for (const { file, stage, template } of templates)
+    for (const [name, value] of template.exports)
+      for (const scope of scopesOf(stage)) {
+        const key = JSON.stringify([scope, name]);
+        byScope.set(key, [...(byScope.get(key) ?? []), { file, value }]);
+      }
+  return (stage, name) => {
+    const found = scopesOf(stage)
+      .map((scope) => byScope.get(JSON.stringify([scope, name])))
+      .find((each) => each !== undefined);
+    return found?.length === 1 ? found[0] : undefined;
+  };
 }
 
 /**
@@ -93,25 +134,8 @@ export function resolveStacks(stacks: readonly FoldedStack[]): Resolver {
       stage: layout.stagePath ?? "",
     })),
   );
-  /**
-   * Where an export name is looked up, nearest first: the template's Stage, each Stage around it,
-   * then the whole assembly (`null`). `""` is the app outside Stages.
-   */
-  const scopesOf = (stage: string): (string | null)[] => {
-    const parts = stage.split("/");
-    return [...parts.map((_, i) => parts.slice(0, parts.length - i).join("/")), null];
-  };
-  const exporters = new Map<string, number>();
-  const count = (key: string) => exporters.set(key, (exporters.get(key) ?? 0) + 1);
-  for (const { stage, template } of shared)
-    for (const [name] of template.exports)
-      for (const scope of scopesOf(stage)) count(JSON.stringify([scope, name]));
-  /** The key of `name` in the nearest scope of `stage` that exports it. */
-  const keyOf = (stage: string, name: string) =>
-    JSON.stringify([
-      scopesOf(stage).find((scope) => exporters.has(JSON.stringify([scope, name]))) ?? null,
-      name,
-    ]);
+  const lookup = exportLookup(shared);
+  const exportOf = (stage: string, name: string) => lookup(stage, name.slice(importKey("").length));
   /**
    * The references that each resolved reference's value names, both as `[file, id]` keys: a nested
    * stack's parameter names its parent's, a parent's `outputKey` names the nested stack's, and an
@@ -123,11 +147,7 @@ export function resolveStacks(stacks: readonly FoldedStack[]): Resolver {
       JSON.stringify([file, key]),
       referencedIds(value).map((id) => JSON.stringify([from, id])),
     );
-  const exported = new Map<string, readonly [file: string, value: Json]>();
-  for (const { file, stage, template, parent } of shared) {
-    for (const [name, value] of template.exports)
-      for (const scope of scopesOf(stage))
-        exported.set(JSON.stringify([scope, name]), [file, value]);
+  for (const { file, template, parent } of shared) {
     if (parent === undefined) continue;
     for (const [name, value] of Object.entries(parent.parameters))
       link(file, name, parent.file, value);
@@ -136,9 +156,8 @@ export function resolveStacks(stacks: readonly FoldedStack[]): Resolver {
   }
   for (const { file, stage, importNames } of shared)
     for (const name of importNames) {
-      const key = keyOf(stage, name.slice(importKey("").length));
-      if (exporters.get(key) === 1)
-        link(file, name, ...(exported.get(key) as readonly [string, Json]));
+      const found = exportOf(stage, name);
+      if (found !== undefined) link(file, name, found.file, found.value);
     }
   const done = new Set<string>();
   const path = new Set<string>();
@@ -167,28 +186,26 @@ export function resolveStacks(stacks: readonly FoldedStack[]): Resolver {
             node,
             element === undefined ? undefined : constructPath(`${folded.stackPath}/${element}`),
           );
-          return resolved === undefined ? [] : [[node.logicalId as string, resolved] as const];
+          return resolved === undefined ? [] : [[must(node.logicalId), resolved] as const];
         }),
       ),
     }));
-    const localOf = new Map(templates.map(({ file, local }) => [file, local]));
     let derived = new Map<string, Refs>();
-    const refsOf = (file: string): Refs =>
-      new Map([...(localOf.get(file) ?? []), ...(derived.get(file) ?? [])]);
+    // Merged once per round: an import reads all of its exporting template's references.
+    const merged = () =>
+      new Map(
+        templates.map(({ file, local }) => [
+          file,
+          new Map([...local, ...(derived.get(file) ?? [])]),
+        ]),
+      );
+    let current = merged();
+    const refsOf = (file: string) => must(current.get(file));
     for (;;) {
       const next = new Map(templates.map(({ file }) => [file, new Map<string, ConstructPath>()]));
-      const into = (file: string) => next.get(file) as Map<string, ConstructPath>;
-      const imports = new Map<string, ConstructPath>();
-      for (const { file, stage, template, parent } of templates) {
+      const into = (file: string) => must(next.get(file));
+      for (const { file, template, parent } of templates) {
         const refs = refsOf(file);
-        for (const [name, value] of template.exports) {
-          const element = only(value, refs);
-          if (element === undefined) continue;
-          for (const scope of scopesOf(stage)) {
-            const key = JSON.stringify([scope, name]);
-            if (exporters.get(key) === 1) imports.set(key, element);
-          }
-        }
         if (parent === undefined) continue;
         const parentRefs = refsOf(parent.file);
         for (const [name, value] of Object.entries(parent.parameters)) {
@@ -203,37 +220,32 @@ export function resolveStacks(stacks: readonly FoldedStack[]): Resolver {
       }
       for (const { file, stage, importNames } of templates)
         for (const name of importNames) {
-          const element = imports.get(keyOf(stage, name.slice(importKey("").length)));
+          const found = exportOf(stage, name);
+          const element = found === undefined ? undefined : only(found.value, refsOf(found.file));
           if (element !== undefined) into(file).set(name, element);
         }
       if (sameRefs(next, derived)) break;
       derived = next;
+      current = merged();
     }
     return refsOf;
   };
-  const hiddenExports = new Set<string>();
-  for (const { stage, template, hidden } of shared)
-    for (const [name, value] of template.exports) {
-      const ids = referencedIds(value);
-      if (ids.length === 0 || !ids.every((id) => hidden.has(id))) continue;
-      for (const scope of scopesOf(stage)) hiddenExports.add(JSON.stringify([scope, name]));
-    }
-  const hiddenNames = new Set(
-    shared
-      .flatMap(({ template }) => template.exports.map(([name]) => name))
-      .filter((name) => hiddenExports.has(JSON.stringify([null, name]))),
-  );
+  const hiddenIn = new Map(shared.map(({ file, hidden: own }) => [file, own]));
+  /** An export whose value names only resources its template hides. */
+  const hides = ({ file, value }: Exported) => {
+    const ids = referencedIds(value);
+    const own = must(hiddenIn.get(file));
+    return ids.length > 0 && ids.every((id) => own.has(id));
+  };
   const hidden = new Map(
-    shared.map(({ file, stage, hidden: own }) => [
+    shared.map(({ file, stage, importNames, hidden: own }) => [
       file,
       new Set([
         ...own,
-        ...[...hiddenNames]
-          .filter((name) => {
-            const key = keyOf(stage, name);
-            return exporters.get(key) === 1 && hiddenExports.has(key);
-          })
-          .map(importKey),
+        ...importNames.filter((name) => {
+          const found = exportOf(stage, name);
+          return found !== undefined && hides(found);
+        }),
       ]),
     ]),
   );

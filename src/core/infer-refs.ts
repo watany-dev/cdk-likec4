@@ -35,6 +35,20 @@ const credentialsSecretUnlessLiteral: Ends = (r) => [
 
 const REFS: readonly (readonly [EdgeKind, Readonly<Record<string, Ends | readonly Ends[]>>])[] = [
   [
+    "invoke",
+    {
+      "AWS::Bedrock::Agent": [
+        selfTo("ActionGroups.ActionGroupExecutor.Lambda"),
+        selfTo("CustomOrchestration.Executor.Lambda"),
+        selfTo("PromptOverrideConfiguration.OverrideLambda"),
+      ],
+    },
+  ],
+  [
+    "read",
+    { "AWS::Bedrock::DataSource": selfTo("DataSourceConfiguration.S3Configuration.BucketArn") },
+  ],
+  [
     "trigger",
     {
       "AWS::CloudWatch::Alarm": alarmActions,
@@ -76,6 +90,7 @@ const REFS: readonly (readonly [EdgeKind, Readonly<Record<string, Ends | readonl
     "uses",
     {
       "AWS::ApiGateway::Authorizer": selfTo("ProviderARNs"),
+      "AWS::AppSync::Api": selfTo("EventConfig.AuthProviders.CognitoConfig.UserPoolId"),
       "AWS::Athena::WorkGroup": selfTo(
         "WorkGroupConfiguration.ResultConfiguration.EncryptionConfiguration.KmsKey",
       ),
@@ -102,6 +117,7 @@ const REFS: readonly (readonly [EdgeKind, Readonly<Record<string, Ends | readonl
       ],
       "AWS::FSx::StorageVirtualMachine": selfTo("FileSystemId"),
       "AWS::FSx::Volume": selfTo("OntapConfiguration.StorageVirtualMachineId"),
+      "AWS::Kendra::Index": selfTo("UserTokenConfigurations.JwtTokenTypeConfiguration.URL"),
       "AWS::Kinesis::Stream": selfTo("StreamEncryption.KeyId"),
       "AWS::Lambda::Function": selfTo("KmsKeyArn"),
       "AWS::RDS::DBCluster": [

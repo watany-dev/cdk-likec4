@@ -231,6 +231,25 @@ describe("deploy relations", () => {
       await likec4.dispose();
     }
   });
+  it("draws the pipeline of a Stack inside a Stack deploying its parent, which is another module", async () => {
+    const { model } = generate(
+      stagedAssembly({
+        "": {
+          Parent: { ...queue, fqns: { Child: "aws-cdk-lib.Stack" } },
+          "Parent/Child": deploying("Parent.template.json"),
+          "Parent/Own": deploying("Parent/Own.template.json"),
+        },
+      }),
+    );
+    expect(model).toContain("  child = module 'Child' {");
+    expect(arrows(model)).toEqual(["  child.p -[deploy]-> parent {"]);
+    const likec4 = await LikeC4.fromSource(model);
+    try {
+      expect(likec4.getErrors()).toEqual([]);
+    } finally {
+      await likec4.dispose();
+    }
+  });
   it("joins the evidence of two pipelines in one element", () => {
     const deploys = (stage: string) => ({
       Stages: [action(stage, { TemplatePath: "Out::assembly-Dev/App.template.json" })],

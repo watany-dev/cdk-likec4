@@ -5,6 +5,7 @@ import { InputError } from "./errors.js";
 import { constructPath } from "./ir.js";
 import { defaultLogicalId } from "./logical-id.js";
 import type { ConstructPath, Model, Node } from "./ir.js";
+import { must } from "./must.js";
 
 interface Resource {
   readonly file: string;
@@ -54,7 +55,7 @@ function isNestedStack(node: TreeNode, parent: TreeNode): boolean {
  * a Service Catalog ProductStack.
  */
 function startsStack(node: TreeNode, parent: TreeNode): boolean {
-  return isNestedStack(node, parent) || [STACK_FQN, PRODUCT_STACK_FQN].includes(node.fqn as string);
+  return isNestedStack(node, parent) || node.fqn === STACK_FQN || node.fqn === PRODUCT_STACK_FQN;
 }
 
 /** `root` and the nodes below it, without entering a construct that starts another template. */
@@ -73,9 +74,8 @@ function findNode(root: TreeNode, path: ConstructPath): TreeNode | undefined {
 /** The nested stack's construct `P/X` of the AWS::CloudFormation::Stack at `P/X.NestedStack/X.NestedStackResource`. */
 function nestedStackOf(tree: TreeNode, resourcePath: ConstructPath): TreeNode | undefined {
   const match = /^(.*)\/([^/]+)\.NestedStack\/\2\.NestedStackResource$/.exec(resourcePath);
-  const parent = match === null ? undefined : findNode(tree, constructPath(match[1] as string));
-  const node = parent?.children.find((child) => child.id === match?.[2]);
-  return node !== undefined && isNestedStack(node, parent as TreeNode) ? node : undefined;
+  const parent = match === null ? undefined : findNode(tree, constructPath(must(match[1])));
+  return parent?.children.find((child) => child.id === match?.[2] && isNestedStack(child, parent));
 }
 
 /**
@@ -128,10 +128,7 @@ export function scopeTemplates(
         ? findNode(stack, product)
         : parent === undefined
           ? stack
-          : nestedStackOf(
-              stack,
-              scoped.get(parent.file)?.paths.get(parent.logicalId) as ConstructPath,
-            );
+          : nestedStackOf(stack, must(scoped.get(parent.file)?.paths.get(parent.logicalId)));
     if (root === undefined)
       throw new InputError(
         `${parent?.file} resource ${parent?.logicalId} names the nested template ${file}, ` +
@@ -186,14 +183,14 @@ export function scopeTemplates(
  * at its path under that logical id.
  */
 function isCurrentTemplate(node: TreeNode, template: Template): boolean {
-  const below = new Map(
+  const below = new Map<ConstructPath | undefined, string | undefined>(
     scope(node)
       .slice(1)
       .map((each) => [each.path, each.logicalId]),
   );
   const declared = new Map(template.resources.map(({ path, logicalId }) => [path, logicalId]));
   return (
-    template.resources.every(({ path }) => below.has(path as ConstructPath)) &&
+    template.resources.every(({ path }) => below.has(path)) &&
     [...below].every(
       ([path, logicalId]) => logicalId === undefined || declared.get(path) === logicalId,
     )
@@ -222,7 +219,7 @@ export function withProducts(
     node.children
       .filter((child) => child.fqn !== STACK_FQN)
       .flatMap((child) => [child, ...below(child)]);
-  const productStacks = below(findNode(tree, layout.stackPath) as TreeNode).filter(
+  const productStacks = below(must(findNode(tree, layout.stackPath))).filter(
     (node) => node.fqn === PRODUCT_STACK_FQN,
   );
   const loaded = [
@@ -245,7 +242,7 @@ export function withProducts(
   }
   const warnings = products.flatMap(({ declaredIn, logicalId, version, loads }) => {
     if (loads !== undefined && owners.has(loads.file)) return [];
-    const full = declared.get(declaredIn)?.get(logicalId) as ConstructPath;
+    const full = must(declared.get(declaredIn)?.get(logicalId));
     // Without the Stage, like every other path the output shows, so Stages give one warning.
     const path = layout.stagePath === undefined ? full : full.slice(layout.stagePath.length + 1);
     const reason =
@@ -277,15 +274,15 @@ export function extract(
   /** `scopeTemplates` of the same templates, or of templates these leave resources out of. */
   scoped: readonly ScopedTemplate[] = scopeTemplates(layout, tree, templates),
 ): Model {
-  const stack = (scoped[0] as ScopedTemplate).root;
+  const stack = must(scoped[0]).root;
   const resources = new Map<ConstructPath, Resource>();
   const namedByRef = customResourcesNamedByRef(templates);
   templates.forEach(({ file, template }, index) => {
-    const { paths } = scoped[index] as ScopedTemplate;
+    const { paths } = must(scoped[index]);
     const nested = new Set(template.nestedStacks.map(([logicalId]) => logicalId));
     for (const { logicalId, type } of template.resources) {
       if (nested.has(logicalId)) continue;
-      const path = paths.get(logicalId) as ConstructPath;
+      const path = must(paths.get(logicalId));
       const clash = resources.get(path);
       if (clash !== undefined)
         throw new InputError(
@@ -321,19 +318,14 @@ export function extract(
     for (const child of node.children) visit(child, node.path);
   };
   visit(stack);
-  return {
-    schemaVersion: 1,
-    stages: [layout.stagePath ?? "default"],
-    nodes: nodes.sort((a, b) => compare(a.id, b.id)),
-    edges: [],
-  };
+  return { nodes: nodes.sort((a, b) => compare(a.id, b.id)) };
 }
 
 /** Construct path of each resource node that `file` declares, by logical id. */
 export function resourcePaths(model: Model, file: string): Map<string, ConstructPath> {
   return new Map(
     model.nodes.flatMap((node) =>
-      node.templateFile === file ? [[node.logicalId as string, node.id] as const] : [],
+      node.templateFile === file ? [[must(node.logicalId), node.id] as const] : [],
     ),
   );
 }
