@@ -1,7 +1,7 @@
 import { compare } from "./compare.js";
-import { InputError } from "./errors.js";
+import { asError, InputError } from "./errors.js";
 import type { Json } from "./ir.js";
-import { isJsonObject } from "./ir.js";
+import { isJsonObject, jsonOf } from "./ir.js";
 import { maskAccountIds } from "./mask.js";
 
 /**
@@ -47,7 +47,7 @@ const ASSEMBLY_ARTIFACTS: ReadonlySet<Json | undefined> = new Set([
 export function isAssemblyManifest(text: string): boolean {
   let manifest: Json;
   try {
-    manifest = JSON.parse(text) as Json;
+    manifest = jsonOf(text);
   } catch {
     return false;
   }
@@ -67,7 +67,7 @@ function jsonError(text: string): string | undefined {
     JSON.parse(text);
     return undefined;
   } catch (error) {
-    return (error as Error).message;
+    return asError(error).message;
   }
 }
 

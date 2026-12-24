@@ -4,6 +4,7 @@ import { InputError } from "./errors.js";
 import { constructPath } from "./ir.js";
 import type { ConstructPath } from "./ir.js";
 import { maskAccountIds } from "./mask.js";
+import { must } from "./must.js";
 import { keyLines } from "./nearest.js";
 
 /**
@@ -112,7 +113,7 @@ export function toId(path: string): string {
 
 /** The LikeC4 id of a stack's module: its masked construct id. */
 export function moduleIdOf(stackPath: string): string {
-  return toId(maskAccountIds(stackPath).split("/").at(-1) as string);
+  return toId(must(maskAccountIds(stackPath).split("/").at(-1)));
 }
 
 /** The LikeC4 id of an element in its module, from its stack-relative construct path. */
@@ -214,7 +215,7 @@ export function names(stacks: readonly NamedStack[], config: Config): Names {
         own ??
         (container === undefined
           ? idOf(path, path)
-          : `${containerIds.get(container) as string}.${idOf(path, path.slice(container.length + 1))}`);
+          : `${must(containerIds.get(container))}.${idOf(path, path.slice(container.length + 1))}`);
       elementIds.set(constructPath(`${stackPath}/${path}`), [moduleId, id]);
     }
   }

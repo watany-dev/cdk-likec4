@@ -1,4 +1,5 @@
 import { compare } from "./compare.js";
+import { must } from "./must.js";
 
 /** The boxes that LikeC4 draws as leaves in a view, and the arrows between them, by full id. */
 export interface ViewGraph {
@@ -31,16 +32,14 @@ export function splitRow({ nodes, edges }: ViewGraph): RowSplit | undefined {
   const reach = new Map<string, ReadonlySet<string>>();
   for (const id of next.keys()) {
     const seen = new Set([id]);
-    for (const at of seen) for (const to of next.get(at) as Set<string>) seen.add(to);
+    for (const at of seen) for (const to of must(next.get(at))) seen.add(to);
     reach.set(id, seen);
   }
   const rows = new Map<string, number>();
   const rowOf = (id: string): number => {
     const known = rows.get(id);
     if (known !== undefined) return known;
-    const cycle = [...(reach.get(id) as ReadonlySet<string>)].filter((other) =>
-      (reach.get(other) as ReadonlySet<string>).has(id),
-    );
+    const cycle = [...must(reach.get(id))].filter((other) => must(reach.get(other)).has(id));
     const row = Math.max(
       0,
       ...arrows

@@ -3,6 +3,7 @@ import { isCustomResource, namedResources } from "./custom-resources.js";
 import type { Element, Folded } from "./fold.js";
 import { constructPath } from "./ir.js";
 import type { ConstructPath, Edge } from "./ir.js";
+import { must } from "./must.js";
 import { iconOf, isInternalConstruct } from "./registry.js";
 
 const FUNCTION = "AWS::Lambda::Function";
@@ -37,8 +38,7 @@ export interface Internals {
  *   from the custom resource's element to that element, when one of them is internal.
  */
 export function internals(folded: Folded, templates: readonly InternalsTemplate[]): Internals {
-  const below = (path: ConstructPath | undefined) =>
-    (path as ConstructPath).slice(folded.stackPath.length + 1);
+  const below = (path: ConstructPath | undefined) => must(path).slice(folded.stackPath.length + 1);
   const holders = templates.flatMap(({ root }) =>
     root.children
       .filter((child) => isInternalConstruct(child.id, child.fqn))
@@ -70,7 +70,7 @@ export function internals(folded: Folded, templates: readonly InternalsTemplate[
   const free = (path: string) => !taken.some((other) => other.startsWith(`${path}/`));
   for (const { file, template, paths, hidden } of templates)
     for (const resource of template.resources) {
-      const path = paths.get(resource.logicalId) as ConstructPath;
+      const path = must(paths.get(resource.logicalId));
       if (!isCustomResource(resource.type) || hidden.has(resource.logicalId)) continue;
       if (folded.absorbedBy.has(path)) continue;
       const segments = below(path).split("/");
@@ -85,10 +85,13 @@ export function internals(folded: Folded, templates: readonly InternalsTemplate[
   );
   const elementOf = (file: string, logicalId: string) =>
     holderOf.get(key(file, logicalId)) ??
-    folded.absorbedBy.get(pathOf.get(key(file, logicalId)) as ConstructPath);
+    folded.absorbedBy.get(must(pathOf.get(key(file, logicalId))));
   const full = (path: string) => constructPath(`${folded.stackPath}/${path}`);
   const named = namedResources(templates, true);
-  const evidence = new Map<string, Set<string>>();
+  const relations = new Map<
+    string,
+    { readonly from: string; readonly to: string; readonly evidence: Set<string> }
+  >();
   for (const { file, template } of templates)
     for (const resource of template.resources) {
       const from = elementOf(file, resource.logicalId);
@@ -98,17 +101,16 @@ export function internals(folded: Folded, templates: readonly InternalsTemplate[
         if (from === undefined || to === undefined) continue;
         if (!typesAt.has(from) && !typesAt.has(to)) continue;
         const pair = JSON.stringify([from, to]);
-        evidence.set(
-          pair,
-          (evidence.get(pair) ?? new Set()).add(`${resource.logicalId}: ${resource.type}`),
-        );
+        const relation = relations.get(pair) ?? { from, to, evidence: new Set() };
+        relation.evidence.add(`${resource.logicalId}: ${resource.type}`);
+        relations.set(pair, relation);
       }
     }
 
   return {
     elements: [...typesAt].map(([path, types]): Element => {
       const cfnTypes = [...types].sort();
-      const primaryType = types.has(FUNCTION) ? FUNCTION : (cfnTypes[0] as string);
+      const primaryType = types.has(FUNCTION) ? FUNCTION : must(cfnTypes[0]);
       return {
         path: constructPath(path),
         primaryType,
@@ -117,17 +119,14 @@ export function internals(folded: Folded, templates: readonly InternalsTemplate[
         cfnTypes,
       };
     }),
-    edges: [...evidence].map(([pair, sources]): Edge => {
-      const [from, to] = JSON.parse(pair) as [string, string];
-      return {
-        from: full(from),
-        to: full(to),
-        kind: "invoke",
-        via: "service-token",
-        confidence: "high",
-        evidence: [...sources].sort(),
-      };
-    }),
+    edges: [...relations.values()].map(({ from, to, evidence }): Edge => ({
+      from: full(from),
+      to: full(to),
+      kind: "invoke",
+      via: "service-token",
+      confidence: "high",
+      evidence: [...evidence].sort(),
+    })),
     members,
   };
 }

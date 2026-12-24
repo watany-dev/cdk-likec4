@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { InputError, missingFiles, parseJson } from "../core/index.js";
+import { asError, InputError, missingFiles, parseJson } from "../core/index.js";
 import type { GenerateInput } from "../core/index.js";
 import type { Json } from "../core/ir.js";
 
@@ -9,8 +9,9 @@ function readJson(assembly: string, shown: string, file: string) {
   try {
     text = readFileSync(join(assembly, file), "utf8");
   } catch (error) {
+    const { code }: NodeJS.ErrnoException = asError(error);
     throw new InputError(
-      `Cannot read ${file} in the assembly directory ${shown} (${(error as NodeJS.ErrnoException).code}).`,
+      `Cannot read ${file} in the assembly directory ${shown} (${code}).`,
       "Run `cdk synth` first and pass its output directory with --assembly (default cdk.out).",
     );
   }

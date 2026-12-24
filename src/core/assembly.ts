@@ -1,8 +1,9 @@
 import { byKey, compare } from "./compare.js";
-import { InputError } from "./errors.js";
-import { constructPath, isJsonObject } from "./ir.js";
+import { asError, InputError } from "./errors.js";
+import { constructPath, isJsonObject, jsonOf } from "./ir.js";
 import { refAliases } from "./kms-alias.js";
 import type { ConstructPath, Json, JsonObject } from "./ir.js";
+import { must } from "./must.js";
 
 /**
  * Manifest schema majors whose fields the generator reads (artifacts' `type`, `displayName`,
@@ -115,9 +116,9 @@ export interface Template {
 
 export function parseJson(text: string, file: string): Json {
   try {
-    return JSON.parse(text) as Json;
+    return jsonOf(text);
   } catch (error) {
-    throw new InputError(`${file} is not valid JSON (${(error as Error).message}).`, RESYNTH);
+    throw new InputError(`${file} is not valid JSON (${asError(error).message}).`, RESYNTH);
   }
 }
 
@@ -171,7 +172,7 @@ function stackEnvironment(value: Json | undefined, what: string) {
   const match = /^aws:\/\/([^/]+)\/([^/]+)$/.exec(expectString(value, what));
   if (match === null)
     throw new InputError(`${what} must have the form aws://<account>/<region>.`, RESYNTH);
-  const [, account, region] = match as unknown as [string, string, string];
+  const [account, region] = [must(match[1]), must(match[2])];
   return {
     ...(account === "unknown-account" ? {} : { account }),
     ...(region === "unknown-region" ? {} : { region }),
@@ -196,8 +197,8 @@ interface Located {
 function fileAssets(
   get: (file: string) => Json | undefined,
   { manifest, assetManifests }: Located,
-): Map<string, string> {
-  const files = new Map<string, string>();
+): Map<string | undefined, string> {
+  const files = new Map<string | undefined, string>();
   for (const [id, artifact] of assetManifests) {
     const what = `${manifest} artifact ${id}`;
     const file = resolveSibling(
@@ -236,7 +237,7 @@ function readProducts(
   if (versions.every(({ assetHash }) => assetHash === undefined)) return versions;
   const assets = fileAssets(get, located);
   return versions.map((version) => {
-    const file = assets.get(version.assetHash as string);
+    const file = assets.get(version.assetHash);
     if (file === undefined) return version;
     const json = get(file);
     return json === undefined
@@ -329,9 +330,9 @@ function walk(get: (file: string) => Json | undefined): Assembly | undefined {
         const template = parseTemplate(json, file);
         templates.push({ file, template, ...(parent === undefined ? {} : { parent }) });
         for (const [logicalId, nested] of template.nestedStacks) {
-          const { properties } = template.resources.find(
-            (resource) => resource.logicalId === logicalId,
-          ) as CfnResource;
+          const { properties } = must(
+            template.resources.find((resource) => resource.logicalId === logicalId),
+          );
           const parameters = isJsonObject(properties.Parameters) ? properties.Parameters : {};
           readTemplate(resolveSibling(file, nested), { file, logicalId, parameters });
         }
@@ -354,10 +355,12 @@ export function missingFiles(files: AssemblyFiles): string[] {
 }
 
 export function readAssembly(files: AssemblyFiles): Assembly {
-  const assembly = walk((file) => {
-    if (Object.hasOwn(files, file)) return files[file];
-    throw new InputError(`The assembly has no ${file}.`, RESYNTH);
-  }) as Assembly;
+  const assembly = must(
+    walk((file) => {
+      if (Object.hasOwn(files, file)) return files[file];
+      throw new InputError(`The assembly has no ${file}.`, RESYNTH);
+    }),
+  );
   if (assembly.stacks.length === 0)
     throw new InputError(
       "manifest.json has no aws:cloudformation:stack artifact.",
