@@ -1,6 +1,6 @@
 {
   "name": "cdk-likec4",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "Generate LikeC4 diagrams from AWS CDK cloud assemblies",
   "keywords": [
     "architecture",
