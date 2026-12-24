@@ -104,7 +104,7 @@ CLAUDE.md                     Claude Code 用。AGENTS.md の import と pstack 
 | `npm run pack:smoke`                                    | `npm pack` の tarball を repo 外の空アプリに入れ、設定の型検査と `gen`/`check`（`--root` も）を実行（先に `npm run synth`、要ネットワーク）     |
 | `npm run cli -- gen [--assembly <dir>] [--out <dir>]`   | `cdk-likec4 gen`。既定は `cdk.out` → `architecture/generated/model.c4`                                                                          |
 | `npm run cli -- check [--assembly <dir>] [--out <dir>]` | `cdk-likec4 check`。再生成して `model.c4` と比べ、一致したら `--out` の親を LikeC4 で検証する。差分かエラーがあれば終了コード 1（書き込まない） |
-| `npm run cli -- <gen\|check> --root <dir>`              | `<dir>` の下の cloud assembly をすべて見つけ、アプリのフォルダごとに `gen`・`check` を回す                                                      |
+| `npm run cli -- <gen\|check> --root <dir>`              | `<dir>` の下の cloud assembly をすべて見つけ、アプリのフォルダごとに `gen`・`check` を回す（`explain` は1つだけのとき）                         |
 | `npm run golden:update`                                 | 全 fixture を in-process synth し、CLI で `expected/model.c4` を再生成                                                                          |
 | `npm run perf`                                          | build:cli の後、1,000リソース超の合成アプリと3倍の版を synth し、`gen` を5回ずつ測る。中央値が5秒超か、伸びが4倍超で終了コード 1（`-- <回数>`） |
 | `npm run iam-actions:update`                            | AWS の Service Authorization Reference から `src/core/iam-actions.ts`（リソースタイプのない IAM アクションと ARN 形式）を再生成。要ネットワーク |

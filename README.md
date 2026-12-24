@@ -39,9 +39,10 @@ npx cdk-likec4 check   # CI 向け。差分か LikeC4 のエラーがあれば�
 cdk-likec4 <gen|check> [--assembly <dir>] [--out <dir>] [--config <file>] [--verbose]
 cdk-likec4 <gen|check> --root <dir> [--out <dir>] [--verbose]
 cdk-likec4 explain <id> [<to>] [--assembly <dir>] [--config <file>]
+cdk-likec4 explain <id> [<to>] --root <dir>
 
   --assembly <dir>  読み込む cloud assembly（既定: cdk.out）
-  -r, --root <dir>  <dir> の下の cloud assembly をすべて、アプリごとに gen・check する
+  -r, --root <dir>  <dir> の下の cloud assembly をすべて、アプリごとに gen・check する（explain は 1 つだけのとき）
   --out <dir>       model.c4 を置くディレクトリ（既定: architecture/generated）
   --config <file>   読み込む設定ファイル（既定: cdk-likec4.config.ts があればそれ）
   --verbose         まとめの行が数えた警告も 1 件ずつ出す
@@ -98,7 +99,8 @@ cdk-likec4 gen --root usecases
 - 結果は、各アプリのフォルダ（`cdk.out` より上で最も近い `cdk.json` のあるフォルダ）で 1 つずつ実行したときと同じです。`--out` と `cdk-likec4.config.ts` もアプリのフォルダから解決するので、図は各アプリの横にできます。
 - 途中のアプリが失敗しても最後まで回し、終了コードはアプリごとの最大値です。
 - `node_modules`、`.` で始まるディレクトリ、シンボリックリンクの下は探しません。
-- `--assembly`・`--config` とは同時に使えません。`explain` では使えません。
+- `--assembly`・`--config` とは同時に使えません。
+- `explain` では、`--root` の下の cloud assembly がちょうど 1 つのときに使えます。2 つ以上あれば、見つけたアプリを並べて終了コード 2 で止まるので、アプリのフォルダを `--root` に渡すか、`--assembly` で 1 つに絞ってください。
 
 ### `explain`: 矢印や要素が出た根拠を見る
 

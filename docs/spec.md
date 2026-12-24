@@ -689,7 +689,7 @@ views {
 - 出力は決定的で、account IDをマスクする(マスクした `************` のpathでも探せる。account IDだけが違うpathのmoduleか要素が2つ以上あれば、そのマスクしたpathは一致したIDをすべて挙げたエラーで終了コード2にする。`rename` のキーと同じ扱い)。出すのはIRと生成の途中結果が持つ情報だけで、プロパティの参照からの関係のevidenceはリソースの `<logicalId>: <型>` なので、どのプロパティかは出さない
 - 警告は出さない(`gen --verbose` で見る)
 
-共通オプションは `--assembly <dir>`(既定 `cdk.out`)、`--out <dir>`(既定 `architecture/generated`)、`--config <file>`(既定は作業ディレクトリの `cdk-likec4.config.ts` があればそれ)、`--verbose`(まとめの行が数えた警告を1件ずつ出す。`gen` と `check`)、`--root <dir>`(短い形 `-r`。`gen` と `check`。`--assembly`・`--config` とは同時に使えない)。終了コードは 0 = 成功、1 = 差分あり、2 = 入力または設定のエラー。synthを実行するオプションとIRを書き出すオプションは持たない(2章、4章)。
+共通オプションは `--assembly <dir>`(既定 `cdk.out`)、`--out <dir>`(既定 `architecture/generated`)、`--config <file>`(既定は作業ディレクトリの `cdk-likec4.config.ts` があればそれ)、`--verbose`(まとめの行が数えた警告を1件ずつ出す。`gen` と `check`)、`--root <dir>`(短い形 `-r`。`explain` ではassemblyが1つのときだけ。`--assembly`・`--config` とは同時に使えない)。終了コードは 0 = 成功、1 = 差分あり、2 = 入力または設定のエラー。synthを実行するオプションとIRを書き出すオプションは持たない(2章、4章)。
 
 **`--root` の探索と実行**
 
@@ -702,6 +702,7 @@ views {
 - 順序と表示: assemblyの `<dir>` からの相対パスのバイト順に回し、stdoutとstderrの各行の先頭に `<アプリのフォルダの相対パス>: ` を付ける(account IDはマスクする)。`<dir>` 自身がアプリのフォルダなら付けない
 - 終了コード: 途中のアプリが失敗しても最後まで回し、アプリごとの終了コードの最大値を返す
 - 1つも見つからないときと、2つ以上のassemblyが同じ `model.c4` に書くとき(1つのアプリに `cdk.out` と `cdk.out.prod` があるなど)は、何も書かずに終了コード2で止まる
+- `explain <id> --root <dir>`: 探索とアプリのフォルダの決め方は同じ。assemblyがちょうど1つなら、アプリのフォルダを作業ディレクトリにして `--assembly` で渡した `explain` と同じ行を、先頭にアプリのフォルダを付けずに出す(探索の警告だけは加わる)。2つ以上なら、見つけたassemblyとアプリのフォルダを並べて終了コード2で止まる。1つもなければ `gen --root` と同じエラーにする
 
 **設定ファイル** `cdk-likec4.config.ts`
 
