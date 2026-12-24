@@ -1,12 +1,12 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { InputError } from "../core/index.js";
+import { asError, InputError } from "../core/index.js";
 
 export function readModel(out: string, shown = out): Buffer | undefined {
   try {
     return readFileSync(join(out, "model.c4"));
   } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
+    const { code }: NodeJS.ErrnoException = asError(error);
     if (code === "ENOENT") return undefined;
     throw new InputError(
       `Cannot read ${join(shown, "model.c4")} (${code}).`,

@@ -28,9 +28,9 @@ export const self = (resource: CfnResource): End => ({
 
 export function dig(value: Json | undefined, keys: readonly string[]): Json[] {
   if (Array.isArray(value)) return value.flatMap((item) => dig(item, keys));
-  if (keys.length === 0) return value === undefined ? [] : [value];
   const [key, ...rest] = keys;
-  return isJsonObject(value) ? dig(value[key as string], rest) : [];
+  if (key === undefined) return value === undefined ? [] : [value];
+  return isJsonObject(value) ? dig(value[key], rest) : [];
 }
 
 export const quiet = (end: End): End => ({ ...end, quiet: true });
@@ -67,6 +67,10 @@ export function inferFromEnds(
     const ids = referencedIds(value);
     return ids.length > 0 && ids.every((id) => hidden.has(id));
   };
+  const visible = (end: End): End => ({
+    ...end,
+    values: end.values.filter(({ value }) => !isHidden(value)),
+  });
   const elementsOf = (end: End): Map<ConstructPath, Naming> => {
     const elements = new Map<ConstructPath, Naming>();
     for (const { value } of end.values) {
@@ -100,10 +104,8 @@ export function inferFromEnds(
 
   for (const resource of template.resources)
     for (const endsOf of [table[resource.type] ?? []].flat()) {
-      const [source, target] = endsOf(resource).map((end): End => ({
-        ...end,
-        values: end.values.filter(({ value }) => !isHidden(value)),
-      })) as [End, End];
+      const [from, to] = endsOf(resource);
+      const [source, target] = [visible(from), visible(to)];
       if (source.values.length === 0 || target.values.length === 0) continue;
       const sources = elementsOf(source);
       const targets = elementsOf(target);

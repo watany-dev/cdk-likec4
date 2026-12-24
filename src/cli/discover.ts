@@ -1,7 +1,7 @@
 import type { Dirent } from "node:fs";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { findAssemblies, InputError } from "../core/index.js";
+import { asError, findAssemblies, InputError } from "../core/index.js";
 import type { Discovery, Entry } from "../core/index.js";
 
 function kind(dir: string, entry: Dirent): Entry["kind"] {
@@ -22,8 +22,9 @@ export function discoverAssemblies(root: string, shown = root): Discovery {
     try {
       return read(join(root, path));
     } catch (error) {
+      const { code }: NodeJS.ErrnoException = asError(error);
       throw new InputError(
-        `Cannot read ${join(shown, path)} (${(error as NodeJS.ErrnoException).code}).`,
+        `Cannot read ${join(shown, path)} (${code}).`,
         "Pass with --root a directory whose subdirectories can all be read, or make them readable.",
       );
     }

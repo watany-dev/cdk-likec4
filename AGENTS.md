@@ -14,6 +14,8 @@ Node 24 / npm / strict TypeScript / Vite+。単一 npm パッケージで始め�
   `src/core/` では Node の組み込みモジュール（`node:` の有無とサブパスを問わない。`node:crypto` の `createHash` だけは許す）と
   `cli/` の import、`globalThis`・`process`・`Date`・`performance`・`fetch`・`crypto`・`Math.random`・`console` を
   `vite.config.ts` の lint の overrides が禁じる。
+- `src/` では型を狭める `as` も lint が禁じる。必ずある値（同じ一覧から作った Map の値など）は `src/core/must.ts` の `must()` で取り出し、
+  無ければ内部エラーで止める。入力しだいで無くなる値には使わず、`InputError` か分岐で扱う。
 - `fixtures/<name>/` はゴールデンテスト用サンプル CDK アプリで、`expected/model.c4` はその生成済み期待図。
   期待図は手編集せず `npm run golden:update` で再生成し、差分をレビューする。
 - `tests/` unit/PBT、`formal/` 独立 npm プロジェクト（tla-ts）、`web/` 最小説明ページ。

@@ -7,6 +7,7 @@ import type { Internals } from "./internals.js";
 import { isJsonObject } from "./ir.js";
 import { constructPath } from "./ir.js";
 import type { ConstructPath, Edge, Json } from "./ir.js";
+import { must } from "./must.js";
 import { attachRuleOf, isAuxiliary, matches, TRAFFIC_SWAPS } from "./registry.js";
 import type { AttachRule } from "./registry.js";
 
@@ -82,8 +83,8 @@ function linkedPaths(templates: readonly TemplatePaths[]): Map<string, Construct
     };
     templates.forEach(({ template, parent }, i) => {
       if (parent === undefined) return;
-      const theirs = linked[index.get(parent.file) as number] as Map<string, ConstructPath>;
-      const mine = linked[i] as Map<string, ConstructPath>;
+      const theirs = must(linked[must(index.get(parent.file))]);
+      const mine = must(linked[i]);
       for (const [name, value] of Object.entries(parent.parameters))
         add(mine, name, onlyPath(value, theirs));
       for (const [name, value] of template.outputs)
@@ -163,7 +164,7 @@ export function attach(
   const linked = linkedPaths(templates);
   const sharedPaths = new Set(
     templates.flatMap(({ file, template }, i) => {
-      const paths = linked[i] as Map<string, ConstructPath>;
+      const paths = must(linked[i]);
       return template.resources.flatMap(({ logicalId, type, properties }) => [
         ...(shared.has(resourceKey(file, logicalId)) ? [paths.get(logicalId)] : []),
         ...(TRAFFIC_SWAPS[type]?.(properties) ?? [])
@@ -176,7 +177,7 @@ export function attach(
     [...sharedPaths].some((path) => path !== undefined && elementOf.get(path) === accessory.path);
   const references: (Reference & { readonly fromType: string; readonly evidence: string })[] = [];
   for (const [i, { template }] of templates.entries()) {
-    const paths = linked[i] as Map<string, ConstructPath>;
+    const paths = must(linked[i]);
     for (const resource of template.resources) {
       const found: Reference[] = [];
       keyedIds(resource.properties, "", found, resource.logicalId);
@@ -194,9 +195,10 @@ export function attach(
     }
   }
 
-  const byPath = new Map(folded.elements.map((element) => [element.path, element]));
-  const elementAt = (path: string) =>
-    byPath.get(elementOf.get(path as ConstructPath) as ConstructPath);
+  const byPath = new Map<ConstructPath | undefined, Element>(
+    folded.elements.map((element) => [element.path, element]),
+  );
+  const elementAt = (path: string) => byPath.get(elementOf.get(constructPath(path)));
   type Placed = (typeof references)[number] & {
     readonly user: Element | undefined;
     readonly target: Element | undefined;
@@ -230,16 +232,16 @@ export function attach(
       !accessory.cfnTypes.every((type) => isAuxiliary(type) || foldsOnlyWith.includes(type))
     )
       continue;
-    const users = new Set<Element | undefined>();
+    const users = new Set<Element>();
     const evidence: EvidenceByUser = new Map();
     for (const { key, fromType, user, evidence: source } of into.get(accessory) ?? [])
       if (
+        user !== undefined &&
         rule.incoming?.includes(key) &&
         (rule.incomingFrom?.some((pattern) => matches(pattern, fromType)) ?? true)
       ) {
         users.add(user);
-        if (user !== undefined)
-          evidence.set(user.path, (evidence.get(user.path) ?? new Set()).add(source));
+        evidence.set(user.path, (evidence.get(user.path) ?? new Set()).add(source));
       }
     const targets: EvidenceByUser = new Map();
     for (const { key, target, evidence: source } of outOf.get(accessory) ?? [])
@@ -247,13 +249,12 @@ export function attach(
         users.add(target);
         targets.set(target.path, (targets.get(target.path) ?? new Set()).add(source));
       }
-    users.delete(undefined);
     users.delete(accessory);
     accessories.push({
       path: accessory.path,
       rule,
       stays: kept.has(accessory.path) || (rule.soleOwner === true && stays(accessory)),
-      users: [...users].map((user) => (user as Element).path),
+      users: [...users].map((user) => user.path),
       evidence,
       targets,
     });
@@ -268,7 +269,7 @@ export function attach(
     for (const { path, rule, stays, users } of accessories) {
       const [owner, ...others] = new Set(users.map((user) => settled.get(user) ?? user));
       if (!stays && others.length === 0 && owner !== undefined && owner !== path)
-        if (ownsFor(rule, byPath.get(owner) as Element)) chosen.set(path, owner);
+        if (ownsFor(rule, must(byPath.get(owner)))) chosen.set(path, owner);
     }
     ownerOf = new Map([...chosen].filter(([, owner]) => !chosen.has(owner)));
     changed = JSON.stringify([...ownerOf]) !== JSON.stringify([...settled]);

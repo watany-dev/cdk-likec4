@@ -1,5 +1,6 @@
 import { isJsonObject } from "./ir.js";
 import type { EdgeKind, Json, JsonObject } from "./ir.js";
+import { must } from "./must.js";
 
 export type ElementKind =
   | "function"
@@ -406,7 +407,7 @@ const serviceOf = (type: string) => type.split("::")[1];
 
 const serviceRules = (rule: PartRule) =>
   PART_RULES.filter(
-    ({ parents }) => serviceOf(parents[0] as string) === serviceOf(rule.parents[0] as string),
+    ({ parents }) => serviceOf(must(parents[0])) === serviceOf(must(rule.parents[0])),
   );
 
 const PARAMETER_GROUP_NAMES = [

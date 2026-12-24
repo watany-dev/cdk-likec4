@@ -36,6 +36,7 @@ export async function loadConfig(cwd: string, file: string | undefined): Promise
   const hooks = registerHooks({ load: asEsModule(url, `${pathToFileURL(cwd).href}/`) });
   let module: { readonly default?: unknown };
   try {
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- an ES module namespace is an object, and default is unknown
     module = (await import(url)) as typeof module;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

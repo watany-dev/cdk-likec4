@@ -5,6 +5,7 @@ import type { Folded } from "./fold.js";
 import { importKey, outputKey, referencedIds } from "./cfn-values.js";
 import { constructPath } from "./ir.js";
 import type { ConstructPath, Json, Model, Node } from "./ir.js";
+import { must } from "./must.js";
 
 export interface FoldedStack {
   readonly layout: StackLayout;
@@ -185,7 +186,7 @@ export function resolveStacks(stacks: readonly FoldedStack[]): Resolver {
             node,
             element === undefined ? undefined : constructPath(`${folded.stackPath}/${element}`),
           );
-          return resolved === undefined ? [] : [[node.logicalId as string, resolved] as const];
+          return resolved === undefined ? [] : [[must(node.logicalId), resolved] as const];
         }),
       ),
     }));
@@ -199,10 +200,10 @@ export function resolveStacks(stacks: readonly FoldedStack[]): Resolver {
         ]),
       );
     let current = merged();
-    const refsOf = (file: string) => current.get(file) as Refs;
+    const refsOf = (file: string) => must(current.get(file));
     for (;;) {
       const next = new Map(templates.map(({ file }) => [file, new Map<string, ConstructPath>()]));
-      const into = (file: string) => next.get(file) as Map<string, ConstructPath>;
+      const into = (file: string) => must(next.get(file));
       for (const { file, template, parent } of templates) {
         const refs = refsOf(file);
         if (parent === undefined) continue;
@@ -233,7 +234,7 @@ export function resolveStacks(stacks: readonly FoldedStack[]): Resolver {
   /** An export whose value names only resources its template hides. */
   const hides = ({ file, value }: Exported) => {
     const ids = referencedIds(value);
-    const own = hiddenIn.get(file) as ReadonlySet<string>;
+    const own = must(hiddenIn.get(file));
     return ids.length > 0 && ids.every((id) => own.has(id));
   };
   const hidden = new Map(
