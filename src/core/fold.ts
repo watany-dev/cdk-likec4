@@ -8,6 +8,7 @@ import {
   UNSPLIT_CHILDREN,
   UNSPLIT_CONSTRUCT_FQNS,
 } from "./registry.js";
+import { must } from "./must.js";
 import type { ElementKind, Icon } from "./registry.js";
 
 export const PRIMARY_CHILD_IDS: readonly string[] = ["Resource", "Default"];
@@ -43,15 +44,15 @@ interface Resource {
 }
 
 export function fold(model: Model): Folded {
-  const stack = model.nodes.find((node) => node.level === "stack") as Node;
+  const stack = must(model.nodes.find((node) => node.level === "stack"));
   const prefix = `${stack.id}/`;
   const resources: Resource[] = model.nodes
     .filter((node) => node.level === "resource")
     .map((node) => ({
       id: node.id,
-      type: node.cfnType as string,
+      type: must(node.cfnType),
       segments: node.id.slice(prefix.length).split("/"),
-      auxiliary: node.namedByRef !== true && isAuxiliary(node.cfnType as string),
+      auxiliary: node.namedByRef !== true && isAuxiliary(must(node.cfnType)),
     }));
   const byPath = new Map(resources.map((resource) => [resource.segments.join("/"), resource]));
 
@@ -67,12 +68,14 @@ export function fold(model: Model): Folded {
     }
     return undefined;
   };
-  const fqnOf = new Map(model.nodes.map((node) => [node.id, node.fqn]));
+  const fqnOf = new Map<ConstructPath | undefined, string | undefined>(
+    model.nodes.map((node) => [node.id, node.fqn]),
+  );
   const isUnsplit = (node: Node) =>
-    UNSPLIT_CONSTRUCT_FQNS.includes(node.fqn as string) ||
+    UNSPLIT_CONSTRUCT_FQNS.some((fqn) => fqn === node.fqn) ||
     UNSPLIT_CHILDREN.some(
       ([parentFqn, id]) =>
-        node.id === `${node.parent}/${id}` && fqnOf.get(node.parent as ConstructPath) === parentFqn,
+        node.id === `${node.parent}/${id}` && fqnOf.get(node.parent) === parentFqn,
     );
   const unsplit = new Set(
     model.nodes
@@ -105,7 +108,7 @@ export function fold(model: Model): Folded {
       const kindSource =
         primaryOf(path) ??
         byPath.get(path) ??
-        (absorbed.find((resource) => !resource.auxiliary) as Resource);
+        must(absorbed.find((resource) => !resource.auxiliary));
       return {
         path: constructPath(path),
         primaryType: kindSource.type,

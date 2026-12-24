@@ -1,7 +1,6 @@
 import { readdirSync } from "node:fs";
 import { describe, expect, it } from "vite-plus/test";
-// @ts-expect-error The shard helper is deliberately plain ESM for direct Node execution in CI.
-import { SHARDS, mergeReports, shardFiles, tally } from "../scripts/mutation-shards.mjs";
+import { SHARDS, mergeReports, shardFiles, tally } from "../scripts/mutation-shards.js";
 
 const src = readdirSync("src", { recursive: true })
   .map(String)

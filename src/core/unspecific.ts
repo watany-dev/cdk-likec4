@@ -2,6 +2,7 @@ import { actionsWithoutResourceTypes, arnResourceFormats } from "./iam-actions.j
 import type { Json } from "./ir.js";
 import { literalText } from "./cfn-values.js";
 import { aliasName } from "./kms-alias.js";
+import { must } from "./must.js";
 
 let actions: ReadonlySet<string> | undefined;
 let formats: ReadonlyMap<string, readonly RegExp[]> | undefined;
@@ -14,8 +15,10 @@ function lines(table: string): string[] {
 export function hasNoResourceTypes(action: string): boolean {
   actions ??= new Set(
     lines(actionsWithoutResourceTypes()).flatMap((line) => {
-      const [service, names] = line.split(":") as [string, string];
-      return names.split(" ").map((name) => `${service}:${name}`.toLowerCase());
+      const [service, names] = line.split(":");
+      return must(names)
+        .split(" ")
+        .map((name) => `${must(service)}:${name}`.toLowerCase());
     }),
   );
   return actions.has(action.toLowerCase());
@@ -23,9 +26,9 @@ export function hasNoResourceTypes(action: string): boolean {
 
 function formatRegExp(format: string): RegExp {
   const literals = format.split("{}").map((text) => text.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-  const [first, ...rest] = literals as [string, ...string[]];
+  const [first, ...rest] = literals;
   return new RegExp(
-    `^${first}${rest.map((text, i) => `${i === 0 ? "(.+?)" : ".+"}${text}`).join("")}$`,
+    `^${must(first)}${rest.map((text, i) => `${i === 0 ? "(.+?)" : ".+"}${text}`).join("")}$`,
   );
 }
 
@@ -54,12 +57,13 @@ export function isWildcardArn(value: Json): boolean {
   if (parts.length < 6 || parts[0] !== "arn") return false;
   formats ??= new Map(
     lines(arnResourceFormats()).map((line) => {
-      const [service, ...each] = line.split(" ") as [string, ...string[]];
+      const [name, ...each] = line.split(" ");
+      const service = must(name);
       return [service, [...each, ...(MORE_FORMATS.get(service) ?? [])].map(formatRegExp)];
     }),
   );
   const resource = parts.slice(5).join(":");
-  const names = (formats.get(parts[2] as string) ?? [])
+  const names = (formats.get(must(parts[2])) ?? [])
     .map((format) => format.exec(resource))
     .filter((match) => match !== null)
     .map((match) => match[1] ?? "");

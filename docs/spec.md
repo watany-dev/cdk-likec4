@@ -389,7 +389,7 @@ TargetGroup とパラメータグループ・オプショングループは、1�
 - 特定のリソースを指さない文の警告は、1件ずつ出さずに全体で1行 `IAM warnings on statements that name no specific resource are not listed (<件数>); ...` にまとめ、`--verbose` で1件ずつ出す。まとめるのは、(1) リソースタイプを持たないアクションだけの `Resource: "*"` の文(誰のロールでも。`*` 以外を書けないため)と、(2) ライブラリのconstructが作るロールと、ライブラリのconstructに渡したロールの、名前にワイルドカードのあるARNの文(利用者のコードを変えても消えないため)。どちらも図に欠けているものはない。それ以外の利用者のロールの (2) は今までどおり1件ずつ出す。関係の推論は変えないので図は同じになる
   - 「ライブラリのconstructが作るロール」は、fqnが `aws-cdk-lib.aws_iam.Role` のconstructで、その親のconstructのfqnがjsiiのクラス(`aws-cdk-lib.aws_lambda.Function`、`@aws-solutions-constructs/...` など)のもの。親が `constructs.Construct`(利用者の Construct クラスや CodePipeline のステージ・アクションの scope)、App、Stage、Stack、NestedStack、Service Catalog の ProductStack、`aws-cdk-lib.Resource`(利用者が L2 風の construct を書くときの基底クラス)、fqnなしなら利用者のロールとして扱う。「ライブラリのconstructに渡したロール」は、利用者のロール(fqnが `aws-cdk-lib.aws_iam.Role`)のうち、ライブラリのconstruct(親のfqnが上のjsiiのクラス)のL1が、IAMの推論と同じロールのプロパティ(`Role`・`RoleArn` で終わるプロパティと `NESTED_ROLE_PROPERTIES`)で指すもの(AgentCore の `Runtime` の `executionRole` が `AWS::BedrockAgentCore::Runtime` の `RoleArn` になる、`lambda.Function` の `role` など)。ライブラリのconstructは渡されたロールの `DefaultPolicy` に文を足す(`addToPrincipalPolicy`)ので、そのロールではその `DefaultPolicy` だけを対象にし、インラインポリシーは利用者が書くものとして1件ずつ出す。利用者が書いたL1(`new lambda.CfnFunction` など)が指すだけのロールは渡したロールに当たらない。ロールとポリシーは、そのテンプレートのリソースを `aws:cdk:path` の construct path で tree.json と突き合わせて決める。対象のポリシーは、ライブラリのconstructが作るロールのインラインポリシーと、対象のロール(かライブラリのconstruct)の子のポリシー(`DefaultPolicy`)で、`Roles` が解決するロールがすべて対象のロールのもの。利用者が `new iam.Role`・`new iam.Policy`・`new iam.ManagedPolicy` で書いたロールとポリシー、利用者のロールにも付いたポリシーの警告は今までどおり1件ずつ出す。ロール名やlogicalIdの文字列では判定しない
   - 「特定のリソースを指さない文」は次の2つ。(1) `Resource: "*"` で、アクションがすべて、AWSの Service Authorization Reference でリソースタイプを持たないもの(`xray:PutTraceSegments`、`ecr:GetAuthorizationToken`、`logs:CreateLogDelivery` など。ワイルドカードを含むアクションは当たらない)。(2) 文字列と擬似パラメータ(`AWS::Partition` など)だけで組んだARNで、そのサービスのARN形式のうち一致するすべてで、アカウントの後の最初の変数(`key/${KeyId}` の `KeyId`、`log-group:${LogGroupName}` の `LogGroupName`)にワイルドカード(`*`、`?`)があるもの(`key/*`、`log-group:/aws/lambda/*`)。`arn:aws:s3:::<bucket>/*` はバケットを名指すので当たらない。名前の後ろの修飾で別のリソースを指さないもの、ロググループの `:*`(そのストリーム)と Secrets Manager がシークレット名に付ける6文字の `-??????` は、ワイルドカードとして数えない(`log-group:/aws/lambda/<関数>:*` はそのロググループを名指す)。CloudFormationのパラメータやリソースを参照するARNも当たらない
-  - リソースタイプを持たないアクションの一覧とARN形式は、`npm run iam-actions:update`(`scripts/update-iam-actions.mjs`)が Service Authorization Reference の機械可読版(https://servicereference.us-east-1.amazonaws.com/)から `src/core/iam-actions.ts` に生成する。生成時(`gen`/`check`)にはネットワークを使わない。生成物は手編集しない
+  - リソースタイプを持たないアクションの一覧とARN形式は、`npm run iam-actions:update`(`scripts/update-iam-actions.ts`)が Service Authorization Reference の機械可読版(https://servicereference.us-east-1.amazonaws.com/)から `src/core/iam-actions.ts` に生成する。生成時(`gen`/`check`)にはネットワークを使わない。生成物は手編集しない
   - 利用者のコードが対象のロールに足す文(`addToRolePolicy`、渡したロールの `addToPolicy`、`CodeBuildStep` の `rolePolicyStatements`、`grant*`)は、ライブラリの文と同じ `DefaultPolicy` に入り、テンプレートからは見分けられない(文をどのconstructが足したかは、テンプレートにも tree.json にも残らない)。その警告も件数に入るので、まとめの行でこれらに触れる。また、利用者のクラスがライブラリのconstruct(`lambda.Function` など)を継承して自分の子にロールを作ると、tree.json のfqnが親クラスのものになるため、対象のロールとして扱う
   - CDK Pipelinesのまとめ(前項)に入る警告は、こちらには数えない
 - CDK の bootstrap スタックが作る file asset の bucket `cdk-<qualifier>-assets-<account>-<region>`(その下のオブジェクトの `/...` も)と container asset の ECR リポジトリ `cdk-<qualifier>-container-assets-<account>-<region>` を指すARNは、アプリのスタックに置けないため関係を作らず、警告は1件ずつ出さずに全体で1行 `References to CDK bootstrap resources (cdk-<qualifier>-assets-*, cdk-<qualifier>-container-assets-*) are not listed (<件数>); ...` にまとめ、`--verbose` で1件ずつ出す(誰のロールでも)。判定は文字列と擬似パラメータだけで組んだARNの名前の形で行い、qualifier は `cdk bootstrap` の `Qualifier` パラメータが許す `[A-Za-z0-9_-]{1,10}` なら既定の `hnb659fds` に限らない。account は12桁か `AWS::AccountId`、region はリージョン名の形(先頭は英字2文字か、European Sovereign Cloud の `eusc`)か `AWS::Region`。manifest から qualifier を読まないのは、スタックの中にない名前だけがこの判定に届き、同じ形の名前は bootstrap のリソースのものだから。`cdk bootstrap --bootstrap-bucket-name` などで名前を変えた bucket・リポジトリは当てない。名前の形で見分けられず、見分けるには各スタックの asset manifest の `destinations`(`bucketName`・`repositoryName`、`${AWS::AccountId}` などのプレースホルダ付き)を読んでテンプレートの値と照合する必要がある。`repositoryName` は Docker のアセットを持つスタックにしか載らず、名前を指定した bucket は組織で共有する既存の bucket のこともあり、その許可の警告まで隠すおそれがあるため、今の警告のまま1件ずつ出す。bootstrap のロール(`cdk-<qualifier>-deploy-role-*` など)も当てない。CDK Pipelinesのまとめに入る警告は、こちらには数えない。関係の推論は変えないので図は同じになる
@@ -689,7 +689,19 @@ views {
 - 出力は決定的で、account IDをマスクする(マスクした `************` のpathでも探せる。account IDだけが違うpathのmoduleか要素が2つ以上あれば、そのマスクしたpathは一致したIDをすべて挙げたエラーで終了コード2にする。`rename` のキーと同じ扱い)。出すのはIRと生成の途中結果が持つ情報だけで、プロパティの参照からの関係のevidenceはリソースの `<logicalId>: <型>` なので、どのプロパティかは出さない
 - 警告は出さない(`gen --verbose` で見る)
 
-共通オプションは `--assembly <dir>`(既定 `cdk.out`)、`--out <dir>`(既定 `architecture/generated`)、`--config <file>`(既定は作業ディレクトリの `cdk-likec4.config.ts` があればそれ)、`--verbose`(まとめの行が数えた警告を1件ずつ出す。`gen` と `check`)。終了コードは 0 = 成功、1 = 差分あり、2 = 入力または設定のエラー。synthを実行するオプションとIRを書き出すオプションは持たない(2章、4章)。
+共通オプションは `--assembly <dir>`(既定 `cdk.out`)、`--out <dir>`(既定 `architecture/generated`)、`--config <file>`(既定は作業ディレクトリの `cdk-likec4.config.ts` があればそれ)、`--verbose`(まとめの行が数えた警告を1件ずつ出す。`gen` と `check`)、`--root <dir>`(短い形 `-r`。`gen` と `check`。`--assembly`・`--config` とは同時に使えない)。終了コードは 0 = 成功、1 = 差分あり、2 = 入力または設定のエラー。synthを実行するオプションとIRを書き出すオプションは持たない(2章、4章)。
+
+**`--root` の探索と実行**
+
+`gen --root <dir>` と `check --root <dir>` は、`<dir>` の下のcloud assemblyをすべて見つけ、1つずつ「アプリのフォルダを作業ディレクトリにして `--assembly` で渡した単体実行」と同じ処理をする(INV-57)。
+
+- 探索: `<dir>` の下を再帰的にたどる。cloud assemblyを見つけたらその中には入らない(Stageの `assembly-<Stage>` とassetを数えない)。`node_modules`、`.` で始まるディレクトリ、シンボリックリンクの下にも入らない。`cdk.json` の隣に `manifest.json` を持つディレクトリへのシンボリックリンクがあれば警告する
+- cloud assemblyの判定: `manifest.json` がJSONで、文字列の `version` と、型が `aws:cloudformation:stack` か `cdk:tree` のartifactを持つこと。ほかの `manifest.json`(PWAのものなど)は飛ばす。JSONとして読めない `manifest.json` は、親に `cdk.json` があるか、隣に `tree.json` か `*.template.json` があれば壊れたassemblyとみなし、すべて挙げて終了コード2で止まる
+- 読めないディレクトリか `manifest.json` があれば、図が黙って欠けないように終了コード2で止まる
+- アプリのフォルダ: assemblyより上で最も近い、`cdk.json` のあるフォルダ。`<dir>` より上は見ない。なければassembly自身。`--out` と `cdk-likec4.config.ts` はここから解決する。設定のキーはアプリごとのconstruct pathなので、`--config` で1つの設定を共有することはできない
+- 順序と表示: assemblyの `<dir>` からの相対パスのバイト順に回し、stdoutとstderrの各行の先頭に `<アプリのフォルダの相対パス>: ` を付ける(account IDはマスクする)。`<dir>` 自身がアプリのフォルダなら付けない
+- 終了コード: 途中のアプリが失敗しても最後まで回し、アプリごとの終了コードの最大値を返す
+- 1つも見つからないときと、2つ以上のassemblyが同じ `model.c4` に書くとき(1つのアプリに `cdk.out` と `cdk.out.prod` があるなど)は、何も書かずに終了コード2で止まる
 
 **設定ファイル** `cdk-likec4.config.ts`
 
@@ -774,7 +786,7 @@ Diagram.relate(handler, Diagram.external("stripe"), "calls");
 
 v1.0まで準備 + 5フェーズ、合計約21週を見込みます。期間は1〜2人が兼業で進める前提の目安で、開始日が未定のため日付は置いていません。
 
-各フェーズは完了条件を満たしてから次へ進みます。版番号はフェーズに結びつけず、mainに入った変更を0.xの版でnpmに出します。0.1.0・0.2.0・0.2.1・0.2.2・0.2.3はどれもP1の途中の版で、P2の内容は入っていません。フェーズと結びつけるのは、P4の完了で出すv1.0だけです。
+各フェーズは完了条件を満たしてから次へ進みます。版番号はフェーズに結びつけず、mainに入った変更を0.xの版でnpmに出します。0.1.0・0.2.0・0.2.1・0.2.2・0.2.3・0.2.4はどれもP1の途中の版で、P2の内容は入っていません。フェーズと結びつけるのは、P4の完了で出すv1.0だけです。
 
 **準備(約1週)**
 

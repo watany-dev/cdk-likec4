@@ -2,6 +2,7 @@ import type { CfnResource, StackTemplate } from "./assembly.js";
 import { subParts } from "./cfn-values.js";
 import { isJsonObject } from "./ir.js";
 import type { Json } from "./ir.js";
+import { must } from "./must.js";
 import { isAuxiliary } from "./registry.js";
 
 export const isCustomResource = (type: string) =>
@@ -59,7 +60,7 @@ export function namedResources(
     const key = JSON.stringify([file, name]);
     if (seen.has(key)) return [];
     const next = new Set([...seen, key]);
-    const { template, parent } = byFile.get(file) as StackTemplate;
+    const { template, parent } = must(byFile.get(file));
     const through = (into: string, value: Json | undefined) =>
       names(value, attributes).flatMap((inner) => resolve(into, inner, next));
     if ("ref" in name) {

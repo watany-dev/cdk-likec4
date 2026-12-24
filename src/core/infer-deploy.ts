@@ -3,6 +3,7 @@ import { dig } from "./infer-ends.js";
 import { referencedIds } from "./cfn-values.js";
 import { isJsonObject } from "./ir.js";
 import type { ConstructPath, Edge, Json, JsonObject } from "./ir.js";
+import { must } from "./must.js";
 
 /**
  * The `Configuration` key that names an action's target, by `ActionTypeId` as
@@ -103,7 +104,7 @@ export function inferPipelineActions(
   const edges = new Map<string, Edge>();
   for (const resource of template.resources) {
     if (resource.type !== "AWS::CodePipeline::Pipeline") continue;
-    const from = absorbedBy.get(resource.logicalId) as ConstructPath;
+    const from = must(absorbedBy.get(resource.logicalId));
     for (const action of dig(resource.properties, ["Stages", "Actions"]).filter(isJsonObject)) {
       if (!isJsonObject(action.ActionTypeId) || !isJsonObject(action.Configuration)) continue;
       const { Category, Provider } = action.ActionTypeId;

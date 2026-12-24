@@ -28,8 +28,9 @@ import { constructPath } from "./ir.js";
 import type { ConstructPath, Edge, InferResult } from "./ir.js";
 import { InputError } from "./errors.js";
 import { maskAccountIds } from "./mask.js";
+import { must } from "./must.js";
 import { names } from "./naming.js";
-import type { Name, Names } from "./naming.js";
+import type { Names } from "./naming.js";
 import { nameLookup } from "./names.js";
 import { isInternalConstruct } from "./registry.js";
 
@@ -41,7 +42,7 @@ export { firstDifferentLine } from "./diff.js";
 export { compare } from "./compare.js";
 export { findAssemblies, isAssemblyManifest } from "./discover.js";
 export type { Discovery, Entry, FoundAssembly, Tree } from "./discover.js";
-export { InputError } from "./errors.js";
+export { asError, InputError } from "./errors.js";
 export { maskAccountIds } from "./mask.js";
 export type { ExplainIndex } from "./explain.js";
 export { oneLine } from "./one-line.js";
@@ -153,7 +154,7 @@ function mergeStages(
       stackPath,
       stackName: stackNames.get(stackPath),
       elements: [...elements.values()].sort((a, b) => compare(a.path, b.path)),
-      containers: [...(containers.get(stackPath) as Set<ConstructPath>)].sort(compare),
+      containers: [...must(containers.get(stackPath))].sort(compare),
     })),
     logical,
     moduleOf,
@@ -337,7 +338,7 @@ function inferRelations(stacks: readonly Stack[]) {
           .map(
             ({ logicalId }) =>
               [
-                paths.get(logicalId) as ConstructPath,
+                must(paths.get(logicalId)),
                 { stackPath: folded.stackPath, principals: principalsOf(logicalId) },
               ] as const,
           );
@@ -377,9 +378,7 @@ function inferRelations(stacks: readonly Stack[]) {
         // Only the stack's own roles act for its policies, not ones it imports from another stack.
         new Map(
           [...roleOf(file)].flatMap(([id, role]) => {
-            const { stackPath, principals } = rolePrincipals.get(role) as NonNullable<
-              ReturnType<typeof rolePrincipals.get>
-            >;
+            const { stackPath, principals } = must(rolePrincipals.get(role));
             return stackPath === folded.stackPath ? [[id, principals] as const] : [];
           }),
         ),
@@ -475,7 +474,7 @@ function build(
       containers: templates.flatMap(({ product }) => (product === undefined ? [] : [product])),
     })),
   );
-  const logicalOf = (path: ConstructPath) => merged.logical.get(path) as ConstructPath;
+  const logicalOf = (path: ConstructPath) => must(merged.logical.get(path));
   const edges = results.flatMap((result) =>
     result.edges
       .map((edge) => ({ ...edge, from: logicalOf(edge.from), to: logicalOf(edge.to) }))
@@ -561,7 +560,7 @@ function explainIndex(
   const fullPaths = new Map<ConstructPath, ConstructPath[]>();
   for (const [full, logical] of merged.logical)
     fullPaths.set(logical, [...(fullPaths.get(logical) ?? []), full].sort(compare));
-  const logicalOf = (full: string) => merged.logical.get(constructPath(full)) as ConstructPath;
+  const logicalOf = (full: string) => must(merged.logical.get(constructPath(full)));
   const resources = stacks.flatMap(
     ({ layout, templates, folded, prefolded, internals: inside }): ExplainResource[] => {
       const { stackPath } = layout;
@@ -570,7 +569,7 @@ function explainIndex(
         const nested = new Map(synthesized.nestedStacks);
         return synthesized.resources.map((resource): ExplainResource => {
           const hidden = reasons.get(resource.logicalId);
-          const full = declared.get(resource.logicalId) as ConstructPath;
+          const full = must(declared.get(resource.logicalId));
           const path = paths.get(resource.logicalId);
           const element = path === undefined ? undefined : folded.absorbedBy.get(path);
           const foldedInto = path === undefined ? undefined : prefolded.absorbedBy.get(path);
@@ -597,8 +596,10 @@ function explainIndex(
                           : {
                               attachedFrom: {
                                 path: constructPath(`${module}/${foldedInto}`),
-                                type: prefolded.elements.find((each) => each.path === foldedInto)
-                                  ?.primaryType as string,
+                                type: must(
+                                  prefolded.elements.find((each) => each.path === foldedInto)
+                                    ?.primaryType,
+                                ),
                               },
                             }),
                       };
@@ -617,8 +618,8 @@ function explainIndex(
   );
   return {
     modules: merged.stacks.flatMap(({ stackPath, containers }) => {
-      const { id, title, description } = naming.modules.get(stackPath) as Name;
-      const plainId = (plain.modules.get(stackPath) as Name).id;
+      const { id, title, description } = must(naming.modules.get(stackPath));
+      const plainId = must(plain.modules.get(stackPath)).id;
       return [
         {
           id,
@@ -626,14 +627,14 @@ function explainIndex(
           title,
           description,
           path: stackPath,
-          fullPaths: fullPaths.get(stackPath) as ConstructPath[],
+          fullPaths: must(fullPaths.get(stackPath)),
         },
         ...containers.map((container) => {
           const path = constructPath(`${stackPath}/${container}`);
-          const name = naming.elements.get(path) as Name;
+          const name = must(naming.elements.get(path));
           return {
             id: `${id}.${name.id}`,
-            defaultId: `${plainId}.${(plain.elements.get(path) as Name).id}`,
+            defaultId: `${plainId}.${must(plain.elements.get(path)).id}`,
             title: name.title,
             description: name.description,
             path,
@@ -646,14 +647,14 @@ function explainIndex(
     elements: merged.stacks.flatMap(({ stackPath, elements }) =>
       elements.map((element) => {
         const path = constructPath(`${stackPath}/${element.path}`);
-        const { id, title, description } = naming.elements.get(path) as Name;
+        const { id, title, description } = must(naming.elements.get(path));
         return {
-          id: `${(naming.modules.get(stackPath) as Name).id}.${id}`,
-          defaultId: `${(plain.modules.get(stackPath) as Name).id}.${(plain.elements.get(path) as Name).id}`,
+          id: `${must(naming.modules.get(stackPath)).id}.${id}`,
+          defaultId: `${must(plain.modules.get(stackPath)).id}.${must(plain.elements.get(path)).id}`,
           title,
           description,
           path,
-          fullPaths: fullPaths.get(path) as ConstructPath[],
+          fullPaths: must(fullPaths.get(path)),
           module: stackPath,
           kind: element.kind,
           primaryType: element.primaryType,

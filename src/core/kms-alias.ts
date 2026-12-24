@@ -1,7 +1,7 @@
 import type { CfnResource } from "./assembly.js";
 import { isJsonObject } from "./ir.js";
 import { literalText } from "./cfn-values.js";
-import type { Json } from "./ir.js";
+import type { Json, JsonObject } from "./ir.js";
 
 /** `alias/<name>`, alone or at the end of a KMS alias ARN. */
 const ALIAS = /^(?:arn:[^:]*:kms:[^:]*:[^:]*:)?(alias\/.+)$/;
@@ -25,19 +25,20 @@ export function refAliases(resources: readonly CfnResource[]): CfnResource[] {
     if (type === "AWS::KMS::Alias" && typeof properties.AliasName === "string")
       aliases.set(properties.AliasName, logicalId);
   if (aliases.size === 0) return [...resources];
+  const visitObject = (value: JsonObject): JsonObject =>
+    Object.fromEntries(
+      Object.entries(value).map(([key, inner]) => [key, FRAGMENTS.has(key) ? inner : visit(inner)]),
+    );
   const visit = (value: Json): Json => {
     const name = aliasName(value);
     const alias = name === undefined ? undefined : aliases.get(name);
     if (alias !== undefined) return { Ref: alias };
     if (Array.isArray(value)) return value.map(visit);
-    if (!isJsonObject(value)) return value;
-    return Object.fromEntries(
-      Object.entries(value).map(([key, inner]) => [key, FRAGMENTS.has(key) ? inner : visit(inner)]),
-    );
+    return isJsonObject(value) ? visitObject(value) : value;
   };
   return resources.map((resource) =>
     resource.type === "AWS::KMS::Alias"
       ? resource
-      : { ...resource, properties: visit(resource.properties) as CfnResource["properties"] },
+      : { ...resource, properties: visitObject(resource.properties) },
   );
 }

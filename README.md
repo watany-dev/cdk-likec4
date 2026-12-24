@@ -37,9 +37,11 @@ npx cdk-likec4 check   # CI 向け。差分か LikeC4 のエラーがあれば�
 
 ```text
 cdk-likec4 <gen|check> [--assembly <dir>] [--out <dir>] [--config <file>] [--verbose]
+cdk-likec4 <gen|check> --root <dir> [--out <dir>] [--verbose]
 cdk-likec4 explain <id> [<to>] [--assembly <dir>] [--config <file>]
 
   --assembly <dir>  読み込む cloud assembly（既定: cdk.out）
+  -r, --root <dir>  <dir> の下の cloud assembly をすべて、アプリごとに gen・check する
   --out <dir>       model.c4 を置くディレクトリ（既定: architecture/generated）
   --config <file>   読み込む設定ファイル（既定: cdk-likec4.config.ts があればそれ）
   --verbose         まとめの行が数えた警告も 1 件ずつ出す
@@ -81,6 +83,22 @@ CI で `cdk synth` の後に実行する想定のコマンドです。何も書�
 cdk-likec4: architecture/views.c4:2: Could not resolve reference to Referenceable named 'gone'.
 Fix: Update the listed lines so the hand-written files reference only ids in architecture/generated/model.c4.
 ```
+
+### `--root`: 複数のアプリを一度に回す
+
+CDK アプリを並べたモノレポでは、親フォルダを `--root` に渡すと、その下の cloud assembly をすべて見つけてアプリごとに `gen`・`check` します。
+例えば [BLEA](https://github.com/aws-samples/baseline-environment-on-aws) のように `usecases/` の下にアプリが並んでいれば、各アプリで `cdk synth` した後に次を実行します。
+
+```sh
+cdk-likec4 gen --root usecases
+# blea-gov-base-standalone: Wrote architecture/generated/model.c4
+# blea-guest-ecs-app-sample: Wrote architecture/generated/model.c4
+```
+
+- 結果は、各アプリのフォルダ（`cdk.out` より上で最も近い `cdk.json` のあるフォルダ）で 1 つずつ実行したときと同じです。`--out` と `cdk-likec4.config.ts` もアプリのフォルダから解決するので、図は各アプリの横にできます。
+- 途中のアプリが失敗しても最後まで回し、終了コードはアプリごとの最大値です。
+- `node_modules`、`.` で始まるディレクトリ、シンボリックリンクの下は探しません。
+- `--assembly`・`--config` とは同時に使えません。`explain` では使えません。
 
 ### `explain`: 矢印や要素が出た根拠を見る
 
@@ -217,7 +235,7 @@ CDK が自分のために足す Lambda（`logRetention`、`addEventNotification`
 | デプロイアクション   | CDK Pipelines の Stage のスタックを CloudFormation でデプロイするアクション、ECS・S3・CodeDeploy のデプロイアクション、CodeBuild のアクション | `deploy`（Pipeline → デプロイ先のスタック・サービス・bucket・Auto Scaling グループ）/ `uses`（Pipeline → CodeBuild）                                                                                            |
 
 IAM の `Describe*`・`GetQueueUrl`・`GetQueueAttributes` はメタデータの取得なので read に数えません。書き込み用の grant は `write` に、KMS キーだけへの権限は `uses` になります。
-プロパティの参照は、型ごとに「このプロパティは別のリソースを指す」と決めた表に載ったものだけを読みます。SSM パラメータの値のような、表にない `Ref` からは矢印を出しません。
+プロパティの参照は、型ごとに「このプロパティは別のリソースを指す」と決めた表に載ったものだけを読みます。SSM パラメータの `Description` のような、表にないプロパティの `Ref` からは矢印を出しません。
 EventBridge ルールの `EventPattern.source` が `aws.guardduty`・`aws.securityhub` なら、同じスタックに GuardDuty の Detector・Security Hub の Hub の箱がちょうど 1 つのときだけ、その箱 → ルールに `trigger` の矢印（確度 medium）を引きます。CloudTrail 経由の API 呼び出しだけを見るルールと、既定でないバスのルールには引きません。
 セキュリティグループは、相手が別の SG のルールだけを読み、CIDR やプレフィックスリストのルールからは矢印を出しません。SG を使う要素が 1 つなら SG はその要素に畳まれているので、矢印は使う要素どうしを結びます。複数の要素が使う SG は畳まれずに盾のアイコンの箱で残り、矢印はその SG の箱に付きます。SG を使う各要素からは、その箱へ `uses` の矢印（確度 high）が出ます。
 Auto Scaling グループの LaunchConfiguration・ScalingPolicy と、1 つのグループだけが使う LaunchTemplate はグループの箱に畳まれます。複数のグループが共有する LaunchTemplate は箱で残り、各グループから `uses` の矢印が出ます。

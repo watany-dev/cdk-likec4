@@ -3,6 +3,7 @@ import type { Target } from "./cross-stack.js";
 import { dig } from "./infer-ends.js";
 import { referencedIds } from "./cfn-values.js";
 import type { ConstructPath, Json } from "./ir.js";
+import { must } from "./must.js";
 
 /**
  * How a subnet reaches the internet, by the default route of its route table: `public` through an
@@ -77,7 +78,7 @@ export interface Spot {
   readonly tiers: ReadonlySet<Tier>;
 }
 
-const DEFAULT_ROUTES: ReadonlySet<string> = new Set(["0.0.0.0/0", "::/0"]);
+const DEFAULT_ROUTES: ReadonlySet<Json | undefined> = new Set(["0.0.0.0/0", "::/0"]);
 
 /** The tier of each subnet of one template, by logical id. */
 export function subnetTiers(template: Template): Map<string, Tier> {
@@ -89,7 +90,7 @@ export function subnetTiers(template: Template): Map<string, Tier> {
   const tables = new Map<string, Tier>();
   for (const { type, properties } of template.resources) {
     const destination = properties.DestinationCidrBlock ?? properties.DestinationIpv6CidrBlock;
-    if (type !== "AWS::EC2::Route" || !DEFAULT_ROUTES.has(destination as string)) continue;
+    if (type !== "AWS::EC2::Route" || !DEFAULT_ROUTES.has(destination)) continue;
     const viaInternet = referencedIds(properties.GatewayId).some((id) => gateways.has(id));
     // A table with routes to both an internet gateway and anything else is public.
     for (const table of referencedIds(properties.RouteTableId))
@@ -130,8 +131,8 @@ export function networkTable(
       template.resources
         .filter(({ type }) => type === "AWS::EC2::VPC")
         .map(({ logicalId }) => [
-          network.get(logicalId) as ConstructPath,
-          { vpc: logical(elements.get(logicalId) as ConstructPath), tiers: new Set(TIERS) },
+          must(network.get(logicalId)),
+          { vpc: logical(must(elements.get(logicalId))), tiers: new Set(TIERS) },
         ]),
     ),
   );
@@ -143,7 +144,7 @@ export function networkTable(
       const tier = tiers.get(logicalId);
       const [spot] = referencedIds(properties.VpcId).map((id) => vpcOf.get(id));
       if (tier !== undefined && spot !== undefined)
-        table.set(network.get(logicalId) as ConstructPath, {
+        table.set(must(network.get(logicalId)), {
           vpc: spot.vpc,
           tiers: new Set([tier]),
         });
@@ -169,7 +170,7 @@ const valuesAt = (resource: CfnResource, table: Readonly<Record<string, readonly
 /** Where one resource is by its placing references: a reach for each subnet or VPC it names. */
 function reaches(resource: CfnResource, spots: ReadonlyMap<string, Spot | undefined>): Reach[] {
   // The VPC itself is where its own entry is, across every tier.
-  if (resource.type === "AWS::EC2::VPC") return [spots.get(resource.logicalId) as Spot];
+  if (resource.type === "AWS::EC2::VPC") return [must(spots.get(resource.logicalId))];
   const named = (values: readonly Json[], keep: (spot: Spot) => Spot) =>
     values.flatMap((value): Reach[] => {
       const ids = referencedIds(value);
@@ -202,7 +203,7 @@ export function placeInVpcs(
     const spots = through(network, table);
     return template.resources.flatMap((resource) =>
       reaches(resource, spots).map(
-        (reach) => [logical(elements.get(resource.logicalId) as ConstructPath), reach] as const,
+        (reach) => [logical(must(elements.get(resource.logicalId))), reach] as const,
       ),
     );
   });

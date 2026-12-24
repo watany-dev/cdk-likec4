@@ -1,6 +1,7 @@
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import {
+  asError,
   explainAssembly,
   firstDifferentLine,
   generate,
@@ -233,7 +234,7 @@ export async function main(
       },
     });
   } catch (error) {
-    return usageError(io, (error as Error).message);
+    return usageError(io, asError(error).message);
   }
   const { values, positionals } = parsed;
   if (values.help) {
