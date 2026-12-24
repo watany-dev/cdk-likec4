@@ -126,6 +126,21 @@ try {
 
   writeFileSync(join(app, "architecture", "views.c4"), "views {\n  view gone of gone {}\n}\n");
   run(npx, ["--no-install", "cdk-likec4", "check"], app, 1);
+
+  // From here the folder that holds node_modules is a monorepo of two apps.
+  const apps = ["orders", "site"].map((name) => join(app, "apps", name));
+  for (const each of apps) {
+    cpSync(assembly, join(each, "cdk.out"), { recursive: true });
+    writeFileSync(join(each, "cdk.json"), "{}\n");
+  }
+  rmSync(join(app, "cdk.out"), { recursive: true });
+  run(npx, ["--no-install", "cdk-likec4", "gen", "--root", "."], app, 0);
+  for (const each of apps) {
+    const written = join(each, "architecture", "generated", "model.c4");
+    if (!readFileSync(written).equals(readFileSync(expected)))
+      throw new Error(`${written} differs from ${expected}`);
+  }
+  run(npx, ["--no-install", "cdk-likec4", "check", "--root", "."], app, 0);
   console.log("pack smoke test passed");
 } finally {
   rmSync(work, { recursive: true, force: true });

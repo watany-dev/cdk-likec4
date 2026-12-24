@@ -101,9 +101,10 @@ CLAUDE.md                     Claude Code 用。AGENTS.md の import と pstack 
 | `npm run dev`                                           | `vp dev`、説明ページの dev server                                                                                                               |
 | `npm run build` / `npm run preview`                     | `vp build` / `vp preview`、説明ページを dist に生成/表示                                                                                        |
 | `npm run build:cli`                                     | 公開用の CLI を `lib/` に出力（`tsc -p tsconfig.build.json`、前回の `lib/` は消す）                                                             |
-| `npm run pack:smoke`                                    | `npm pack` の tarball を repo 外の空アプリに入れ、設定の型検査と `npx cdk-likec4 gen`/`check` を実行（先に `npm run synth`、要ネットワーク）    |
+| `npm run pack:smoke`                                    | `npm pack` の tarball を repo 外の空アプリに入れ、設定の型検査と `gen`/`check`（`--root` も）を実行（先に `npm run synth`、要ネットワーク）     |
 | `npm run cli -- gen [--assembly <dir>] [--out <dir>]`   | `cdk-likec4 gen`。既定は `cdk.out` → `architecture/generated/model.c4`                                                                          |
 | `npm run cli -- check [--assembly <dir>] [--out <dir>]` | `cdk-likec4 check`。再生成して `model.c4` と比べ、一致したら `--out` の親を LikeC4 で検証する。差分かエラーがあれば終了コード 1（書き込まない） |
+| `npm run cli -- <gen\|check> --root <dir>`              | `<dir>` の下の cloud assembly をすべて見つけ、アプリのフォルダごとに `gen`・`check` を回す                                                      |
 | `npm run golden:update`                                 | 全 fixture を in-process synth し、CLI で `expected/model.c4` を再生成                                                                          |
 | `npm run perf`                                          | build:cli の後、1,000リソース超の合成アプリと3倍の版を synth し、`gen` を5回ずつ測る。中央値が5秒超か、伸びが4倍超で終了コード 1（`-- <回数>`） |
 | `npm run iam-actions:update`                            | AWS の Service Authorization Reference から `src/core/iam-actions.ts`（リソースタイプのない IAM アクションと ARN 形式）を再生成。要ネットワーク |
@@ -140,6 +141,7 @@ IAM の関係は principal → 対象、イベントソースの関係はイベ�
 スタックごとのビューの `group` の枠が construct path どおりで、枠を除いた出力と要素の ID・箱・矢印が同じになること、Stage ごとのスタックが Stage なしの和集合と同じ図になり、NestedStack が普通の construct と同じ図になる（Parameters・Outputs 経由の参照も直接参照と同じ関係になる）こと、API・AppSync の部品を親の construct の外に置いても中に置いたのと同じ図になること、Service Catalog の製品が読む ProductStack の今のテンプレートが普通の construct と同じ図になり、ほかのバージョン（古いスナップショット、URL）がちょうど1件ずつ警告になること、CodePipeline のデプロイアクションの関係がテンプレートを指されたスタックの論理 module にだけ1本ずつ出て、ほかの出力と警告を変えないこと、CDK が足すハンドラと吸収されないカスタムリソースが kind `internal` の要素として `internals` ビューにだけ出て、それを除いた出力がハンドラのない assembly と同じこと、Stage ごと（Stage の外は `default`）のデプロイモデルの `cfnStack` がその Stage のスタックの要素をちょうど `instanceOf` し、manifest がリージョンを書くときだけ `region` ノードの下に入り、デプロイモデルを除いた出力を変えないことを検査します。artifact-store の PBT は、生成した project/stage ごとに synth し、
 タグ、S3 の保護設定、SSM 名、CloudFormation Ref と生成図の関係を検査します。
 設定ファイルの PBT は、`rename` が ID だけを変え、`title`・`describe` が指した module と要素のタイトルと説明文の行だけを変え、`relations.minConfidence` が確度の低い関係だけを外し、設定のキーの順序と設定項目のない設定が出力を変えないことを検査します。
+`--root` の PBT は、fixture と、数えてはいけないもの（`node_modules` の中の assembly など）を任意のフォルダの木に置き、各アプリの `model.c4` と出力の行が単体実行と同じで、ほかに何も書かないことを検査します。
 fold の性質（INV-7 と、主リソースを持つ construct を分割しない INV-10、`custom_resources.Provider` を分割しない INV-26）は、5ノードまでの construct ツリーとリソース配置の
 全通り（777,105 通り、Provider の有無で2回）でも `npm run verify:fold` が実際の `extract`/`fold` を通して検査し、fold を壊した変種で反例が出ることも確かめます。
 INV 番号は再利用しません。[不変条件](docs/invariants.md)を参照してください。
