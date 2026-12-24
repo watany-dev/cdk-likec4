@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { must } from "./must.js";
 
 const HIDDEN_ID = "Default";
 const HIDDEN_FROM_HUMAN_ID = "Resource";
@@ -16,7 +17,7 @@ const alphanumeric = (id: string): string => id.replace(/[^A-Za-z0-9]/g, "");
 export function defaultLogicalId(ids: readonly string[]): string {
   const components = ids.filter((id) => id !== HIDDEN_ID);
   if (components.length === 1) {
-    const candidate = alphanumeric(components[0] as string);
+    const candidate = alphanumeric(must(components[0]));
     if (candidate.length <= MAX_ID_LEN) return candidate;
   }
   const hash = createHash("md5").update(components.join("/")).digest("hex");

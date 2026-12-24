@@ -93,6 +93,8 @@ export default defineConfig({
           "typescript/no-unsafe-member-access": "error",
           "typescript/no-unsafe-call": "error",
           "typescript/no-unsafe-return": "error",
+          // 型を狭める `as` を禁じる。必ずある値は src/core/must.ts の must() で取り出す。
+          "typescript/no-unsafe-type-assertion": "error",
         },
       },
       {

@@ -3,6 +3,7 @@ import { dig } from "./infer-ends.js";
 import { isJsonObject } from "./ir.js";
 import type { ConstructPath, Json } from "./ir.js";
 import { literalText } from "./cfn-values.js";
+import { must } from "./must.js";
 
 const NAMED: Readonly<
   Record<
@@ -111,15 +112,13 @@ export function parseArn(value: Json): Arn | undefined {
   const text = literalText(value, pseudo);
   const arn = text === undefined ? null : /^arn:([^:]+):([^:]*):([^:]*):([^:]*):(.*)$/s.exec(text);
   if (arn === null) return undefined;
-  const [, partition, service, region, account, resource] = arn as unknown as [
-    string,
-    string,
-    string,
-    string,
-    string,
-    string,
-  ];
-  return { partition, service, region, account, resource };
+  return {
+    partition: must(arn[1]),
+    service: must(arn[2]),
+    region: must(arn[3]),
+    account: must(arn[4]),
+    resource: must(arn[5]),
+  };
 }
 
 /**
@@ -159,7 +158,7 @@ export function nameLookup(templates: readonly NamedTemplate[]): (referrer: Plac
     const arn = parseArn(value);
     if (arn === undefined) return undefined;
     const { partition, service, region, account, resource } = arn;
-    const found = targets.filter((target) => {
+    const [found, ...others] = targets.filter((target) => {
       const together = target.deployGroup === referrer.deployGroup;
       if (service !== target.rule.service || !matchesArn(target.rule, target.name, resource))
         return false;
@@ -179,8 +178,8 @@ export function nameLookup(templates: readonly NamedTemplate[]): (referrer: Plac
         sameField(account, ACCOUNT, together, referrer.account, target.account)
       );
     });
-    if (found.length !== 1) return undefined;
-    const [{ element, evidence, template, logicalId }] = found as [Target];
+    if (found === undefined || others.length > 0) return undefined;
+    const { element, evidence, template, logicalId } = found;
     return { element, evidence, template, logicalId };
   };
 }
