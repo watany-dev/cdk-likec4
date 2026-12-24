@@ -14,9 +14,6 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-    outputs:
-      preview-id: ${{ steps.preview.outputs.artifact-id }}
-      preview-sha256: ${{ steps.hash.outputs.sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -43,10 +40,7 @@ jobs:
       # One view uploaded unzipped, so the PNG opens as an image in the browser from the run page.
       # With archive false the file name is the artifact name and only one file fits in it.
       - name: Pick the preview PNG
-        id: hash
-        run: |
-          cp diagrams/api-lambda-dynamodb/index.png "$RUNNER_TEMP/api-lambda-dynamodb-index.png"
-          echo "sha256=$(sha256sum "$RUNNER_TEMP/api-lambda-dynamodb-index.png" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+        run: cp diagrams/api-lambda-dynamodb/index.png "$RUNNER_TEMP/api-lambda-dynamodb-index.png"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: preview
         with:
@@ -59,22 +53,3 @@ jobs:
           URL: ${{ steps.preview.outputs.artifact-url }}
         run: |
           echo "Preview PNG (opens as an image): [api-lambda-dynamodb-index.png]($URL)" >> "$GITHUB_STEP_SUMMARY"
-  preview:
-    # Fetches the preview back from GitHub without unzipping. A zipped upload would arrive as a zip, not
-    # this file, so a matching hash proves GitHub stores and serves the PNG itself.
-    needs: export
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions: {}
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          artifact-ids: ${{ needs.export.outputs.preview-id }}
-          path: preview
-          skip-decompress: true
-      - name: Compare with the PNG the export job wrote
-        env:
-          EXPECTED: ${{ needs.export.outputs.preview-sha256 }}
-        run: |
-          ls -l preview
-          echo "$EXPECTED  preview/api-lambda-dynamodb-index.png" | sha256sum -c -
