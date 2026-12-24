@@ -109,7 +109,7 @@ CLAUDE.md                     Claude Code 用。AGENTS.md の import と pstack 
 | `npm run typecheck`                                     | strict tsc、生成器/fixture/test/web/config                                                                                                      |
 | `npm run lint`                                          | `vp lint`、Oxlint + type-aware/typecheck                                                                                                        |
 | `npm run format` / `npm run format:check`               | Oxfmt の書き込み / チェック                                                                                                                     |
-| `npm run trace`                                         | docs の INV と PBT テスト名の対応                                                                                                               |
+| `npm run trace`                                         | docs の INV の番号（重複・抜け）と PBT テスト名の対応                                                                                           |
 | `npm run verify:fold`                                   | fold の有界全探索 (5ノードまでの全 construct ツリーで INV-7/INV-10/INV-26) + negative control                                                   |
 | `npm test`                                              | unit + ゴールデン + PBT + coverage (src 全体95%以上)                                                                                            |
 | `npm run test:watch` / `npm run test:pbt`               | watch / PBT のみ                                                                                                                                |
