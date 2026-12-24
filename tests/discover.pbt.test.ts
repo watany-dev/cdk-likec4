@@ -160,7 +160,7 @@ const outcome = (tree: Tree) => {
 };
 
 describe("findAssemblies", () => {
-  it("finds every assembly outside node_modules, dot directories, links and other assemblies, sorted by path", () => {
+  it("INV-57: finds every assembly outside node_modules, dot directories, links and other assemblies, sorted by path", () => {
     fc.assert(
       fc.property(trees(0), (root) => {
         const { found, broken } = expected(root);
@@ -188,7 +188,7 @@ describe("findAssemblies", () => {
     );
   });
 
-  it("gives the same assemblies, or the same error, in any readdir order", () => {
+  it("INV-57: gives the same assemblies, or the same error, in any readdir order", () => {
     fc.assert(
       fc.property(trees(3), fc.boolean(), (root, rotate) => {
         const reorder = (entries: Listing) =>

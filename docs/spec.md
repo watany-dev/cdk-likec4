@@ -689,7 +689,19 @@ views {
 - 出力は決定的で、account IDをマスクする(マスクした `************` のpathでも探せる。account IDだけが違うpathのmoduleか要素が2つ以上あれば、そのマスクしたpathは一致したIDをすべて挙げたエラーで終了コード2にする。`rename` のキーと同じ扱い)。出すのはIRと生成の途中結果が持つ情報だけで、プロパティの参照からの関係のevidenceはリソースの `<logicalId>: <型>` なので、どのプロパティかは出さない
 - 警告は出さない(`gen --verbose` で見る)
 
-共通オプションは `--assembly <dir>`(既定 `cdk.out`)、`--out <dir>`(既定 `architecture/generated`)、`--config <file>`(既定は作業ディレクトリの `cdk-likec4.config.ts` があればそれ)、`--verbose`(まとめの行が数えた警告を1件ずつ出す。`gen` と `check`)。終了コードは 0 = 成功、1 = 差分あり、2 = 入力または設定のエラー。synthを実行するオプションとIRを書き出すオプションは持たない(2章、4章)。
+共通オプションは `--assembly <dir>`(既定 `cdk.out`)、`--out <dir>`(既定 `architecture/generated`)、`--config <file>`(既定は作業ディレクトリの `cdk-likec4.config.ts` があればそれ)、`--verbose`(まとめの行が数えた警告を1件ずつ出す。`gen` と `check`)、`--root <dir>`(短い形 `-r`。`gen` と `check`。`--assembly`・`--config` とは同時に使えない)。終了コードは 0 = 成功、1 = 差分あり、2 = 入力または設定のエラー。synthを実行するオプションとIRを書き出すオプションは持たない(2章、4章)。
+
+**`--root` の探索と実行**
+
+`gen --root <dir>` と `check --root <dir>` は、`<dir>` の下のcloud assemblyをすべて見つけ、1つずつ「アプリのフォルダを作業ディレクトリにして `--assembly` で渡した単体実行」と同じ処理をする(INV-57)。
+
+- 探索: `<dir>` の下を再帰的にたどる。cloud assemblyを見つけたらその中には入らない(Stageの `assembly-<Stage>` とassetを数えない)。`node_modules`、`.` で始まるディレクトリ、シンボリックリンクの下にも入らない。`cdk.json` の隣に `manifest.json` を持つディレクトリへのシンボリックリンクがあれば警告する
+- cloud assemblyの判定: `manifest.json` がJSONで、文字列の `version` と、型が `aws:cloudformation:stack` か `cdk:tree` のartifactを持つこと。ほかの `manifest.json`(PWAのものなど)は飛ばす。JSONとして読めない `manifest.json` は、親に `cdk.json` があるか、隣に `tree.json` か `*.template.json` があれば壊れたassemblyとみなし、すべて挙げて終了コード2で止まる
+- 読めないディレクトリか `manifest.json` があれば、図が黙って欠けないように終了コード2で止まる
+- アプリのフォルダ: assemblyより上で最も近い、`cdk.json` のあるフォルダ。`<dir>` より上は見ない。なければassembly自身。`--out` と `cdk-likec4.config.ts` はここから解決する。設定のキーはアプリごとのconstruct pathなので、`--config` で1つの設定を共有することはできない
+- 順序と表示: assemblyの `<dir>` からの相対パスのバイト順に回し、stdoutとstderrの各行の先頭に `<アプリのフォルダの相対パス>: ` を付ける(account IDはマスクする)。`<dir>` 自身がアプリのフォルダなら付けない
+- 終了コード: 途中のアプリが失敗しても最後まで回し、アプリごとの終了コードの最大値を返す
+- 1つも見つからないときと、2つ以上のassemblyが同じ `model.c4` に書くとき(1つのアプリに `cdk.out` と `cdk.out.prod` があるなど)は、何も書かずに終了コード2で止まる
 
 **設定ファイル** `cdk-likec4.config.ts`
 

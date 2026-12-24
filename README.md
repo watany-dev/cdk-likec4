@@ -37,9 +37,11 @@ npx cdk-likec4 check   # CI 向け。差分か LikeC4 のエラーがあれば�
 
 ```text
 cdk-likec4 <gen|check> [--assembly <dir>] [--out <dir>] [--config <file>] [--verbose]
+cdk-likec4 <gen|check> --root <dir> [--out <dir>] [--verbose]
 cdk-likec4 explain <id> [<to>] [--assembly <dir>] [--config <file>]
 
   --assembly <dir>  読み込む cloud assembly（既定: cdk.out）
+  -r, --root <dir>  <dir> の下の cloud assembly をすべて、アプリごとに gen・check する
   --out <dir>       model.c4 を置くディレクトリ（既定: architecture/generated）
   --config <file>   読み込む設定ファイル（既定: cdk-likec4.config.ts があればそれ）
   --verbose         まとめの行が数えた警告も 1 件ずつ出す
@@ -81,6 +83,22 @@ CI で `cdk synth` の後に実行する想定のコマンドです。何も書�
 cdk-likec4: architecture/views.c4:2: Could not resolve reference to Referenceable named 'gone'.
 Fix: Update the listed lines so the hand-written files reference only ids in architecture/generated/model.c4.
 ```
+
+### `--root`: 複数のアプリを一度に回す
+
+CDK アプリを並べたモノレポでは、親フォルダを `--root` に渡すと、その下の cloud assembly をすべて見つけてアプリごとに `gen`・`check` します。
+例えば [BLEA](https://github.com/aws-samples/baseline-environment-on-aws) のように `usecases/` の下にアプリが並んでいれば、各アプリで `cdk synth` した後に次を実行します。
+
+```sh
+cdk-likec4 gen --root usecases
+# blea-gov-base-standalone: Wrote architecture/generated/model.c4
+# blea-guest-ecs-app-sample: Wrote architecture/generated/model.c4
+```
+
+- 結果は、各アプリのフォルダ（`cdk.out` より上で最も近い `cdk.json` のあるフォルダ）で 1 つずつ実行したときと同じです。`--out` と `cdk-likec4.config.ts` もアプリのフォルダから解決するので、図は各アプリの横にできます。
+- 途中のアプリが失敗しても最後まで回し、終了コードはアプリごとの最大値です。
+- `node_modules`、`.` で始まるディレクトリ、シンボリックリンクの下は探しません。
+- `--assembly`・`--config` とは同時に使えません。`explain` では使えません。
 
 ### `explain`: 矢印や要素が出た根拠を見る
 
