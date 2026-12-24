@@ -4,8 +4,7 @@
     "noEmit": false,
     "rootDir": ".",
     "outDir": "lib",
-    "declaration": true,
-    "lib": ["ES2023"]
+    "declaration": true
   },
   "include": ["bin/**/*.ts", "src/**/*.ts"]
 }

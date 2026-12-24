@@ -1,10 +1,10 @@
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
-import { fixtureWorkspaces, likec4 } from "./likec4-fixtures.mjs";
+import { fixtureWorkspaces, likec4 } from "./likec4-fixtures.js";
 
 const mode = process.argv[2];
 if (mode !== "validate" && mode !== "dot")
-  throw new Error("usage: fixture-diagrams.mjs validate|dot");
+  throw new Error("usage: fixture-diagrams.ts validate|dot");
 const fixtures = fixtureWorkspaces();
 for (const name of fixtures) {
   const workspace = join("fixtures", name, "expected");
