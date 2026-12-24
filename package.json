@@ -73,7 +73,7 @@
     "aws-cdk": "2.1150.0",
     "aws-cdk-lib": "2.279.0",
     "constructs": "10.8.1",
-    "fast-check": "4.11.0",
+    "fast-check": "5.0.1",
     "likec4": "1.61.1",
     "playwright": "1.66.0",
     "tsx": "4.23.16",
