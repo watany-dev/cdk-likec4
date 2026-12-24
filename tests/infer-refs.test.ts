@@ -943,6 +943,43 @@ describe("references from #235", () => {
     ]);
   });
 
+  it("warns once about the action group functions outside the stack next to one inside it", () => {
+    const outside = (name: string) => `arn:aws:lambda:us-east-1:111111111111:function:${name}`;
+    const { edges, warnings } = infer({
+      Search: { type: "AWS::Lambda::Function", path: "Search/Resource" },
+      Agent: {
+        type: "AWS::Bedrock::Agent",
+        path: "Agent/Resource",
+        properties: {
+          ActionGroups: [
+            { ActionGroupExecutor: { Lambda: outside("shared") } },
+            { ActionGroupExecutor: { Lambda: arn("Search") } },
+            { ActionGroupExecutor: { Lambda: outside("other") } },
+          ],
+        },
+      },
+    });
+    expect(edges).toEqual([ref("invoke", "Agent", "Search", "Agent: AWS::Bedrock::Agent")]);
+    expect(warnings).toEqual([
+      "Reference Agent (AWS::Bedrock::Agent): ActionGroups.ActionGroupExecutor.Lambda is not in this stack; no relation inferred.",
+    ]);
+  });
+
+  it("does not warn about an alarm action outside the stack next to one inside it", () => {
+    const { edges, warnings } = infer({
+      Topic: topic,
+      Alarm: {
+        type: "AWS::CloudWatch::Alarm",
+        path: "Alarm/Resource",
+        properties: {
+          AlarmActions: [{ Ref: "Topic" }, "arn:aws:automate:us-east-1:ec2:recover"],
+        },
+      },
+    });
+    expect(edges).toEqual([ref("trigger", "Alarm", "Topic", "Alarm: AWS::CloudWatch::Alarm")]);
+    expect(warnings).toEqual([]);
+  });
+
   it("points a Bedrock agent at the Lambda functions that orchestrate it and parse its output", () => {
     const { edges, warnings } = infer({
       Search: { type: "AWS::Lambda::Function", path: "Search/Resource" },

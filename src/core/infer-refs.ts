@@ -1,5 +1,5 @@
 import type { CfnResource, Template } from "./assembly.js";
-import { at, inferFromEnds, namesStackResource, quiet, self } from "./infer-ends.js";
+import { at, each, inferFromEnds, namesStackResource, quiet, self } from "./infer-ends.js";
 import type { End, Ends } from "./infer-ends.js";
 import { isJsonObject } from "./ir.js";
 import type { ConstructPath, EdgeKind, InferResult } from "./ir.js";
@@ -38,7 +38,7 @@ const REFS: readonly (readonly [EdgeKind, Readonly<Record<string, Ends | readonl
     "invoke",
     {
       "AWS::Bedrock::Agent": [
-        selfTo("ActionGroups.ActionGroupExecutor.Lambda"),
+        (r) => [self(r), each(at(r, "ActionGroups.ActionGroupExecutor.Lambda"))],
         selfTo("CustomOrchestration.Executor.Lambda"),
         selfTo("PromptOverrideConfiguration.OverrideLambda"),
       ],
