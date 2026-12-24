@@ -8,6 +8,7 @@ import { defineApp as databases } from "./databases/app.js";
 import { defineApp as ec2Autoscaling } from "./ec2-autoscaling/app.js";
 import { defineApp as ecsFargate } from "./ecs-fargate/app.js";
 import { defineApp as eventDriven } from "./event-driven/app.js";
+import { defineApp as generativeAi } from "./generative-ai/app.js";
 import { defineApp as multiStack } from "./multi-stack/app.js";
 import { defineApp as serviceCatalog } from "./service-catalog/app.js";
 import { defineApp as stageNested } from "./stage-nested/app.js";
@@ -22,6 +23,7 @@ export const FIXTURES = {
   "ec2-autoscaling": ec2Autoscaling,
   "ecs-fargate": ecsFargate,
   "event-driven": eventDriven,
+  "generative-ai": generativeAi,
   "multi-stack": multiStack,
   "service-catalog": serviceCatalog,
   "stage-nested": stageNested,

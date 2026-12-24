@@ -108,6 +108,17 @@ describe("kind and auxiliary registry", () => {
     ["AWS::S3::AccessPoint", "resource"],
     ["AWS::SQS::QueuePolicy", "resource"],
     ["AWS::EC2::LaunchTemplate", "resource"],
+    ["AWS::EC2::KeyPair", "security"],
+    ["AWS::Route53Resolver::ResolverEndpoint", "network"],
+    ["AWS::Bedrock::Agent", "ai"],
+    ["AWS::Bedrock::KnowledgeBase", "ai"],
+    ["AWS::Bedrock::Guardrail", "ai"],
+    ["AWS::BedrockAgentCore::Runtime", "ai"],
+    ["AWS::Kendra::Index", "ai"],
+    ["AWS::SageMaker::Endpoint", "ai"],
+    ["AWS::OpenSearchServerless::Collection", "analytics"],
+    ["AWS::OpenSearchServerless::AccessPolicy", "resource"],
+    ["AWS::OpenSearchServerless::SecurityPolicy", "resource"],
     ["AWS::ElastiCache::CacheCluster", "resource"],
     ["AWS::S3::BucketPolicy", "resource"],
     ["AWS::RDS", "resource"],
@@ -136,7 +147,6 @@ describe("kind and auxiliary registry", () => {
       "AWS::Redshift::",
       "AWS::AmazonMQ::",
       "AWS::SES::",
-      "AWS::SageMaker::",
     ];
     const services = ICON_RULES.map(([pattern]) => pattern)
       .filter((pattern) => pattern.endsWith("::*"))
@@ -243,6 +253,10 @@ describe("icon registry", () => {
     ["AWS::CodeCommit::Example", "aws:code-commit"],
     ["AWS::CodeDeploy::Example", "aws:code-deploy"],
     ["AWS::SageMaker::Example", "aws:sage-maker"],
+    ["AWS::Kendra::Example", "aws:kendra"],
+    ["AWS::OpenSearchServerless::Collection", "aws:open-search-service"],
+    ["AWS::Route53Resolver::Example", "aws:route-53"],
+    ["AWS::EC2::KeyPair", "aws:ec2"],
     ["AWS::Lambda::Url", "aws:lambda"],
     ["AWS::EC2::SecurityGroup", "bootstrap:shield-lock"],
   ])("%s has icon %s", (type, icon) => {
@@ -252,6 +266,8 @@ describe("icon registry", () => {
     "AWS::EC2::SecurityGroupIngress",
     "AWS::EC2::VPCX",
     "AWS::Bedrock::Agent",
+    "AWS::BedrockAgentCore::Runtime",
+    "AWS::OpenSearchServerless::AccessPolicy",
     "Custom::Thing",
     "XAWS::Lambda::Function",
   ])("%s has no icon", (type) => {

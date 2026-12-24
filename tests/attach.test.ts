@@ -461,6 +461,64 @@ describe("attach: Auto Scaling", () => {
   });
 });
 
+describe("attach: key pairs", () => {
+  const pair = at("AWS::EC2::KeyPair", "Pair/Resource", { KeyName: "pair" });
+  const vm = (path: string) => at("AWS::EC2::Instance", path, { KeyName: ref("Pair") });
+  const template = at("AWS::EC2::LaunchTemplate", "Lt/Resource", {
+    LaunchTemplateData: { KeyName: ref("Pair") },
+  });
+  const asg = (path: string) =>
+    at("AWS::AutoScaling::AutoScalingGroup", path, {
+      LaunchTemplate: { LaunchTemplateId: ref("Lt") },
+    });
+
+  it("folds a key pair into the one instance that names it", () => {
+    expect(run({ Pair: pair, Vm: vm("Vm/Resource") })).toEqual({
+      elements: [
+        {
+          path: "Vm",
+          kind: "instance",
+          cfnTypes: ["AWS::EC2::Instance", "AWS::EC2::KeyPair"],
+        },
+      ],
+      absorbedBy: { Pair: "Vm", Vm: "Vm" },
+    });
+  });
+
+  it("follows a launch template to the group it folds into, or stops at a shared one", () => {
+    expect(run({ Pair: pair, Lt: template, A: asg("A/ASG") }).absorbedBy).toEqual({
+      A: "A/ASG",
+      Lt: "A/ASG",
+      Pair: "A/ASG",
+    });
+    expect(run({ Pair: pair, Lt: template, A: asg("A/ASG"), B: asg("B/ASG") }).absorbedBy).toEqual({
+      A: "A/ASG",
+      B: "B/ASG",
+      Lt: "Lt",
+      Pair: "Lt",
+    });
+  });
+
+  it("keeps a key pair that two elements or none use, and draws each user", () => {
+    expect(paths({ Pair: pair })).toEqual(["Pair"]);
+    const other = {
+      Instance: vm("B/Resource"),
+      Nodegroup: at("AWS::EKS::Nodegroup", "B/Resource", {
+        RemoteAccess: { Ec2SshKey: ref("Pair") },
+      }),
+      Cluster: at("AWS::EMR::Cluster", "B/Resource", { Instances: { Ec2KeyName: ref("Pair") } }),
+    };
+    for (const b of Object.values(other)) {
+      const { after, uses } = attachOnly(assembly({ Pair: pair, A: vm("A/Resource"), B: b }));
+      expect(after.elements.map(({ path }) => path)).toEqual(["A", "B", "Pair"]);
+      expect(uses.map(({ from, to, evidence }) => ({ from, to, evidence }))).toEqual([
+        { from: "A", to: "Pair", evidence: ["A: AWS::EC2::Instance"] },
+        { from: "B", to: "Pair", evidence: [`B: ${b.type}`] },
+      ]);
+    }
+  });
+});
+
 describe("attach: shared security groups", () => {
   const instance = (path: string) =>
     at("AWS::EC2::Instance", path, { SecurityGroupIds: [{ "Fn::GetAtt": ["Sg", "GroupId"] }] });
