@@ -3,7 +3,7 @@
 AWS CDK アプリの cloud assembly（`cdk.out`）から [LikeC4](https://likec4.dev/) のモデル（`model.c4`）を生成する CLI です。
 図のモデル部分を CDK から作るので、インフラの変更と図の更新を同じ PR でレビューできます。
 
-![BLEA の 9 つの CDK アプリから生成した図を LikeC4 で順に表示するデモ](docs/images/demo.gif)
+![BLEA の 6 つの CDK アプリから生成した図を LikeC4 で順に表示するデモ](docs/images/demo.gif)
 
 [BLEA（Baseline Environment on AWS）](https://github.com/aws-samples/baseline-environment-on-aws) の 6 つの CDK アプリを `cdk synth` しておき、`cdk-likec4 gen --root usecases` から `likec4 start` で開くまでをノーカットで撮った画面です。図は手で描いていません。
 
