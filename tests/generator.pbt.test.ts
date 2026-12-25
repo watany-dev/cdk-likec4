@@ -1424,7 +1424,7 @@ describe("generator invariants", () => {
             expect(relation.source.kind).toMatch(/^(function|ecs|service)$/);
           } else {
             expect([metadata.via, relation.kind].join(" ")).toMatch(
-              /^(event-source trigger|integration route|ref (trigger|uses|write|monitor|hosts|depends|deploy)|metric publish|security-group connect|service-token invoke|product deploy)$/,
+              /^(event-source trigger|integration route|ref (trigger|uses|read|write|monitor|hosts|depends|deploy|invoke)|metric publish|security-group connect|service-token invoke|product deploy)$/,
             );
           }
         }
@@ -2591,6 +2591,7 @@ describe("generator invariants", () => {
     "AWS::AutoScaling::LaunchConfiguration",
     "AWS::AutoScaling::ScalingPolicy",
     "AWS::EC2::LaunchTemplate",
+    "AWS::EC2::KeyPair",
     "AWS::EC2::Instance",
     "AWS::ElasticLoadBalancingV2::LoadBalancer",
     "AWS::ElasticLoadBalancingV2::Listener",
@@ -2617,6 +2618,7 @@ describe("generator invariants", () => {
     "LaunchConfigurationName",
     "AutoScalingGroupName",
     "LaunchTemplateId",
+    "KeyName",
     "TargetGroupArn",
     "DBClusterParameterGroupName",
     "DBParameterGroupName",
