@@ -386,8 +386,8 @@ describe("discoverAssemblies", () => {
     );
   });
 
-  // root reads every directory, so only a run as another user sees EACCES.
-  it.skipIf(process.getuid?.() === 0)(
+  // root reads every directory, and so does chmod 000 on Windows, so only another user on POSIX sees EACCES.
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
     "is an input error naming the unreadable directory or manifest.json under the root",
     () => {
       const locked = join(dir, "locked");

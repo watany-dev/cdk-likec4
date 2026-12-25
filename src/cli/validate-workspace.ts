@@ -1,5 +1,6 @@
-import { join, relative, sep } from "node:path";
+import { relative } from "node:path";
 import { compare, InputError, maskAccountIds, oneLine } from "../core/index.js";
+import { showPath } from "./show-path.js";
 
 export interface WorkspaceError {
   readonly file: string;
@@ -25,6 +26,10 @@ export async function validateWorkspace(
   shown: string,
 ): Promise<readonly WorkspaceError[]> {
   const LikeC4 = await loadLikeC4();
+  // On Windows LikeC4 writes the drive letter in lower case.
+  const lowerDrive = root.charAt(0).toLowerCase() + root.slice(1);
+  const relativeTo = (message: string) =>
+    message.replaceAll(root, () => shown).replaceAll(lowerDrive, () => shown);
   const silenced = LIKEC4_CONSOLE_METHODS.map((method) => [method, console[method]] as const);
   for (const [method] of silenced) console[method] = () => {};
   try {
@@ -32,9 +37,9 @@ export async function validateWorkspace(
     try {
       // Masked before the dedupe and the sort, which go by what check prints.
       const errors = workspace.getErrors().map((error) => ({
-        file: maskAccountIds(join(shown, relative(root, error.sourceFsPath)).replaceAll(sep, "/")),
+        file: maskAccountIds(showPath(shown, relative(root, error.sourceFsPath))),
         line: error.line + 1,
-        message: maskAccountIds(oneLine(error.message.replaceAll(root, () => shown))),
+        message: maskAccountIds(oneLine(relativeTo(error.message))),
       }));
       const unique = new Map(
         errors.map((error) => [`${error.file}:${error.line}:${error.message}`, error]),

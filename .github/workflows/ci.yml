@@ -84,6 +84,11 @@ jobs:
           node-version: ${{ matrix.node != '.nvmrc' && matrix.node || '' }}
           node-version-file: ${{ matrix.node == '.nvmrc' && '.nvmrc' || '' }}
           package-manager-cache: false
+      # Windows の既定の TEMP は 8.3 形式（RUNNER~1）で、テストが比べるパスと表記が揺れる
+      - name: Prepare temporary storage
+        shell: bash
+        run: |
+          for name in TMPDIR TEMP TMP; do echo "$name=$RUNNER_TEMP" >> "$GITHUB_ENV"; done
       - run: npm ci
       # coverage の閾値は check が見る
       - run: npm exec -- vp test run

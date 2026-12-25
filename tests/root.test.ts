@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, inject, it } from "vite-plus/test";
 import { main } from "../src/cli/main.js";
-import { assembly, fixCommand } from "./helpers.js";
+import { assembly, fixCommand, slashed } from "./helpers.js";
 
 let dir: string;
 let out: string[];
@@ -26,7 +26,7 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-const MODEL = join("architecture", "generated", "model.c4");
+const MODEL = "architecture/generated/model.c4";
 
 /** A CDK app folder under `dir`: cdk.json and the synthesized fixture's assembly in `assemblyDir`. */
 function fixtureApp(app: string, fixture: string, assemblyDir = "cdk.out"): string {
@@ -55,7 +55,7 @@ describe("cdk-likec4 gen --root", () => {
     const b = fixtureApp(join("apps", "nested", "b"), "multi-stack");
     expect(await main(["gen", "--root", "apps"], io, dir)).toBe(0);
     expect(err).toEqual([]);
-    expect(out).toEqual([`a: Wrote ${MODEL}`, `${join("nested", "b")}: Wrote ${MODEL}`]);
+    expect(out).toEqual([`a: Wrote ${MODEL}`, `nested/b: Wrote ${MODEL}`]);
     for (const app of [a, b]) {
       expect(
         await main(["gen", "--out", "alone"], { stdout: () => {}, stderr: () => {} }, app),
@@ -68,7 +68,7 @@ describe("cdk-likec4 gen --root", () => {
   it("takes -r for --root, and --out relative to each app", async () => {
     const a = fixtureApp("a", "artifact-store");
     expect(await main(["gen", "-r", ".", "--out", "o"], io, dir)).toBe(0);
-    expect(out).toEqual([`a: Wrote ${join("o", "model.c4")}`]);
+    expect(out).toEqual(["a: Wrote o/model.c4"]);
     expect(read(join(a, "o", "model.c4"))).toBe(read("fixtures/artifact-store/expected/model.c4"));
   });
 
@@ -93,7 +93,7 @@ describe("cdk-likec4 gen --root", () => {
   it("masks an account id in the app's folder at the head of each line", async () => {
     fixtureApp(join("accounts", "123456789012"), "artifact-store");
     expect(await main(["gen", "--root", "."], io, dir)).toBe(0);
-    expect(out).toEqual([`${join("accounts", "************")}: Wrote ${MODEL}`]);
+    expect(out).toEqual([`accounts/************: Wrote ${MODEL}`]);
     expect([...out, ...err].join("\n")).not.toContain("123456789012");
   });
 
@@ -193,8 +193,8 @@ describe("cdk-likec4 gen --root", () => {
     expect(await main(["gen", "--root", "."], io, dir)).toBe(2);
     expect(out).toEqual([]);
     expect(err).toEqual([
-      `cdk-likec4: error: The cloud assemblies ${join("a", "cdk.out")}, ${join("a", "cdk.out.prod")} ` +
-        `would all write ${join("a", MODEL)}.\n` +
+      `cdk-likec4: error: The cloud assemblies a/cdk.out, a/cdk.out.prod ` +
+        `would all write a/${MODEL}.\n` +
         "Fix: Keep one cloud assembly per app under --root, or pass each with --assembly and its own --out.",
     ]);
     expect(existsSync(join(dir, "b", MODEL))).toBe(false);
@@ -205,7 +205,7 @@ describe("cdk-likec4 gen --root", () => {
     fixtureApp("b", "multi-stack");
     const target = join(dir, "shared");
     expect(await main(["gen", "--root", ".", "--out", target], io, dir)).toBe(2);
-    expect(err[0]).toContain(`would all write ${join(target, "model.c4")}.`);
+    expect(err[0]).toContain(`would all write ${slashed(join(target, "model.c4"))}.`);
     expect(existsSync(target)).toBe(false);
   });
 
@@ -274,7 +274,7 @@ describe("cdk-likec4 check --root", () => {
     expect(await main(command.slice(1), io, dir)).toBe(0);
     out = [];
     expect(await main(["check", "--root", ".", "--out", "o"], io, dir)).toBe(0);
-    expect(out).toEqual([`a: ${join("o", "model.c4")} is up to date`]);
+    expect(out).toEqual(["a: o/model.c4 is up to date"]);
   });
 
   it("exits with the highest exit code of the apps", async () => {
@@ -327,11 +327,11 @@ describe("cdk-likec4 explain --root", () => {
     const a = bucketApp(join("apps", "a"));
     cpSync(join(a, "cdk.out"), join(a, "cdk.out.prod"), { recursive: true });
     expect(await main(["explain", "S/B", "--root", "apps"], io, dir)).toBe(2);
-    const [appA, appB] = [join("apps", "a"), join("apps", "b")];
+    const [appA, appB] = ["apps/a", "apps/b"];
     expect(err).toEqual([
       "cdk-likec4: error: explain reads one cloud assembly, but found 3 under apps: " +
-        `${join(appA, "cdk.out")} (app ${appA}), ${join(appA, "cdk.out.prod")} (app ${appA}), ` +
-        `${join(appB, "cdk.out")} (app ${appB}).\n` +
+        `${appA}/cdk.out (app ${appA}), ${appA}/cdk.out.prod (app ${appA}), ` +
+        `${appB}/cdk.out (app ${appB}).\n` +
         "Fix: Pass one app's folder with --root, or one of the cloud assemblies with --assembly.",
     ]);
     expect(out).toEqual([]);

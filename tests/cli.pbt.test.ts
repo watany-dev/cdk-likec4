@@ -7,7 +7,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { assembly, fixCommand, logicalPart } from "./helpers.js";
+import { assembly, fixCommand, logicalPart, slashed } from "./helpers.js";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import fc from "fast-check";
@@ -133,7 +133,7 @@ describe("check command invariants", () => {
           expect(
             await main(["check", ...args], { ...quiet, stderr: (line) => err.push(line) }),
           ).toBe(1);
-          expect(err.join("\n")).toContain(`cdk-likec4: ${join(root, "views.c4")}:3: `);
+          expect(err.join("\n")).toContain(`cdk-likec4: ${slashed(join(root, "views.c4"))}:3: `);
           expect(readdirSync(root).sort()).toEqual(["generated", "views.c4"]);
         },
       ),
@@ -177,7 +177,10 @@ describe("check command invariants", () => {
     const files = assembly({ Q: { type: "AWS::SQS::Queue", path: "Queue/Resource" } }).files;
     // Characters sh treats specially and a leading dash. Without `.` and a leading `/`, --out stays
     // inside cwd and cannot reach a file of the assembly.
-    const unit = fc.constantFrom(...Array.from(" \t'\"\\$`*?~#;&|()<>!=-aé"));
+    const special = Array.from(" \t'\"\\$`*?~#;&|()<>!=-aé");
+    // Windows has no file names with these characters, and drops spaces at the end of a name.
+    const unusable = process.platform === "win32" ? /[\s"\\*?|<>]/ : /^$/;
+    const unit = fc.constantFrom(...special.filter((c) => !unusable.test(c)));
     const name = fc.string({ unit, minLength: 1, maxLength: 8 });
     const out = fc
       .array(fc.string({ unit, maxLength: 4 }), { maxLength: 3 })

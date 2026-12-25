@@ -26,4 +26,12 @@ describe("validateWorkspace", () => {
     ]);
     expect(workspace.disposed).toBe(1);
   });
+
+  it("hides the root also where LikeC4 writes its Windows drive letter in lower case", async () => {
+    workspace.errors = [
+      { sourceFsPath: "views.c4", line: 0, message: "open 'c:\\w\\x.md', not 'C:\\w\\x.md'" },
+    ];
+    const [error] = await validateWorkspace("C:\\w", "arch");
+    expect(error?.message).toBe("open 'arch\\x.md', not 'arch\\x.md'");
+  });
 });
