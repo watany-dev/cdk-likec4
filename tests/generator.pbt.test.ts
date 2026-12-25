@@ -2601,6 +2601,12 @@ describe("generator invariants", () => {
     "AWS::RDS::DBInstance",
     "AWS::RDS::DBClusterParameterGroup",
     "AWS::RDS::DBParameterGroup",
+    "AWS::CloudFront::Distribution",
+    "AWS::CloudFront::Function",
+    "AWS::CloudFront::KeyValueStore",
+    "AWS::WAFv2::WebACL",
+    "AWS::WAFv2::RuleGroup",
+    "AWS::WAFv2::IPSet",
     "AWS::FSx::FileSystem",
     "AWS::FSx::StorageVirtualMachine",
     "AWS::FSx::Volume",
@@ -2622,6 +2628,9 @@ describe("generator invariants", () => {
     "TargetGroupArn",
     "DBClusterParameterGroupName",
     "DBParameterGroupName",
+    "FunctionARN",
+    "KeyValueStoreARN",
+    "Arn",
     "FileSystemId",
     "StorageVirtualMachineId",
     "VolumeId",
@@ -2657,6 +2666,25 @@ describe("generator invariants", () => {
         { key: "TargetKeyId", to: 1 },
       ],
     },
+  ];
+  /** A key value store folds into its function, and on into the distribution unless two share it. */
+  const functionOf = (distributions: number) => [
+    { type: "AWS::CloudFront::KeyValueStore", inside: undefined, refs: [{ key: "Other", to: 0 }] },
+    {
+      type: "AWS::CloudFront::Function",
+      inside: undefined,
+      refs: [{ key: "KeyValueStoreARN", to: 0 }],
+    },
+    ...Array.from({ length: distributions }, () => ({
+      type: "AWS::CloudFront::Distribution",
+      inside: undefined,
+      refs: [{ key: "FunctionARN", to: 1 }],
+    })),
+  ];
+  /** Another type's `Arn` neither counts as a user of an IP set nor draws an arrow to it. */
+  const arnOfOtherType = [
+    { type: "AWS::WAFv2::IPSet", inside: undefined, refs: [{ key: "Other", to: 0 }] },
+    { type: "AWS::Lambda::Function", inside: undefined, refs: [{ key: "Arn", to: 0 }] },
   ];
   const attachStackArb = fc.array(
     fc.record({
@@ -2818,15 +2846,23 @@ describe("generator invariants", () => {
         // A drawn accessory that stays: each user naming it → it, and it → each owner it names.
         const expected = ruled.flatMap(({ accessory, rule: found }) => {
           if (found.drawUsers !== true || ownerAfterAttach(accessory) !== accessory.path) return [];
-          const names = (from: string, to: string, keys: readonly string[] | undefined) =>
+          const names = (
+            from: string,
+            to: string,
+            keys: readonly string[] | undefined,
+            counted: (id: string) => boolean = () => true,
+          ) =>
             refs.some(
               (ref) =>
                 keys?.includes(ref.key) === true &&
+                counted(ref.from) &&
                 idsOf(from).includes(ref.from) &&
                 new Set(idsOf(to)).has(ref.to),
             );
           const users = before.elements.filter(
-            (other) => other !== accessory && names(other.path, accessory.path, found.incoming),
+            (other) =>
+              other !== accessory &&
+              names(other.path, accessory.path, found.incoming, (id) => counts(found, id)),
           );
           const owners = before.elements.filter(
             (other) =>
@@ -2857,7 +2893,16 @@ describe("generator invariants", () => {
           }
         }
       }),
-      { examples: [[asgChain(false)], [asgChain(true)], [aliasOfTwoKeys]] },
+      {
+        examples: [
+          [asgChain(false)],
+          [asgChain(true)],
+          [aliasOfTwoKeys],
+          [functionOf(1)],
+          [functionOf(2)],
+          [arnOfOtherType],
+        ],
+      },
     );
   });
   const sgRuleArb = fc.record({
@@ -3104,6 +3149,8 @@ describe("generator invariants", () => {
           ["CloudFront::KeyValueStore", "CloudFront::Function", "KeyValueStoreARN"],
           ["CloudFront::PublicKey", "CloudFront::KeyGroup", "Items"],
           ["WAFv2::IPSet", "WAFv2::WebACL", "Arn"],
+          ["WAFv2::IPSet", "WAFv2::RuleGroup", "Arn"],
+          ["WAFv2::RegexPatternSet", "WAFv2::WebACL", "Arn"],
           ["WAFv2::RegexPatternSet", "WAFv2::RuleGroup", "Arn"],
           ["WAFv2::RuleGroup", "WAFv2::WebACL", "Arn"],
         ] as const

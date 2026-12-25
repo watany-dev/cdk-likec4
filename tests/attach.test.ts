@@ -1385,6 +1385,55 @@ describe("attach: accessories that one owner names", () => {
     ]);
   });
 
+  it("folds a key value store into the function that two distributions share, and keeps one that two functions share", () => {
+    const site = (path: string, functionId: string) =>
+      cdn(path, {
+        FunctionAssociations: [{ FunctionARN: { "Fn::GetAtt": [functionId, "FunctionARN"] } }],
+      });
+    const edgeFunction = (path: string) =>
+      at("AWS::CloudFront::Function", path, {
+        FunctionConfig: { KeyValueStoreAssociations: [{ KeyValueStoreARN: arn("Routes") }] },
+      });
+    const Routes = at("AWS::CloudFront::KeyValueStore", "Routes/Resource");
+    const draw = (resources: Record<string, TestResource>) => {
+      const { after, uses } = attachOnly(assembly(resources));
+      return {
+        absorbedBy: Object.fromEntries(after.absorbedBy),
+        uses: uses.map(({ from, to, evidence }) => ({ from, to, evidence })),
+      };
+    };
+    expect(
+      draw({
+        A: site("A/Resource", "Rewrite"),
+        B: site("B/Resource", "Rewrite"),
+        Rewrite: edgeFunction("Rewrite/Resource"),
+        Routes,
+      }),
+    ).toEqual({
+      absorbedBy: { A: "A", B: "B", Rewrite: "Rewrite", Routes: "Rewrite" },
+      uses: [
+        { from: "A", to: "Rewrite", evidence: ["A: AWS::CloudFront::Distribution"] },
+        { from: "B", to: "Rewrite", evidence: ["B: AWS::CloudFront::Distribution"] },
+      ],
+    });
+    // Each function folds into its distribution, so the arrows start there.
+    expect(
+      draw({
+        A: site("A/Resource", "OnA"),
+        B: site("B/Resource", "OnB"),
+        OnA: edgeFunction("OnA/Resource"),
+        OnB: edgeFunction("OnB/Resource"),
+        Routes,
+      }),
+    ).toEqual({
+      absorbedBy: { A: "A", B: "B", OnA: "A", OnB: "B", Routes: "Routes" },
+      uses: [
+        { from: "A", to: "Routes", evidence: ["OnA: AWS::CloudFront::Function"] },
+        { from: "B", to: "Routes", evidence: ["OnB: AWS::CloudFront::Function"] },
+      ],
+    });
+  });
+
   it("keeps a public key that a field-level encryption profile also names", () => {
     expect(
       paths({
@@ -1423,6 +1472,39 @@ describe("attach: accessories that one owner names", () => {
         Other: waf("WebACL", "Other", arnStatement("RuleGroupReferenceStatement", "Rules")),
       }),
     ).toEqual(["Acl", "Other", "Rules"]);
+  });
+
+  it("draws an arrow from each web ACL to an IP set or rule group they share, and keeps a CloudFront or WAF setting that nothing names", () => {
+    const office = arnStatement("IPSetReferenceStatement", "Office");
+    const common = arnStatement("RuleGroupReferenceStatement", "Common");
+    const { after, uses } = attachOnly(
+      assembly({
+        A: waf("WebACL", "A", office, common),
+        B: waf("WebACL", "B", { NotStatement: { Statement: office } }, common),
+        Office: at("AWS::WAFv2::IPSet", "Office"),
+        Common: waf("RuleGroup", "Common", arnStatement("IPSetReferenceStatement", "Blocked")),
+        Blocked: at("AWS::WAFv2::IPSet", "Blocked"),
+        Unused: at("AWS::WAFv2::RegexPatternSet", "Unused"),
+        UnusedCache: at("AWS::CloudFront::CachePolicy", "UnusedCache"),
+      }),
+    );
+    expect(Object.fromEntries(after.absorbedBy)).toEqual({
+      A: "A",
+      B: "B",
+      Blocked: "Common",
+      Common: "Common",
+      Office: "Office",
+      Unused: "Unused",
+      UnusedCache: "UnusedCache",
+    });
+    expect(
+      uses.map(({ from, to, evidence }) => `${from} -> ${to} ${evidence.join()}`).sort(),
+    ).toEqual([
+      "A -> Common A: AWS::WAFv2::WebACL",
+      "A -> Office A: AWS::WAFv2::WebACL",
+      "B -> Common B: AWS::WAFv2::WebACL",
+      "B -> Office B: AWS::WAFv2::WebACL",
+    ]);
   });
 
   it("does not count another type's `Arn` or `Items` as a user of a WAF set or public key", () => {
