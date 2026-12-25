@@ -15,6 +15,8 @@ export interface End {
   readonly values: readonly Held[];
   /** An end outside the stack gives no warning: its values may be addresses, not resources. */
   readonly quiet?: true;
+  /** A value outside the stack gives a warning even next to one inside it. */
+  readonly each?: true;
 }
 
 export type Ends = (resource: CfnResource) => readonly [from: End, to: End];
@@ -34,6 +36,7 @@ export function dig(value: Json | undefined, keys: readonly string[]): Json[] {
 }
 
 export const quiet = (end: End): End => ({ ...end, quiet: true });
+export const each = (end: End): End => ({ ...end, each: true });
 
 export const valuesAt = (resource: CfnResource, path: string): Json[] =>
   dig(resource.properties, path.split("."));
@@ -90,6 +93,14 @@ export function inferFromEnds(
   };
   const warnings: string[] = [];
   const unlisted: string[] = [];
+  const warn = (resource: CfnResource, outside: readonly Held[]) => {
+    for (const property of new Set(outside.map((held) => held.property))) {
+      const values = outside.filter((held) => held.property === property);
+      (values.every(({ value }) => isAwsManagedKey(value)) ? unlisted : warnings).push(
+        `${relation.warningSubject} ${resource.logicalId} (${resource.type}): ${property} is not in this stack; no relation inferred.`,
+      );
+    }
+  };
   // Resources arrive sorted by logical id, so evidence is already in order.
   const evidenceByPair = new Map<
     string,
@@ -111,15 +122,15 @@ export function inferFromEnds(
       const targets = elementsOf(target);
       const missing = sources.size === 0 ? source : targets.size === 0 ? target : undefined;
       if (missing !== undefined) {
-        if (missing.quiet) continue;
-        for (const property of new Set(missing.values.map((held) => held.property))) {
-          const values = missing.values.filter((held) => held.property === property);
-          (values.every(({ value }) => isAwsManagedKey(value)) ? unlisted : warnings).push(
-            `${relation.warningSubject} ${resource.logicalId} (${resource.type}): ${property} is not in this stack; no relation inferred.`,
-          );
-        }
+        if (!missing.quiet) warn(resource, missing.values);
         continue;
       }
+      for (const end of [source, target])
+        if (end.each)
+          warn(
+            resource,
+            end.values.filter((held) => elementsOf({ values: [held] }).size === 0),
+          );
       for (const [from, fromNaming] of sources) {
         for (const [to, toNaming] of [...targets].filter(([target]) => target !== from)) {
           const key = JSON.stringify([from, to]);
