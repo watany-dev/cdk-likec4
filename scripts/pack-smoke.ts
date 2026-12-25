@@ -10,23 +10,33 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
 const fixture = process.env.FIXTURE ?? "artifact-store";
 const assembly = resolve("cdk.out");
 if (!existsSync(join(assembly, "manifest.json")))
   throw new Error(`No cloud assembly at ${assembly}. Run \`npm run synth\` first.`);
-const npm = process.platform === "win32" ? "npm.cmd" : "npm";
-const npx = process.platform === "win32" ? "npx.cmd" : "npx";
+// npm.cmd and npx.cmd do not start without a shell on Windows, so Node.js runs their scripts itself.
+const npmCli = process.env.npm_execpath;
+if (npmCli === undefined) throw new Error("Run this script with `npm run pack:smoke`.");
+const npm = [process.execPath, npmCli] as const;
+const npx = [process.execPath, join(dirname(npmCli), "npx-cli.js")] as const;
 const tsc = resolve("node_modules/typescript/bin/tsc");
 const work = mkdtempSync(join(tmpdir(), "cdk-likec4-pack-"));
 // --tarball <file> tests a tarball packed elsewhere (release.yml publishes that same file).
 const { values } = parseArgs({ options: { tarball: { type: "string" } } });
 
-function run(command: string, args: string[], cwd: string, expectedStatus: number) {
+function run(
+  [command, ...first]: readonly [string, ...string[]],
+  rest: readonly string[],
+  cwd: string,
+  expectedStatus: number,
+) {
+  const args = [...first, ...rest];
   console.log(`$ ${[command, ...args].join(" ")}`);
   const result = spawnSync(command, args, { cwd, encoding: "utf8", shell: false });
+  if (result.error !== undefined) throw result.error;
   process.stdout.write(result.stdout);
   process.stderr.write(result.stderr);
   if (result.status !== expectedStatus)
@@ -40,13 +50,19 @@ try {
   let tarball = values.tarball === undefined ? undefined : resolve(values.tarball);
   if (tarball === undefined) {
     const [packed] = JSON.parse(
-      execFileSync(npm, ["pack", "--json", "--pack-destination", work], { encoding: "utf8" }),
+      execFileSync(npm[0], [npm[1], "pack", "--json", "--pack-destination", work], {
+        encoding: "utf8",
+      }),
     ) as { filename: string }[];
     if (packed === undefined) throw new Error("npm pack reported no tarball");
     tarball = join(work, packed.filename);
   }
-  const files = execFileSync("tar", ["-tzf", tarball], { encoding: "utf8" })
-    .split("\n")
+  // GNU tar reads the C: of a Windows path as a host name, so tar gets the bare file name.
+  const files = execFileSync("tar", ["-tzf", basename(tarball)], {
+    cwd: dirname(tarball),
+    encoding: "utf8",
+  })
+    .split(/\r?\n/)
     .filter((line) => line !== "")
     .map((line) => line.replace(/^package\//, ""));
   const allowed =
@@ -116,7 +132,7 @@ try {
       `${JSON.stringify({ private: true, ...(type === undefined ? {} : { type }) }, null, 2)}\n`,
     );
     for (const moduleResolution of resolutions)
-      run(process.execPath, [tsc, "-p", `tsconfig.${moduleResolution}.json`], app, 0);
+      run([process.execPath], [tsc, "-p", `tsconfig.${moduleResolution}.json`], app, 0);
     const { stderr } = run(npx, ["--no-install", "cdk-likec4", "gen"], app, 0);
     if (stderr !== "") throw new Error(`gen with a config file wrote to stderr: ${stderr}`);
     if (!readFileSync(model, "utf8").includes("    store = bucket 'Artifact store' {\n"))

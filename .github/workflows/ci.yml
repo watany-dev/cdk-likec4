@@ -52,3 +52,40 @@ jobs:
           path: coverage
           if-no-files-found: ignore
           retention-days: 14
+
+  # package.json の engines の下限と、Linux 以外の OS で、生成器のテストと npm の tarball を確かめる。
+  # OS に依存しない検査（lint、verify:fold、formal など）は check だけで回す
+  platforms:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            node: 24.11.0 # engines の下限
+          - os: windows-2025
+            node: .nvmrc
+          - os: macos-15
+            node: .nvmrc
+    name: platforms (${{ matrix.os }}, ${{ matrix.node }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      AWS_EC2_METADATA_DISABLED: "true"
+      FC_RUNS: "100"
+      FC_SEED: "42"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node != '.nvmrc' && matrix.node || '' }}
+          node-version-file: ${{ matrix.node == '.nvmrc' && '.nvmrc' || '' }}
+          package-manager-cache: false
+      - run: npm ci
+      # coverage の閾値は check が見る
+      - run: npm exec -- vp test run
+      - run: npm run synth
+      - run: npm run pack:smoke
