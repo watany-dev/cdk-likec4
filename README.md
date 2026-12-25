@@ -241,6 +241,7 @@ IAM の `Describe*`・`GetQueueUrl`・`GetQueueAttributes` はメタデータの
 EventBridge ルールの `EventPattern.source` が `aws.guardduty`・`aws.securityhub` なら、同じスタックに GuardDuty の Detector・Security Hub の Hub の箱がちょうど 1 つのときだけ、その箱 → ルールに `trigger` の矢印（確度 medium）を引きます。CloudTrail 経由の API 呼び出しだけを見るルールと、既定でないバスのルールには引きません。
 セキュリティグループは、相手が別の SG のルールだけを読み、CIDR やプレフィックスリストのルールからは矢印を出しません。SG を使う要素が 1 つなら SG はその要素に畳まれているので、矢印は使う要素どうしを結びます。複数の要素が使う SG は畳まれずに盾のアイコンの箱で残り、矢印はその SG の箱に付きます。SG を使う各要素からは、その箱へ `uses` の矢印（確度 high）が出ます。
 Auto Scaling グループの LaunchConfiguration・ScalingPolicy と、1 つのグループだけが使う LaunchTemplate はグループの箱に畳まれます。複数のグループが共有する LaunchTemplate は箱で残り、各グループから `uses` の矢印が出ます。EC2 のキーペアも、1 つのインスタンスかグループだけが使うならその箱に畳まれ、複数の要素が共有するなら箱で残って各要素から `uses` の矢印が出ます。
+CloudFront の Function・OriginAccessControl・各種ポリシー・KeyGroup などと、WAF の IPSet・RegexPatternSet・RuleGroup は、1 つの Distribution・WebACL だけが使うならその箱に畳まれます。複数で共有するものは箱で残り、それぞれから `uses` の矢印が出ます。
 API Gateway（REST・HTTP・WebSocket）と AppSync の Route・Integration・Stage・Authorizer・Resolver などの部品は、construct の中でなく横に L1 で並べても、必須の親 ID（`RestApiId`・`ApiId`）が指す API の箱に畳まれます。FSx の部品、Bedrock の AgentAlias・DataSource、Kendra の DataSource・Faq など、Cognito の UserPoolClient・UserPoolGroup・UserPoolDomain なども同じで、親 ID（`FileSystemId`・`AgentId`・`KnowledgeBaseId`・`IndexId`・`UserPoolId` など）が指す親の箱に入ります。
 
 ビューはスタックごとの `index` に加えて、次の 3 つを該当する要素があるときだけ出します。どの要素と関係もモデルには残るので、手書きのビューから参照できます。
