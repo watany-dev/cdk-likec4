@@ -1319,6 +1319,149 @@ describe("attach: accessories that one owner names", () => {
     ).toEqual(["Graph", "Group"]);
   });
 
+  const cdn = (path: string, behavior: Record<string, Json>, origin: Record<string, Json> = {}) =>
+    at("AWS::CloudFront::Distribution", path, {
+      DistributionConfig: { DefaultCacheBehavior: behavior, Origins: [origin] },
+    });
+  const arnStatement = (type: string, id: string): Json => ({ [type]: { Arn: arn(id) } });
+  const waf = (type: "WebACL" | "RuleGroup", path: string, ...statements: Json[]) =>
+    at(`AWS::WAFv2::${type}`, path, { Rules: statements.map((Statement) => ({ Statement })) });
+
+  it("folds each CloudFront setting into the one distribution that names it, through a function or key group too", () => {
+    const resources = {
+      Site: cdn(
+        "Site/Resource",
+        {
+          FunctionAssociations: [{ FunctionARN: { "Fn::GetAtt": ["Rewrite", "FunctionARN"] } }],
+          ResponseHeadersPolicyId: ref("Headers"),
+          CachePolicyId: ref("Cache"),
+          OriginRequestPolicyId: ref("Request"),
+          TrustedKeyGroups: [ref("Signers")],
+        },
+        { OriginAccessControlId: { "Fn::GetAtt": ["Oac", "Id"] } },
+      ),
+      Rewrite: at("AWS::CloudFront::Function", "Rewrite/Resource", {
+        FunctionConfig: { KeyValueStoreAssociations: [{ KeyValueStoreARN: arn("Routes") }] },
+      }),
+      Routes: at("AWS::CloudFront::KeyValueStore", "Routes/Resource"),
+      Headers: at("AWS::CloudFront::ResponseHeadersPolicy", "Headers/Resource"),
+      Cache: at("AWS::CloudFront::CachePolicy", "Cache/Resource"),
+      Request: at("AWS::CloudFront::OriginRequestPolicy", "Request/Resource"),
+      Oac: at("AWS::CloudFront::OriginAccessControl", "Oac/Resource"),
+      Signers: at("AWS::CloudFront::KeyGroup", "Signers/Resource", {
+        KeyGroupConfig: { Items: [ref("Signer")] },
+      }),
+      Signer: at("AWS::CloudFront::PublicKey", "Signer/Resource"),
+    };
+    expect(new Set(Object.values(run(resources).absorbedBy))).toEqual(new Set(["Site"]));
+  });
+
+  it("keeps a CloudFront setting that two distributions share, and each uses it", () => {
+    const { after, uses } = attachOnly(
+      assembly({
+        A: cdn("A/Resource", { ResponseHeadersPolicyId: ref("Headers") }),
+        B: at("AWS::CloudFront::Distribution", "B/Resource", {
+          DistributionConfig: {
+            CacheBehaviors: [
+              { ResponseHeadersPolicyId: ref("Headers"), TrustedKeyGroups: [ref("Signers")] },
+            ],
+          },
+        }),
+        C: cdn("C/Resource", { TrustedKeyGroups: [ref("Signers")] }),
+        Headers: at("AWS::CloudFront::ResponseHeadersPolicy", "Headers/Resource"),
+        Signers: at("AWS::CloudFront::KeyGroup", "Signers/Resource", {
+          KeyGroupConfig: { Items: [ref("Signer")] },
+        }),
+        Signer: at("AWS::CloudFront::PublicKey", "Signer/Resource"),
+      }),
+    );
+    expect(after.elements.map(({ path }) => path)).toEqual(["A", "B", "C", "Headers", "Signers"]);
+    expect(after.absorbedBy.get("Signer")).toBe("Signers");
+    expect(uses.map(({ from, to, evidence }) => ({ from, to, evidence }))).toEqual([
+      { from: "A", to: "Headers", evidence: ["A: AWS::CloudFront::Distribution"] },
+      { from: "B", to: "Headers", evidence: ["B: AWS::CloudFront::Distribution"] },
+      { from: "B", to: "Signers", evidence: ["B: AWS::CloudFront::Distribution"] },
+      { from: "C", to: "Signers", evidence: ["C: AWS::CloudFront::Distribution"] },
+    ]);
+  });
+
+  it("keeps a public key that a field-level encryption profile also names", () => {
+    expect(
+      paths({
+        Site: cdn("Site/Resource", { TrustedKeyGroups: [ref("Signers")] }),
+        Signers: at("AWS::CloudFront::KeyGroup", "Signers/Resource", {
+          KeyGroupConfig: { Items: [ref("Key")] },
+        }),
+        Key: at("AWS::CloudFront::PublicKey", "Key/Resource"),
+        Profile: at("AWS::CloudFront::FieldLevelEncryptionProfile", "Profile", {
+          FieldLevelEncryptionProfileConfig: {
+            EncryptionEntities: { Items: [{ PublicKeyId: ref("Key") }] },
+          },
+        }),
+      }),
+    ).toEqual(["Key", "Profile", "Site"]);
+  });
+
+  it("folds WAF sets and rule groups into the one web ACL whose statements name them at any depth, and keeps shared ones", () => {
+    const ips = arnStatement("IPSetReferenceStatement", "Ips");
+    const sets = {
+      Ips: at("AWS::WAFv2::IPSet", "Ips"),
+      Bots: at("AWS::WAFv2::RegexPatternSet", "Bots"),
+      Rules: waf("RuleGroup", "Rules", arnStatement("RegexPatternSetReferenceStatement", "Bots")),
+      Acl: waf(
+        "WebACL",
+        "Acl",
+        { AndStatement: { Statements: [{ NotStatement: { Statement: ips } }] } },
+        arnStatement("RuleGroupReferenceStatement", "Rules"),
+      ),
+    };
+    expect(run(sets).absorbedBy).toEqual({ Acl: "Acl", Bots: "Acl", Ips: "Acl", Rules: "Acl" });
+    expect(paths({ ...sets, Other: waf("WebACL", "Other", ips) })).toEqual(["Acl", "Ips", "Other"]);
+    expect(
+      paths({
+        ...sets,
+        Other: waf("WebACL", "Other", arnStatement("RuleGroupReferenceStatement", "Rules")),
+      }),
+    ).toEqual(["Acl", "Other", "Rules"]);
+  });
+
+  it("does not count another type's `Arn` or `Items` as a user of a WAF set or public key", () => {
+    expect(
+      paths({
+        Ips: at("AWS::WAFv2::IPSet", "Ips"),
+        Acl: waf("WebACL", "Acl", arnStatement("IPSetReferenceStatement", "Ips")),
+        Key: at("AWS::CloudFront::PublicKey", "Key"),
+        Signers: at("AWS::CloudFront::KeyGroup", "Signers", {
+          KeyGroupConfig: { Items: [ref("Key")] },
+        }),
+        Rule: at("AWS::Events::Rule", "Rule", {
+          Targets: [{ Arn: arn("Ips"), Items: ref("Key") }],
+        }),
+      }),
+    ).toEqual(["Acl", "Rule", "Signers"]);
+  });
+
+  it("keeps a CloudFront or WAF setting whose construct also holds another resource", () => {
+    expect(
+      run({
+        Acl: waf("WebACL", "Acl", arnStatement("IPSetReferenceStatement", "Ips")),
+        Ips: at("AWS::WAFv2::IPSet", "Ips/Resource"),
+        Updater: at("AWS::Lambda::Function", "Ips/Updater/Resource"),
+        Site: cdn("Site", { ResponseHeadersPolicyId: ref("Headers") }),
+        Headers: at("AWS::CloudFront::ResponseHeadersPolicy", "Headers/Resource"),
+        Table: at("AWS::DynamoDB::Table", "Headers/Table/Resource"),
+      }).elements.map(({ path }) => path),
+    ).toEqual(["Acl", "Headers", "Ips", "Site"]);
+    // A setting of the other service would vanish into the wrong owner.
+    expect(
+      paths({
+        Acl: waf("WebACL", "Acl", arnStatement("IPSetReferenceStatement", "Ips")),
+        Ips: at("AWS::WAFv2::IPSet", "Ips/Resource"),
+        Headers: at("AWS::CloudFront::ResponseHeadersPolicy", "Ips/Headers/Resource"),
+      }),
+    ).toEqual(["Acl", "Ips"]);
+  });
+
   const lb = (path: string) => at("AWS::ElasticLoadBalancingV2::LoadBalancer", path);
   const tg = (path: string) => at("AWS::ElasticLoadBalancingV2::TargetGroup", path);
   const listener = (path: string, lbId: string, ...groups: string[]) =>
@@ -1546,6 +1689,32 @@ describe("attach: owners in another stack or a traffic swap", () => {
       }),
     );
     expect(elementsOf(description.model)).toEqual(["A", "A/Db", "B", "B/Db"]);
+  });
+
+  it("keeps an IP set that a web ACL in another stack also names", () => {
+    const acl = (value: Json) =>
+      at("AWS::WAFv2::WebACL", "Acl", {
+        Rules: [{ Statement: { IPSetReferenceStatement: { Arn: value } } }],
+      });
+    const draw = (value: Json) =>
+      elementsOf(
+        generate(
+          multiStackAssembly({
+            A: {
+              resources: { Ips: at("AWS::WAFv2::IPSet", "Ips"), Acl: acl(arn("Ips")) },
+              outputs: { Ips: exported("Ips", "Arn") },
+            },
+            B: { resources: { Acl: acl(value) } },
+          }),
+        ).model,
+      );
+    expect(draw(imported("Ips", "Arn"))).toEqual(["A", "A/Acl", "A/Ips", "B", "B/Acl"]);
+    expect(draw("arn:aws:wafv2:us-east-1:123456789012:global/ipset/x/y")).toEqual([
+      "A",
+      "A/Acl",
+      "B",
+      "B/Acl",
+    ]);
   });
 
   it("keeps both target groups of an ECS service's blue/green pair", () => {

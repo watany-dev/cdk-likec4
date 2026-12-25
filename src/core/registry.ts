@@ -454,6 +454,54 @@ const DATABASE_GROUPS: readonly {
     groups: ["AWS::DocDB::DBClusterParameterGroup"],
   },
 ];
+
+/**
+ * Settings that a distribution or a web ACL names by `incoming`, through a function, a key group
+ * or a rule group too, and that several can share. `incomingFrom` is set where the property name
+ * alone (`Arn`, `Items`) says too little.
+ */
+const EDGE_SETTINGS: readonly Pick<
+  AttachRule,
+  "accessory" | "owners" | "incoming" | "incomingFrom"
+>[] = [
+  ...(
+    [
+      ["AWS::CloudFront::Function", "FunctionARN"],
+      ["AWS::CloudFront::OriginAccessControl", "OriginAccessControlId"],
+      ["AWS::CloudFront::ResponseHeadersPolicy", "ResponseHeadersPolicyId"],
+      ["AWS::CloudFront::CachePolicy", "CachePolicyId"],
+      ["AWS::CloudFront::OriginRequestPolicy", "OriginRequestPolicyId"],
+      ["AWS::CloudFront::KeyGroup", "TrustedKeyGroups"],
+    ] as const
+  ).map(([accessory, key]) => ({
+    accessory,
+    owners: ["AWS::CloudFront::Distribution"],
+    incoming: [key],
+  })),
+  {
+    accessory: "AWS::CloudFront::KeyValueStore",
+    owners: ["AWS::CloudFront::Function", "AWS::CloudFront::Distribution"],
+    incoming: ["KeyValueStoreARN"],
+  },
+  {
+    accessory: "AWS::CloudFront::PublicKey",
+    owners: ["AWS::CloudFront::KeyGroup", "AWS::CloudFront::Distribution"],
+    incoming: ["Items", "PublicKeyId"],
+    incomingFrom: ["AWS::CloudFront::KeyGroup", "AWS::CloudFront::FieldLevelEncryptionProfile"],
+  },
+  ...["AWS::WAFv2::IPSet", "AWS::WAFv2::RegexPatternSet"].map((accessory) => ({
+    accessory,
+    owners: ["AWS::WAFv2::RuleGroup", "AWS::WAFv2::WebACL"],
+    incoming: ["Arn"],
+    incomingFrom: ["AWS::WAFv2::RuleGroup", "AWS::WAFv2::WebACL"],
+  })),
+  {
+    accessory: "AWS::WAFv2::RuleGroup",
+    owners: ["AWS::WAFv2::WebACL"],
+    incoming: ["Arn"],
+    incomingFrom: ["AWS::WAFv2::WebACL"],
+  },
+];
 const TARGET_GROUP = "AWS::ElasticLoadBalancingV2::TargetGroup";
 
 const asList = (value: Json | undefined): readonly Json[] =>
@@ -542,6 +590,14 @@ export const ATTACH_RULES: readonly AttachRule[] = [
       foldsOnlyWith: groups,
     })),
   ),
+  ...EDGE_SETTINGS.map((rule): AttachRule => ({
+    ...rule,
+    soleOwner: true,
+    drawUsers: true,
+    foldsOnlyWith: EDGE_SETTINGS.map(({ accessory }) => accessory).filter(
+      (accessory) => serviceOf(accessory) === serviceOf(rule.accessory),
+    ),
+  })),
   {
     accessory: TARGET_GROUP,
     soleOwner: true,

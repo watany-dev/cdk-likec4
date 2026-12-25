@@ -3008,7 +3008,7 @@ describe("generator invariants", () => {
     );
   });
 
-  it("INV-44: a target group, parameter group or option group that exactly one owner names draws byte for byte as inside the owner's construct, and one that two owners, another stack's owner or a traffic swap name stays its own element", () => {
+  it("INV-44: a target group, a database's parameter or option group, or a CloudFront or WAF setting that exactly one owner names draws byte for byte as inside the owner's construct, and one that two owners, another stack's owner or a traffic swap name stays its own element", () => {
     const ref = (id: string): Json => ({ Ref: id });
     const families = [
       {
@@ -3086,6 +3086,36 @@ describe("generator invariants", () => {
         owner,
         user: (name: string, target: Json): Record<string, TestResource> => ({
           [`${name}Db`]: { type: owner, path: `${name}/Resource`, properties: { [key]: target } },
+        }),
+        registrations: (): Record<string, TestResource> => ({}),
+      })),
+      ...(
+        [
+          ["CloudFront::Function", "CloudFront::Distribution", "FunctionARN"],
+          ["CloudFront::OriginAccessControl", "CloudFront::Distribution", "OriginAccessControlId"],
+          [
+            "CloudFront::ResponseHeadersPolicy",
+            "CloudFront::Distribution",
+            "ResponseHeadersPolicyId",
+          ],
+          ["CloudFront::CachePolicy", "CloudFront::Distribution", "CachePolicyId"],
+          ["CloudFront::OriginRequestPolicy", "CloudFront::Distribution", "OriginRequestPolicyId"],
+          ["CloudFront::KeyGroup", "CloudFront::Distribution", "TrustedKeyGroups"],
+          ["CloudFront::KeyValueStore", "CloudFront::Function", "KeyValueStoreARN"],
+          ["CloudFront::PublicKey", "CloudFront::KeyGroup", "Items"],
+          ["WAFv2::IPSet", "WAFv2::WebACL", "Arn"],
+          ["WAFv2::RegexPatternSet", "WAFv2::RuleGroup", "Arn"],
+          ["WAFv2::RuleGroup", "WAFv2::WebACL", "Arn"],
+        ] as const
+      ).map(([accessory, owner, key]) => ({
+        accessory: `AWS::${accessory}`,
+        owner: `AWS::${owner}`,
+        user: (name: string, target: Json): Record<string, TestResource> => ({
+          [`${name}Owner`]: {
+            type: `AWS::${owner}`,
+            path: `${name}/Resource`,
+            properties: { Nested: [{ Deeper: { [key]: target } }] },
+          },
         }),
         registrations: (): Record<string, TestResource> => ({}),
       })),
