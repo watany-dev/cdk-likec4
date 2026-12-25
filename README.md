@@ -12,7 +12,7 @@ AWS CDK アプリの cloud assembly（`cdk.out`）から [LikeC4](https://likec4
 
 ## 導入
 
-Node.js 24（24.11 以上）と npm が必要です。CDK アプリのディレクトリで、開発用の依存として入れます。
+Node.js 24（24.11 以上）と npm が必要です。Linux・macOS・Windows で動きます。CDK アプリのディレクトリで、開発用の依存として入れます。
 
 ```sh
 npm i -D cdk-likec4
@@ -27,6 +27,12 @@ cdk-likec4 自身は実行時の依存を持たず、`aws-cdk-lib` も読み込�
 npx cdk synth
 npx cdk-likec4 gen     # cdk.out → architecture/generated/model.c4
 npx cdk-likec4 check   # CI 向け。差分か LikeC4 のエラーがあれば終了コード 1
+```
+
+`model.c4` の改行はどの OS でも LF です。`check` はバイト単位で比べるので、改行を CRLF に変えて checkout する設定の Git（Windows の `core.autocrlf=true`）では差分になります。`.gitattributes` に次の行を足してください。
+
+```text
+*.c4 text eol=lf
 ```
 
 `--assembly` と `--out` の相対パスはカレントディレクトリから解決します。

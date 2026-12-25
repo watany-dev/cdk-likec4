@@ -1,5 +1,6 @@
 import { emit } from "../src/core/emit.js";
 import { createHash } from "node:crypto";
+import { sep } from "node:path";
 import { parseTree, readAssembly } from "../src/core/assembly.js";
 import type { StackLayout, StackTemplate, Template, TreeNode } from "../src/core/assembly.js";
 import { attach } from "../src/core/attach.js";
@@ -435,3 +436,6 @@ export function fixCommand(stderr: string): string[] {
   if (command === undefined) throw new Error(`no Fix: Run line in ${JSON.stringify(stderr)}`);
   return shellWords(command);
 }
+
+/** A path as the CLI prints it, with `/` on every OS. */
+export const slashed = (path: string) => path.replaceAll(sep, "/");

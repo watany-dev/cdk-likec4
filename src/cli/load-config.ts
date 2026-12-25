@@ -33,7 +33,8 @@ export async function loadConfig(cwd: string, file: string | undefined): Promise
     );
   }
   const url = pathToFileURL(path).href;
-  const hooks = registerHooks({ load: asEsModule(url, `${pathToFileURL(cwd).href}/`) });
+  const dir = pathToFileURL(cwd);
+  const hooks = registerHooks({ load: asEsModule(url, `${dir.href}/`) });
   let module: { readonly default?: unknown };
   try {
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- an ES module namespace is an object, and default is unknown
@@ -42,7 +43,8 @@ export async function loadConfig(cwd: string, file: string | undefined): Promise
     const message = error instanceof Error ? error.message : String(error);
     throw new InputError(
       `Cannot load ${shown}: ${message
-        .replaceAll(`${pathToFileURL(cwd).href}/`, "")
+        .replaceAll(`${dir.href}/`, "")
+        .replaceAll(`${dir.pathname}/`, "")
         .replaceAll(`${cwd}${sep}`, "")}`,
       "Fix the config file so that Node.js runs it; Node.js strips the TypeScript types of the " +
         "config file and of the .ts files it imports from the working directory, and runs them as " +

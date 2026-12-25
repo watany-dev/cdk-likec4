@@ -1,0 +1,2 @@
+# どの OS でも LF で checkout する。期待図はバイト単位で比べ、oxfmt も LF を求める
+* text=auto eol=lf

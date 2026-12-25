@@ -27,7 +27,10 @@ const workflow = (name: string) => readFileSync(`.github/workflows/${name}`, "ut
 // The text of each job under `jobs:`, keyed by job id.
 const jobs = (yaml: string): string[] =>
   (yaml.split(/^jobs:$/m)[1] ?? "").split(/^ {2}[\w-]+:$/m).slice(1);
-const scripts: Record<string, string> = JSON.parse(readFileSync("package.json", "utf8")).scripts;
+// The first job of ci.yml runs every check; the platforms job after it repeats a few elsewhere.
+const [ciCheck = "", platforms = ""] = jobs(workflow("ci.yml"));
+const { scripts, engines }: { scripts: Record<string, string>; engines: { node: string } } =
+  JSON.parse(readFileSync("package.json", "utf8"));
 const check = scripts.check?.split(" && ") ?? [];
 
 describe("workflow steps", () => {
@@ -48,10 +51,25 @@ describe("workflow steps", () => {
     expect(npmSteps(yaml)).toEqual(["npm ci", "npm run pack:smoke", "npm run perf", "npm test"]);
   });
   it("ci.yml runs every command of npm run check, in order", () => {
-    const ci = npmSteps(workflow("ci.yml"));
+    const ci = npmSteps(ciCheck);
     const start = ci.indexOf(check[0] ?? "");
     expect(check.length).toBeGreaterThan(1);
     expect(ci.slice(start, start + check.length)).toEqual(check);
+  });
+  it("ci.yml tests the lowest Node.js of engines, Windows and macOS", () => {
+    const lowest = /^>=(\S+) /.exec(engines.node)?.[1];
+    const matrix = [...platforms.matchAll(/- os: (\S+)\n +node: (\S+)/g)].map((m) => m.slice(1));
+    expect(matrix).toEqual([
+      [expect.stringMatching(/^ubuntu-/), lowest],
+      [expect.stringMatching(/^windows-/), ".nvmrc"],
+      [expect.stringMatching(/^macos-/), ".nvmrc"],
+    ]);
+    expect(npmSteps(platforms)).toEqual([
+      "npm ci",
+      "npm exec",
+      "npm run synth",
+      "npm run pack:smoke",
+    ]);
   });
   it("release.yml verifies with the ci.yml steps in one job, then publishes", () => {
     const yaml = workflow("release.yml");
@@ -60,9 +78,7 @@ describe("workflow steps", () => {
       .filter((steps) => steps.includes("npm run check"));
     expect(verify).toHaveLength(1);
     const steps = (verify[0] ?? []).flatMap((step) => (step === "npm run check" ? check : [step]));
-    expect(steps.filter((step) => !step.startsWith("npm publish"))).toEqual(
-      npmSteps(workflow("ci.yml")),
-    );
+    expect(steps.filter((step) => !step.startsWith("npm publish"))).toEqual(npmSteps(ciCheck));
     expect(npmSteps(yaml).at(-1)).toMatch(/^npm publish /);
   });
 });

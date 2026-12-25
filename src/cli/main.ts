@@ -1,4 +1,4 @@
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import {
   asError,
@@ -14,6 +14,7 @@ import { discoverAssemblies } from "./discover.js";
 import { loadAssembly } from "./load.js";
 import { loadConfig } from "./load-config.js";
 import { readModel } from "./read-model.js";
+import { showPath, slashed } from "./show-path.js";
 import { validateWorkspace } from "./validate-workspace.js";
 import { writeModel } from "./write.js";
 
@@ -69,8 +70,9 @@ const DEFAULT_OUT = "architecture/generated";
 
 /** `--name value` that POSIX sh splits back into the same option, a value with a leading dash as `--name=value`. */
 function option(name: string, value: string): string {
-  const word = /^[\w./-]+$/.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`;
-  return `--${name}${value.startsWith("-") ? "=" : " "}${word}`;
+  const path = slashed(value);
+  const word = /^[\w./:-]+$/.test(path) ? path : `'${path.replaceAll("'", `'\\''`)}'`;
+  return `--${name}${path.startsWith("-") ? "=" : " "}${word}`;
 }
 
 /** Prints an `InputError` as exit 2, and rethrows any other error instead of hiding it. */
@@ -92,12 +94,12 @@ async function check(
   shownOut: string,
   fix: string,
 ): Promise<number> {
-  const file = join(shownOut, "model.c4");
+  const file = showPath(shownOut, "model.c4");
   const committed = readModel(out, shownOut);
   const generated = Buffer.from(model);
   if (committed?.equals(generated)) {
     const workspaceRoot = dirname(out);
-    const shownWorkspaceRoot = join(shownOut, "..");
+    const shownWorkspaceRoot = showPath(shownOut, "..");
     const errors = await validateWorkspace(workspaceRoot, shownWorkspaceRoot);
     if (errors.length === 0) {
       io.stdout(`${file} is up to date`);
@@ -154,7 +156,7 @@ function runApp(io: Io, cwd: string, run: Run): Promise<number> {
     const out = resolve(cwd, run.out);
     if (run.command === "check") return await check(io, result.model, out, run.out, run.fix);
     writeModel(out, result.model, run.out);
-    io.stdout(`Wrote ${join(run.out, "model.c4")}`);
+    io.stdout(`Wrote ${showPath(run.out, "model.c4")}`);
     return 0;
   });
 }
@@ -191,7 +193,7 @@ function runFound(
 ): Promise<number> {
   return runApp(io, resolve(cwd, root, app), {
     ...run,
-    assembly: relative(app, assembly) || ".",
+    assembly: slashed(relative(app, assembly)) || ".",
     config: undefined,
   });
 }
@@ -205,7 +207,7 @@ function explainRoot(io: Io, cwd: string, root: string, run: RootRun): Promise<n
     const found = assembliesUnder(io, cwd, root);
     if (found.length > 1) {
       const list = found.map(
-        ({ app, assembly }) => `${join(root, assembly)} (app ${join(root, app)})`,
+        ({ app, assembly }) => `${showPath(root, assembly)} (app ${showPath(root, app)})`,
       );
       throw new InputError(
         `explain reads one cloud assembly, but found ${found.length} under ${root}: ${list.join(", ")}.`,
@@ -226,15 +228,15 @@ function runRoot(io: Io, cwd: string, root: string, run: RootRun): Promise<numbe
     const byOut = new Map<string, { readonly shown: string; readonly assemblies: string[] }>();
     for (const { app, assembly } of found) {
       const out = resolve(cwd, root, app, run.out);
-      const shown = isAbsolute(run.out) ? run.out : join(root, app, run.out);
+      const shown = isAbsolute(run.out) ? run.out : showPath(root, app, run.out);
       const same = byOut.get(out) ?? { shown, assemblies: [] };
-      same.assemblies.push(join(root, assembly));
+      same.assemblies.push(showPath(root, assembly));
       byOut.set(out, same);
     }
     for (const { shown, assemblies } of byOut.values())
       if (assemblies.length > 1)
         throw new InputError(
-          `The cloud assemblies ${assemblies.join(", ")} would all write ${join(shown, "model.c4")}.`,
+          `The cloud assemblies ${assemblies.join(", ")} would all write ${showPath(shown, "model.c4")}.`,
           "Keep one cloud assembly per app under --root, or pass each with --assembly and its own --out.",
         );
     let code = 0;
