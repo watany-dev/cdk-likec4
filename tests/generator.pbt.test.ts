@@ -2600,6 +2600,12 @@ describe("generator invariants", () => {
     "AWS::RDS::DBInstance",
     "AWS::RDS::DBClusterParameterGroup",
     "AWS::RDS::DBParameterGroup",
+    "AWS::CloudFront::Distribution",
+    "AWS::CloudFront::Function",
+    "AWS::CloudFront::KeyValueStore",
+    "AWS::WAFv2::WebACL",
+    "AWS::WAFv2::RuleGroup",
+    "AWS::WAFv2::IPSet",
     "AWS::FSx::FileSystem",
     "AWS::FSx::StorageVirtualMachine",
     "AWS::FSx::Volume",
@@ -2620,6 +2626,9 @@ describe("generator invariants", () => {
     "TargetGroupArn",
     "DBClusterParameterGroupName",
     "DBParameterGroupName",
+    "FunctionARN",
+    "KeyValueStoreARN",
+    "Arn",
     "FileSystemId",
     "StorageVirtualMachineId",
     "VolumeId",
@@ -2655,6 +2664,20 @@ describe("generator invariants", () => {
         { key: "TargetKeyId", to: 1 },
       ],
     },
+  ];
+  /** A key value store folds into its function, and on into the distribution unless two share it. */
+  const functionOf = (distributions: number) => [
+    { type: "AWS::CloudFront::KeyValueStore", inside: undefined, refs: [{ key: "Other", to: 0 }] },
+    {
+      type: "AWS::CloudFront::Function",
+      inside: undefined,
+      refs: [{ key: "KeyValueStoreARN", to: 0 }],
+    },
+    ...Array.from({ length: distributions }, () => ({
+      type: "AWS::CloudFront::Distribution",
+      inside: undefined,
+      refs: [{ key: "FunctionARN", to: 1 }],
+    })),
   ];
   const attachStackArb = fc.array(
     fc.record({
@@ -2855,7 +2878,15 @@ describe("generator invariants", () => {
           }
         }
       }),
-      { examples: [[asgChain(false)], [asgChain(true)], [aliasOfTwoKeys]] },
+      {
+        examples: [
+          [asgChain(false)],
+          [asgChain(true)],
+          [aliasOfTwoKeys],
+          [functionOf(1)],
+          [functionOf(2)],
+        ],
+      },
     );
   });
   const sgRuleArb = fc.record({
@@ -3006,8 +3037,31 @@ describe("generator invariants", () => {
     );
   });
 
-  it("INV-44: a target group, parameter group or option group that exactly one owner names draws byte for byte as inside the owner's construct, and one that two owners, another stack's owner or a traffic swap name stays its own element", () => {
+  it("INV-44: a target group, database parameter or option group, or CloudFront or WAFv2 setting that exactly one owner names draws byte for byte as inside the owner's construct, and one that two owners, another stack's owner or a traffic swap name stays its own element", () => {
     const ref = (id: string): Json => ({ Ref: id });
+    type Setting = readonly [
+      accessory: string,
+      owner: string,
+      properties: (target: Json) => Record<string, Json>,
+    ];
+    const setting =
+      (service: string) =>
+      ([accessory, owner, properties]: Setting) => ({
+        accessory: `${service}::${accessory}`,
+        owner: `${service}::${owner}`,
+        user: (name: string, target: Json): Record<string, TestResource> => ({
+          [`${name}Owner`]: {
+            type: `${service}::${owner}`,
+            path: `${name}/Resource`,
+            properties: properties(target),
+          },
+        }),
+        registrations: (): Record<string, TestResource> => ({}),
+      });
+    const behavior = (settings: Record<string, Json>) => ({
+      DistributionConfig: { DefaultCacheBehavior: settings },
+    });
+    const rule = (Statement: Json) => ({ Rules: [{ Statement }] });
     const families = [
       {
         accessory: "AWS::ElasticLoadBalancingV2::TargetGroup",
@@ -3087,6 +3141,58 @@ describe("generator invariants", () => {
         }),
         registrations: (): Record<string, TestResource> => ({}),
       })),
+      ...(
+        [
+          [
+            "Function",
+            "Distribution",
+            (Arn) => behavior({ FunctionAssociations: [{ FunctionARN: Arn }] }),
+          ],
+          ["CachePolicy", "Distribution", (CachePolicyId) => behavior({ CachePolicyId })],
+          [
+            "OriginRequestPolicy",
+            "Distribution",
+            (OriginRequestPolicyId) => behavior({ OriginRequestPolicyId }),
+          ],
+          [
+            "ResponseHeadersPolicy",
+            "Distribution",
+            (ResponseHeadersPolicyId) => behavior({ ResponseHeadersPolicyId }),
+          ],
+          ["KeyGroup", "Distribution", (group) => behavior({ TrustedKeyGroups: [group] })],
+          [
+            "OriginAccessControl",
+            "Distribution",
+            (OriginAccessControlId) => ({
+              DistributionConfig: { Origins: [{ OriginAccessControlId }] },
+            }),
+          ],
+          [
+            "KeyValueStore",
+            "Function",
+            (KeyValueStoreARN) => ({
+              FunctionConfig: { KeyValueStoreAssociations: [{ KeyValueStoreARN }] },
+            }),
+          ],
+          ["PublicKey", "KeyGroup", (key) => ({ KeyGroupConfig: { Items: [key] } })],
+        ] satisfies readonly Setting[]
+      ).map(setting("AWS::CloudFront")),
+      ...(
+        [
+          [
+            "IPSet",
+            "WebACL",
+            (Arn) => rule({ NotStatement: { Statement: { IPSetReferenceStatement: { Arn } } } }),
+          ],
+          ["IPSet", "RuleGroup", (Arn) => rule({ IPSetReferenceStatement: { Arn } })],
+          [
+            "RegexPatternSet",
+            "WebACL",
+            (Arn) => rule({ RegexPatternSetReferenceStatement: { Arn } }),
+          ],
+          ["RuleGroup", "WebACL", (Arn) => rule({ RuleGroupReferenceStatement: { Arn } })],
+        ] satisfies readonly Setting[]
+      ).map(setting("AWS::WAFv2")),
     ];
     const specArb = fc.record({
       family: fc.constantFrom(...families),

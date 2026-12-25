@@ -1319,6 +1319,274 @@ describe("attach: accessories that one owner names", () => {
       }),
     ).toEqual(["A", "Asg", "B", "Lone", "Tg"]);
   });
+
+  const attr = (id: string, name: string): Json => ({ "Fn::GetAtt": [id, name] });
+  const distribution = (path: string, config: Record<string, Json>) =>
+    at("AWS::CloudFront::Distribution", path, { DistributionConfig: { Enabled: true, ...config } });
+  const runs = (functionId: string): Json => ({
+    FunctionAssociations: [
+      { EventType: "viewer-request", FunctionARN: attr(functionId, "FunctionARN") },
+    ],
+  });
+  const cloudFrontFunction = (path: string, storeId?: string) =>
+    at("AWS::CloudFront::Function", path, {
+      FunctionConfig: {
+        Runtime: "cloudfront-js-2.0",
+        ...(storeId === undefined
+          ? {}
+          : { KeyValueStoreAssociations: [{ KeyValueStoreARN: attr(storeId, "Arn") }] }),
+      },
+    });
+  const keyGroup = (path: string, ...keyIds: string[]) =>
+    at("AWS::CloudFront::KeyGroup", path, {
+      KeyGroupConfig: { Name: "signers", Items: keyIds.map(ref) },
+    });
+  const usesOf = (resources: Record<string, TestResource>) =>
+    attachOnly(assembly(resources)).uses.map(({ from, to, evidence }) => ({ from, to, evidence }));
+
+  it("folds each CloudFront setting into the one distribution that names it, directly or through a function or key group", () => {
+    expect(
+      run({
+        Cdn: distribution("Cdn/Resource", {
+          DefaultCacheBehavior: {
+            TargetOriginId: "site",
+            CachePolicyId: ref("Cache"),
+            ResponseHeadersPolicyId: ref("Headers"),
+            FunctionAssociations: [
+              { EventType: "viewer-request", FunctionARN: attr("Rewrite", "FunctionARN") },
+            ],
+          },
+          CacheBehaviors: [
+            {
+              PathPattern: "/private/*",
+              TargetOriginId: "site",
+              OriginRequestPolicyId: ref("OriginRequest"),
+              TrustedKeyGroups: [ref("Signers")],
+            },
+          ],
+          Origins: [
+            {
+              Id: "site",
+              DomainName: attr("Site", "RegionalDomainName"),
+              OriginAccessControlId: attr("Access", "Id"),
+              S3OriginConfig: { OriginAccessIdentity: "" },
+            },
+          ],
+        }),
+        Site: at("AWS::S3::Bucket", "Site/Resource"),
+        Access: at("AWS::CloudFront::OriginAccessControl", "Access/Resource"),
+        Cache: at("AWS::CloudFront::CachePolicy", "Cache/Resource"),
+        Headers: at("AWS::CloudFront::ResponseHeadersPolicy", "Headers/Resource"),
+        OriginRequest: at("AWS::CloudFront::OriginRequestPolicy", "OriginRequest/Resource"),
+        Rewrite: cloudFrontFunction("Rewrite/Resource", "Redirects"),
+        Redirects: at("AWS::CloudFront::KeyValueStore", "Redirects/Resource"),
+        Signers: keyGroup("Signers/Resource", "Key"),
+        Key: at("AWS::CloudFront::PublicKey", "Key/Resource"),
+      }),
+    ).toEqual({
+      elements: [
+        {
+          path: "Cdn",
+          kind: "cdn",
+          cfnTypes: [
+            "AWS::CloudFront::CachePolicy",
+            "AWS::CloudFront::Distribution",
+            "AWS::CloudFront::Function",
+            "AWS::CloudFront::KeyGroup",
+            "AWS::CloudFront::KeyValueStore",
+            "AWS::CloudFront::OriginAccessControl",
+            "AWS::CloudFront::OriginRequestPolicy",
+            "AWS::CloudFront::PublicKey",
+            "AWS::CloudFront::ResponseHeadersPolicy",
+          ],
+        },
+        { path: "Site", kind: "bucket", cfnTypes: ["AWS::S3::Bucket"] },
+      ],
+      absorbedBy: {
+        Access: "Cdn",
+        Cache: "Cdn",
+        Cdn: "Cdn",
+        Headers: "Cdn",
+        Key: "Cdn",
+        OriginRequest: "Cdn",
+        Redirects: "Cdn",
+        Rewrite: "Cdn",
+        Signers: "Cdn",
+        Site: "Site",
+      },
+    });
+  });
+
+  it("keeps a CloudFront setting that two distributions name, with an arrow from each, and one that nothing names", () => {
+    const shared = {
+      A: distribution("A/Resource", {
+        DefaultCacheBehavior: { ResponseHeadersPolicyId: ref("Headers") },
+      }),
+      B: distribution("B/Resource", {
+        CacheBehaviors: [{ PathPattern: "/b/*", ResponseHeadersPolicyId: ref("Headers") }],
+      }),
+      Headers: at("AWS::CloudFront::ResponseHeadersPolicy", "Headers/Resource"),
+      Unused: at("AWS::CloudFront::CachePolicy", "Unused/Resource"),
+    };
+    expect(paths(shared)).toEqual(["A", "B", "Headers", "Unused"]);
+    expect(usesOf(shared)).toEqual([
+      { from: "A", to: "Headers", evidence: ["A: AWS::CloudFront::Distribution"] },
+      { from: "B", to: "Headers", evidence: ["B: AWS::CloudFront::Distribution"] },
+    ]);
+  });
+
+  it("folds a key value store into its function, and a public key into its key group, when two distributions share them", () => {
+    const shared = {
+      A: distribution("A/Resource", { DefaultCacheBehavior: runs("Rewrite") }),
+      B: distribution("B/Resource", { DefaultCacheBehavior: runs("Rewrite") }),
+      Rewrite: cloudFrontFunction("Rewrite/Resource", "Redirects"),
+      Redirects: at("AWS::CloudFront::KeyValueStore", "Redirects/Resource"),
+    };
+    expect(run(shared).absorbedBy).toEqual({
+      A: "A",
+      B: "B",
+      Redirects: "Rewrite",
+      Rewrite: "Rewrite",
+    });
+    expect(usesOf(shared)).toEqual([
+      { from: "A", to: "Rewrite", evidence: ["A: AWS::CloudFront::Distribution"] },
+      { from: "B", to: "Rewrite", evidence: ["B: AWS::CloudFront::Distribution"] },
+    ]);
+    const behavior = { DefaultCacheBehavior: { TrustedKeyGroups: [ref("Signers")] } };
+    expect(
+      run({
+        A: distribution("A/Resource", behavior),
+        B: distribution("B/Resource", behavior),
+        Signers: keyGroup("Signers/Resource", "Key"),
+        Key: at("AWS::CloudFront::PublicKey", "Key/Resource"),
+      }).absorbedBy,
+    ).toEqual({ A: "A", B: "B", Key: "Signers", Signers: "Signers" });
+  });
+
+  it("keeps a key value store that the functions of two distributions share, with an arrow from each distribution", () => {
+    const shared = {
+      A: distribution("A/Resource", { DefaultCacheBehavior: runs("OnA") }),
+      B: distribution("B/Resource", { DefaultCacheBehavior: runs("OnB") }),
+      OnA: cloudFrontFunction("OnA/Resource", "Redirects"),
+      OnB: cloudFrontFunction("OnB/Resource", "Redirects"),
+      Redirects: at("AWS::CloudFront::KeyValueStore", "Redirects/Resource"),
+    };
+    expect(paths(shared)).toEqual(["A", "B", "Redirects"]);
+    expect(usesOf(shared)).toEqual([
+      { from: "A", to: "Redirects", evidence: ["OnA: AWS::CloudFront::Function"] },
+      { from: "B", to: "Redirects", evidence: ["OnB: AWS::CloudFront::Function"] },
+    ]);
+  });
+
+  it("keeps a public key that a field-level encryption profile uses beside a key group", () => {
+    expect(
+      paths({
+        Cdn: distribution("Cdn/Resource", {
+          DefaultCacheBehavior: { TrustedKeyGroups: [ref("Signers")] },
+        }),
+        Signers: keyGroup("Signers/Resource", "Key"),
+        Key: at("AWS::CloudFront::PublicKey", "Key/Resource"),
+        Profile: at("AWS::CloudFront::FieldLevelEncryptionProfile", "Profile", {
+          FieldLevelEncryptionProfileConfig: {
+            EncryptionEntities: { Items: [{ ProviderId: "app", PublicKeyId: ref("Key") }] },
+          },
+        }),
+      }),
+    ).toEqual(["Cdn", "Key", "Profile"]);
+  });
+
+  const ipSetStatement = (id: string): Json => ({
+    IPSetReferenceStatement: { Arn: attr(id, "Arn") },
+  });
+  const ruleGroupStatement = (id: string): Json => ({
+    RuleGroupReferenceStatement: { Arn: attr(id, "Arn") },
+  });
+  const rules = (type: string, path: string, ...statements: Json[]) =>
+    at(type, path, {
+      Scope: "REGIONAL",
+      Rules: statements.map((Statement, Priority) => ({
+        Name: `r${Priority}`,
+        Priority,
+        Statement,
+      })),
+    });
+  const webAcl = (path: string, ...statements: Json[]) =>
+    rules("AWS::WAFv2::WebACL", path, ...statements);
+  const ruleGroup = (path: string, ...statements: Json[]) =>
+    rules("AWS::WAFv2::RuleGroup", path, ...statements);
+
+  it("folds IP sets, regex pattern sets and rule groups into the one web ACL whose rules name them at any depth", () => {
+    expect(
+      run({
+        Acl: webAcl(
+          "Acl",
+          {
+            AndStatement: {
+              Statements: [
+                { NotStatement: { Statement: ipSetStatement("Office") } },
+                {
+                  RegexPatternSetReferenceStatement: {
+                    Arn: attr("Bots", "Arn"),
+                    FieldToMatch: { SingleHeader: { Name: "user-agent" } },
+                  },
+                },
+              ],
+            },
+          },
+          ruleGroupStatement("Common"),
+        ),
+        Office: at("AWS::WAFv2::IPSet", "Office"),
+        Bots: at("AWS::WAFv2::RegexPatternSet", "Bots"),
+        Common: ruleGroup("Common", ipSetStatement("Blocked")),
+        Blocked: at("AWS::WAFv2::IPSet", "Blocked"),
+      }),
+    ).toEqual({
+      elements: [
+        {
+          path: "Acl",
+          kind: "security",
+          cfnTypes: [
+            "AWS::WAFv2::IPSet",
+            "AWS::WAFv2::RegexPatternSet",
+            "AWS::WAFv2::RuleGroup",
+            "AWS::WAFv2::WebACL",
+          ],
+        },
+      ],
+      absorbedBy: { Acl: "Acl", Blocked: "Acl", Bots: "Acl", Common: "Acl", Office: "Acl" },
+    });
+  });
+
+  it("keeps an IP set or rule group that two web ACLs name, with an arrow from each, and one that nothing names", () => {
+    const shared = {
+      A: webAcl("A", ipSetStatement("Office"), ruleGroupStatement("Common")),
+      B: webAcl(
+        "B",
+        { NotStatement: { Statement: ipSetStatement("Office") } },
+        ruleGroupStatement("Common"),
+      ),
+      Office: at("AWS::WAFv2::IPSet", "Office"),
+      Common: ruleGroup("Common", ipSetStatement("Blocked")),
+      Blocked: at("AWS::WAFv2::IPSet", "Blocked"),
+      Unused: at("AWS::WAFv2::RegexPatternSet", "Unused"),
+    };
+    expect(run(shared).absorbedBy).toEqual({
+      A: "A",
+      B: "B",
+      Blocked: "Common",
+      Common: "Common",
+      Office: "Office",
+      Unused: "Unused",
+    });
+    const byEnds = (a: { from: string; to: string }, b: { from: string; to: string }) =>
+      `${a.to} ${a.from}` < `${b.to} ${b.from}` ? -1 : 1;
+    expect(usesOf(shared).sort(byEnds)).toEqual([
+      { from: "A", to: "Common", evidence: ["A: AWS::WAFv2::WebACL"] },
+      { from: "B", to: "Common", evidence: ["B: AWS::WAFv2::WebACL"] },
+      { from: "A", to: "Office", evidence: ["A: AWS::WAFv2::WebACL"] },
+      { from: "B", to: "Office", evidence: ["B: AWS::WAFv2::WebACL"] },
+    ]);
+  });
 });
 
 describe("attach: owners in another stack or a traffic swap", () => {

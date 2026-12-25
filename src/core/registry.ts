@@ -416,8 +416,12 @@ const PARAMETER_GROUP_NAMES = [
   "DBInstanceParameterGroupName",
 ];
 
-/** Settings groups that a database names by `incoming` and that several databases can share. */
-const DATABASE_GROUPS: readonly {
+/**
+ * Settings that an owner names by `incoming` and that several owners can share. A setting that names
+ * another one (a CloudFront function and its key value store) is also its owner, so a chain folds
+ * up to the first setting that is shared.
+ */
+const SHARED_SETTINGS: readonly {
   readonly groups: readonly string[];
   readonly owners: readonly string[];
   readonly incoming: readonly string[];
@@ -441,7 +445,41 @@ const DATABASE_GROUPS: readonly {
     incoming: ["DBClusterParameterGroupName"],
     groups: ["AWS::DocDB::DBClusterParameterGroup"],
   },
+  {
+    owners: [
+      "AWS::CloudFront::Distribution",
+      "AWS::CloudFront::Function",
+      "AWS::CloudFront::KeyGroup",
+    ],
+    incoming: [
+      "FunctionARN",
+      "OriginAccessControlId",
+      "ResponseHeadersPolicyId",
+      "CachePolicyId",
+      "OriginRequestPolicyId",
+      "KeyValueStoreARN",
+      "TrustedKeyGroups",
+      "Items",
+      "PublicKeyId",
+    ],
+    groups: [
+      "AWS::CloudFront::Function",
+      "AWS::CloudFront::OriginAccessControl",
+      "AWS::CloudFront::ResponseHeadersPolicy",
+      "AWS::CloudFront::CachePolicy",
+      "AWS::CloudFront::OriginRequestPolicy",
+      "AWS::CloudFront::KeyValueStore",
+      "AWS::CloudFront::KeyGroup",
+      "AWS::CloudFront::PublicKey",
+    ],
+  },
+  {
+    owners: ["AWS::WAFv2::WebACL", "AWS::WAFv2::RuleGroup"],
+    incoming: ["Arn"],
+    groups: ["AWS::WAFv2::IPSet", "AWS::WAFv2::RegexPatternSet", "AWS::WAFv2::RuleGroup"],
+  },
 ];
+
 const TARGET_GROUP = "AWS::ElasticLoadBalancingV2::TargetGroup";
 
 const asList = (value: Json | undefined): readonly Json[] =>
@@ -509,7 +547,7 @@ export const ATTACH_RULES: readonly AttachRule[] = [
     owners: ["AWS::AutoScaling::AutoScalingGroup"],
     outgoing: ["AutoScalingGroupName"],
   },
-  ...DATABASE_GROUPS.flatMap(({ groups, owners, incoming }) =>
+  ...SHARED_SETTINGS.flatMap(({ groups, owners, incoming }) =>
     groups.map((accessory): AttachRule => ({
       accessory,
       soleOwner: true,
