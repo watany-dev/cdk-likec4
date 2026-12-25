@@ -23,6 +23,7 @@ export type ElementKind =
   | "management"
   | "filesystem"
   | "analytics"
+  | "ai"
   | "instance"
   | "devtools"
   | "internal"
@@ -53,6 +54,7 @@ export const KIND_RULES: readonly Rule<ElementKind>[] = [
   ["AWS::EC2::SecurityGroup", "security"],
   ["AWS::EC2::Instance", "instance"],
   ["AWS::AutoScaling::AutoScalingGroup", "instance"],
+  ["AWS::OpenSearchServerless::Collection", "analytics"],
   ["AWS::Lambda::*", "function"],
   ["AWS::SNS::*", "topic"],
   ["AWS::Events::*", "rule"],
@@ -66,6 +68,7 @@ export const KIND_RULES: readonly Rule<ElementKind>[] = [
   ["AWS::ECS::*", "ecs"],
   ["AWS::ECR::*", "registry"],
   ["AWS::Route53::*", "network"],
+  ["AWS::Route53Resolver::*", "network"],
   ["AWS::WAFv2::*", "security"],
   ["AWS::GuardDuty::*", "security"],
   ["AWS::SecurityHub::*", "security"],
@@ -90,6 +93,10 @@ export const KIND_RULES: readonly Rule<ElementKind>[] = [
   ["AWS::Kinesis::*", "analytics"],
   ["AWS::KinesisFirehose::*", "analytics"],
   ["AWS::MSK::*", "analytics"],
+  ["AWS::Bedrock::*", "ai"],
+  ["AWS::BedrockAgentCore::*", "ai"],
+  ["AWS::Kendra::*", "ai"],
+  ["AWS::SageMaker::*", "ai"],
   ["AWS::EKS::*", "instance"],
   ["AWS::Batch::*", "instance"],
   ["AWS::CodePipeline::*", "devtools"],
@@ -134,6 +141,7 @@ export const KIND_STYLES: {
   filesystem: { color: "green", shape: "storage" },
   network: { color: "indigo", shape: "rectangle" },
   analytics: { color: "indigo", shape: "rectangle" },
+  ai: { color: "blue", shape: "rectangle" },
   security: { color: "red", shape: "rectangle" },
   management: { color: "slate", shape: "rectangle" },
   devtools: { color: "secondary", shape: "rectangle" },
@@ -190,6 +198,7 @@ export const ICON_RULES: readonly Rule<Icon>[] = [
   ["AWS::ApplicationAutoScaling::*", "aws:application-auto-scaling"],
   ["AWS::EC2::Instance", "aws:ec2"],
   ["AWS::EC2::LaunchTemplate", "aws:ec2"],
+  ["AWS::EC2::KeyPair", "aws:ec2"],
   ["AWS::EC2::VPC", "aws:virtual-private-cloud"],
   ["AWS::EC2::Subnet", "aws:virtual-private-cloud"],
   ["AWS::EC2::NatGateway", "aws:virtual-private-cloud"],
@@ -200,6 +209,7 @@ export const ICON_RULES: readonly Rule<Icon>[] = [
   ["AWS::FSx::*", "aws:fsx"],
   ["AWS::ElastiCache::*", "aws:elasti-cache"],
   ["AWS::OpenSearchService::*", "aws:open-search-service"],
+  ["AWS::OpenSearchServerless::Collection", "aws:open-search-service"],
   ["AWS::DocDB::*", "aws:document-db"],
   ["AWS::Neptune::*", "aws:neptune"],
   ["AWS::Redshift::*", "aws:redshift"],
@@ -218,6 +228,7 @@ export const ICON_RULES: readonly Rule<Icon>[] = [
   ["AWS::CertificateManager::*", "aws:certificate-manager"],
   ["AWS::WAFv2::*", "aws:waf"],
   ["AWS::Route53::*", "aws:route-53"],
+  ["AWS::Route53Resolver::*", "aws:route-53"],
   ["AWS::CloudWatch::*", "aws:cloud-watch"],
   ["AWS::Logs::*", "aws:cloud-watch"],
   ["AWS::Synthetics::*", "aws:cloud-watch"],
@@ -234,6 +245,7 @@ export const ICON_RULES: readonly Rule<Icon>[] = [
   ["AWS::CodeCommit::*", "aws:code-commit"],
   ["AWS::CodeDeploy::*", "aws:code-deploy"],
   ["AWS::SageMaker::*", "aws:sage-maker"],
+  ["AWS::Kendra::*", "aws:kendra"],
 ];
 
 export const AUXILIARY_TYPES: readonly string[] = [
@@ -540,6 +552,17 @@ export const ATTACH_RULES: readonly AttachRule[] = [
     accessory: "AWS::EC2::LaunchTemplate",
     owners: ["AWS::AutoScaling::AutoScalingGroup", "AWS::EC2::Instance"],
     incoming: ["LaunchTemplateId", "LaunchTemplateName", "Version"],
+    drawUsers: true,
+  },
+  {
+    accessory: "AWS::EC2::KeyPair",
+    owners: [
+      "AWS::EC2::Instance",
+      "AWS::AutoScaling::AutoScalingGroup",
+      "AWS::AutoScaling::LaunchConfiguration",
+      "AWS::EC2::LaunchTemplate",
+    ],
+    incoming: ["KeyName", "Ec2SshKey", "Ec2KeyPair", "Ec2KeyName", "KeyPair"],
     drawUsers: true,
   },
   {

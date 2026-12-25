@@ -461,6 +461,86 @@ describe("attach: Auto Scaling", () => {
   });
 });
 
+describe("attach: key pairs", () => {
+  const key = at("AWS::EC2::KeyPair", "Key/Resource");
+  const instance = (path: string) => at("AWS::EC2::Instance", path, { KeyName: ref("Key") });
+  const template = at("AWS::EC2::LaunchTemplate", "Lt/Resource", {
+    LaunchTemplateData: { KeyName: ref("Key") },
+  });
+  const asg = (path: string) =>
+    at("AWS::AutoScaling::AutoScalingGroup", path, {
+      LaunchTemplate: { LaunchTemplateId: ref("Lt") },
+    });
+
+  it("folds a key pair into the one instance that uses it", () => {
+    expect(run({ Key: key, Vm: instance("Vm/Resource") }).absorbedBy).toEqual({
+      Key: "Vm",
+      Vm: "Vm",
+    });
+  });
+
+  it("folds a key pair into the group that uses it through a launch template or configuration", () => {
+    expect(run({ Key: key, Lt: template, Asg: asg("Web/ASG") }).absorbedBy).toEqual({
+      Key: "Web/ASG",
+      Lt: "Web/ASG",
+      Asg: "Web/ASG",
+    });
+    expect(
+      run({
+        Key: key,
+        Config: at("AWS::AutoScaling::LaunchConfiguration", "Web/LaunchConfig", {
+          KeyName: ref("Key"),
+        }),
+        Asg: at("AWS::AutoScaling::AutoScalingGroup", "Web/ASG", {
+          LaunchConfigurationName: ref("Config"),
+        }),
+      }).absorbedBy,
+    ).toEqual({ Key: "Web/ASG", Config: "Web/ASG", Asg: "Web/ASG" });
+  });
+
+  it("keeps a key pair inside the launch template or configuration that two groups share", () => {
+    const { absorbedBy } = run({ Key: key, Lt: template, A: asg("A/ASG"), B: asg("B/ASG") });
+    expect(absorbedBy).toEqual({ Key: "Lt", Lt: "Lt", A: "A/ASG", B: "B/ASG" });
+    const configured = (path: string) =>
+      at("AWS::AutoScaling::AutoScalingGroup", path, { LaunchConfigurationName: ref("Config") });
+    expect(
+      run({
+        Key: key,
+        Config: at("AWS::AutoScaling::LaunchConfiguration", "Config", { KeyName: ref("Key") }),
+        A: configured("A/ASG"),
+        B: configured("B/ASG"),
+      }).absorbedBy,
+    ).toEqual({ Key: "Config", Config: "Config", A: "A/ASG", B: "B/ASG" });
+  });
+
+  it("keeps a key pair that two instances share, and each uses it", () => {
+    const { after, uses } = attachOnly(
+      assembly({ Key: key, A: instance("A/Resource"), B: instance("B/Resource") }),
+    );
+    expect(after.elements.find((element) => element.path === "Key")).toMatchObject({
+      kind: "resource",
+      icon: "aws:ec2",
+    });
+    expect(uses.map(({ from, to, evidence }) => ({ from, to, evidence }))).toEqual([
+      { from: "A", to: "Key", evidence: ["A: AWS::EC2::Instance"] },
+      { from: "B", to: "Key", evidence: ["B: AWS::EC2::Instance"] },
+    ]);
+  });
+
+  it.each([
+    ["AWS::EKS::Nodegroup", { RemoteAccess: { Ec2SshKey: ref("Key") } }],
+    ["AWS::Batch::ComputeEnvironment", { ComputeResources: { Ec2KeyPair: ref("Key") } }],
+    ["AWS::EMR::Cluster", { Instances: { Ec2KeyName: ref("Key") } }],
+    ["AWS::ImageBuilder::InfrastructureConfiguration", { KeyPair: ref("Key") }],
+  ])("keeps a key pair that an instance shares with %s", (type, properties) => {
+    const { after, uses } = attachOnly(
+      assembly({ Key: key, Other: at(type, "Other", properties), Vm: instance("Vm/Resource") }),
+    );
+    expect(after.absorbedBy.get("Key")).toBe("Key");
+    expect(uses.map(({ from, to }) => `${from} -> ${to}`)).toEqual(["Other -> Key", "Vm -> Key"]);
+  });
+});
+
 describe("attach: shared security groups", () => {
   const instance = (path: string) =>
     at("AWS::EC2::Instance", path, { SecurityGroupIds: [{ "Fn::GetAtt": ["Sg", "GroupId"] }] });

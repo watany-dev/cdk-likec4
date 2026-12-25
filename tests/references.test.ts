@@ -49,7 +49,13 @@ const DEPLOY_TARGET: ReadonlySet<string> = new Set([
  * them (INV-20). Each is a decision to make. Drawing one, or writing the rule that it draws
  * nothing, removes its row; a row that no fixture still needs fails the test below.
  */
-const OPEN: ReadonlySet<string> = new Set<string>();
+const OPEN: ReadonlySet<string> = new Set([
+  // What a Bedrock agent answers with and what a knowledge base stores its vectors in: which edge
+  // kind each would be (`uses`, `read`, `readwrite`) is not decided.
+  "AWS::Bedrock::Agent.GuardrailConfiguration -> AWS::Bedrock::Guardrail",
+  "AWS::Bedrock::Agent.KnowledgeBases -> AWS::Bedrock::KnowledgeBase",
+  "AWS::Bedrock::KnowledgeBase.StorageConfiguration -> AWS::OpenSearchServerless::Collection",
+]);
 
 interface Unlinked {
   readonly fixture: string;
