@@ -1,6 +1,6 @@
 # Terraform 対応の試作
 
-`--plan` は `terraform show -json` の出力から図を作る試作の入力です。仕様（`docs/spec.md`）にはまだ入れていません。
+`--plan` は `terraform show -json` の出力から図を作る試作の入力です。Terraform 対応は不採用で、製品には入れません。理由と設計は [DESIGN.md](DESIGN.md) にあります。
 
 ```sh
 cd terraform-samples/orders
