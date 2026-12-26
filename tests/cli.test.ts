@@ -194,6 +194,7 @@ describe("cdk-likec4 gen", () => {
     expect(USAGE.split("\n")).toEqual([
       "Usage: cdk-likec4 <gen|check> [--assembly <dir>] [--out <dir>] [--config <file>] [--verbose]",
       "       cdk-likec4 <gen|check> --root <dir> [--out <dir>] [--verbose]",
+      "       cdk-likec4 <gen|check> --plan <file> [--out <dir>] [--config <file>] [--verbose]",
       "       cdk-likec4 explain <id> [<to>] [--assembly <dir>] [--config <file>]",
       "       cdk-likec4 explain <id> [<to>] --root <dir>",
       "",
@@ -206,6 +207,8 @@ describe("cdk-likec4 gen", () => {
       "                    print the kind, via, confidence and evidence of the relation from <from>",
       "                    to <to>; '<from> -> <to>' as one argument works too",
       "  --assembly <dir>  cloud assembly to read (default: cdk.out)",
+      "  --plan <file>     read a Terraform plan (`terraform show -json <plan file>`) instead of a cloud",
+      "                    assembly; experimental",
       "  -r, --root <dir>  run gen or check for each cloud assembly under <dir>, in the folder of its",
       "                    app (the nearest folder above it that holds cdk.json, else the assembly),",
       "                    so --out and cdk-likec4.config.ts are the app's; prefixes each line with",

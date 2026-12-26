@@ -282,6 +282,14 @@ export interface Emitted {
   readonly warnings: readonly string[];
 }
 
+/** The metadata keys that hold an element's path and the types it absorbs. */
+export interface MetadataLabels {
+  readonly path: string;
+  readonly types: string;
+}
+
+const CDK_LABELS: MetadataLabels = { path: "cdkPath", types: "cfnTypes" };
+
 const mask = (path: string) => constructPath(maskAccountIds(path));
 
 /** A stack of the cloud assembly as `emit` takes it. */
@@ -350,6 +358,7 @@ export function emit(
   named: Names = names(unmaskedStacks, DEFAULT_CONFIG),
   placements: readonly Placement[] = [],
   vpcPlaces: ReadonlyMap<ConstructPath, VpcPlace> = new Map(),
+  labels: MetadataLabels = CDK_LABELS,
 ): Emitted {
   const several = unmaskedStacks.length > 1;
   const { modules, ends } = resolveModules(unmaskedStacks, named, vpcPlaces);
@@ -364,7 +373,7 @@ export function emit(
     HEADER,
     ...specificationLines(modules, relations, deployment.kinds),
     "",
-    ...modelLines(modules, relations),
+    ...modelLines(modules, relations, labels),
     "",
     ...deployment.model,
     "views {",
@@ -576,7 +585,7 @@ function specificationLines(
   ];
 }
 
-function elementLines(indent: string, element: ModuleElement): string[] {
+function elementLines(indent: string, element: ModuleElement, labels: MetadataLabels): string[] {
   const segments = element.path.split("/");
   const title = must(segments.pop());
   const description =
@@ -588,15 +597,19 @@ function elementLines(indent: string, element: ModuleElement): string[] {
     ...(description === undefined ? [] : [`${indent}  description ${quote(description)}`]),
     ...(element.icon === undefined ? [] : [`${indent}  icon ${element.icon}`]),
     `${indent}  metadata {`,
-    `${indent}    cdkPath ${quote(element.cdkPath)}`,
-    `${indent}    cfnTypes ${quote(element.cfnTypes.join(", "))}`,
+    `${indent}    ${labels.path} ${quote(element.cdkPath)}`,
+    `${indent}    ${labels.types} ${quote(element.cfnTypes.join(", "))}`,
     `${indent}  }`,
     `${indent}}`,
   ];
 }
 
 /** The `model` block: each module with its elements and containers, then the relations between modules. */
-function modelLines(modules: readonly Module[], relations: readonly Relation[]): string[] {
+function modelLines(
+  modules: readonly Module[],
+  relations: readonly Relation[],
+  labels: MetadataLabels,
+): string[] {
   const lines = ["model {"];
   modules.forEach((module, index) => {
     if (index > 0) lines.push("");
@@ -605,13 +618,13 @@ function modelLines(modules: readonly Module[], relations: readonly Relation[]):
       "    #generated",
       ...(module.description === undefined ? [] : [`    description ${quote(module.description)}`]),
       "    metadata {",
-      `      cdkPath ${quote(module.stackPath)}`,
+      `      ${labels.path} ${quote(module.stackPath)}`,
       "    }",
     );
     const items = [
       ...module.elements
         .filter((element) => element.container === undefined)
-        .map((element) => ({ id: element.id, lines: elementLines("    ", element) })),
+        .map((element) => ({ id: element.id, lines: elementLines("    ", element, labels) })),
       ...module.containers.map((container) => ({
         id: container.id,
         lines: [
@@ -622,11 +635,11 @@ function modelLines(modules: readonly Module[], relations: readonly Relation[]):
             ? []
             : [`      description ${quote(container.description)}`]),
           "      metadata {",
-          `        cdkPath ${quote(container.cdkPath)}`,
+          `        ${labels.path} ${quote(container.cdkPath)}`,
           "      }",
           ...module.elements
             .filter((element) => element.container === container.id)
-            .flatMap((element) => elementLines("      ", element)),
+            .flatMap((element) => elementLines("      ", element, labels)),
           "    }",
         ],
       })),

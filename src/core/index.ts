@@ -15,7 +15,7 @@ import type { Element, Folded } from "./fold.js";
 import { inferPipelineActions, inferProductTemplates } from "./infer-deploy.js";
 import { inferPullThroughCache } from "./infer-cache.js";
 import { inferEventPatterns, inferEvents } from "./infer-events.js";
-import { inferIam, joinKinds, principalsOfRoles } from "./infer-iam.js";
+import { inferIam, principalsOfRoles } from "./infer-iam.js";
 import { inferIntegrations } from "./infer-integrations.js";
 import { inferNetwork } from "./infer-network.js";
 import { creditLogGroupsToSoleWriter, inferMetrics } from "./infer-metrics.js";
@@ -29,6 +29,7 @@ import type { ConstructPath, Edge, InferResult } from "./ir.js";
 import { InputError } from "./errors.js";
 import { maskAccountIds } from "./mask.js";
 import { must } from "./must.js";
+import { onePerDirection } from "./relations.js";
 import { names } from "./naming.js";
 import type { Names } from "./naming.js";
 import { nameLookup } from "./names.js";
@@ -45,6 +46,7 @@ export type { Discovery, Entry, FoundAssembly, Tree } from "./discover.js";
 export { asError, InputError } from "./errors.js";
 export { maskAccountIds } from "./mask.js";
 export type { ExplainIndex } from "./explain.js";
+export { generateFromPlan } from "./terraform.js";
 export { oneLine } from "./one-line.js";
 
 export interface GenerateInput {
@@ -62,36 +64,6 @@ export interface GenerateResult {
    * for `--verbose`.
    */
   readonly unlisted: readonly string[];
-}
-
-const RANK: Readonly<Record<Edge["confidence"], number>> = { high: 0, medium: 1, low: 2 };
-const rank = (edge: Edge) =>
-  edge.via === "pipeline" && edge.kind === "uses" ? 3 : RANK[edge.confidence];
-
-/**
- * Edges in priority order. Of each direction the first edge of the highest confidence wins, a
- * pipeline's build `uses` only when nothing else is left, and later edges of the same kind and
- * `via` add their evidence to it. IAM edges of the same confidence from different Stages join their
- * kinds too, as the actions of one Stage-free policy set would.
- */
-function onePerDirection(edges: readonly Edge[]): Edge[] {
-  const taken = new Map<string, Edge>();
-  const ranked = [...edges].sort((a, b) => rank(a) - rank(b));
-  for (const edge of ranked) {
-    const key = JSON.stringify([edge.from, edge.to]);
-    const kept = taken.get(key);
-    if (kept === undefined) taken.set(key, edge);
-    else if (
-      kept.via === edge.via &&
-      (kept.kind === edge.kind || (edge.via === "iam" && kept.confidence === edge.confidence))
-    )
-      taken.set(key, {
-        ...kept,
-        kind: kept.kind === edge.kind ? kept.kind : joinKinds(kept.kind, edge.kind),
-        evidence: [...new Set([...kept.evidence, ...edge.evidence])].sort(compare),
-      });
-  }
-  return [...taken.values()];
 }
 
 const logicalStackPath = ({ stackPath, stagePath }: StackLayout) =>

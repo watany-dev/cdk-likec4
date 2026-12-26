@@ -5,13 +5,14 @@ import {
   explainAssembly,
   firstDifferentLine,
   generate,
+  generateFromPlan,
   InputError,
   maskAccountIds,
 } from "../core/index.js";
 import type { FoundAssembly } from "../core/index.js";
 import { must } from "../core/must.js";
 import { discoverAssemblies } from "./discover.js";
-import { loadAssembly } from "./load.js";
+import { loadAssembly, loadPlan } from "./load.js";
 import { loadConfig } from "./load-config.js";
 import { readModel } from "./read-model.js";
 import { showPath, slashed } from "./show-path.js";
@@ -21,6 +22,7 @@ import { writeModel } from "./write.js";
 export const USAGE = [
   "Usage: cdk-likec4 <gen|check> [--assembly <dir>] [--out <dir>] [--config <file>] [--verbose]",
   "       cdk-likec4 <gen|check> --root <dir> [--out <dir>] [--verbose]",
+  "       cdk-likec4 <gen|check> --plan <file> [--out <dir>] [--config <file>] [--verbose]",
   "       cdk-likec4 explain <id> [<to>] [--assembly <dir>] [--config <file>]",
   "       cdk-likec4 explain <id> [<to>] --root <dir>",
   "",
@@ -33,6 +35,8 @@ export const USAGE = [
   "                    print the kind, via, confidence and evidence of the relation from <from>",
   "                    to <to>; '<from> -> <to>' as one argument works too",
   "  --assembly <dir>  cloud assembly to read (default: cdk.out)",
+  "  --plan <file>     read a Terraform plan (`terraform show -json <plan file>`) instead of a cloud",
+  "                    assembly; experimental",
   "  -r, --root <dir>  run gen or check for each cloud assembly under <dir>, in the folder of its",
   "                    app (the nearest folder above it that holds cdk.json, else the assembly),",
   "                    so --out and cdk-likec4.config.ts are the app's; prefixes each line with",
@@ -132,6 +136,8 @@ interface Run {
   /** The ids that explain takes. */
   readonly args: readonly string[];
   readonly assembly: string;
+  /** A Terraform plan to read instead of `assembly`. */
+  readonly plan?: string | undefined;
   readonly out: string;
   readonly config: string | undefined;
   readonly verbose: boolean;
@@ -143,12 +149,15 @@ interface Run {
 function runApp(io: Io, cwd: string, run: Run): Promise<number> {
   return exitOnInputError(io, async () => {
     const config = await loadConfig(cwd, run.config);
-    const input = loadAssembly(resolve(cwd, run.assembly), run.assembly);
+    const assembly = () => loadAssembly(resolve(cwd, run.assembly), run.assembly);
     if (run.command === "explain") {
-      for (const line of explainAssembly(input, run.args, config)) io.stdout(line);
+      for (const line of explainAssembly(assembly(), run.args, config)) io.stdout(line);
       return 0;
     }
-    const result = generate(input, config);
+    const result =
+      run.plan === undefined
+        ? generate(assembly(), config)
+        : generateFromPlan(loadPlan(resolve(cwd, run.plan), run.plan), run.plan, config);
     const warnings = run.verbose
       ? [...result.warnings, ...result.unlisted].sort()
       : result.warnings;
@@ -262,6 +271,7 @@ export async function main(
       allowPositionals: true,
       options: {
         assembly: { type: "string" },
+        plan: { type: "string" },
         root: { type: "string", short: "r" },
         out: { type: "string" },
         config: { type: "string" },
@@ -289,11 +299,18 @@ export async function main(
       `explain takes an id, or the two ends of a relation, got ${args.length} arguments`,
     );
   const out = values.out ?? DEFAULT_OUT;
-  const { root, config, verbose } = values;
+  const { root, plan, config, verbose } = values;
+  if (plan !== undefined) {
+    if (command === "explain") return usageError(io, "explain does not read a --plan yet");
+    for (const name of ["assembly", "root"] as const)
+      if (values[name] !== undefined)
+        return usageError(io, `--plan and --${name} cannot be used together`);
+  }
   if (root === undefined) {
     const assembly = values.assembly ?? DEFAULT_ASSEMBLY;
-    const fix = `gen ${option("assembly", assembly)} ${option("out", out)}${config === undefined ? "" : ` ${option("config", config)}`}`;
-    return runApp(io, cwd, { command, args, assembly, out, config, verbose, fix });
+    const source = plan === undefined ? option("assembly", assembly) : option("plan", plan);
+    const fix = `gen ${source} ${option("out", out)}${config === undefined ? "" : ` ${option("config", config)}`}`;
+    return runApp(io, cwd, { command, args, assembly, plan, out, config, verbose, fix });
   }
   // The config's ids are an app's construct paths, so one file cannot serve every app under --root.
   for (const [name, given] of [
