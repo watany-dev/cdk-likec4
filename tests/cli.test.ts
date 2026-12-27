@@ -152,7 +152,7 @@ describe("cdk-likec4 gen", () => {
     expect(await main(["gen", "--out"], io)).toBe(2);
     expect(err).toHaveLength(5);
     expect(err[0]).toBe(
-      `cdk-likec4: error: expected the command gen, check or explain, got ""\n${USAGE}`,
+      `cdk-likec4: error: expected the command gen, check, explain or init, got ""\n${USAGE}`,
     );
     expect(err[1]).toMatch(/got "lint"/);
     expect(err[2]).toMatch(/got "gen extra"/);
@@ -190,12 +190,13 @@ describe("cdk-likec4 gen", () => {
     );
     expect(out).toEqual([]);
   });
-  it("documents both commands and all options in the usage text", async () => {
+  it("documents every command and option in the usage text", async () => {
     expect(USAGE.split("\n")).toEqual([
       "Usage: cdk-likec4 <gen|check> [--assembly <dir>] [--out <dir>] [--config <file>] [--verbose]",
       "       cdk-likec4 <gen|check> --root <dir> [--out <dir>] [--verbose]",
       "       cdk-likec4 explain <id> [<to>] [--assembly <dir>] [--config <file>]",
       "       cdk-likec4 explain <id> [<to>] --root <dir>",
+      "       cdk-likec4 init [--out <dir>]",
       "",
       "  gen               write model.c4 from the cloud assembly",
       "  check             exit 1 if model.c4 differs from what gen would write, or if a .c4 file",
@@ -205,6 +206,8 @@ describe("cdk-likec4 gen", () => {
       "  explain <from> <to>",
       "                    print the kind, via, confidence and evidence of the relation from <from>",
       "                    to <to>; '<from> -> <to>' as one argument works too",
+      "  init              write a cdk-likec4.config.ts here, and context.c4 and views.c4 in the",
+      "                    parent of --out, all examples commented out; keeps files that exist",
       "  --assembly <dir>  cloud assembly to read (default: cdk.out)",
       "  -r, --root <dir>  run gen or check for each cloud assembly under <dir>, in the folder of its",
       "                    app (the nearest folder above it that holds cdk.json, else the assembly),",
@@ -230,7 +233,9 @@ describe("cdk-likec4 gen", () => {
       expect(await main(["deploy"])).toBe(2);
       expect(stdout.mock.calls).toEqual([[`${USAGE}\n`]]);
       expect(stderr.mock.calls).toEqual([
-        [`cdk-likec4: error: expected the command gen, check or explain, got "deploy"\n${USAGE}\n`],
+        [
+          `cdk-likec4: error: expected the command gen, check, explain or init, got "deploy"\n${USAGE}\n`,
+        ],
       ]);
     } finally {
       stdout.mockRestore();

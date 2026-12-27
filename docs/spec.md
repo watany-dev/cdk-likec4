@@ -686,7 +686,7 @@ views {
 | ------------------------- | ---------------------------------------------------------- | -------- |
 | `cdk-likec4 gen`          | cloud assemblyを読み、`generated/model.c4` を書き出す      | P1(済み) |
 | `cdk-likec4 check`        | 再生成し、コミット済みの生成物と差分があれば失敗する(CI用) | P1(済み) |
-| `cdk-likec4 init`         | 設定ファイルと手書きファイルの雛形を作る                   | P2       |
+| `cdk-likec4 init`         | 設定ファイルと手書きファイルの雛形を作る                   | P2(済み) |
 | `cdk-likec4 explain <id>` | 要素や関係がそうなった根拠を表示する                       | P2(済み) |
 | `cdk-likec4 watch`        | `cdk.out` の変更を監視して再生成する                       | P3       |
 
@@ -703,6 +703,17 @@ views {
 - 一致するものがなければ、IDの末尾(`.` か `/` の後)も比べた編集距離で近い候補を最大5件添えて終了コード2で止まる
 - 出力は決定的で、account IDをマスクする(マスクした `************` のpathでも探せる。account IDだけが違うpathのmoduleか要素が2つ以上あれば、そのマスクしたpathは一致したIDをすべて挙げたエラーで終了コード2にする。`rename` のキーと同じ扱い)。出すのはIRと生成の途中結果が持つ情報だけで、プロパティの参照からの関係のevidenceはリソースの `<logicalId>: <型>` なので、どのプロパティかは出さない
 - 警告は出さない(`gen --verbose` で見る)
+
+**`init` の動作**
+
+`cdk-likec4 init [--out <dir>]`。作業ディレクトリに `cdk-likec4.config.ts` を、`--out` の親ディレクトリ(`check` がLikeC4のワークスペースとして読むところ。既定は `architecture/`)に `context.c4` と `views.c4` をこの順に書く。親ディレクトリがなければ作る。
+
+- 雛形の文字列は固定で、時刻・パス・アプリの名前を含まない。cloud assemblyは読まない
+- 例はすべてコメントで書く。何も指さない `rename`・`title` のキーは設定のエラーになり、要素のkindやビューの名前は、すでにある手書きファイルかスタックのIDと重なりうるため。雛形を足しても `gen` の出力と `check` の結果は変わらない
+- 既存のファイルは上書きしない。あるファイルは `Kept <ファイル>, which already exists` と出して残し、ないファイルだけを書いて(`Wrote <ファイル>`)終了コード0にする。終了コード2で止める案は、`views.c4` だけを先に手で書いたアプリが残りの雛形を得られず、途中で失敗した後の再実行もできないのでとらない
+- 書けないとき(`--out` の親がファイルであるなど)は、原因と直し方を示して終了コード2
+- `--assembly`・`--root`・`--config`・`--verbose` とは同時に使えない(終了コード2)
+- 雛形の設定ファイルは `cdk-likec4` から `defineConfig` をimportするので、読むには `cdk-likec4` がアプリの依存に入っている必要がある
 
 共通オプションは `--assembly <dir>`(既定 `cdk.out`)、`--out <dir>`(既定 `architecture/generated`)、`--config <file>`(既定は作業ディレクトリの `cdk-likec4.config.ts` があればそれ)、`--verbose`(まとめの行が数えた警告を1件ずつ出す。`gen` と `check`)、`--root <dir>`(短い形 `-r`。`explain` ではassemblyが1つのときだけ。`--assembly`・`--config` とは同時に使えない)。終了コードは 0 = 成功、1 = 差分あり、2 = 入力または設定のエラー。synthを実行するオプションとIRを書き出すオプションは持たない(2章、4章)。
 
@@ -832,7 +843,7 @@ v1.0まで準備 + 5フェーズ、合計約21週を見込みます。期間は1
 **P2(約4週)**
 
 - 複数Stageとデプロイモデル(`instanceOf`)。Stage・リージョン・スタックのデプロイノードとStageごとのデプロイビュー(7章「デプロイモデルの形」、完了)
-- 設定ファイルと `init`、`explain`。`explain` は完了(8章「`explain` の引数と出力」)。設定ファイルは `rename`・`title`・`describe`・`relations.minConfidence` と `--config` が済み(8章「設定ファイル」)。残りは `assembly`・`out`・`stages`・`fold`・`kinds`・`maskAccountId` と `init`
+- 設定ファイルと `init`、`explain`。`explain` は完了(8章「`explain` の引数と出力」)。`init` も完了(8章「`init` の動作」)。設定ファイルは `rename`・`title`・`describe`・`relations.minConfidence` と `--config` が済み(8章「設定ファイル」)。残りは `assembly`・`out`・`stages`・`fold`・`kinds`・`maskAccountId`
 - 完了条件: DevとProdの2 Stageを持つアプリで、デプロイビューの配置が正しい
 
 **P3(約4週)**
