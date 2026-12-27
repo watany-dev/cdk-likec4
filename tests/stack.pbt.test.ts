@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { App, CfnResource } from "aws-cdk-lib";
 import { Template } from "aws-cdk-lib/assertions";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { LikeC4 } from "likec4";
 import { beforeAll, describe, expect, it } from "vite-plus/test";
 import { SampleStack } from "../fixtures/artifact-store/sample-stack.js";
@@ -98,7 +98,7 @@ function checkStack(project: string, stage: Stage) {
 }
 
 describe("synth / diagram contract", () => {
-  it("INV-2 INV-3 INV-4 INV-5: hold for every valid project and stage", () => {
-    fc.assert(fc.property(projectArb, stageArb, checkStack));
+  it("INV-2 INV-3 INV-4 INV-5: hold for every valid project and stage", async () => {
+    await fc.assert(fc.property(projectArb, stageArb, checkStack));
   });
 });

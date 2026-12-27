@@ -1,4 +1,4 @@
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { emitText, withoutInternals } from "./helpers.js";
 import { describe, expect, it } from "vite-plus/test";
 import { HEADER } from "../src/core/emit.js";
@@ -702,7 +702,7 @@ describe("emit", () => {
     expect(text).toContain("    itSX = resource 'It\\'s\\\\x' {");
     expect(text).toContain("        cdkPath 'Stage/My-Stack/It\\'s\\\\x'");
   });
-  it("writes each control character as one space and escapes quotes and backslashes, code point by code point", () => {
+  it("writes each control character as one space and escapes quotes and backslashes, code point by code point", async () => {
     const pieces: [string, string][] = [
       ...Array.from({ length: 32 }, (_, code): [string, string] => [
         String.fromCharCode(code),
@@ -723,7 +723,7 @@ describe("emit", () => {
       ["\ud800", "\ud800"],
       ["\udc00", "\udc00"],
     ];
-    fc.assert(
+    await fc.assert(
       fc.property(fc.array(fc.constantFrom(...pieces)), (chosen) => {
         const text = emitText(
           [

@@ -1,6 +1,6 @@
 import { CfnResource, Stack } from "aws-cdk-lib";
 import { Construct } from "constructs";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 import { defaultLogicalId } from "../src/core/logical-id.js";
 
@@ -20,8 +20,8 @@ const idArb = fc.oneof(
 );
 
 describe("defaultLogicalId", () => {
-  it("is the logical id CDK gives a CfnResource at the same construct path below its stack", () => {
-    fc.assert(
+  it("is the logical id CDK gives a CfnResource at the same construct path below its stack", async () => {
+    await fc.assert(
       fc.property(fc.array(idArb, { minLength: 1, maxLength: 5 }), (ids) => {
         let expected: string;
         try {

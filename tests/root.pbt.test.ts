@@ -10,7 +10,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { afterAll, describe, expect, inject, it } from "vite-plus/test";
 import { FIXTURE_NAMES } from "../fixtures/fixtures.js";
 import { main } from "../src/cli/main.js";
@@ -92,7 +92,7 @@ const models = (cwd: string) =>
 describe("cdk-likec4 --root invariants", () => {
   it("INV-57: gen --root writes, for each app and for nothing else, byte for byte the model.c4 that gen writes run in the app's folder, and prints the same lines in the order of the assembly paths", async () => {
     await fc.assert(
-      fc.asyncProperty(appsArb, decoysArb, async (apps, decoys) => {
+      fc.property(appsArb, decoysArb, async (apps, decoys) => {
         const cwd = mkdtempSync(join(dir, "case-"));
         const runs = apps.map(({ path, fixture, output, cdkJson, config }) => {
           const assemblyDir = `${path}/${output}`;

@@ -1,4 +1,4 @@
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 import { toId } from "../src/core/naming.js";
 import { explainIndexOf } from "../src/core/index.js";
@@ -42,7 +42,7 @@ const PRODUCT_STACKS = ["Baseline", "Ops"] as const;
 const prefix = (place: Place) => (place === "" ? "" : `${place}/`);
 
 describe("Service Catalog product invariants", () => {
-  it("INV-33: a ProductStack's current template draws in a module element of its own inside the module of the stack that holds the product, as if its construct were plain, with one deploy relation from the product; each other version warns once and adds nothing", () => {
+  it("INV-33: a ProductStack's current template draws in a module element of its own inside the module of the stack that holds the product, as if its construct were plain, with one deploy relation from the product; each other version warns once and adds nothing", async () => {
     const placesArb = fc.record(
       Object.fromEntries(Object.keys(UNITS).map((unit) => [unit, fc.constantFrom(...PLACES)])),
     ) as fc.Arbitrary<Record<string, Place>>;
@@ -52,7 +52,7 @@ describe("Service Catalog product invariants", () => {
       drop: fc.nat(),
       gone: fc.boolean(),
     });
-    fc.assert(
+    await fc.assert(
       fc.property(
         placesArb,
         fc.array(staleArb, { maxLength: 3 }),

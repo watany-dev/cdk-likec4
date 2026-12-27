@@ -1,4 +1,4 @@
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { LikeC4 } from "likec4";
 import { describe, expect, it } from "vite-plus/test";
 import { compare } from "../src/core/compare.js";
@@ -180,8 +180,8 @@ const shuffled = <T>(items: readonly T[]) =>
   fc.shuffledSubarray([...items], { minLength: items.length, maxLength: items.length });
 
 describe("splitRow", () => {
-  it("INV-52: moves the latter half by id of the larger of the top and the bottom row (top on a tie) of 5 or more boxes, else nothing", () => {
-    fc.assert(
+  it("INV-52: moves the latter half by id of the larger of the top and the bottom row (top on a tie) of 5 or more boxes, else nothing", async () => {
+    await fc.assert(
       fc.property(graphArb, (graph) => {
         const rows = rowsOf(graph);
         const top = (rows[0] ?? []).sort(compare);
@@ -199,8 +199,8 @@ describe("splitRow", () => {
     );
   });
 
-  it("INV-52: the result does not depend on the order of boxes and arrows, nor on repeated arrows and arrows from a box to itself", () => {
-    fc.assert(
+  it("INV-52: the result does not depend on the order of boxes and arrows, nor on repeated arrows and arrows from a box to itself", async () => {
+    await fc.assert(
       fc.property(
         graphArb.chain((graph) =>
           fc.record({
@@ -223,7 +223,7 @@ describe("splitRow", () => {
   it("INV-52: the rank rule of every element view that emit writes is the one that splitRow makes of the boxes and arrows LikeC4 draws there", async () => {
     const numRuns = Math.ceil((fc.readConfigureGlobal().numRuns ?? 100) / LIKEC4_RUNS_DIVISOR);
     await fc.assert(
-      fc.asyncProperty(modelArb, async ({ stacks, edges }) => {
+      fc.property(modelArb, async ({ stacks, edges }) => {
         const likec4 = await LikeC4.fromSource(emitText(stacks, edges));
         try {
           expect(likec4.getErrors()).toEqual([]);

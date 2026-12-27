@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, inject, it } from "vite-plus/test";
 import { FIXTURE_NAMES } from "../fixtures/fixtures.js";
 import { loadAssembly } from "../src/cli/load.js";
@@ -85,7 +85,7 @@ const stackOf = ({ units, nested }: Choice): TestStack => ({
 });
 
 describe("explain invariants", () => {
-  it("INV-41: explain shows each element and relation of model.c4 as written, and explains every template resource exactly once", () => {
+  it("INV-41: explain shows each element and relation of model.c4 as written, and explains every template resource exactly once", async () => {
     const assemblies = inject("assemblies");
     for (const name of FIXTURE_NAMES)
       expect(explainViolations(loadAssembly(join(assemblies, name)))).toEqual([]);
@@ -93,7 +93,7 @@ describe("explain invariants", () => {
       units: fc.subarray(UNIT_NAMES),
       nested: fc.subarray(["queue", "alarm", "loose"]),
     });
-    fc.assert(
+    await fc.assert(
       fc.property(
         fc.uniqueArray(fc.constantFrom("", "Dev", "Prod"), { minLength: 1, maxLength: 2 }),
         fc.array(fc.tuple(stackArb, stackArb), { minLength: 2, maxLength: 2 }),
@@ -112,8 +112,8 @@ describe("explain invariants", () => {
     );
   });
 
-  it("INV-41: explain <masked path> finds the one module or element with that path, and fails naming all when paths differ only in account IDs", () => {
-    fc.assert(
+  it("INV-41: explain <masked path> finds the one module or element with that path, and fails naming all when paths differ only in account IDs", async () => {
+    await fc.assert(
       fc.property(
         fc.uniqueArray(fc.stringMatching(/^[0-9]{12}$/), { minLength: 1, maxLength: 3 }),
         fc.subarray(UNIT_NAMES, { minLength: 1 }),
@@ -150,12 +150,12 @@ describe("explain invariants", () => {
     );
   });
 
-  it("INV-41: explain <module> lists the module's elements when one of them has the module's id", () => {
+  it("INV-41: explain <module> lists the module's elements when one of them has the module's id", async () => {
     const stackArb = fc.record({
       named: fc.boolean(),
       others: fc.subarray(["Queue", "Topic"]),
     });
-    fc.assert(
+    await fc.assert(
       fc.property(fc.tuple(stackArb, stackArb), (choices) => {
         const input = multiStackAssembly(
           Object.fromEntries(

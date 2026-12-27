@@ -1,4 +1,4 @@
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 import { compare } from "../src/core/compare.js";
 import { findAssemblies, InputError } from "../src/core/index.js";
@@ -160,8 +160,8 @@ const outcome = (tree: Tree) => {
 };
 
 describe("findAssemblies", () => {
-  it("INV-57: finds every assembly outside node_modules, dot directories, links and other assemblies, sorted by path", () => {
-    fc.assert(
+  it("INV-57: finds every assembly outside node_modules, dot directories, links and other assemblies, sorted by path", async () => {
+    await fc.assert(
       fc.property(trees(0), (root) => {
         const { found, broken } = expected(root);
         fc.pre(broken.length === 0);
@@ -173,8 +173,8 @@ describe("findAssemblies", () => {
     );
   });
 
-  it("is an input error naming every broken assembly's manifest.json, sorted by path, when there is one", () => {
-    fc.assert(
+  it("is an input error naming every broken assembly's manifest.json, sorted by path, when there is one", async () => {
+    await fc.assert(
       fc.property(trees(0), (root) => {
         const { broken } = expected(root);
         fc.pre(broken.length > 0);
@@ -188,8 +188,8 @@ describe("findAssemblies", () => {
     );
   });
 
-  it("INV-57: gives the same assemblies, or the same error, in any readdir order", () => {
-    fc.assert(
+  it("INV-57: gives the same assemblies, or the same error, in any readdir order", async () => {
+    await fc.assert(
       fc.property(trees(3), fc.boolean(), (root, rotate) => {
         const reorder = (entries: Listing) =>
           rotate ? [...entries.slice(1), ...entries.slice(0, 1)] : [...entries].reverse();

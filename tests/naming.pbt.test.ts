@@ -1,4 +1,4 @@
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 import { resourcePrefix } from "../fixtures/artifact-store/naming.js";
 
@@ -13,8 +13,8 @@ function validProject(value: string): boolean {
 }
 
 describe("resourcePrefix", () => {
-  it("INV-4: accepts exactly the documented project grammar", () => {
-    fc.assert(
+  it("INV-4: accepts exactly the documented project grammar", async () => {
+    await fc.assert(
       fc.property(fc.string({ maxLength: 50 }), (project) => {
         if (validProject(project)) expect(resourcePrefix(project, "dev")).toBe(`${project}-dev`);
         else expect(() => resourcePrefix(project, "dev")).toThrow(/project must/);

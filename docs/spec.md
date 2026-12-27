@@ -787,7 +787,7 @@ Diagram.relate(handler, Diagram.external("stripe"), "calls");
 | 性能         | 1,000リソースのassemblyを5秒以内に生成する(synthを除く。目標値。`npm run perf` で確かめる)                                                                                |
 | 実行環境     | Node.js 24(開発・利用とも。`engines` は `>=24.11.0 <25`)。OSはLinux・macOS・Windows。CIは `engines` の下限と3つのOSでテストする。メッセージのパスの区切りはどのOSでも `/` |
 | CDK互換      | aws-cdk-lib v2。cloud assemblyのスキーマバージョンを検査する                                                                                                              |
-| LikeC4互換   | 対応は `likec4` の `^1.61.1`(peerDependency)。CIはlockの1.61.1、週次の `compat.yml` はnpmの最新版で互換テストを回す                                                       |
+| LikeC4互換   | 対応は `likec4` の `^1.61.1`(peerDependency)。CIはlockの1.62.0、週次の `compat.yml` はnpmの最新版で互換テストを回す                                                       |
 | セキュリティ | account IDは既定でマスクする。環境変数の値とシークレットは出力しない。生成時にネットワークへアクセスしない                                                                |
 | エラー       | 入力の不備は原因と直し方を示して停止する。推論できない箇所は警告にとどめ、生成は続ける                                                                                    |
 
