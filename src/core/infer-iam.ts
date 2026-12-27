@@ -1,9 +1,10 @@
-import type { CfnResource, Template } from "./assembly.js";
+import type { CfnResource } from "./assembly.js";
+import type { LinkedTemplate } from "./cross-stack.js";
 import { arnReferences } from "./arn-formats.js";
-import { dig, possibleValues, referencedIds } from "./cfn-values.js";
+import { dig, possibleValues, referencedIds, resolved } from "./cfn-values.js";
 import { byKey, compare } from "./compare.js";
 import { isJsonObject } from "./ir.js";
-import type { ConstructPath, Edge, EdgeKind, InferResult, Json, JsonObject } from "./ir.js";
+import type { ConstructPath, Edge, EdgeKind, InferResult, Json } from "./ir.js";
 import { must } from "./must.js";
 import type { NameLookup } from "./names.js";
 import { matches } from "./registry.js";
@@ -93,18 +94,12 @@ interface Grant {
 
 export const PRINCIPAL_PROPERTY = /Role(Arn)?$/;
 
-const NESTED_ROLE_PROPERTIES: Readonly<
-  Record<string, (properties: JsonObject) => Json | undefined>
-> = {
-  "AWS::ApiGateway::Method": ({ Integration }) =>
-    isJsonObject(Integration) ? Integration.Credentials : undefined,
-  "AWS::ApiGatewayV2::Integration": ({ CredentialsArn }) => CredentialsArn,
-  "AWS::EC2::FlowLog": ({ DeliverLogsPermissionArn }) => DeliverLogsPermissionArn,
-  "AWS::Config::RemediationConfiguration": ({ Parameters }) => {
-    const role = isJsonObject(Parameters) ? Parameters.AutomationAssumeRole : undefined;
-    const value = isJsonObject(role) ? role.StaticValue : undefined;
-    return isJsonObject(value) ? value.Values : undefined;
-  },
+/** Property paths that hold a role under another name, by CloudFormation type. */
+const NESTED_ROLE_PROPERTIES: Readonly<Record<string, string>> = {
+  "AWS::ApiGateway::Method": "Integration.Credentials",
+  "AWS::ApiGatewayV2::Integration": "CredentialsArn",
+  "AWS::EC2::FlowLog": "DeliverLogsPermissionArn",
+  "AWS::Config::RemediationConfiguration": "Parameters.AutomationAssumeRole.StaticValue.Values",
 };
 
 export function classify(action: string): readonly ActionClass[] {
@@ -125,10 +120,7 @@ const CLASSES_OF_KIND: Readonly<Partial<Record<EdgeKind, readonly ActionClass[]>
   write: ["write"],
 };
 
-/**
- * The kind of one IAM relation whose actions are those of both, the same as `kindFor` of all their
- * actions: Stages that grant the same principal different actions on one target.
- */
+/** The kind of one IAM relation whose actions are those of both: what `kindFor` gives for all. */
 export function joinKinds(a: EdgeKind, b: EdgeKind): EdgeKind {
   return kindOfClasses(new Set([a, b].flatMap((kind) => CLASSES_OF_KIND[kind] ?? [])));
 }
@@ -155,15 +147,9 @@ interface PolicySource {
 
 export const POLICY_TYPES: readonly string[] = ["AWS::IAM::Policy", "AWS::IAM::ManagedPolicy"];
 
-/** One template, with its references resolved twice. */
-export interface IamTemplate {
-  readonly template: Template;
+export interface IamTemplate extends LinkedTemplate {
   /** Whether it is a nested stack's, whose `Outputs` only its parent reads. */
   readonly nested: boolean;
-  /** Reference → full construct path of the element that holds the resource it names. */
-  readonly refs: ReadonlyMap<string, ConstructPath>;
-  /** Reference → full construct path of the resource it names. */
-  readonly resources: ReadonlyMap<string, ConstructPath>;
 }
 
 const ROLE = "AWS::IAM::Role";
@@ -195,8 +181,7 @@ function groupBy<K, V>(entries: readonly (readonly [K, V])[]): ReadonlyMap<K, re
 export function stackIam(templates: readonly IamTemplate[]): StackIam {
   const declared = templates.flatMap(({ template, refs, resources }) => {
     const nestedStacks = new Set(template.nestedStacks.map(([logicalId]) => logicalId));
-    const named = (value: Json | undefined) =>
-      new Set(referencedIds(value).flatMap((id) => resources.get(id) ?? []));
+    const named = (value: Json | undefined) => new Set(resolved(value, resources));
     // A nested stack's `Parameters` only pass references on to the resources that use them.
     return template.resources
       .filter(({ logicalId }) => !nestedStacks.has(logicalId))
@@ -236,8 +221,9 @@ export function stackIam(templates: readonly IamTemplate[]): StackIam {
       ...templates
         .filter(({ nested }) => !nested)
         .flatMap(({ template, resources }) =>
-          referencedIds(template.outputs.map(([, value]) => value)).flatMap(
-            (id) => resources.get(id) ?? [],
+          resolved(
+            template.outputs.map(([, value]) => value),
+            resources,
           ),
         ),
     ]),
@@ -280,13 +266,13 @@ export function appIam(templates: readonly IamTemplate[]): AppIam {
     polls: fromResources(({ type, properties }, { refs, resources }) => {
       const poller = POLLERS[type];
       if (poller === undefined) return [];
-      const receivers = new Set(
-        referencedIds(properties[poller.receiver]).flatMap((id) => refs.get(id) ?? []),
-      );
+      const receivers = new Set(resolved(properties[poller.receiver], refs));
       const actions = new Set(poller.actions.map((action) => action.toLowerCase()));
-      return referencedIds(properties[poller.source])
-        .flatMap((id) => resources.get(id) ?? [])
-        .map((source) => ({ source, receivers, actions }));
+      return resolved(properties[poller.source], resources).map((source) => ({
+        source,
+        receivers,
+        actions,
+      }));
     }),
   };
 }
@@ -296,9 +282,7 @@ function policySources(
   { typeOf, holdersOf }: StackIam,
 ): PolicySource[] {
   const inStack = (value: Json | undefined) =>
-    referencedIds(value)
-      .flatMap((id) => resources.get(id) ?? [])
-      .filter((path) => typeOf.has(path));
+    resolved(value, resources).filter((path) => typeOf.has(path));
   return template.resources.flatMap((resource): PolicySource[] => {
     const { logicalId, type, properties } = resource;
     if (POLICY_TYPES.includes(type)) {
@@ -360,15 +344,42 @@ const roleValues = ({ type, properties }: CfnResource): Json[] => [
   ...Object.entries(properties)
     .filter(([key]) => PRINCIPAL_PROPERTY.test(key))
     .map(([, value]) => value),
-  NESTED_ROLE_PROPERTIES[type]?.(properties) ?? null,
+  ...(NESTED_ROLE_PROPERTIES[type] === undefined
+    ? []
+    : dig(properties, NESTED_ROLE_PROPERTIES[type].split("."))),
 ];
 
 /** The logical ids that a resource's role properties refer to. */
 export const roleReferences = (resource: CfnResource): string[] =>
   referencedIds(roleValues(resource));
 
-function newGrant(from: ConstructPath, to: ConstructPath): Grant {
-  return { from, to, actionsByPolicy: new Map(), nameEvidence: new Set(), byRef: false };
+/** Adds a policy's actions to the grant of one direction, which it returns. */
+function credit(
+  grants: Map<string, Grant>,
+  {
+    from,
+    to,
+    policy,
+    actions,
+  }: Pick<Grant, "from" | "to"> & {
+    readonly policy: string;
+    readonly actions: readonly string[];
+  },
+): Grant {
+  const key = JSON.stringify([from, to]);
+  const grant = grants.get(key) ?? {
+    from,
+    to,
+    actionsByPolicy: new Map<string, Set<string>>(),
+    nameEvidence: new Set<string>(),
+    byRef: false,
+  };
+  grants.set(key, grant);
+  grant.actionsByPolicy.set(
+    policy,
+    new Set([...(grant.actionsByPolicy.get(policy) ?? []), ...actions]),
+  );
+  return grant;
 }
 
 // IAM action names ignore case: list each once, as its first spelling in code-point order.
@@ -406,11 +417,6 @@ export function inferIam(input: PolicyTemplate): IamResult {
   const grants = new Map<string, Grant>();
 
   const triggers = new Map<string, Grant>();
-  const add = (grant: Grant, policy: string, actions: readonly string[]) => {
-    const set = grant.actionsByPolicy.get(policy) ?? new Set<string>();
-    for (const action of actions) set.add(action);
-    grant.actionsByPolicy.set(policy, set);
-  };
 
   const heldOnlyOutsideTheDiagram = (policy: PolicySource) =>
     !policy.namesOutsideStack &&
@@ -464,7 +470,8 @@ export function inferIam(input: PolicyTemplate): IamResult {
         const inApp = [...new Set(targets)].filter(known);
         const byName = inApp.length === 0 ? named(resource) : undefined;
         if (inApp.length === 0 && byName === undefined) {
-          // Nor does an ARN made from the principal's own name, such as its log group's, warn.
+          // An ARN made only from hidden resources or the principal's own name (its log group's) is no
+          // relation that the diagram lacks.
           const isOwn = (id: string) => principals.some((principal) => principal === refs.get(id));
           const all = [...targets, ...qualifiers];
           if (all.length > 0 && all.every((id) => hidden.has(id) || isOwn(id))) continue;
@@ -476,13 +483,13 @@ export function inferIam(input: PolicyTemplate): IamResult {
           continue;
         }
         if (byName !== undefined && !artifactStores.has(byName.resource))
-          for (const from of principals.filter((principal) => principal !== byName.element)) {
-            const key = JSON.stringify([from, byName.element]);
-            const grant = grants.get(key) ?? newGrant(from, byName.element);
-            add(grant, policy.logicalId, actions);
-            grant.nameEvidence.add(byName.evidence);
-            grants.set(key, grant);
-          }
+          for (const from of principals.filter((principal) => principal !== byName.element))
+            credit(grants, {
+              from,
+              to: byName.element,
+              policy: policy.logicalId,
+              actions,
+            }).nameEvidence.add(byName.evidence);
         for (const id of inApp) {
           const to = refs.get(id);
           const target = resources.get(id);
@@ -493,18 +500,20 @@ export function inferIam(input: PolicyTemplate): IamResult {
               fed.some((poll) => poll.actions.has(action.toLowerCase())),
             );
             const rest = actions.filter((action) => !polled.includes(action));
-            if (polled.length > 0) {
-              const key = JSON.stringify([to, from]);
-              const trigger = triggers.get(key) ?? newGrant(to, from);
-              add(trigger, policy.logicalId, polled);
-              triggers.set(key, trigger);
-            }
-            if (rest.length === 0) continue;
-            const key = JSON.stringify([from, to]);
-            const grant = grants.get(key) ?? newGrant(from, to);
-            add(grant, policy.logicalId, rest);
-            grant.byRef = true;
-            grants.set(key, grant);
+            if (polled.length > 0)
+              credit(triggers, {
+                from: to,
+                to: from,
+                policy: policy.logicalId,
+                actions: polled,
+              });
+            if (rest.length > 0)
+              credit(grants, {
+                from,
+                to,
+                policy: policy.logicalId,
+                actions: rest,
+              }).byRef = true;
           }
         }
       }
@@ -528,7 +537,6 @@ export function inferIam(input: PolicyTemplate): IamResult {
     },
   );
   edges.sort((a, b) => compare(a.from, b.from) || compare(a.to, b.to));
-  // Each joins the event source relation of its mapping, which sorts the evidence.
   const triggerEdges = [...triggers.values()].map(({ from, to, actionsByPolicy }): Edge => ({
     from,
     to,

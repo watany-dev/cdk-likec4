@@ -1,6 +1,7 @@
-import type { CfnResource, Template } from "./assembly.js";
-import { dig, referencedIds } from "./cfn-values.js";
+import type { CfnResource } from "./assembly.js";
+import { dig, referencedIds, resolved } from "./cfn-values.js";
 import type { ConstructPath, Json } from "./ir.js";
+import type { LinkedTemplate } from "./cross-stack.js";
 import { must } from "./must.js";
 
 /**
@@ -57,15 +58,6 @@ export const VPCS: Readonly<Record<string, readonly string[]>> = {
   "AWS::ElasticLoadBalancingV2::TargetGroup": ["VpcId"],
 };
 
-/** One template, with its references resolved twice. */
-export interface PlacedTemplate {
-  readonly template: Template;
-  /** Reference → full construct path of the element that holds the resource it names. */
-  readonly elements: ReadonlyMap<string, ConstructPath>;
-  /** Reference → full construct path of the resource it names. */
-  readonly resources: ReadonlyMap<string, ConstructPath>;
-}
-
 /** A place in a VPC: the logical construct path of the VPC's element, and the tiers it spans. */
 export interface Spot {
   readonly vpc: ConstructPath;
@@ -76,7 +68,7 @@ const DEFAULT_ROUTES: ReadonlySet<Json | undefined> = new Set(["0.0.0.0/0", "::/
 
 /** The tier of each subnet, by the construct path of its resource, whatever template routes it. */
 export function subnetTiers(
-  templates: readonly Pick<PlacedTemplate, "template" | "resources">[],
+  templates: readonly Pick<LinkedTemplate, "template" | "resources">[],
 ): Map<ConstructPath, Tier> {
   const ofType = (type: string) =>
     templates.flatMap(({ template, resources }) =>
@@ -85,8 +77,7 @@ export function subnetTiers(
         .map(({ logicalId, properties }) => ({
           path: must(resources.get(logicalId)),
           properties,
-          named: (property: string) =>
-            referencedIds(properties[property]).flatMap((id) => resources.get(id) ?? []),
+          named: (property: string) => resolved(properties[property], resources),
         })),
     );
   const gateways = new Set(ofType("AWS::EC2::InternetGateway").map(({ path }) => path));
@@ -123,16 +114,16 @@ const through = <T>(
  * names no VPC of the assembly is left out.
  */
 export function networkTable(
-  templates: readonly PlacedTemplate[],
+  templates: readonly LinkedTemplate[],
   logical: (path: ConstructPath) => ConstructPath,
 ): Map<ConstructPath, Spot> {
   const vpcs = new Map<ConstructPath, Spot>(
-    templates.flatMap(({ template, elements, resources }) =>
+    templates.flatMap(({ template, refs, resources }) =>
       template.resources
         .filter(({ type }) => type === "AWS::EC2::VPC")
         .map(({ logicalId }) => [
           must(resources.get(logicalId)),
-          { vpc: logical(must(elements.get(logicalId))), tiers: new Set(TIERS) },
+          { vpc: logical(must(refs.get(logicalId))), tiers: new Set(TIERS) },
         ]),
     ),
   );
@@ -193,15 +184,15 @@ function reaches(resource: CfnResource, spots: ReadonlyMap<string, Spot | undefi
  * with no placing reference, or with one that names nothing of the assembly, are left out.
  */
 export function placeInVpcs(
-  templates: readonly PlacedTemplate[],
+  templates: readonly LinkedTemplate[],
   logical: (path: ConstructPath) => ConstructPath,
 ): Map<ConstructPath, VpcPlace> {
   const table = networkTable(templates, logical);
-  const claims = templates.flatMap(({ template, elements, resources }) => {
+  const claims = templates.flatMap(({ template, refs, resources }) => {
     const spots = through(resources, table);
     return template.resources.flatMap((resource) =>
       reaches(resource, spots).map(
-        (reach) => [logical(must(elements.get(resource.logicalId))), reach] as const,
+        (reach) => [logical(must(refs.get(resource.logicalId))), reach] as const,
       ),
     );
   });

@@ -33,7 +33,8 @@ export async function loadConfig(cwd: string, file: string | undefined): Promise
     );
   }
   // Node.js loads a module by its path without symbolic links, and names it so to the load hook.
-  const url = pathToFileURL(realpathSync(path)).href;
+  const realPath = realpathSync(path);
+  const url = pathToFileURL(realPath).href;
   const realCwd = realpathSync(cwd);
   const dir = pathToFileURL(realCwd);
   const hooks = registerHooks({ load: asEsModule(url, `${dir.href}/`) });
@@ -45,6 +46,8 @@ export async function loadConfig(cwd: string, file: string | undefined): Promise
     const message = error instanceof Error ? error.message : String(error);
     throw new InputError(
       `Cannot load ${shown}: ${message
+        .replaceAll(url, shown)
+        .replaceAll(realPath, shown)
         .replaceAll(`${dir.href}/`, "")
         .replaceAll(`${dir.pathname}/`, "")
         .replaceAll(`${realCwd}${sep}`, "")}`,

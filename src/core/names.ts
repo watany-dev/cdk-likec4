@@ -1,4 +1,6 @@
-import type { Template } from "./assembly.js";
+import { splitArn } from "./arn-formats.js";
+import type { Arn } from "./arn-formats.js";
+import type { LinkedTemplate } from "./cross-stack.js";
 import type { ConstructPath, Json } from "./ir.js";
 import { dig, literalText } from "./cfn-values.js";
 import { must } from "./must.js";
@@ -34,12 +36,7 @@ export interface Place {
   readonly region?: string | undefined;
 }
 
-export interface NamedTemplate extends Place {
-  readonly template: Template;
-  /** Reference → full construct path of the element that holds the resource it names. */
-  readonly refs: ReadonlyMap<string, ConstructPath>;
-  /** Reference → construct path of the resource it names. */
-  readonly resources: ReadonlyMap<string, ConstructPath>;
+export interface NamedTemplate extends Place, LinkedTemplate {
   readonly hidden: ReadonlySet<string>;
 }
 
@@ -103,26 +100,10 @@ function sameField(
   return field !== "" && field === target;
 }
 
-interface Arn {
-  readonly partition: string;
-  readonly service: string;
-  readonly region: string;
-  readonly account: string;
-  readonly resource: string;
-}
-
 /** The fields of an ARN of literals and pseudo parameters, a pseudo parameter as its marker. */
 export function parseArn(value: Json): Arn | undefined {
   const text = literalText(value, pseudo);
-  const arn = text === undefined ? null : /^arn:([^:]+):([^:]*):([^:]*):([^:]*):(.*)$/s.exec(text);
-  if (arn === null) return undefined;
-  return {
-    partition: must(arn[1]),
-    service: must(arn[2]),
-    region: must(arn[3]),
-    account: must(arn[4]),
-    resource: must(arn[5]),
-  };
+  return text === undefined ? undefined : splitArn(text);
 }
 
 /**
@@ -191,8 +172,6 @@ export function nameLookup(templates: readonly NamedTemplate[]): (referrer: Plac
         sameField(account, ACCOUNT, together, referrer.account, target.account)
       );
     });
-    if (found === undefined || others.length > 0) return undefined;
-    const { element, evidence, resource: path } = found;
-    return { element, evidence, resource: path };
+    return others.length > 0 ? undefined : found;
   };
 }

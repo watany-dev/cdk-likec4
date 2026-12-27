@@ -2,7 +2,14 @@ import type { CfnResource, StackLayout, StackTemplate, Template } from "./assemb
 import { InputError } from "./errors.js";
 import { compare } from "./compare.js";
 import type { Folded } from "./fold.js";
-import { importKey, outputKey, outputOf, referencedIds, references } from "./cfn-values.js";
+import {
+  importKey,
+  outputKey,
+  outputOf,
+  referencedIds,
+  references,
+  resolved,
+} from "./cfn-values.js";
 import type { Reference } from "./cfn-values.js";
 import { constructPath } from "./ir.js";
 import type { ConstructPath, Json, Model, Node } from "./ir.js";
@@ -46,11 +53,7 @@ type Refs = ReadonlyMap<string, ConstructPath>;
 
 /** The element that `value` names through `refs`, when it names exactly one. */
 function only(value: Json | undefined, refs: Refs): ConstructPath | undefined {
-  const elements = new Set(
-    referencedIds(value)
-      .map((id) => refs.get(id))
-      .filter((element) => element !== undefined),
-  );
+  const elements = new Set(resolved(value, refs));
   return elements.size === 1 ? [...elements][0] : undefined;
 }
 
@@ -102,9 +105,41 @@ export function exportLookup(
   };
 }
 
+/** A template with what each of its references names, in any template. */
+export interface LinkedTemplate {
+  readonly template: Template;
+  /** Reference → full construct path of the element that holds the resource it names. */
+  readonly refs: ReadonlyMap<string, ConstructPath>;
+  /** Reference → full construct path of the resource it names. */
+  readonly resources: ReadonlyMap<string, ConstructPath>;
+}
+
+/**
+ * The `outputKey`s that a template reads of stacks the assembly has no template of, such as one of
+ * a `TemplateURL`, each with the logical id of its stack: such an output names the stack itself.
+ */
+export function outsideOutputs({
+  resources,
+  outputs,
+  nestedStacks,
+}: Template): readonly (readonly [key: string, stack: string])[] {
+  const nested = new Set(nestedStacks.map(([logicalId]) => logicalId));
+  return references([
+    ...resources.map(({ properties }) => properties),
+    ...outputs.map(([, value]) => value),
+  ]).flatMap((reference) => {
+    const read = outputOf(reference);
+    return read === undefined || nested.has(read.stack)
+      ? []
+      : [[outputKey(read.stack, read.output), read.stack] as const];
+  });
+}
+
 export interface Located {
   readonly file: string;
   readonly resource: CfnResource;
+  /** Whether the reference to it passes through an import. */
+  readonly imported: boolean;
 }
 
 /**
@@ -136,32 +171,33 @@ export function resourceLookup(
     file: string,
     reference: Reference,
     seen: ReadonlySet<string>,
+    imported: boolean,
   ): readonly Located[] => {
     const key = JSON.stringify([file, reference]);
     // A cycle of references names nothing; `resolveStacks` reports it.
     if (seen.has(key)) return [];
-    const through = (into: string, value: Json | undefined) =>
-      references(value).flatMap((inner) => locate(into, inner, new Set([...seen, key])));
+    const through = (into: string, value: Json | undefined, byImport = imported) =>
+      references(value).flatMap((inner) => locate(into, inner, new Set([...seen, key]), byImport));
     const { byId, parent, stage } = must(byFile.get(file));
     const output = outputOf(reference);
     if (output !== undefined) {
       const child = childOf.get(JSON.stringify([file, output.stack]));
-      return child === undefined ? [] : through(child.file, child.outputs.get(output.output));
+      if (child !== undefined) return through(child.file, child.outputs.get(output.output));
     }
     if ("importName" in reference) {
       const found = exported(stage, reference.importName);
-      return found === undefined ? [] : through(found.file, found.value);
+      return found === undefined ? [] : through(found.file, found.value, true);
     }
     if ("resource" in reference) {
       const resource = by === "any" ? byId.get(reference.resource) : undefined;
-      return resource === undefined ? [] : [{ file, resource }];
+      return resource === undefined ? [] : [{ file, resource, imported }];
     }
     const resource = byId.get(reference.ref);
-    if (resource !== undefined) return [{ file, resource }];
+    if (resource !== undefined) return [{ file, resource, imported }];
     return parent === undefined ? [] : through(parent.file, parent.parameters[reference.ref]);
   };
   return (file, value) =>
-    references(value).flatMap((reference) => locate(file, reference, new Set()));
+    references(value).flatMap((reference) => locate(file, reference, new Set(), false));
 }
 
 /**
@@ -186,19 +222,17 @@ export function resolveStacks(stacks: readonly FoldedStack[]): Resolver {
       ...each,
       model,
       folded,
-      importNames: [
-        ...new Set(
-          referencedIds([
-            ...each.template.resources.map(({ properties }) => properties),
-            ...each.template.outputs.map(([, value]) => value),
-          ]),
-        ),
-      ].filter((name) => name.startsWith(importKey(""))),
+      importNames: new Set(
+        references([
+          ...each.template.resources.map(({ properties }) => properties),
+          ...each.template.outputs.map(([, value]) => value),
+        ]).flatMap((reference) => ("importName" in reference ? [reference.importName] : [])),
+      ),
+      outside: outsideOutputs(each.template),
       stage: layout.stagePath ?? "",
     })),
   );
   const lookup = exportLookup(shared);
-  const exportOf = (stage: string, name: string) => lookup(stage, name.slice(importKey("").length));
   /**
    * The references that each resolved reference's value names, both as `[file, id]` keys: a nested
    * stack's parameter names its parent's, a parent's `outputKey` names the nested stack's, and an
@@ -220,8 +254,8 @@ export function resolveStacks(stacks: readonly FoldedStack[]): Resolver {
   }
   for (const { file, stage, importNames } of shared)
     for (const name of importNames) {
-      const found = exportOf(stage, name);
-      if (found !== undefined) link(file, name, found.file, found.value);
+      const found = lookup(stage, name);
+      if (found !== undefined) link(file, importKey(name), found.file, found.value);
     }
   const done = new Set<string>();
   const path = new Set<string>();
@@ -240,20 +274,24 @@ export function resolveStacks(stacks: readonly FoldedStack[]): Resolver {
   for (const key of passed.keys()) visit(key);
 
   const resolve = (target: Target = toElement): ((file: string) => Refs) => {
-    const templates = shared.map(({ model, folded, ...each }) => ({
-      ...each,
-      local: new Map(
+    const templates = shared.map(({ model, folded, outside, ...each }) => {
+      const local = new Map(
         model.nodes.flatMap((node) => {
           if (node.templateFile !== each.file) return [];
           const element = folded.absorbedBy.get(node.id);
-          const resolved = target(
+          const named = target(
             node,
             element === undefined ? undefined : constructPath(`${folded.stackPath}/${element}`),
           );
-          return resolved === undefined ? [] : [[must(node.logicalId), resolved] as const];
+          return named === undefined ? [] : [[must(node.logicalId), named] as const];
         }),
-      ),
-    }));
+      );
+      for (const [key, stack] of outside) {
+        const named = local.get(stack);
+        if (named !== undefined) local.set(key, named);
+      }
+      return { ...each, local };
+    });
     let derived = new Map<string, Refs>();
     // Merged once per round: an import reads all of its exporting template's references.
     const merged = () =>
@@ -284,9 +322,9 @@ export function resolveStacks(stacks: readonly FoldedStack[]): Resolver {
       }
       for (const { file, stage, importNames } of templates)
         for (const name of importNames) {
-          const found = exportOf(stage, name);
+          const found = lookup(stage, name);
           const element = found === undefined ? undefined : only(found.value, refsOf(found.file));
-          if (element !== undefined) into(file).set(name, element);
+          if (element !== undefined) into(file).set(importKey(name), element);
         }
       if (sameRefs(next, derived)) break;
       derived = next;

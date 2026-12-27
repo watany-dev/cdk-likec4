@@ -5,8 +5,6 @@ import { referencedIds } from "./cfn-values.js";
 import type { ConstructPath, InferResult } from "./ir.js";
 
 const SECURITY_GROUP = "AWS::EC2::SecurityGroup";
-/** A nested stack names its output with `Fn::GetAtt`; the output's own key resolves the group. */
-const MAY_NAME_GROUP = new Set([SECURITY_GROUP, "AWS::CloudFormation::Stack"]);
 
 const RULES: Readonly<Record<string, readonly Ends[]>> = {
   [SECURITY_GROUP]: [
@@ -27,7 +25,7 @@ export function inferNetwork(
     values: end.values.filter(({ value }) =>
       referencedIds(value).every((id) => {
         const type = types.get(id);
-        return type === undefined || MAY_NAME_GROUP.has(type);
+        return type === undefined || type === SECURITY_GROUP;
       }),
     ),
   });

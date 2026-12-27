@@ -3,6 +3,7 @@ import { generate } from "../src/core/index.js";
 import type { Json } from "../src/core/ir.js";
 import { allow, att, drawn, out, ref, res } from "./drawn.js";
 import { assembly, multiStackAssembly, nestedStackId } from "./helpers.js";
+import type { TestResource } from "./helpers.js";
 
 describe("values that CloudFormation reads alike draw the same relations", () => {
   it("a Fn::Sub variable hides ${Queue} but not ${Queue.Arn}", () => {
@@ -182,5 +183,154 @@ describe("values that CloudFormation reads alike draw the same relations", () =>
       }),
     );
     expect(found).toEqual(["fn -[write]-> bucket | Role/in: s3:PutObject"]);
+  });
+});
+
+describe("what an ARN's references name", () => {
+  /** The relations of a function that may call `Resource`, beside a resource that the ARN names. */
+  const granted = (type: string, Resource: Json) =>
+    drawn(
+      assembly({
+        Named: res(type, "Named/Resource"),
+        Role: res("AWS::IAM::Role", "Fn/ServiceRole/Resource", {
+          Policies: [{ PolicyName: "in", PolicyDocument: allow("svc:Act", Resource) }],
+        }),
+        Fn: res("AWS::Lambda::Function", "Fn/Resource", { Role: att("Role") }),
+      }),
+    );
+
+  // `api.grant(fn, appsync.IamResource.all(), …)` writes the first one.
+  it.each([
+    ["AWS::AppSync::GraphQLApi", "appsync", "apis/${Named.ApiId}/*"],
+    ["AWS::DynamoDB::Table", "dynamodb", "table/${Named}/*"],
+    ["AWS::Kinesis::Stream", "kinesis", "stream/${Named}/*"],
+    ["AWS::Kinesis::Stream", "kinesis", "stream/${Named}/consumer/*"],
+    ["AWS::SNS::Topic", "sns", "${Named.TopicName}:*"],
+    ["AWS::ApiGateway::RestApi", "apigateway", "/restapis/${Named}/*"],
+    ["AWS::OpenSearchService::Domain", "es", "domain/${Named}/*"],
+    ["AWS::Cognito::UserPool", "cognito-idp", "userpool/${Named}/*"],
+    ["AWS::SecretsManager::Secret", "secretsmanager", "secret:${Named}-??????"],
+    ["AWS::Events::EventBus", "events", "rule/${Named}/*"],
+  ])("%s is the target of a grant on %s %s", (type, service, resource) => {
+    const { relations, warnings } = granted(type, {
+      "Fn::Sub": `arn:\${AWS::Partition}:${service}:\${AWS::Region}:\${AWS::AccountId}:${resource}`,
+    });
+    expect(relations).toEqual(["fn -[uses]-> named | Role/in: svc:Act"]);
+    expect(warnings).toEqual([]);
+  });
+});
+
+describe("outputs of a stack that is not in the assembly", () => {
+  it("name the box of that stack", () => {
+    const external = (name: string) => att("Ext", `Outputs.${name}`);
+    expect(
+      drawn(
+        assembly({
+          Ext: res("AWS::CloudFormation::Stack", "Ext/Resource", {
+            TemplateURL: "https://example.com/t.json",
+          }),
+          Role: res("AWS::IAM::Role", "Fn/ServiceRole/Resource", {
+            Policies: [
+              { PolicyName: "in", PolicyDocument: allow("sqs:SendMessage", external("QueueArn")) },
+            ],
+          }),
+          Fn: res("AWS::Lambda::Function", "Fn/Resource", { Role: att("Role") }),
+          Rule: res("AWS::Events::Rule", "Rule/Resource", { Targets: [{ Arn: external("Fn") }] }),
+          Acl: res("AWS::WAFv2::WebACLAssociation", "Acl/Resource", {
+            ResourceArn: external("Alb"),
+          }),
+        }),
+      ),
+    ).toEqual({
+      relations: [
+        "fn -[write]-> ext | Role/in: sqs:SendMessage",
+        "rule -[trigger]-> ext | Rule: AWS::Events::Rule",
+      ],
+      warnings: [],
+    });
+  });
+});
+
+describe("Fn::If around an object that a rule reads into", () => {
+  const same = (model: (wrap: (value: Json) => Json) => Record<string, TestResource>) => {
+    const plain = generate(assembly(model((value) => value)));
+    const wrapped = generate(
+      assembly(model((value) => ({ "Fn::If": ["C", value, ref("AWS::NoValue")] }))),
+    );
+    expect(wrapped).toEqual(plain);
+    return plain.model;
+  };
+
+  it("keeps a task's security group with the task", () => {
+    same((wrap) => ({
+      Sg: res("AWS::EC2::SecurityGroup", "Sg/Resource"),
+      Task: res("AWS::ECS::TaskDefinition", "Task/Resource"),
+      Rule: res("AWS::Events::Rule", "Rule/Resource", {
+        Targets: [
+          {
+            Arn: "arn:aws:ecs:us-east-1:111111111111:cluster/c",
+            EcsParameters: wrap({
+              TaskDefinitionArn: ref("Task"),
+              NetworkConfiguration: {
+                AwsVpcConfiguration: { SecurityGroups: [att("Sg", "GroupId")] },
+              },
+            }),
+          },
+        ],
+      }),
+    }));
+  });
+
+  it("reads the role of an API method's integration", () => {
+    const model = same((wrap) => ({
+      Bucket: res("AWS::S3::Bucket", "Bucket/Resource"),
+      Role: res("AWS::IAM::Role", "Role/Resource", {
+        Policies: [{ PolicyName: "in", PolicyDocument: allow("s3:GetObject", att("Bucket")) }],
+      }),
+      Method: res("AWS::ApiGateway::Method", "Api/Method/Resource", {
+        Integration: wrap({ Type: "MOCK", Credentials: att("Role") }),
+      }),
+    }));
+    expect(model).toMatch(/-\[read\]-> bucket \{/);
+  });
+
+  it("reads a pipeline action's type and configuration", () => {
+    const model = same((wrap) => ({
+      Build: res("AWS::CodeBuild::Project", "Build/Resource"),
+      Pipe: res("AWS::CodePipeline::Pipeline", "Pipe/Resource", {
+        Stages: [
+          {
+            Actions: [
+              {
+                ActionTypeId: wrap({ Category: "Build", Provider: "CodeBuild" }),
+                Configuration: wrap({ ProjectName: ref("Build") }),
+              },
+            ],
+          },
+        ],
+      }),
+    }));
+    expect(model).toMatch(/pipe -\[uses\]-> build \{/);
+  });
+
+  it("keeps the target groups that a service swaps as boxes", () => {
+    const model = same((wrap) => ({
+      Lb: res("AWS::ElasticLoadBalancingV2::LoadBalancer", "Lb/Resource"),
+      Listener: res("AWS::ElasticLoadBalancingV2::Listener", "Lb/Listener/Resource", {
+        LoadBalancerArn: ref("Lb"),
+        DefaultActions: [{ Type: "forward", TargetGroupArn: ref("Blue") }],
+      }),
+      Blue: res("AWS::ElasticLoadBalancingV2::TargetGroup", "Blue/Resource"),
+      Green: res("AWS::ElasticLoadBalancingV2::TargetGroup", "Green/Resource"),
+      Service: res("AWS::ECS::Service", "Service/Resource", {
+        LoadBalancers: [
+          wrap({
+            TargetGroupArn: ref("Blue"),
+            AdvancedConfiguration: { AlternateTargetGroupArn: ref("Green") },
+          }),
+        ],
+      }),
+    }));
+    expect(model).toMatch(/ blue = /);
   });
 });

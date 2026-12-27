@@ -313,6 +313,34 @@ describe("a nested stack draws what the same resources draw in its parent (INV-2
     });
     expect(drawn(nested)).toEqual(drawn(flat));
   });
+
+  it("a CloudFront function that a sibling nested stack imports from the same stack stays a box", () => {
+    const cdn = (path: string, fn: Json) =>
+      res("AWS::CloudFront::Distribution", path, {
+        DistributionConfig: {
+          DefaultCacheBehavior: { FunctionAssociations: [{ FunctionARN: fn }] },
+        },
+      });
+    const { model } = generate(
+      multiStackAssembly({
+        S: {
+          resources: {},
+          nested: {
+            N1: {
+              resources: {
+                Edge: res("AWS::CloudFront::Function", "Edge/Resource"),
+                Cdn: cdn("Cdn/Resource", att("Edge", "FunctionARN")),
+              },
+              outputs: { E: { Value: att("Edge", "FunctionARN"), Export: { Name: "EdgeArn" } } },
+            },
+            N2: { resources: { Cdn: cdn("Cdn/Resource", { "Fn::ImportValue": "EdgeArn" }) } },
+          },
+        },
+      }),
+    );
+    expect(model).toMatch(/ n1Edge = /);
+    expect(model).toMatch(/n1Cdn -\[uses\]-> n1Edge \{/);
+  });
 });
 
 describe("a relation is that of the union of the Stages and nested stacks (INV-21, INV-22)", () => {

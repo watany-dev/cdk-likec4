@@ -272,9 +272,6 @@ describe("CDK internals", () => {
                 }),
               ]),
             ),
-            NotAStack: custom("Custom::Thing", "NotAStack/Default", {
-              "Fn::GetAtt": ["Bucket", "Outputs.Second"],
-            }),
           },
           nested: {
             Tools: {

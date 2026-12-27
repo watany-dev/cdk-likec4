@@ -111,6 +111,12 @@ export const referencedIds = (value: Json | undefined): string[] =>
     .map(idOf)
     .filter((id) => !id.startsWith("AWS::"));
 
+/** What `refs` gives for each reference inside a value. One that it does not resolve gives nothing. */
+export const resolved = <T extends {}>(
+  value: Json | undefined,
+  refs: ReadonlyMap<string, T>,
+): T[] => referencedIds(value).flatMap((id) => refs.get(id) ?? []);
+
 /** A piece of the string that a value makes: its text, or the value that CloudFormation resolves. */
 export type TextPart = { readonly text: string } | { readonly value: Json };
 
@@ -130,12 +136,9 @@ export function textParts(value: Json, pseudo: (name: string) => string): TextPa
     const { pieces, variables } = parseSub(inner);
     return pieces.flatMap((piece) => {
       if (typeof piece === "string") return [{ text: piece }];
-      const variable = variables.get(piece.name);
-      return variable === undefined
-        ? piece.name.includes(".")
-          ? [{ value: { "Fn::GetAtt": piece.name } }]
-          : textParts({ Ref: piece.name }, pseudo)
-        : textParts(variable, pseudo);
+      const { name } = piece;
+      const reference = name.includes(".") ? { "Fn::GetAtt": name } : { Ref: name };
+      return textParts(variables.get(name) ?? reference, pseudo);
     });
   }
   if (key === "Fn::Join" && Array.isArray(inner)) {

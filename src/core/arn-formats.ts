@@ -3,15 +3,19 @@ import { arnResourceFormats } from "./iam-actions.js";
 import type { Json } from "./ir.js";
 import { must } from "./must.js";
 
+/** The lines of a generated table. */
+export const lines = (table: string) => table.split("\n").filter((line) => line !== "");
+
 /** Stands for a pseudo parameter in an ARN, with no `:` or wildcard of its own. */
 export const PSEUDO = "PSEUDO";
 
 /**
  * ARN formats the Service Authorization Reference leaves out, whose tail names no other resource:
- * `:*` after a log group (its streams), and the six random characters Secrets Manager adds to a
- * secret's name.
+ * `:*` after a log group (its streams), the consumers of a Kinesis stream, and the six random
+ * characters Secrets Manager adds to a secret's name.
  */
 const MORE_FORMATS: ReadonlyMap<string, readonly string[]> = new Map([
+  ["kinesis", ["stream/{}/consumer/{}"]],
   ["logs", ["log-group:{}:*"]],
   ["secretsmanager", ["secret:{}-??????"]],
 ]);
@@ -44,13 +48,10 @@ let formats: ReadonlyMap<string, readonly Format[]> | undefined;
 /** How the resource part of an ARN of `service` fills each format it matches. */
 export function matchFormats(service: string, resource: string): FormatMatch[] {
   formats ??= new Map(
-    arnResourceFormats()
-      .split("\n")
-      .filter((line) => line !== "")
-      .map((line) => {
-        const [name, ...each] = line.split(" ");
-        return [must(name), [...each, ...(MORE_FORMATS.get(must(name)) ?? [])].map(formatOf)];
-      }),
+    lines(arnResourceFormats()).map((line) => {
+      const [name, ...each] = line.split(" ");
+      return [must(name), [...each, ...(MORE_FORMATS.get(must(name)) ?? [])].map(formatOf)];
+    }),
   );
   return (formats.get(service) ?? []).flatMap(({ pattern, startsWithName }) => {
     const match = pattern.exec(resource);
@@ -58,12 +59,26 @@ export function matchFormats(service: string, resource: string): FormatMatch[] {
   });
 }
 
-/** The service and the resource part of an ARN, or undefined for any other text. */
-export function splitArn(text: string): { service: string; resource: string } | undefined {
-  const parts = text.split(":");
-  return parts.length < 6 || parts[0] !== "arn"
-    ? undefined
-    : { service: must(parts[2]), resource: parts.slice(5).join(":") };
+export interface Arn {
+  readonly partition: string;
+  readonly service: string;
+  readonly region: string;
+  readonly account: string;
+  readonly resource: string;
+}
+
+/** The fields of an ARN, or undefined for any other text. */
+export function splitArn(text: string): Arn | undefined {
+  const arn = /^arn:([^:]+):([^:]*):([^:]*):([^:]*):(.*)$/s.exec(text);
+  if (arn === null) return undefined;
+  const [, partition, service, region, account, resource] = arn;
+  return {
+    partition: must(partition),
+    service: must(service),
+    region: must(region),
+    account: must(account),
+    resource: must(resource),
+  };
 }
 
 /** Private-use characters, which no ARN holds: each stands for one reference in its text. */
@@ -73,7 +88,8 @@ const FIRST_MARK = 0xe000;
  * The references in an ARN that name the resource it is of, and those that only qualify it, such as
  * a function's name in an object key (`${Bucket.Arn}/${Fn}/*`) or in the name of its log group. An
  * ARN that starts with a reference is of that resource. Otherwise the references that fill a whole
- * variable of a format of the ARN's service name it; when no format matches, all of them do.
+ * variable of a format of the ARN's service, before any wildcards, name it; when no format matches,
+ * all of them do.
  */
 export function arnReferences(value: Json): {
   readonly targets: readonly string[];
@@ -99,7 +115,7 @@ export function arnReferences(value: Json): {
       .flatMap(({ variables, startsWithName }) =>
         startsWithName ? variables.slice(0, 1) : variables,
       )
-      .map((variable) => variable.replace(/[-*?]+$/, "")),
+      .map((variable) => variable.replace(/[-*?/:]+$/, "")),
   );
   return split((i) => names.has(markOf(i)));
 }

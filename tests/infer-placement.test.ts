@@ -7,7 +7,8 @@ import {
   SUBNETS,
   VPCS,
 } from "../src/core/infer-placement.js";
-import type { PlacedTemplate, Tier } from "../src/core/infer-placement.js";
+import type { Tier } from "../src/core/infer-placement.js";
+import type { LinkedTemplate } from "../src/core/cross-stack.js";
 import { constructPath } from "../src/core/ir.js";
 import type { ConstructPath, Json } from "../src/core/ir.js";
 
@@ -69,12 +70,12 @@ const network: readonly Resource[] = [
 function stack(
   resources: readonly Resource[],
   { prefix = "S", owners = {} }: { prefix?: string; owners?: Record<string, string> } = {},
-): PlacedTemplate {
+): LinkedTemplate {
   const inVpc = new Set(network.map(([id]) => id));
   const ids = [...network, ...resources].map(([id]) => id);
   return {
     template: template(...network, ...resources),
-    elements: map(
+    refs: map(
       Object.fromEntries(
         ids.map((id) => [id, `${prefix}/${inVpc.has(id) ? "Vpc" : (owners[id] ?? id)}`]),
       ),
@@ -87,7 +88,7 @@ function stack(
   };
 }
 
-const placed = (templates: readonly PlacedTemplate[], logical = same) =>
+const placed = (templates: readonly LinkedTemplate[], logical = same) =>
   Object.fromEntries(placeInVpcs(templates, logical));
 const fn = (id: string, subnets: readonly Json[]): Resource => [
   id,
@@ -216,13 +217,13 @@ describe("networkTable", () => {
 
   it("follows a subnet's VpcId into another template, and leaves out a subnet in no VPC of the assembly", () => {
     const network = stack([]);
-    const subnets: PlacedTemplate = {
+    const subnets: LinkedTemplate = {
       template: template(
         ["Imported", "AWS::EC2::Subnet", { VpcId: { "Fn::ImportValue": "vpc" } }],
         ["Literal", "AWS::EC2::Subnet", { VpcId: "vpc-1" }],
         ["OfSubnet", "AWS::EC2::Subnet", { VpcId: { "Fn::GetAtt": ["Imported", "VpcId"] } }],
       ),
-      elements: map({ Imported: "T/Imported", Literal: "T/Literal", OfSubnet: "T/OfSubnet" }),
+      refs: map({ Imported: "T/Imported", Literal: "T/Literal", OfSubnet: "T/OfSubnet" }),
       resources: map({
         Imported: "T/Imported/Subnet",
         Literal: "T/Literal/Subnet",
@@ -314,9 +315,9 @@ describe("placeInVpcs", () => {
 
   it("leaves out an element in two VPCs", () => {
     const other = stack([], { prefix: "O" });
-    const named: PlacedTemplate = {
+    const named: LinkedTemplate = {
       template: template(fn("Two", [ref("Priv"), { "Fn::ImportValue": "other" }])),
-      elements: map({ Two: "S/Two" }),
+      refs: map({ Two: "S/Two" }),
       resources: map({
         Priv: "S/Vpc/Priv/Resource",
         "Fn::ImportValue:other": "O/Vpc/Priv/Resource",
@@ -326,9 +327,9 @@ describe("placeInVpcs", () => {
   });
 
   it("places by a subnet of another stack, in that stack's VPC", () => {
-    const app: PlacedTemplate = {
+    const app: LinkedTemplate = {
       template: template(fn("App", [{ "Fn::ImportValue": "private" }])),
-      elements: map({ App: "A/App" }),
+      refs: map({ App: "A/App" }),
       resources: map({ "Fn::ImportValue:private": "S/Vpc/Priv/Resource" }),
     };
     expect(placed([app, stack([])])["A/App"]).toEqual({ vpc: "S/Vpc", tier: "private" });

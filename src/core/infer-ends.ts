@@ -93,7 +93,6 @@ export function inferFromEnds(
       );
     }
   };
-  // Resources arrive sorted by logical id, so evidence is already in order.
   const evidenceByPair = new Map<
     string,
     {

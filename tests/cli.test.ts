@@ -663,6 +663,11 @@ describe("cdk-likec4 with a config file", () => {
     writeConfig("shared/base.config.ts", 'export default { title: { "s.b": "B" } };\n');
     mkdirSync(join(dir, "other"));
     symlinkSync(join(dir, "shared/base.config.ts"), join(dir, "other/cdk-likec4.config.ts"));
+    writeConfig("shared/broken.config.ts", 'import "./nowhere.ts";\n');
+    symlinkSync(join(dir, "shared/broken.config.ts"), join(dir, "other/linked.config.ts"));
+    await expect(loadConfig(join(dir, "other"), "linked.config.ts")).rejects.toThrow(
+      /^Cannot load linked\.config\.ts: Cannot find module '\.\/nowhere\.ts' imported from linked\.config\.ts\n/,
+    );
     expect((await loadConfig(join(dir, "other"), undefined)).title).toEqual(title);
   });
 

@@ -444,7 +444,7 @@ describe("inferIam with library roles", () => {
   };
   const folded = () => foldOnly(assembly(resources));
   const library = {
-    roles: new Set(["LibRole"].map(constructPath)),
+    roles: new Set([constructPath("LibRole")]),
     passed: new Set<ConstructPath>(),
     policies: new Set(["Shared"]),
   };
@@ -527,7 +527,7 @@ describe("inferIam with library roles", () => {
         }),
       );
     const managed = {
-      roles: new Set(["LibRole"].map(constructPath)),
+      roles: new Set([constructPath("LibRole")]),
       passed: new Set<ConstructPath>(),
       policies: new Set(["Managed", "Shared"]),
     };
@@ -557,7 +557,7 @@ describe("inferIam with library roles", () => {
       }),
     );
     const managed = {
-      roles: new Set(["LibRole"].map(constructPath)),
+      roles: new Set([constructPath("LibRole")]),
       passed: new Set<ConstructPath>(),
       policies: new Set(["Managed", "Shared"]),
     };

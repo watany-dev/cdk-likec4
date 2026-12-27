@@ -333,7 +333,15 @@ function inferRelations(stacks: readonly Stack[]) {
   const logged = resolved.map((stack) =>
     stack.templates.map((each) => ({ ...each, refs: loggedOf(each.file) })),
   );
-  const lookup = nameLookup(templates.map(({ place, ...each }) => ({ ...each, ...place })));
+  const lookup = nameLookup(
+    templates.map(({ template, refs, resources, hidden: ids, place }) => ({
+      template,
+      refs,
+      resources,
+      hidden: ids,
+      ...place,
+    })),
+  );
   const app = appIam(templates);
   const iam = resolved.flatMap(({ templates: inStack }) => {
     const stack = stackIam(inStack);
@@ -372,12 +380,7 @@ function inferRelations(stacks: readonly Stack[]) {
     { edges: actions.filter(({ kind }) => kind !== "deploy"), warnings: [] },
     { edges: stacks.flatMap((each) => each.internals.edges), warnings: [] },
   ];
-  const placed = templates.map(({ template, refs, resources }) => ({
-    template,
-    elements: refs,
-    resources,
-  }));
-  return { results, iam, placed };
+  return { results, iam, templates };
 }
 
 function build(
@@ -396,7 +399,6 @@ function build(
       templates.map((each) => ({
         ...each,
         stage: stack.layout.stagePath ?? "",
-        stackPath: stack.layout.stackPath,
       })),
     ),
   );
@@ -421,7 +423,7 @@ function build(
     shared,
     internalsOf,
   ).map(({ attached: { folded, uses }, ...stack }) => ({ ...stack, folded, uses }));
-  const { results, iam, placed } = inferRelations(stacks);
+  const { results, iam, templates } = inferRelations(stacks);
   // Only the model gets CDK's internals; inference above sees none of them.
   const merged = mergeStages(
     stacks.map(({ layout, folded, internals: inside, templates }) => ({
@@ -457,7 +459,13 @@ function build(
   const undrawn: Edge[] = [];
   for (const relation of onePerDirection(edges))
     (CONFIDENCES.indexOf(relation.confidence) >= lowest ? relations : undrawn).push(relation);
-  const model = emit(merged.stacks, relations, naming, placements, placeInVpcs(placed, logicalOf));
+  const model = emit(
+    merged.stacks,
+    relations,
+    naming,
+    placements,
+    placeInVpcs(templates, logicalOf),
+  );
   const unspecific = iam.flatMap((result) => result.unspecificWarnings);
   const keys = results.flatMap((result) => result.unlisted ?? []);
   const bootstrap = iam.flatMap((result) => result.bootstrapWarnings);

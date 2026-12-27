@@ -544,6 +544,8 @@ describe("explain", () => {
     const relation = explainAssembly(grant, ["s.fn", "s.ordersQueue"]);
     expect(relation[0]).toBe("relation s.fn -[write]-> s.ordersQueue");
     expect(explainAssembly(grant, ["S/Fn -> S/Orders->Queue"])).toEqual(relation);
+    const ends = assembly({ A: { type: "AWS::SQS::Queue", path: "A->/Resource" } }, "S");
+    expect(failure(ends, ["S/A-> -> S/A->"])).toMatch(/^No relation/);
     expect(failure(grant, ["S/Orders->Queue -> S/Fn"])).toMatch(/^No relation/);
   });
 

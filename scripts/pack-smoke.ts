@@ -161,8 +161,8 @@ try {
   }
   run(npx, ["--no-install", "cdk-likec4", "check", "--root", "."], app, 0);
 
-  // Node.js names the config file without the symbolic link, and commonjs is its package's type.
-  const [linked] = apps as [string, ...string[]];
+  // Node.js loads the config file by its real path; it must run as an ES module there too.
+  const linked = join(app, "apps", "orders");
   writeFileSync(join(linked, "package.json"), '{ "type": "commonjs" }\n');
   for (const file of ["cdk-likec4.config.ts", "lib"])
     cpSync(join(app, file), join(linked, file), { recursive: true });

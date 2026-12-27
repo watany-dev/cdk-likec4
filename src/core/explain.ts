@@ -88,7 +88,7 @@ export interface ExplainIndex {
   readonly resources: readonly ExplainResource[];
 }
 
-const ARROW = /\s*(?:-\[[^\]]*\]->|->)\s*/g;
+const ARROW = /-\[[^\]]*\]->|->/g;
 const EVIDENCE_ID = /^([A-Za-z0-9]+)[/:]/;
 const USAGE_FIX =
   "Pass an id from model.c4 (<module>.<element>, or the element alone when one module has it), a " +
@@ -360,7 +360,11 @@ export function explain(index: ExplainIndex, args: readonly string[]): string[] 
   if (whole !== undefined) return whole.map(maskAccountIds);
   const pairs = [...query.matchAll(ARROW)]
     .map(
-      (arrow) => [query.slice(0, arrow.index), query.slice(arrow.index + arrow[0].length)] as const,
+      (arrow) =>
+        [
+          query.slice(0, arrow.index).trimEnd(),
+          query.slice(arrow.index + arrow[0].length).trimStart(),
+        ] as const,
     )
     .filter(([from, to]) => from !== "" && to !== "");
   const pair = pairs.find((ends) => ends.every((end) => findEnd(end) !== undefined)) ?? pairs[0];
