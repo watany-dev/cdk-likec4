@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vite-plus/test";
 
 // The npm commands a workflow runs, in file order: one-line `run:` values (`- run:` or under
@@ -27,8 +27,9 @@ const workflow = (name: string) => readFileSync(`.github/workflows/${name}`, "ut
 // The text of each job under `jobs:`, keyed by job id.
 const jobs = (yaml: string): string[] =>
   (yaml.split(/^jobs:$/m)[1] ?? "").split(/^ {2}[\w-]+:$/m).slice(1);
-// The first job of ci.yml runs every check; the platforms job after it repeats a few elsewhere.
-const [ciCheck = "", platforms = ""] = jobs(workflow("ci.yml"));
+// The first job of ci.yml runs every check; the platforms job after it repeats a few elsewhere, and
+// the last one mutates one file.
+const [ciCheck = "", platforms = "", mutationSmoke = ""] = jobs(workflow("ci.yml"));
 const { scripts, engines }: { scripts: Record<string, string>; engines: { node: string } } =
   JSON.parse(readFileSync("package.json", "utf8"));
 const check = scripts.check?.split(" && ") ?? [];
@@ -70,6 +71,12 @@ describe("workflow steps", () => {
       "npm run synth",
       "npm run pack:smoke",
     ]);
+  });
+  it("ci.yml mutates one file that exists", () => {
+    expect(npmSteps(mutationSmoke)).toEqual(["npm ci", "npm run mutation"]);
+    const mutated = /^ +- run: npm run mutation -- .*--mutate (\S+)$/m.exec(mutationSmoke)?.[1];
+    expect(mutated).toMatch(/^src\/[\w/-]+\.ts$/);
+    expect(existsSync(mutated ?? "")).toBe(true);
   });
   it("release.yml verifies with the ci.yml steps in one job, then publishes", () => {
     const yaml = workflow("release.yml");
