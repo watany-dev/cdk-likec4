@@ -1,4 +1,4 @@
-import { isJsonObject } from "./ir.js";
+import { dig } from "./cfn-values.js";
 import type { EdgeKind, Json, JsonObject } from "./ir.js";
 import { must } from "./must.js";
 
@@ -504,18 +504,14 @@ const EDGE_SETTINGS: readonly Pick<
 ];
 const TARGET_GROUP = "AWS::ElasticLoadBalancingV2::TargetGroup";
 
-const asList = (value: Json | undefined): readonly Json[] =>
-  Array.isArray(value) ? value : value === undefined ? [] : [value];
-
 /** Blue/Green settings that swap traffic between the target groups they name. */
 export const TRAFFIC_SWAPS: Readonly<Record<string, (properties: JsonObject) => readonly Json[]>> =
   {
-    "AWS::CodeDeploy::DeploymentGroup": (properties) => asList(properties.LoadBalancerInfo),
+    "AWS::CodeDeploy::DeploymentGroup": (properties) => dig(properties, ["LoadBalancerInfo"]),
     "AWS::ECS::Service": (properties) =>
-      asList(properties.LoadBalancers).flatMap((entry) => {
-        if (!isJsonObject(entry) || !isJsonObject(entry.AdvancedConfiguration)) return [];
-        const alternate = entry.AdvancedConfiguration.AlternateTargetGroupArn;
-        return alternate === undefined ? [] : [entry.TargetGroupArn ?? null, alternate];
+      dig(properties, ["LoadBalancers"]).flatMap((entry) => {
+        const alternates = dig(entry, ["AdvancedConfiguration", "AlternateTargetGroupArn"]);
+        return alternates.length === 0 ? [] : [...dig(entry, ["TargetGroupArn"]), ...alternates];
       }),
   };
 

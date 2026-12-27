@@ -1,6 +1,5 @@
 import type { CfnResource, Template } from "./assembly.js";
-import { referencedIds } from "./cfn-values.js";
-import { isJsonObject } from "./ir.js";
+import { dig, referencedIds } from "./cfn-values.js";
 import type { ConstructPath, Edge, Json, InferResult } from "./ir.js";
 import type { NameLookup } from "./names.js";
 import { isAwsManagedKey } from "./unspecific.js";
@@ -27,13 +26,6 @@ export const namesStackResource = (value: Json | undefined) => referencedIds(val
 export const self = (resource: CfnResource): End => ({
   values: [{ property: "self", value: { Ref: resource.logicalId } }],
 });
-
-export function dig(value: Json | undefined, keys: readonly string[]): Json[] {
-  if (Array.isArray(value)) return value.flatMap((item) => dig(item, keys));
-  const [key, ...rest] = keys;
-  if (key === undefined) return value === undefined ? [] : [value];
-  return isJsonObject(value) ? dig(value[key], rest) : [];
-}
 
 export const quiet = (end: End): End => ({ ...end, quiet: true });
 export const each = (end: End): End => ({ ...end, each: true });
@@ -101,7 +93,6 @@ export function inferFromEnds(
       );
     }
   };
-  // Resources arrive sorted by logical id, so evidence is already in order.
   const evidenceByPair = new Map<
     string,
     {

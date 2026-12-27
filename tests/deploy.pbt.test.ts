@@ -238,16 +238,14 @@ describe("pipeline action relations", () => {
       fc.property(
         fc.array(fc.tuple(fc.nat(ACTION_POOL.length - 1), fc.nat(2)), { maxLength: 8 }),
         (picks) => {
-          // The template lists the actions stage by stage, and so does the evidence.
-          const ordered = picks.toSorted(([, a], [, b]) => a - b);
-          const actions = ordered.map(
+          const actions = picks.map(
             ([index]) => ACTION_POOL[index] as (typeof ACTION_POOL)[number],
           );
           const stages = (list: readonly Json[]) =>
             [0, 1, 2]
               .map((stage) => ({
                 Name: `S${stage}`,
-                Actions: list.filter((_, at) => ordered[at]?.[1] === stage),
+                Actions: list.filter((_, at) => picks[at]?.[1] === stage),
               }))
               .filter(({ Actions }) => Actions.length > 0);
           const generated = (list: readonly Json[]) =>
@@ -284,7 +282,7 @@ describe("pipeline action relations", () => {
               .sort(([a], [b]) =>
                 (a.split(" ")[1] as string) < (b.split(" ")[1] as string) ? -1 : 1,
               )
-              .map(([arrow, evidence]) => [arrow, "pipeline", "high", evidence]),
+              .map(([arrow, evidence]) => [arrow, "pipeline", "high", evidence.toSorted()]),
           );
           const strip = (text: string) =>
             text

@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { registerHooks } from "node:module";
 import type { LoadHookSync } from "node:module";
 import { resolve, sep } from "node:path";
@@ -32,20 +32,32 @@ export async function loadConfig(cwd: string, file: string | undefined): Promise
       `Pass an existing file with --config, or leave --config out to read ${CONFIG_FILE} if it exists.`,
     );
   }
-  const url = pathToFileURL(path).href;
-  const dir = pathToFileURL(cwd);
-  const hooks = registerHooks({ load: asEsModule(url, `${dir.href}/`) });
+  // Node.js loads a module by its path without symbolic links, and names it so to the load hook.
+  const realPath = realpathSync(path);
+  const url = pathToFileURL(realPath);
+  const realCwd = realpathSync(cwd);
+  const dir = pathToFileURL(realCwd);
+  const slashed = (text: string) => text.replaceAll(sep, "/");
+  /** How an error names the config file and the working directory, and what the message shows. */
+  const names: readonly (readonly [name: string, short: string])[] = [
+    [url.href, shown],
+    [url.pathname, shown],
+    [realPath, shown],
+    [slashed(realPath), shown],
+    [`${dir.href}/`, ""],
+    [`${dir.pathname}/`, ""],
+    [`${realCwd}${sep}`, ""],
+    [`${slashed(realCwd)}/`, ""],
+  ];
+  const hooks = registerHooks({ load: asEsModule(url.href, `${dir.href}/`) });
   let module: { readonly default?: unknown };
   try {
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- an ES module namespace is an object, and default is unknown
-    module = (await import(url)) as typeof module;
+    module = (await import(url.href)) as typeof module;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     throw new InputError(
-      `Cannot load ${shown}: ${message
-        .replaceAll(`${dir.href}/`, "")
-        .replaceAll(`${dir.pathname}/`, "")
-        .replaceAll(`${cwd}${sep}`, "")}`,
+      `Cannot load ${shown}: ${names.reduce((text, [name, short]) => text.replaceAll(name, () => short), message)}`,
       "Fix the config file so that Node.js runs it; Node.js strips the TypeScript types of the " +
         "config file and of the .ts files it imports from the working directory, and runs them as " +
         "ES modules.",

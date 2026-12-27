@@ -1,8 +1,7 @@
-import type { CfnResource, Template } from "./assembly.js";
-import type { Target } from "./cross-stack.js";
-import { dig } from "./infer-ends.js";
-import { referencedIds } from "./cfn-values.js";
+import type { CfnResource } from "./assembly.js";
+import { dig, referencedIds, resolved } from "./cfn-values.js";
 import type { ConstructPath, Json } from "./ir.js";
+import type { LinkedTemplate } from "./cross-stack.js";
 import { must } from "./must.js";
 
 /**
@@ -59,19 +58,6 @@ export const VPCS: Readonly<Record<string, readonly string[]>> = {
   "AWS::ElasticLoadBalancingV2::TargetGroup": ["VpcId"],
 };
 
-/** Resolves a reference to a subnet or a VPC to that resource, not to the element that holds it. */
-export const toNetwork: Target = (node) =>
-  node.cfnType === "AWS::EC2::Subnet" || node.cfnType === "AWS::EC2::VPC" ? node.id : undefined;
-
-/** One template, with its references resolved twice. */
-export interface PlacedTemplate {
-  readonly template: Template;
-  /** Reference → full construct path of the element that holds the resource it names. */
-  readonly elements: ReadonlyMap<string, ConstructPath>;
-  /** Reference → full construct path of the subnet or VPC that it names, by `toNetwork`. */
-  readonly network: ReadonlyMap<string, ConstructPath>;
-}
-
 /** A place in a VPC: the logical construct path of the VPC's element, and the tiers it spans. */
 export interface Spot {
   readonly vpc: ConstructPath;
@@ -80,34 +66,39 @@ export interface Spot {
 
 const DEFAULT_ROUTES: ReadonlySet<Json | undefined> = new Set(["0.0.0.0/0", "::/0"]);
 
-/** The tier of each subnet of one template, by logical id. */
-export function subnetTiers(template: Template): Map<string, Tier> {
-  const gateways = new Set(
-    template.resources
-      .filter(({ type }) => type === "AWS::EC2::InternetGateway")
-      .map(({ logicalId }) => logicalId),
-  );
-  const tables = new Map<string, Tier>();
-  for (const { type, properties } of template.resources) {
+/** The tier of each subnet, by the construct path of its resource, whatever template routes it. */
+export function subnetTiers(
+  templates: readonly Pick<LinkedTemplate, "template" | "resources">[],
+): Map<ConstructPath, Tier> {
+  const ofType = (type: string) =>
+    templates.flatMap(({ template, resources }) =>
+      template.resources
+        .filter((resource) => resource.type === type)
+        .map(({ logicalId, properties }) => ({
+          path: must(resources.get(logicalId)),
+          properties,
+          named: (property: string) => resolved(properties[property], resources),
+        })),
+    );
+  const gateways = new Set(ofType("AWS::EC2::InternetGateway").map(({ path }) => path));
+  const tables = new Map<ConstructPath, Tier>();
+  for (const { properties, named } of ofType("AWS::EC2::Route")) {
     const destination = properties.DestinationCidrBlock ?? properties.DestinationIpv6CidrBlock;
-    if (type !== "AWS::EC2::Route" || !DEFAULT_ROUTES.has(destination)) continue;
-    const viaInternet = referencedIds(properties.GatewayId).some((id) => gateways.has(id));
+    if (!DEFAULT_ROUTES.has(destination)) continue;
+    const viaInternet = named("GatewayId").some((path) => gateways.has(path));
     // A table with routes to both an internet gateway and anything else is public.
-    for (const table of referencedIds(properties.RouteTableId))
+    for (const table of named("RouteTableId"))
       if (viaInternet || !tables.has(table)) tables.set(table, viaInternet ? "public" : "private");
   }
-  const tiers = new Map<string, Tier>(
-    template.resources.flatMap(({ logicalId, type }) =>
-      type === "AWS::EC2::Subnet" ? [[logicalId, "isolated"] as const] : [],
-    ),
+  const tiers = new Map<ConstructPath, Tier>(
+    ofType("AWS::EC2::Subnet").map(({ path }) => [path, "isolated"]),
   );
-  for (const { type, properties } of template.resources)
-    if (type === "AWS::EC2::SubnetRouteTableAssociation")
-      for (const subnet of referencedIds(properties.SubnetId))
-        for (const table of referencedIds(properties.RouteTableId)) {
-          const tier = tables.get(table);
-          if (tiers.has(subnet) && tier !== undefined) tiers.set(subnet, tier);
-        }
+  for (const { named } of ofType("AWS::EC2::SubnetRouteTableAssociation"))
+    for (const subnet of named("SubnetId"))
+      for (const table of named("RouteTableId")) {
+        const tier = tables.get(table);
+        if (tiers.has(subnet) && tier !== undefined) tiers.set(subnet, tier);
+      }
   return tiers;
 }
 
@@ -123,31 +114,29 @@ const through = <T>(
  * names no VPC of the assembly is left out.
  */
 export function networkTable(
-  templates: readonly PlacedTemplate[],
+  templates: readonly LinkedTemplate[],
   logical: (path: ConstructPath) => ConstructPath,
 ): Map<ConstructPath, Spot> {
   const vpcs = new Map<ConstructPath, Spot>(
-    templates.flatMap(({ template, elements, network }) =>
+    templates.flatMap(({ template, refs, resources }) =>
       template.resources
         .filter(({ type }) => type === "AWS::EC2::VPC")
         .map(({ logicalId }) => [
-          must(network.get(logicalId)),
-          { vpc: logical(must(elements.get(logicalId))), tiers: new Set(TIERS) },
+          must(resources.get(logicalId)),
+          { vpc: logical(must(refs.get(logicalId))), tiers: new Set(TIERS) },
         ]),
     ),
   );
   const table = new Map(vpcs);
-  for (const { template, network } of templates) {
-    const tiers = subnetTiers(template);
-    const vpcOf = through(network, vpcs);
-    for (const { logicalId, properties } of template.resources) {
-      const tier = tiers.get(logicalId);
+  const tiers = subnetTiers(templates);
+  for (const { template, resources } of templates) {
+    const vpcOf = through(resources, vpcs);
+    for (const { logicalId, type, properties } of template.resources) {
+      if (type !== "AWS::EC2::Subnet") continue;
+      const path = must(resources.get(logicalId));
       const [spot] = referencedIds(properties.VpcId).map((id) => vpcOf.get(id));
-      if (tier !== undefined && spot !== undefined)
-        table.set(must(network.get(logicalId)), {
-          vpc: spot.vpc,
-          tiers: new Set([tier]),
-        });
+      if (spot !== undefined)
+        table.set(path, { vpc: spot.vpc, tiers: new Set([must(tiers.get(path))]) });
     }
   }
   return table;
@@ -195,15 +184,15 @@ function reaches(resource: CfnResource, spots: ReadonlyMap<string, Spot | undefi
  * with no placing reference, or with one that names nothing of the assembly, are left out.
  */
 export function placeInVpcs(
-  templates: readonly PlacedTemplate[],
+  templates: readonly LinkedTemplate[],
   logical: (path: ConstructPath) => ConstructPath,
 ): Map<ConstructPath, VpcPlace> {
   const table = networkTable(templates, logical);
-  const claims = templates.flatMap(({ template, elements, network }) => {
-    const spots = through(network, table);
+  const claims = templates.flatMap(({ template, refs, resources }) => {
+    const spots = through(resources, table);
     return template.resources.flatMap((resource) =>
       reaches(resource, spots).map(
-        (reach) => [logical(must(elements.get(resource.logicalId))), reach] as const,
+        (reach) => [logical(must(refs.get(resource.logicalId))), reach] as const,
       ),
     );
   });

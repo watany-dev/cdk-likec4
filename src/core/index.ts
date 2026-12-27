@@ -12,14 +12,14 @@ import { extract, resourcePaths, scopeTemplates, withProducts } from "./extract.
 import type { ScopedTemplate } from "./extract.js";
 import { fold } from "./fold.js";
 import type { Element, Folded } from "./fold.js";
-import { inferPipelineActions, inferProductTemplates } from "./infer-deploy.js";
+import { deployables, inferPipelineActions, inferProductTemplates } from "./infer-deploy.js";
 import { inferPullThroughCache } from "./infer-cache.js";
 import { inferEventPatterns, inferEvents } from "./infer-events.js";
-import { inferIam, joinKinds, principalsOfRoles } from "./infer-iam.js";
+import { appIam, inferIam, joinKinds, stackIam } from "./infer-iam.js";
 import { inferIntegrations } from "./infer-integrations.js";
 import { inferNetwork } from "./infer-network.js";
 import { creditLogGroupsToSoleWriter, inferMetrics } from "./infer-metrics.js";
-import { placeInVpcs, toNetwork } from "./infer-placement.js";
+import { placeInVpcs } from "./infer-placement.js";
 import { inferRefs } from "./infer-refs.js";
 import { hideInternal, libraryIam, pipelineByDefaultPolicy } from "./internal.js";
 import { internals } from "./internals.js";
@@ -71,8 +71,9 @@ const rank = (edge: Edge) =>
 /**
  * Edges in priority order. Of each direction the first edge of the highest confidence wins, a
  * pipeline's build `uses` only when nothing else is left, and later edges of the same kind and
- * `via` add their evidence to it. IAM edges of the same confidence from different Stages join their
- * kinds too, as the actions of one Stage-free policy set would.
+ * `via` add their evidence to it. IAM edges of different templates or Stages join their kinds too,
+ * as the actions of one set of policies would. Evidence comes out sorted, so its order does not tell
+ * how the resources are split into templates and Stages.
  */
 function onePerDirection(edges: readonly Edge[]): Edge[] {
   const taken = new Map<string, Edge>();
@@ -81,17 +82,17 @@ function onePerDirection(edges: readonly Edge[]): Edge[] {
     const key = JSON.stringify([edge.from, edge.to]);
     const kept = taken.get(key);
     if (kept === undefined) taken.set(key, edge);
-    else if (
-      kept.via === edge.via &&
-      (kept.kind === edge.kind || (edge.via === "iam" && kept.confidence === edge.confidence))
-    )
+    else if (kept.via === edge.via && (kept.kind === edge.kind || edge.via === "iam"))
       taken.set(key, {
         ...kept,
         kind: kept.kind === edge.kind ? kept.kind : joinKinds(kept.kind, edge.kind),
-        evidence: [...new Set([...kept.evidence, ...edge.evidence])].sort(compare),
+        evidence: [...kept.evidence, ...edge.evidence],
       });
   }
-  return [...taken.values()];
+  return [...taken.values()].map((edge) => ({
+    ...edge,
+    evidence: [...new Set(edge.evidence)].sort(compare),
+  }));
 }
 
 const logicalStackPath = ({ stackPath, stagePath }: StackLayout) =>
@@ -317,40 +318,14 @@ function inferRelations(stacks: readonly Stack[]) {
     ),
   );
   const loggedOf = resolve((node, element) => soleWriters.get(node.id) ?? element);
-  // The elements that act with each role, for a policy in another template of its stack that
-  // names the role through a nested stack's Parameters or Outputs (INV-22).
-  const rolePrincipals = new Map(
-    stacks.flatMap(({ templates, folded }) =>
-      templates.flatMap(({ template, paths }) => {
-        const principalsOf = principalsOfRoles(
-          template,
-          new Map(
-            [...paths].flatMap(([logicalId, path]) => {
-              const element = folded.absorbedBy.get(path);
-              return element === undefined
-                ? []
-                : [[logicalId, constructPath(`${folded.stackPath}/${element}`)] as const];
-            }),
-          ),
-        );
-        return template.resources
-          .filter(({ type }) => type === "AWS::IAM::Role")
-          .map(
-            ({ logicalId }) =>
-              [
-                must(paths.get(logicalId)),
-                { stackPath: folded.stackPath, principals: principalsOf(logicalId) },
-              ] as const,
-          );
-      }),
-    ),
-  );
-  const roleOf = resolve((node) => (rolePrincipals.has(node.id) ? node.id : undefined));
+  const resourceOf = resolve((node) => node.id);
   const resolved = stacks.map((stack) => ({
     ...stack,
     templates: stack.templates.map((each) => ({
       ...each,
       refs: elementOf(each.file),
+      resources: resourceOf(each.file),
+      nested: each.parent !== undefined,
       hidden: hidden(each.file),
     })),
   }));
@@ -359,38 +334,24 @@ function inferRelations(stacks: readonly Stack[]) {
     stack.templates.map((each) => ({ ...each, refs: loggedOf(each.file) })),
   );
   const lookup = nameLookup(
-    templates.map(({ template, refs, hidden: ids, place }) => ({
+    templates.map(({ template, refs, resources, hidden: ids, place }) => ({
       template,
       refs,
+      resources,
       hidden: ids,
       ...place,
     })),
   );
-  const iam = resolved.flatMap(({ folded, templates: inStack }) =>
-    inStack.map(({ file, template, refs, hidden: ids, pipelinePolicies, library, place }) =>
-      inferIam(
-        template,
-        refs,
-        ids,
-        pipelinePolicies,
-        library,
-        lookup(place),
-        // Only the stack's own roles act for its policies, not ones it imports from another stack.
-        new Map(
-          [...roleOf(file)].flatMap(([id, role]) => {
-            const { stackPath, principals } = must(rolePrincipals.get(role));
-            return stackPath === folded.stackPath ? [[id, principals] as const] : [];
-          }),
-        ),
-      ),
-    ),
-  );
+  const app = appIam(templates);
+  const iam = resolved.flatMap(({ templates: inStack }) => {
+    const stack = stackIam(inStack);
+    return inStack.map((each) => inferIam({ ...each, named: lookup(each.place), stack, app }));
+  });
   const stackOfTemplate = new Map(
     stacks.map(({ layout }) => [layout.templateFile, layout.stackPath]),
   );
-  const actions = templates.flatMap(({ template, refs }) =>
-    inferPipelineActions(template, refs, stackOfTemplate),
-  );
+  const targets = deployables(templates, stackOfTemplate);
+  const actions = templates.flatMap((each) => inferPipelineActions(each, targets));
   const productTemplates = resolved.flatMap(({ products, deployed, templates: inStack }) =>
     inferProductTemplates(products, deployed, (file, logicalId) =>
       inStack.find((each) => each.file === file)?.refs.get(logicalId),
@@ -419,13 +380,7 @@ function inferRelations(stacks: readonly Stack[]) {
     { edges: actions.filter(({ kind }) => kind !== "deploy"), warnings: [] },
     { edges: stacks.flatMap((each) => each.internals.edges), warnings: [] },
   ];
-  const networkOf = resolve(toNetwork);
-  const placed = templates.map(({ file, template, refs }) => ({
-    template,
-    elements: refs,
-    network: networkOf(file),
-  }));
-  return { results, iam, placed };
+  return { results, iam, templates };
 }
 
 function build(
@@ -441,7 +396,10 @@ function build(
   const drawn = assembly.stacks.map((stack) => ({ stack, ...withProducts(tree, stack) }));
   const shared = sharedAcrossStacks(
     drawn.flatMap(({ stack, templates }) =>
-      templates.map((each) => ({ ...each, stage: stack.layout.stagePath ?? "" })),
+      templates.map((each) => ({
+        ...each,
+        stage: stack.layout.stagePath ?? "",
+      })),
     ),
   );
   const prepared = drawn.map(({ stack, ...products }) => prepareStack(tree, stack, products));
@@ -465,7 +423,7 @@ function build(
     shared,
     internalsOf,
   ).map(({ attached: { folded, uses }, ...stack }) => ({ ...stack, folded, uses }));
-  const { results, iam, placed } = inferRelations(stacks);
+  const { results, iam, templates } = inferRelations(stacks);
   // Only the model gets CDK's internals; inference above sees none of them.
   const merged = mergeStages(
     stacks.map(({ layout, folded, internals: inside, templates }) => ({
@@ -501,7 +459,13 @@ function build(
   const undrawn: Edge[] = [];
   for (const relation of onePerDirection(edges))
     (CONFIDENCES.indexOf(relation.confidence) >= lowest ? relations : undrawn).push(relation);
-  const model = emit(merged.stacks, relations, naming, placements, placeInVpcs(placed, logicalOf));
+  const model = emit(
+    merged.stacks,
+    relations,
+    naming,
+    placements,
+    placeInVpcs(templates, logicalOf),
+  );
   const unspecific = iam.flatMap((result) => result.unspecificWarnings);
   const keys = results.flatMap((result) => result.unlisted ?? []);
   const bootstrap = iam.flatMap((result) => result.bootstrapWarnings);

@@ -7,6 +7,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -146,6 +147,8 @@ try {
     run(npx, ["--no-install", "cdk-likec4", "check"], app, 0);
   }
 
+  const configured = readFileSync(model);
+
   writeFileSync(join(app, "architecture", "views.c4"), "views {\n  view gone of gone {}\n}\n");
   run(npx, ["--no-install", "cdk-likec4", "check"], app, 1);
 
@@ -163,6 +166,16 @@ try {
       throw new Error(`${written} differs from ${expected}`);
   }
   run(npx, ["--no-install", "cdk-likec4", "check", "--root", "."], app, 0);
+
+  // Node.js loads the config file by its real path; it must run as an ES module there too.
+  const linked = join(app, "apps", "orders");
+  writeFileSync(join(linked, "package.json"), '{ "type": "commonjs" }\n');
+  for (const file of ["cdk-likec4.config.ts", "lib"])
+    cpSync(join(app, file), join(linked, file), { recursive: true });
+  symlinkSync(linked, join(app, "linked"), "junction");
+  run(npx, ["--no-install", "cdk-likec4", "gen", "--root", "linked"], app, 0);
+  if (!readFileSync(join(linked, "architecture", "generated", "model.c4")).equals(configured))
+    throw new Error("gen --root through a symbolic link does not read the app's config file");
   console.log("pack smoke test passed");
 } finally {
   rmSync(work, { recursive: true, force: true });

@@ -23,11 +23,10 @@ import { generate } from "../src/core/index.js";
 import { scopeTemplates } from "../src/core/extract.js";
 import type { ScopedTemplate } from "../src/core/extract.js";
 import { libraryIam } from "../src/core/internal.js";
-import { inferIam } from "../src/core/infer-iam.js";
 import type { Template, TreeNode } from "../src/core/assembly.js";
 import { constructPath } from "../src/core/ir.js";
-import type { Json, JsonObject } from "../src/core/ir.js";
-import { assembly, foldOnly, onlyStack } from "./helpers.js";
+import type { ConstructPath, Json, JsonObject } from "../src/core/ir.js";
+import { assembly, foldOnly, inferAlone, onlyStack } from "./helpers.js";
 import type { TestResource } from "./helpers.js";
 
 const dirs: string[] = [];
@@ -254,8 +253,11 @@ describe("libraryIam", () => {
     const { layout, tree, templates, template } = onlyStack(loadAssembly(outdir));
     const [scope] = scopeTemplates(layout, tree, templates);
     const { roles, passed, policies } = libraryIam(scope as ScopedTemplate, template);
-    expect([...roles]).toEqual(["FnServiceRoleB9001A96"]);
-    expect([...passed].sort()).toEqual(["GroupNested47AB43E2", "Own30425842"]);
+    expect([...roles]).toEqual([`${layout.stackPath}/Fn/ServiceRole/Resource`]);
+    expect([...passed].sort()).toEqual([
+      `${layout.stackPath}/Group/Nested/Resource`,
+      `${layout.stackPath}/Own/Resource`,
+    ]);
     expect([...policies].sort()).toEqual([
       "FnServiceRoleDefaultPolicyC6A839BF",
       "GroupNestedDefaultPolicy0DF8E5E1",
@@ -317,7 +319,7 @@ describe("libraryIam on construct trees", () => {
       ]),
     ]);
     const { roles, policies } = libraryIam(scopeOf(stack), templateOf(stack));
-    expect([...roles]).toEqual(["LibRole"]);
+    expect([...roles]).toEqual(["S/Fn/Lib/Resource"]);
     expect([...policies].sort()).toEqual(["LibPolicy", "SvcPolicy"]);
   });
 
@@ -353,8 +355,8 @@ describe("libraryIam on construct trees", () => {
         properties: named[each.logicalId] ?? {},
       })),
     });
-    expect([...roles]).toEqual(["LibRole"]);
-    expect([...passed]).toEqual(["PassedRole"]);
+    expect([...roles]).toEqual(["S/Fn/Lib/Resource"]);
+    expect([...passed]).toEqual(["S/Agent/Passed/Resource"]);
     expect([...policies].sort()).toEqual(["LibPolicy", "PassedPolicy"]);
   });
 
@@ -403,7 +405,7 @@ describe("libraryIam on construct trees", () => {
     });
     expect(libraryIam(at(stack, "S/Worker/Same/Resource"), parent).roles.size).toBe(0);
     expect([...libraryIam(at(nested, "S/Nested/Worker/Same/Resource"), parent).roles]).toEqual([
-      "SameRole",
+      "S/Nested/Worker/Same/Resource",
     ]);
     // A resource the tree does not hold names no construct.
     expect(libraryIam(at(stack, "S/Gone/Resource"), parent).roles.size).toBe(0);
@@ -442,8 +444,8 @@ describe("inferIam with library roles", () => {
   };
   const folded = () => foldOnly(assembly(resources));
   const library = {
-    roles: new Set(["LibRole"]),
-    passed: new Set<string>(),
+    roles: new Set([constructPath("LibRole")]),
+    passed: new Set<ConstructPath>(),
     policies: new Set(["Shared"]),
   };
   const line = (id: string) =>
@@ -451,7 +453,7 @@ describe("inferIam with library roles", () => {
 
   it("sums up a library role's inline policy, but not a policy that a user role shares", () => {
     const { template, absorbedBy } = folded();
-    const result = inferIam(template, absorbedBy, new Set(), new Map(), library);
+    const result = inferAlone(template, absorbedBy, { library });
     expect(result.unspecificWarnings).toEqual([line("LibRole/Own")]);
     expect(result.warnings).toEqual([line("Shared")]);
   });
@@ -459,11 +461,11 @@ describe("inferIam with library roles", () => {
   it("lists a policy on library roles alone that no library construct created", () => {
     const { template, absorbedBy } = folded();
     const own = {
-      roles: new Set(["LibRole", "UserRole"]),
-      passed: new Set<string>(),
+      roles: new Set(["LibRole", "UserRole"].map(constructPath)),
+      passed: new Set<ConstructPath>(),
       policies: new Set<string>(),
     };
-    const result = inferIam(template, absorbedBy, new Set(), new Map(), own);
+    const result = inferAlone(template, absorbedBy, { library: own });
     expect(result.unspecificWarnings).toEqual([line("LibRole/Own")]);
     expect(result.warnings).toEqual([line("Shared")]);
   });
@@ -496,7 +498,7 @@ describe("inferIam with library roles", () => {
         },
       }),
     );
-    const result = inferIam(user.template, user.absorbedBy);
+    const result = inferAlone(user.template, user.absorbedBy);
     const star = (actions: string) =>
       `IAM policy Grant: Resource "*" for ${actions}; no relation inferred. ${NAME_THE_RESOURCE}`;
     expect(result.unspecificWarnings).toEqual([star("xray:PutTraceSegments")]);
@@ -525,19 +527,19 @@ describe("inferIam with library roles", () => {
         }),
       );
     const managed = {
-      roles: new Set(["LibRole"]),
-      passed: new Set<string>(),
+      roles: new Set([constructPath("LibRole")]),
+      passed: new Set<ConstructPath>(),
       policies: new Set(["Managed", "Shared"]),
     };
     const lib = attached(["LibRole"]);
-    expect(inferIam(lib.template, lib.absorbedBy, new Set(), new Map(), managed)).toMatchObject({
+    expect(inferAlone(lib.template, lib.absorbedBy, { library: managed })).toMatchObject({
       unspecificWarnings: [line("Managed")],
       warnings: [line("Shared")],
     });
     const shared = attached(["LibRole", "UserRole"]);
-    expect(
-      inferIam(shared.template, shared.absorbedBy, new Set(), new Map(), managed),
-    ).toMatchObject({ warnings: [line("Managed"), line("Shared")] });
+    expect(inferAlone(shared.template, shared.absorbedBy, { library: managed })).toMatchObject({
+      warnings: [line("Managed"), line("Shared")],
+    });
   });
 
   it("sums up a library's managed policy that names only library roles in Roles", () => {
@@ -555,11 +557,11 @@ describe("inferIam with library roles", () => {
       }),
     );
     const managed = {
-      roles: new Set(["LibRole"]),
-      passed: new Set<string>(),
+      roles: new Set([constructPath("LibRole")]),
+      passed: new Set<ConstructPath>(),
       policies: new Set(["Managed", "Shared"]),
     };
-    expect(inferIam(template, absorbedBy, new Set(), new Map(), managed)).toMatchObject({
+    expect(inferAlone(template, absorbedBy, { library: managed })).toMatchObject({
       unspecificWarnings: [line("LibRole/Own"), line("Managed")],
       warnings: [line("Shared")],
     });
@@ -580,7 +582,7 @@ describe("inferIam with library roles", () => {
       );
     const result = (statement: Json) => {
       const { template, absorbedBy } = own(statement);
-      return inferIam(template, absorbedBy, new Set(), new Map(), library);
+      return inferAlone(template, absorbedBy, { library });
     };
     expect(
       result({ Effect: "Allow", Action: ["xray:PutTraceSegments", "s3:GetObject"], Resource: "*" }),
@@ -602,7 +604,7 @@ describe("inferIam with library roles", () => {
 
   it("lists everything without library roles", () => {
     const { template, absorbedBy } = folded();
-    const result = inferIam(template, absorbedBy);
+    const result = inferAlone(template, absorbedBy);
     expect(result.unspecificWarnings).toEqual([]);
     expect(result.warnings).toEqual([line("LibRole/Own"), line("Shared")]);
   });

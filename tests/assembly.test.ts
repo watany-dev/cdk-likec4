@@ -479,7 +479,7 @@ describe("parseTemplate", () => {
     ).toMatch(/^S\.template\.json resource N Metadata aws:asset:path \(\.\.\/N\.nested\.json\) /);
   });
   it("rejects templates without resources or types", () => {
-    expect(inputError(() => parseTemplate({}, "S.template.json")).message).toMatch(
+    expect(inputError(() => parseTemplate({ Resources: [] }, "S.template.json")).message).toMatch(
       /^S\.template\.json Resources must be a JSON object/,
     );
     expect(inputError(() => parseTemplate(null, "t.json")).message).toMatch(/^t\.json must be/);

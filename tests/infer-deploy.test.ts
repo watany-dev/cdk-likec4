@@ -397,7 +397,7 @@ describe("pipeline action relations", () => {
         "      metadata {",
         "        via 'pipeline'",
         "        confidence 'high'",
-        ...evidence.map((line) => `        evidence '${line}'`),
+        ...evidence.toSorted().map((line) => `        evidence '${line}'`),
         "      }",
       ].join("\n"),
     );
@@ -452,9 +452,9 @@ describe("pipeline action relations", () => {
     expect(fromPipeline(model)).toEqual(["p -[deploy]-> svc {"]);
     expect(model).toContain(
       [
-        "        evidence 'P: AWS::CodePipeline::Pipeline ECS ServiceName'",
-        "        evidence 'P: AWS::CodePipeline::Pipeline CodeDeployToECS DeploymentGroupName'",
         "        evidence 'G: AWS::CodeDeploy::DeploymentGroup ECSServices.ServiceName'",
+        "        evidence 'P: AWS::CodePipeline::Pipeline CodeDeployToECS DeploymentGroupName'",
+        "        evidence 'P: AWS::CodePipeline::Pipeline ECS ServiceName'",
       ].join("\n"),
     );
   });
@@ -579,7 +579,11 @@ describe("pipeline action relations", () => {
     );
     expect(fromPipeline(model)).toEqual(["p -[read]-> build {"]);
     expect(model).toContain(
-      "        confidence 'medium'\n        evidence 'RPolicy: s3:GetObject'",
+      [
+        "        confidence 'medium'",
+        "        evidence 'Cache: AWS::S3::Bucket BucketName build-cache'",
+        "        evidence 'RPolicy: s3:GetObject'",
+      ].join("\n"),
     );
     expect(model).not.toContain("evidence 'P: AWS::CodePipeline::Pipeline CodeBuild ProjectName'");
   });

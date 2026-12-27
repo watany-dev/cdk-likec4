@@ -1,8 +1,8 @@
 import type { StackTemplate, Template } from "./assembly.js";
 import type { Element, Folded } from "./fold.js";
-import { importKey, outputKey, referencedIds } from "./cfn-values.js";
-import { exportLookup } from "./cross-stack.js";
-import type { StagedTemplate } from "./cross-stack.js";
+import { outputKey, possibleValues, referencedIds, resolved } from "./cfn-values.js";
+import { outsideOutputs, resourceLookup } from "./cross-stack.js";
+import type { Located, StagedTemplate } from "./cross-stack.js";
 import type { Internals } from "./internals.js";
 import { isJsonObject } from "./ir.js";
 import { constructPath } from "./ir.js";
@@ -11,36 +11,43 @@ import { must } from "./must.js";
 import { attachRuleOf, isAuxiliary, matches, TRAFFIC_SWAPS } from "./registry.js";
 import type { AttachRule } from "./registry.js";
 
-interface Reference {
-  readonly from: string;
-  readonly key: string;
-  readonly to: string;
-}
-
 const LEAF_INTRINSICS = new Set(["Ref", "Fn::GetAtt", "Fn::Sub", "Fn::ImportValue"]);
 
 /** A target that runs an ECS task (EventBridge rule, Scheduler schedule) and the task it runs. */
 const RUNS_TASK = "EcsParameters";
 const TASK = "TaskDefinitionArn";
 
+interface KeyedReference {
+  /** The nearest property name above the reference. */
+  readonly key: string;
+  /** The intrinsic that names the resource. */
+  readonly value: Json;
+  /** The one task definition that uses the resource, for a setting of the task that a target runs. */
+  readonly task?: string | undefined;
+}
+
 /**
- * Each logical id that `value` names, with the nearest property name above it. Other intrinsics
- * (`Fn::Join`, `Fn::If`, ...) keep the name of the property that holds them. Inside `EcsParameters`
- * the other settings belong to the task, so their references come from its one task definition.
+ * Each reference in `value`. Other intrinsics (`Fn::Join`, `Fn::If`, ...) keep the name of the
+ * property that holds them. Inside `EcsParameters` the other settings belong to the task, so their
+ * references come from its one task definition.
  */
-function keyedIds(value: Json | undefined, key: string, found: Reference[], from: string): void {
-  if (Array.isArray(value)) for (const item of value) keyedIds(item, key, found, from);
-  else if (isJsonObject(value))
-    for (const [name, inner] of Object.entries(value)) {
-      if (LEAF_INTRINSICS.has(name))
-        for (const to of referencedIds({ [name]: inner })) found.push({ from, key, to });
-      else if (name === RUNS_TASK && isJsonObject(inner)) {
-        const [task, ...more] = referencedIds(inner[TASK]);
-        const runner = task !== undefined && more.length === 0 ? task : from;
-        for (const [setting, part] of Object.entries(inner))
-          keyedIds(part, setting, found, setting === TASK ? from : runner);
-      } else keyedIds(inner, name.startsWith("Fn::") ? key : name, found, from);
-    }
+function keyedReferences(value: Json | undefined, key = "", task?: string): KeyedReference[] {
+  if (Array.isArray(value)) return value.flatMap((item) => keyedReferences(item, key, task));
+  if (!isJsonObject(value)) return [];
+  return Object.entries(value).flatMap(([name, inner]): KeyedReference[] => {
+    if (LEAF_INTRINSICS.has(name)) return [{ key, value: { [name]: inner }, task }];
+    if (name === RUNS_TASK)
+      return possibleValues(inner)
+        .filter(isJsonObject)
+        .flatMap((settings) => {
+          const [only, ...more] = referencedIds(settings[TASK]);
+          const runs = more.length === 0 ? only : undefined;
+          return Object.entries(settings).flatMap(([setting, part]) =>
+            keyedReferences(part, setting, setting === TASK ? undefined : runs),
+          );
+        });
+    return keyedReferences(inner, name.startsWith("Fn::") ? key : name, task);
+  });
 }
 
 function push<K, V>(map: Map<K, V[]>, key: K, value: V): void {
@@ -62,17 +69,25 @@ export interface TemplatePaths {
 
 /** The one path that `value` names through `paths`, if it names exactly one. */
 function onlyPath(value: Json, paths: ReadonlyMap<string, ConstructPath>) {
-  const named = new Set(referencedIds(value).flatMap((id) => paths.get(id) ?? []));
+  const named = new Set(resolved(value, paths));
   return named.size === 1 ? [...named][0] : undefined;
 }
 
 /**
  * Each template's paths, plus a nested stack's parameters (by name) and a parent's `outputKey` of
  * a nested stack's output, when the value passed names exactly one path. Chains through several
- * nested stacks resolve by repeating until nothing is added.
+ * nested stacks resolve by repeating until nothing is added. An output of a stack that the assembly
+ * has no template of is the path of that stack.
  */
 function linkedPaths(templates: readonly TemplatePaths[]): Map<string, ConstructPath>[] {
-  const linked = templates.map(({ paths }) => new Map(paths));
+  const linked = templates.map(({ template, paths }) => {
+    const mine = new Map(paths);
+    for (const [key, stack] of outsideOutputs(template)) {
+      const path = paths.get(stack);
+      if (path !== undefined) mine.set(key, path);
+    }
+    return mine;
+  });
   const index = new Map(templates.map(({ file }, i) => [file, i]));
   for (let added = true; added;) {
     added = false;
@@ -100,43 +115,30 @@ const resourceKey = (file: string | undefined, logicalId: string) =>
   JSON.stringify([file ?? "", logicalId]);
 
 /**
- * The resources, by `resourceKey`, that another stack names through `Fn::ImportValue` in a
- * `TRAFFIC_SWAPS` setting or in a property a `soleOwner` rule counts. `attach` sees one stack, so
- * it would miss that owner and fold the resource into the one in its own stack. An import names
- * the resources of the one export it resolves to by INV-16 and INV-21, and an import that resolves
- * to none names nothing.
+ * The resources, by `resourceKey`, that a `TRAFFIC_SWAPS` setting or a property a `soleOwner` rule
+ * counts names through an import, mostly from another stack. `attach` sees one stack and follows no
+ * import, so it would miss that owner and fold the resource into the one it sees.
  */
-export function sharedAcrossStacks(templates: readonly StagedTemplate[]): Set<string> {
-  const lookup = exportLookup(templates);
-  const typeOf = new Map(
-    templates.flatMap(({ file, template }) =>
-      template.resources.map(({ logicalId, type }) => [resourceKey(file, logicalId), type]),
-    ),
-  );
+export function sharedAcrossStacks(
+  templates: readonly (StagedTemplate & Pick<StackTemplate, "parent">)[],
+): Set<string> {
+  const locate = resourceLookup(templates);
   const shared = new Set<string>();
-  for (const { stage, template } of templates) {
-    const exported = (id: string) => {
-      const found = id.startsWith(importKey(""))
-        ? lookup(stage, id.slice(importKey("").length))
-        : undefined;
-      return found === undefined
-        ? []
-        : referencedIds(found.value).map((each) => resourceKey(found.file, each));
-    };
-    for (const resource of template.resources) {
-      for (const value of TRAFFIC_SWAPS[resource.type]?.(resource.properties) ?? [])
-        for (const target of referencedIds(value).flatMap(exported)) shared.add(target);
-      const found: Reference[] = [];
-      keyedIds(resource.properties, "", found, resource.logicalId);
-      for (const { key, to } of found)
-        for (const target of exported(to)) {
-          const rule = attachRuleOf(typeOf.get(target) ?? "");
+  for (const { file, template } of templates) {
+    const imports = (value: Json) => locate(file, value).filter(({ imported }) => imported);
+    const share = (located: Located) =>
+      shared.add(resourceKey(located.file, located.resource.logicalId));
+    for (const { type, properties } of template.resources) {
+      for (const value of TRAFFIC_SWAPS[type]?.(properties) ?? []) imports(value).forEach(share);
+      for (const { key, value } of keyedReferences(properties))
+        for (const located of imports(value)) {
+          const rule = attachRuleOf(located.resource.type);
           if (
             rule?.soleOwner === true &&
             rule.incoming?.includes(key) === true &&
-            (rule.incomingFrom?.some((pattern) => matches(pattern, resource.type)) ?? true)
+            (rule.incomingFrom?.some((pattern) => matches(pattern, type)) ?? true)
           )
-            shared.add(target);
+            share(located);
         }
     }
   }
@@ -175,19 +177,24 @@ export function attach(
   );
   const stays = (accessory: Element) =>
     [...sharedPaths].some((path) => path !== undefined && elementOf.get(path) === accessory.path);
-  const references: (Reference & { readonly fromType: string; readonly evidence: string })[] = [];
+  const references: {
+    readonly from: ConstructPath;
+    readonly key: string;
+    readonly to: ConstructPath;
+    readonly fromType: string;
+    readonly evidence: string;
+  }[] = [];
   for (const [i, { template }] of templates.entries()) {
     const paths = must(linked[i]);
     for (const resource of template.resources) {
-      const found: Reference[] = [];
-      keyedIds(resource.properties, "", found, resource.logicalId);
-      for (const { from, key, to } of found) {
-        const [fromPath, toPath] = [paths.get(from), paths.get(to)];
-        if (fromPath !== undefined && toPath !== undefined)
+      for (const { key, value, task } of keyedReferences(resource.properties)) {
+        const from = paths.get(task ?? resource.logicalId);
+        if (from === undefined) continue;
+        for (const to of resolved(value, paths))
           references.push({
-            from: fromPath,
+            from,
             key,
-            to: toPath,
+            to,
             fromType: resource.type,
             evidence: `${resource.logicalId}: ${resource.type}`,
           });
@@ -198,7 +205,7 @@ export function attach(
   const byPath = new Map<ConstructPath | undefined, Element>(
     folded.elements.map((element) => [element.path, element]),
   );
-  const elementAt = (path: string) => byPath.get(elementOf.get(constructPath(path)));
+  const elementAt = (path: ConstructPath) => byPath.get(elementOf.get(path));
   type Placed = (typeof references)[number] & {
     readonly user: Element | undefined;
     readonly target: Element | undefined;

@@ -415,7 +415,8 @@ export function parseTree(tree: Json): TreeNode {
 
 export function parseTemplate(json: Json | undefined, file: string): Template {
   const template = expectObject(json, file);
-  const resources = expectObject(template.Resources, `${file} Resources`);
+  // `cdk synth` writes no `Resources` for a stack that has none.
+  const resources = expectObject(template.Resources ?? {}, `${file} Resources`);
   const outputs = Object.entries(isJsonObject(template.Outputs) ? template.Outputs : {}).filter(
     (entry): entry is [string, JsonObject] => isJsonObject(entry[1]),
   );

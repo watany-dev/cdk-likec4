@@ -1,8 +1,8 @@
-import type { CfnResource, StackProduct, Template } from "./assembly.js";
-import { dig } from "./infer-ends.js";
-import { referencedIds } from "./cfn-values.js";
+import type { CfnResource, StackProduct } from "./assembly.js";
+import { dig, resolved } from "./cfn-values.js";
 import { isJsonObject } from "./ir.js";
 import type { ConstructPath, Edge, Json, JsonObject } from "./ir.js";
+import type { LinkedTemplate } from "./cross-stack.js";
 import { must } from "./must.js";
 
 /**
@@ -43,22 +43,45 @@ interface Target {
   readonly evidence: readonly string[];
 }
 
+/** What an action can deploy or deploy through, in any template of the assembly. */
+export interface Deployables {
+  /** Each resource by its construct path, with what the references of its template resolve to. */
+  readonly declaredAt: ReadonlyMap<
+    ConstructPath,
+    { readonly resource: CfnResource; readonly refs: LinkedTemplate["refs"] }
+  >;
+  readonly stackOfTemplate: ReadonlyMap<string, ConstructPath>;
+}
+
+export function deployables(
+  templates: readonly LinkedTemplate[],
+  stackOfTemplate: Deployables["stackOfTemplate"],
+): Deployables {
+  return {
+    declaredAt: new Map(
+      templates.flatMap(({ template, refs, resources }) =>
+        template.resources.flatMap((resource) => {
+          const path = resources.get(resource.logicalId);
+          return path === undefined ? [] : [[path, { resource, refs }] as const];
+        }),
+      ),
+    ),
+    stackOfTemplate,
+  };
+}
+
+const distinct = (value: Json | undefined, refs: LinkedTemplate["refs"]) => [
+  ...new Set(resolved(value, refs)),
+];
+
 function targetsOf(
   pipeline: CfnResource,
   category: string,
   provider: string,
   configuration: JsonObject,
-  template: Template,
-  absorbedBy: ReadonlyMap<string, ConstructPath>,
-  stackOfTemplate: ReadonlyMap<string, ConstructPath>,
+  { refs, resources }: LinkedTemplate,
+  { declaredAt, stackOfTemplate }: Deployables,
 ): Target[] {
-  const elements = (value: Json | undefined) => [
-    ...new Set(
-      referencedIds(value)
-        .map((id) => absorbedBy.get(id))
-        .filter((element) => element !== undefined),
-    ),
-  ];
   if (category === "Deploy" && provider === "CloudFormation") {
     const path = configuration.TemplatePath;
     const file = typeof path === "string" ? path.split("::")[1] : undefined;
@@ -78,17 +101,16 @@ function targetsOf(
   const { key, kind, through } = target;
   const named = `${pipeline.logicalId}: ${pipeline.type} ${provider} ${key}`;
   if (through === undefined)
-    return elements(configuration[key]).map((to) => ({ to, kind, evidence: [named] }));
-  const ids = new Set(referencedIds(configuration[key]));
-  return template.resources
-    .filter((resource) => ids.has(resource.logicalId) && resource.type === through.type)
-    .flatMap((resource) =>
-      elements(dig(resource.properties, through.path.split("."))).map((to) => ({
-        to,
-        kind,
-        evidence: [named, `${resource.logicalId}: ${resource.type} ${through.path}`],
-      })),
-    );
+    return distinct(configuration[key], refs).map((to) => ({ to, kind, evidence: [named] }));
+  return distinct(configuration[key], resources).flatMap((path) => {
+    const { resource, refs: theirs } = must(declaredAt.get(path));
+    if (resource.type !== through.type) return [];
+    return distinct(dig(resource.properties, through.path.split(".")), theirs).map((to) => ({
+      to,
+      kind,
+      evidence: [named, `${resource.logicalId}: ${resource.type} ${through.path}`],
+    }));
+  });
 }
 
 /**
@@ -96,39 +118,34 @@ function targetsOf(
  * CloudFormation's `TemplatePath` name them: one per pipeline, target and kind, with the evidence
  * of every action of that kind that names it. `onePerDirection` keeps the `deploy` one.
  */
-export function inferPipelineActions(
-  template: Template,
-  absorbedBy: ReadonlyMap<string, ConstructPath>,
-  stackOfTemplate: ReadonlyMap<string, ConstructPath>,
-): Edge[] {
+export function inferPipelineActions(linked: LinkedTemplate, targets: Deployables): Edge[] {
   const edges = new Map<string, Edge>();
-  for (const resource of template.resources) {
-    if (resource.type !== "AWS::CodePipeline::Pipeline") continue;
-    const from = must(absorbedBy.get(resource.logicalId));
-    for (const action of dig(resource.properties, ["Stages", "Actions"]).filter(isJsonObject)) {
-      if (!isJsonObject(action.ActionTypeId) || !isJsonObject(action.Configuration)) continue;
-      const { Category, Provider } = action.ActionTypeId;
-      if (typeof Category !== "string" || typeof Provider !== "string") continue;
-      const targets = targetsOf(
-        resource,
-        Category,
-        Provider,
-        action.Configuration,
-        template,
-        absorbedBy,
-        stackOfTemplate,
-      );
-      for (const { to, kind, evidence } of targets) {
-        const key = JSON.stringify([from, to, kind]);
-        edges.set(key, {
-          from,
-          to,
-          kind,
-          via: "pipeline",
-          confidence: "high",
-          evidence: [...new Set([...(edges.get(key)?.evidence ?? []), ...evidence])],
-        });
-      }
+  for (const pipeline of linked.template.resources) {
+    if (pipeline.type !== "AWS::CodePipeline::Pipeline") continue;
+    const from = must(linked.refs.get(pipeline.logicalId));
+    const found = dig(pipeline.properties, ["Stages", "Actions"]).flatMap((action) =>
+      dig(action, ["ActionTypeId"])
+        .filter(isJsonObject)
+        .flatMap(({ Category, Provider }) =>
+          typeof Category === "string" && typeof Provider === "string"
+            ? dig(action, ["Configuration"])
+                .filter(isJsonObject)
+                .flatMap((configuration) =>
+                  targetsOf(pipeline, Category, Provider, configuration, linked, targets),
+                )
+            : [],
+        ),
+    );
+    for (const { to, kind, evidence } of found) {
+      const key = JSON.stringify([from, to, kind]);
+      edges.set(key, {
+        from,
+        to,
+        kind,
+        via: "pipeline",
+        confidence: "high",
+        evidence: [...new Set([...(edges.get(key)?.evidence ?? []), ...evidence])],
+      });
     }
   }
   return [...edges.values()];

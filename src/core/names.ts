@@ -1,8 +1,8 @@
-import type { Template } from "./assembly.js";
-import { dig } from "./infer-ends.js";
-import { isJsonObject } from "./ir.js";
+import { splitArn } from "./arn-formats.js";
+import type { Arn } from "./arn-formats.js";
+import type { LinkedTemplate } from "./cross-stack.js";
 import type { ConstructPath, Json } from "./ir.js";
-import { literalText } from "./cfn-values.js";
+import { dig, literalText } from "./cfn-values.js";
 import { must } from "./must.js";
 
 const NAMED: Readonly<
@@ -36,10 +36,7 @@ export interface Place {
   readonly region?: string | undefined;
 }
 
-export interface NamedTemplate extends Place {
-  readonly template: Template;
-  /** Reference → full construct path of the element that holds the resource it names. */
-  readonly refs: ReadonlyMap<string, ConstructPath>;
+export interface NamedTemplate extends Place, LinkedTemplate {
   readonly hidden: ReadonlySet<string>;
 }
 
@@ -47,8 +44,7 @@ export interface Named {
   readonly element: ConstructPath;
   readonly evidence: string;
   /** The resource the name matched, so a caller can tell it from others in the same element. */
-  readonly template: Template;
-  readonly logicalId: string;
+  readonly resource: ConstructPath;
 }
 
 export type NameLookup = (value: Json) => Named | undefined;
@@ -71,21 +67,26 @@ const pseudo = (name: string) =>
         ? PARTITION
         : "\0";
 
+/** The partition of the regions that start with each prefix; every other region is in `aws`. */
+const PARTITIONS: readonly (readonly [regionPrefix: string, partition: string])[] = [
+  ["cn-", "aws-cn"],
+  ["eu-isoe-", "aws-iso-e"],
+  ["eusc-", "aws-eusc"],
+  ["us-gov-", "aws-us-gov"],
+  ["us-iso-", "aws-iso"],
+  ["us-isob-", "aws-iso-b"],
+  ["us-isof-", "aws-iso-f"],
+];
+
 const partitionOf = (region: string | undefined) =>
   region === undefined
     ? undefined
-    : region.startsWith("cn-")
-      ? "aws-cn"
-      : region.startsWith("us-gov-")
-        ? "aws-us-gov"
-        : "aws";
+    : (PARTITIONS.find(([prefix]) => region.startsWith(prefix))?.[1] ?? "aws");
 
 /** A Glue database lives in the catalog `CatalogId` names, which is the stack's own account here. */
 function inOwnCatalog(catalogId: Json | undefined, account: string | undefined): boolean {
-  return (
-    (isJsonObject(catalogId) && catalogId.Ref === "AWS::AccountId") ||
-    (catalogId !== undefined && catalogId === account)
-  );
+  const catalog = catalogId === undefined ? undefined : literalText(catalogId, pseudo);
+  return catalog !== undefined && (catalog === ACCOUNT || catalog === account);
 }
 
 function sameField(
@@ -99,26 +100,10 @@ function sameField(
   return field !== "" && field === target;
 }
 
-interface Arn {
-  readonly partition: string;
-  readonly service: string;
-  readonly region: string;
-  readonly account: string;
-  readonly resource: string;
-}
-
 /** The fields of an ARN of literals and pseudo parameters, a pseudo parameter as its marker. */
 export function parseArn(value: Json): Arn | undefined {
   const text = literalText(value, pseudo);
-  const arn = text === undefined ? null : /^arn:([^:]+):([^:]*):([^:]*):([^:]*):(.*)$/s.exec(text);
-  if (arn === null) return undefined;
-  return {
-    partition: must(arn[1]),
-    service: must(arn[2]),
-    region: must(arn[3]),
-    account: must(arn[4]),
-    resource: must(arn[5]),
-  };
+  return text === undefined ? undefined : splitArn(text);
 }
 
 /**
@@ -141,7 +126,7 @@ function matchesArn(rule: Target["rule"], name: string, resource: string): boole
 }
 
 export function nameLookup(templates: readonly NamedTemplate[]): (referrer: Place) => NameLookup {
-  const targets: Target[] = templates.flatMap(({ template, refs, hidden, ...place }) =>
+  const targets: Target[] = templates.flatMap(({ template, refs, resources, hidden, ...place }) =>
     template.resources.flatMap(({ logicalId, type, properties }) => {
       const rule = NAMED[type];
       if (rule === undefined || hidden.has(logicalId)) return [];
@@ -151,7 +136,16 @@ export function nameLookup(templates: readonly NamedTemplate[]): (referrer: Plac
       if (rule.catalog && !inOwnCatalog(properties.CatalogId, place.account)) return [];
       const evidence = `${logicalId}: ${type} ${rule.name} ${name}`;
       const inArn = rule.rooted ? name.replace(/^\//, "") : name;
-      return [{ ...place, rule, name: inArn, element, evidence, template, logicalId }];
+      return [
+        {
+          ...place,
+          rule,
+          name: inArn,
+          element,
+          evidence,
+          resource: must(resources.get(logicalId)),
+        },
+      ];
     }),
   );
   return (referrer) => (value) => {
@@ -178,8 +172,6 @@ export function nameLookup(templates: readonly NamedTemplate[]): (referrer: Plac
         sameField(account, ACCOUNT, together, referrer.account, target.account)
       );
     });
-    if (found === undefined || others.length > 0) return undefined;
-    const { element, evidence, template, logicalId } = found;
-    return { element, evidence, template, logicalId };
+    return others.length > 0 ? undefined : found;
   };
 }

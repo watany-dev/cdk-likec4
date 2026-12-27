@@ -7,6 +7,7 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
@@ -647,6 +648,32 @@ describe("cdk-likec4 with a config file", () => {
     const model = readFileSync(join(dir, "architecture", "generated", "model.c4"), "utf8");
     expect(model).toContain("    assets = bucket 'Assets' {");
     expect(model).not.toContain("Default");
+  });
+
+  it("runs the config file as an ES module through a symbolic link to it or to its directory", async () => {
+    writeConfig("app/package.json", '{ "type": "commonjs" }\n');
+    writeConfig("app/titles.ts", 'export const title: Record<string, string> = { "s.b": "B" };\n');
+    writeConfig(
+      "app/cdk-likec4.config.ts",
+      'import { title } from "./titles.ts";\nexport default { title };\n',
+    );
+    writeConfig("app/broken.config.ts", 'import "./nowhere.ts";\n');
+    symlinkSync(join(dir, "app"), join(dir, "link"));
+    const title = new Map([["s.b", "B"]]);
+    expect((await loadConfig(join(dir, "link"), undefined)).title).toEqual(title);
+    await expect(loadConfig(join(dir, "link"), "broken.config.ts")).rejects.toThrow(
+      /^Cannot load broken\.config\.ts: Cannot find module '\.\/nowhere\.ts' imported from broken\.config\.ts\n/,
+    );
+    writeConfig("shared/package.json", '{ "type": "commonjs" }\n');
+    writeConfig("shared/base.config.ts", 'export default { title: { "s.b": "B" } };\n');
+    mkdirSync(join(dir, "other"));
+    symlinkSync(join(dir, "shared/base.config.ts"), join(dir, "other/cdk-likec4.config.ts"));
+    writeConfig("shared/broken.config.ts", 'import "./nowhere.ts";\n');
+    symlinkSync(join(dir, "shared/broken.config.ts"), join(dir, "other/linked.config.ts"));
+    await expect(loadConfig(join(dir, "other"), "linked.config.ts")).rejects.toThrow(
+      /^Cannot load linked\.config\.ts: Cannot find module '\.\/nowhere\.ts' imported from linked\.config\.ts\n/,
+    );
+    expect((await loadConfig(join(dir, "other"), undefined)).title).toEqual(title);
   });
 
   it("gives the same output as no config when the file is empty of settings", async () => {

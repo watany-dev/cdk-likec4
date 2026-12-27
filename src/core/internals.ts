@@ -1,5 +1,6 @@
 import type { CfnResource, StackTemplate, TreeNode } from "./assembly.js";
-import { isCustomResource, namedResources } from "./custom-resources.js";
+import { resourceLookup } from "./cross-stack.js";
+import { isCustomResource } from "./custom-resources.js";
 import type { Element, Folded } from "./fold.js";
 import { constructPath } from "./ir.js";
 import type { ConstructPath, Edge } from "./ir.js";
@@ -87,7 +88,7 @@ export function internals(folded: Folded, templates: readonly InternalsTemplate[
     holderOf.get(key(file, logicalId)) ??
     folded.absorbedBy.get(must(pathOf.get(key(file, logicalId))));
   const full = (path: string) => constructPath(`${folded.stackPath}/${path}`);
-  const named = namedResources(templates, true);
+  const named = resourceLookup(templates);
   const relations = new Map<
     string,
     { readonly from: string; readonly to: string; readonly evidence: Set<string> }
@@ -95,7 +96,10 @@ export function internals(folded: Folded, templates: readonly InternalsTemplate[
   for (const { file, template } of templates)
     for (const resource of template.resources) {
       const from = elementOf(file, resource.logicalId);
-      for (const [targetFile, target] of named(file, resource.properties.ServiceToken)) {
+      for (const { file: targetFile, resource: target } of named(
+        file,
+        resource.properties.ServiceToken,
+      )) {
         const to = elementOf(targetFile, target.logicalId);
         // `generate` drops a relation into its own element.
         if (from === undefined || to === undefined) continue;

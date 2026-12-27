@@ -188,7 +188,7 @@ describe("CDK internals", () => {
           Notify: custom("Custom::Notify", "Bucket/Notify/Resource", getAtt("UserFn")),
           // A ServiceToken into its own element, or to nothing drawn.
           Self: custom("Custom::Self", `${LOG_RETENTION}/Self/Default`, getAtt("LrFn")),
-          // A role that no element absorbs, and an attribute named by a parameter.
+          // A role that no element absorbs.
           Loose: { type: "AWS::IAM::Role", path: "Loose/Resource" },
           Stray: custom("Custom::Stray", "Stray/Default", getAtt("Loose")),
           ByParameter: custom("Custom::ByParameter", "ByParameter/Default", {
@@ -205,6 +205,7 @@ describe("CDK internals", () => {
       ),
     );
     expect(result.serviceTokens).toEqual([
+      `byParameter -[invoke]-> logRetention${HEX} | high | ByParameter: Custom::ByParameter`,
       "deploy -[invoke]-> customCDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C | high | Deploy: Custom::CDKBucketDeployment",
       "docs -[invoke]-> customCDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C | high | Docs: Custom::CDKBucketDeployment",
       `fn -[invoke]-> logRetention${HEX} | high | Retention: Custom::LogRetention`,
@@ -271,9 +272,6 @@ describe("CDK internals", () => {
                 }),
               ]),
             ),
-            NotAStack: custom("Custom::Thing", "NotAStack/Default", {
-              "Fn::GetAtt": ["Bucket", "Outputs.Second"],
-            }),
           },
           nested: {
             Tools: {
