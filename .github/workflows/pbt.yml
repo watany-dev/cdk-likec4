@@ -1,0 +1,36 @@
+name: pbt
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "29 3 * * 3"
+permissions: {}
+concurrency:
+  group: pbt-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  random-seed:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      AWS_EC2_METADATA_DISABLED: "true"
+      FC_RUNS: "1000"
+      # run_id は実行ごとに変わり、re-run では変わらないので、失敗を同じ seed で再現できる
+      FC_SEED: ${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Prepare temporary storage
+        run: |
+          echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
+          echo "npm_config_cache=$RUNNER_TEMP/npm-cache" >> "$GITHUB_ENV"
+      - run: npm ci
+      - name: Show the command to reproduce
+        run: echo "\`FC_RUNS=$FC_RUNS FC_SEED=$FC_SEED npm run test:pbt\`" | tee -a "$GITHUB_STEP_SUMMARY"
+      - run: npm run test:pbt

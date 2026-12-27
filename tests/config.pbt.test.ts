@@ -200,6 +200,7 @@ const renameArb = (input: GenerateInput) => {
 
 describe("config invariants", () => {
   it("INV-41: with rename, explain lists each module's elements in the order of model.c4 and points an old id to its new one", async () => {
+    const numRuns = Math.ceil(((fc.readConfigureGlobal().numRuns ?? 100) * 3) / 10);
     const inputs = fixtures();
     const arb = fc
       .constantFrom(...FIXTURE_NAMES)
@@ -219,7 +220,7 @@ describe("config invariants", () => {
               `${JSON.stringify(defaultId)} is no id in model.c4: the config renames it to `,
             );
       }),
-      { numRuns: 30 },
+      { numRuns },
     );
   });
 
