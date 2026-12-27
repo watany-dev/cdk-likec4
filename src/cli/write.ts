@@ -5,7 +5,7 @@ import { asError, InputError } from "../core/index.js";
 export function writeModel(out: string, model: string, shown = out): void {
   try {
     mkdirSync(out, { recursive: true });
-    writeFileSync(join(out, "model.c4"), model, "utf8");
+    writeFileSync(join(out, "model.c4"), model);
   } catch (error) {
     const { code }: NodeJS.ErrnoException = asError(error);
     throw new InputError(

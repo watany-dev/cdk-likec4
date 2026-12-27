@@ -22,6 +22,34 @@ export function asEsModule(config: string, dir: string): LoadHookSync {
     nextLoad(url, own(url) ? { ...context, format: "module-typescript" } : context);
 }
 
+/**
+ * The message with the config file at `config` named as `shown`, and the files under `cwd` relative
+ * to it, in every form Node.js writes a path: a URL, its pathname, and the path with either separator.
+ */
+export function shortenPaths(
+  message: string,
+  config: string,
+  cwd: string,
+  shown: string,
+  separator: string = sep,
+): string {
+  const windows = separator === "\\";
+  const url = pathToFileURL(config, { windows });
+  const dir = pathToFileURL(cwd, { windows });
+  const slashed = (text: string) => text.replaceAll(separator, "/");
+  const names: readonly (readonly [name: string, short: string])[] = [
+    [url.href, shown],
+    [url.pathname, shown],
+    [config, shown],
+    [slashed(config), shown],
+    [`${dir.href}/`, ""],
+    [`${dir.pathname}/`, ""],
+    [`${cwd}${separator}`, ""],
+    [`${slashed(cwd)}/`, ""],
+  ];
+  return names.reduce((text, [name, short]) => text.replaceAll(name, () => short), message);
+}
+
 export async function loadConfig(cwd: string, file: string | undefined): Promise<Config> {
   const shown = file ?? CONFIG_FILE;
   const path = resolve(cwd, shown);
@@ -36,20 +64,7 @@ export async function loadConfig(cwd: string, file: string | undefined): Promise
   const realPath = realpathSync(path);
   const url = pathToFileURL(realPath);
   const realCwd = realpathSync(cwd);
-  const dir = pathToFileURL(realCwd);
-  const slashed = (text: string) => text.replaceAll(sep, "/");
-  /** How an error names the config file and the working directory, and what the message shows. */
-  const names: readonly (readonly [name: string, short: string])[] = [
-    [url.href, shown],
-    [url.pathname, shown],
-    [realPath, shown],
-    [slashed(realPath), shown],
-    [`${dir.href}/`, ""],
-    [`${dir.pathname}/`, ""],
-    [`${realCwd}${sep}`, ""],
-    [`${slashed(realCwd)}/`, ""],
-  ];
-  const hooks = registerHooks({ load: asEsModule(url.href, `${dir.href}/`) });
+  const hooks = registerHooks({ load: asEsModule(url.href, `${pathToFileURL(realCwd).href}/`) });
   let module: { readonly default?: unknown };
   try {
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- an ES module namespace is an object, and default is unknown
@@ -57,7 +72,7 @@ export async function loadConfig(cwd: string, file: string | undefined): Promise
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     throw new InputError(
-      `Cannot load ${shown}: ${names.reduce((text, [name, short]) => text.replaceAll(name, () => short), message)}`,
+      `Cannot load ${shown}: ${shortenPaths(message, realPath, realCwd, shown)}`,
       "Fix the config file so that Node.js runs it; Node.js strips the TypeScript types of the " +
         "config file and of the .ts files it imports from the working directory, and runs them as " +
         "ES modules.",
