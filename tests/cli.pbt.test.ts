@@ -10,7 +10,7 @@ import {
 import { assembly, fixCommand, logicalPart, slashed } from "./helpers.js";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { afterAll, describe, expect, inject, it } from "vite-plus/test";
 import { FIXTURE_NAMES } from "../fixtures/fixtures.js";
 import { main } from "../src/cli/main.js";
@@ -83,7 +83,7 @@ describe("check command invariants", () => {
 
   it("INV-11: check exits 1 after any edit to model.c4, names the first changed line, and never writes", async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.constantFrom(...FIXTURE_NAMES).chain((name) => {
           const golden = readFileSync(join("fixtures", name, "expected", "model.c4"), "utf8");
           return fc.tuple(fc.constant(name), edit(golden));
@@ -109,7 +109,7 @@ describe("check command invariants", () => {
     const assemblies = inject("assemblies");
     const numRuns = Math.ceil((fc.readConfigureGlobal().numRuns ?? 100) / LIKEC4_RUNS_DIVISOR);
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.constantFrom(...FIXTURE_NAMES).chain((name) => {
           const ids = elementIds(
             readFileSync(join("fixtures", name, "expected", "model.c4"), "utf8"),
@@ -152,7 +152,7 @@ describe("check command invariants", () => {
     expect(await main(["gen", ...args], quiet)).toBe(0);
     const numRuns = Math.ceil((fc.readConfigureGlobal().numRuns ?? 100) / LIKEC4_RUNS_DIVISOR);
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.uniqueArray(fc.oneof(fc.stringMatching(/^[0-9]{12}$/), fc.stringMatching(/^[0-9]$/)), {
           minLength: 2,
           maxLength: 4,
@@ -187,7 +187,7 @@ describe("check command invariants", () => {
       .map((segments) => segments.join("/"))
       .filter((path) => !path.startsWith("/"));
     await fc.assert(
-      fc.asyncProperty(name, out, async (assemblyDir, outDir) => {
+      fc.property(name, out, async (assemblyDir, outDir) => {
         const cwd = mkdtempSync(join(dir, "fix-"));
         mkdirSync(join(cwd, assemblyDir));
         for (const [file, json] of Object.entries(files))

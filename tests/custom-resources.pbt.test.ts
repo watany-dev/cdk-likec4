@@ -1,4 +1,4 @@
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 import { generate } from "./output-contract.js";
 import type { Json } from "../src/core/ir.js";
@@ -29,13 +29,13 @@ const REFERRERS: readonly (readonly [type: string, draws: boolean])[] = [
 const UNDER_THE_CUSTOM_RESOURCE = "C/Child#/Resource";
 
 describe("custom resources named by Ref", () => {
-  it("INV-39: a custom resource is an element exactly when a resource of a type that is not auxiliary names it with Ref", () => {
+  it("INV-39: a custom resource is an element exactly when a resource of a type that is not auxiliary names it with Ref", async () => {
     const referrerArb = fc.record({
       write: fc.constantFrom(...WRITES),
       referrer: fc.constantFrom(...REFERRERS),
       at: fc.constantFrom("R#/Resource", UNDER_THE_CUSTOM_RESOURCE, "Other#/Default"),
     });
-    fc.assert(
+    await fc.assert(
       fc.property(
         fc.constantFrom("Custom::Thing", "AWS::CloudFormation::CustomResource"),
         fc.array(referrerArb, { maxLength: 3 }),

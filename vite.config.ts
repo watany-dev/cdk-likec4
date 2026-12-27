@@ -70,6 +70,8 @@ export default defineConfig({
       "typescript/ban-ts-comment": "error",
       eqeqeq: "error",
       "typescript/switch-exhaustiveness-check": "error",
+      // fast-check 5 の fc.assert は常に Promise を返す。await を忘れると失敗しても緑になるので lint で止める。
+      "typescript/no-floating-promises": "error",
       "typescript/no-misused-promises": "error",
       "typescript/only-throw-error": "error",
       "import/no-cycle": "error",

@@ -1,4 +1,4 @@
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 import { generate } from "./output-contract.js";
 import type { Json } from "../src/core/ir.js";
@@ -71,8 +71,8 @@ const relations = (text: string) =>
   }));
 
 describe("deploy relations", () => {
-  it("INV-34: a CodePipeline's CloudFormation deploy actions give one pipeline → stack relation per logical stack whose template their TemplatePath names, and nothing else changes", () => {
-    fc.assert(
+  it("INV-34: a CodePipeline's CloudFormation deploy actions give one pipeline → stack relation per logical stack whose template their TemplatePath names, and nothing else changes", async () => {
+    await fc.assert(
       fc.property(
         fc.dictionary(fc.constantFrom(...STAGES), fc.subarray(STACKS, { minLength: 1 }), {
           minKeys: 1,
@@ -233,8 +233,8 @@ const pipelineRelations = (text: string) =>
   ]);
 
 describe("pipeline action relations", () => {
-  it("INV-37: a CodePipeline's ECS, S3, CodeDeploy, CodeDeployToECS and CodeBuild actions give one pipeline → target relation per target their configuration names, and nothing else changes", () => {
-    fc.assert(
+  it("INV-37: a CodePipeline's ECS, S3, CodeDeploy, CodeDeployToECS and CodeBuild actions give one pipeline → target relation per target their configuration names, and nothing else changes", async () => {
+    await fc.assert(
       fc.property(
         fc.array(fc.tuple(fc.nat(ACTION_POOL.length - 1), fc.nat(2)), { maxLength: 8 }),
         (picks) => {
@@ -296,11 +296,11 @@ describe("pipeline action relations", () => {
     );
   });
 
-  it("INV-38: IAM grants on the S3 bucket and KMS key of a pipeline's artifact store inside the pipeline's element give no relation and no warning", () => {
+  it("INV-38: IAM grants on the S3 bucket and KMS key of a pipeline's artifact store inside the pipeline's element give no relation and no warning", async () => {
     const STORE = ["Bucket", "Key"];
     const OTHERS = ["Own", "Gone"];
     const arn = (id: string): Json => ({ "Fn::GetAtt": [id, "Arn"] });
-    fc.assert(
+    await fc.assert(
       fc.property(
         fc.array(fc.subarray([...STORE, ...OTHERS], { minLength: 1 }), {
           minLength: 1,

@@ -70,7 +70,7 @@ Negative control caught as INV-10: Default is not a primary child id. Counterexa
 4. 仕様が変わった（意図した変更）なら、仕様・`docs/invariants.md` の INV 本文・`tests/fold-contract.ts`・`MUTANTS`・下の記録を同じ変更で直す。
    条件を変えるなら INV 番号を再利用・付け直しせず、新しい番号を足して `npm run trace` を通す。
 
-規則2（コンテナ要素）や規則4（`maxDepth`）を入れると「要素は入れ子にならない」は意図して崩れる。そのときは契約を書き換え、新しい変種で失敗することを先に見る。
+「要素は入れ子にならない」は仕様で決めた性質（`docs/spec.md` 5章の規則2・4の欠番）。反例が出ても契約を緩めない。
 fold を直さない作業（レビューや別機能）で反例が出たら、性質やモデルを緩めて通さず、反例をそのまま報告する。
 
 ## 範囲と上限

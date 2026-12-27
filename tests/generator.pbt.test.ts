@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { BUILD_THE_ARN } from "../src/core/infer-iam.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { LikeC4 } from "likec4";
 import { describe, expect, inject, it } from "vite-plus/test";
 import { FIXTURE_NAMES } from "../fixtures/fixtures.js";
@@ -69,7 +69,7 @@ function shuffleKeys(value: Json, seed: number): Json {
 }
 
 describe("generator invariants", () => {
-  it("INV-6: same bytes across runs and under shuffled JSON key and resource order", () => {
+  it("INV-6: same bytes across runs and under shuffled JSON key and resource order", async () => {
     const assemblies = inject("assemblies");
     const inputs = FIXTURE_NAMES.map((name) => ({
       name,
@@ -85,7 +85,7 @@ describe("generator invariants", () => {
       expect(first).not.toContain(tmpdir());
       expect(first).not.toContain(process.cwd());
     }
-    fc.assert(
+    await fc.assert(
       fc.property(fc.constantFrom(...inputs), fc.integer(), ({ input, golden }, seed) => {
         const shuffled: GenerateInput = {
           files: shuffleKeys(input.files, seed) as GenerateInput["files"],
@@ -95,7 +95,7 @@ describe("generator invariants", () => {
     );
   });
 
-  it("INV-6: an account ID in a construct id is masked everywhere, also where CDK appends the logical id hash", () => {
+  it("INV-6: an account ID in a construct id is masked everywhere, also where CDK appends the logical id hash", async () => {
     const assemblies = inject("assemblies");
     const texts = new Map(
       FIXTURE_NAMES.map((name) => [
@@ -117,7 +117,7 @@ describe("generator invariants", () => {
         fc.tuple(fc.constant(name), fc.constantFrom(...idsOf(texts.get(name) as string))),
       );
     const account = fc.stringMatching(/^[1-9][0-9]{11}$/);
-    fc.assert(
+    await fc.assert(
       fc.property(input, account, ([name, id], digits) => {
         const text = texts.get(name) as string;
         // CDK keeps the construct id in every logical id below it, followed by an 8-digit hex hash.
@@ -137,13 +137,13 @@ describe("generator invariants", () => {
     );
   });
 
-  it("INV-6: maskAccountIds hides every run of 12 digits and changes nothing but digits", () => {
+  it("INV-6: maskAccountIds hides every run of 12 digits and changes nothing but digits", async () => {
     const unit = fc.oneof(
       { weight: 6, arbitrary: fc.constantFrom("0", "1", "9") },
       { weight: 1, arbitrary: fc.constantFrom("a", "Z", "-", " ", "*", "/") },
     );
     const text = fc.string({ unit, maxLength: 40, size: "max" });
-    fc.assert(
+    await fc.assert(
       fc.property(text, (raw) => {
         const shown = maskAccountIds(raw);
         expect(shown).not.toMatch(/[0-9]{12}/);
@@ -158,7 +158,7 @@ describe("generator invariants", () => {
     );
   });
 
-  it("INV-6: an account ID next to other digits, or split by separators or construct ids, never reaches the output as 12 digits", () => {
+  it("INV-6: an account ID next to other digits, or split by separators or construct ids, never reaches the output as 12 digits", async () => {
     const id = fc
       .tuple(
         fc.constantFrom("Acct", "S3", "Ec2", "Svc0"),
@@ -179,7 +179,7 @@ describe("generator invariants", () => {
       }));
     const ids = (model: string) =>
       [...model.matchAll(/^ *(\w+) = (?:module|queue) /gm)].map(([, i]) => i);
-    fc.assert(
+    await fc.assert(
       fc.property(id, fc.boolean(), fc.boolean(), ({ name, without }, asStack, nestUnder) => {
         const run = (each: string) => {
           const path = nestUnder ? `Group/${each}/Resource` : `${each}/Resource`;
@@ -230,35 +230,35 @@ describe("generator invariants", () => {
       (violation) => violation.inv === inv,
     );
 
-  it("INV-7: every non-auxiliary resource is absorbed into exactly one element", () => {
-    fc.assert(
+  it("INV-7: every non-auxiliary resource is absorbed into exactly one element", async () => {
+    await fc.assert(
       fc.property(resourcesArb, providersArb, (list, providers) => {
         expect(violations(list, "INV-7", providers)).toEqual([]);
       }),
     );
   });
 
-  it("INV-10: rule-1 constructs are never split, and every element is a rule-1 construct, a Provider or a non-auxiliary resource", () => {
-    fc.assert(
+  it("INV-10: rule-1 constructs are never split, and every element is a rule-1 construct, a Provider or a non-auxiliary resource", async () => {
+    await fc.assert(
       fc.property(resourcesArb, providersArb, (list, providers) => {
         expect(violations(list, "INV-10", providers)).toEqual([]);
       }),
     );
   });
 
-  it("INV-26: a custom_resources.Provider with a non-auxiliary resource below it is never split", () => {
-    fc.assert(
+  it("INV-26: a custom_resources.Provider with a non-auxiliary resource below it is never split", async () => {
+    await fc.assert(
       fc.property(resourcesArb, providersArb, (list, providers) => {
         expect(violations(list, "INV-26", providers)).toEqual([]);
       }),
     );
   });
 
-  it("INV-54: the Assets of CDK Pipelines with a non-auxiliary resource below it are never split", () => {
+  it("INV-54: the Assets of CDK Pipelines with a non-auxiliary resource below it are never split", async () => {
     const below = fc.constantFrom("A", "Assets", "Resource", "Default");
     const pathArb = (max: number) =>
       fc.array(below, { minLength: 1, maxLength: max }).map((s) => s.join("/"));
-    fc.assert(
+    await fc.assert(
       fc.property(
         fc.uniqueArray(fc.record({ path: pathArb(4), type }), {
           selector: (resource) => resource.path,
@@ -273,8 +273,8 @@ describe("generator invariants", () => {
     );
   });
 
-  it("INV-17: an element's icon comes from the resource that decides its kind, and model.c4 writes exactly that icon", () => {
-    fc.assert(
+  it("INV-17: an element's icon comes from the resource that decides its kind, and model.c4 writes exactly that icon", async () => {
+    await fc.assert(
       fc.property(resourcesArb, providersArb, (list, providers) => {
         const folded = foldPlaced(list, undefined, providers);
         const text = emitText([folded], []);
@@ -304,8 +304,8 @@ describe("generator invariants", () => {
   const word = fc.stringMatching(/^[a-z][a-z0-9]{0,5}$/);
   const capital = (w: string) => w.charAt(0).toUpperCase() + w.slice(1);
 
-  it("INV-8: ids that collide after normalization are an error, never numbered", () => {
-    fc.assert(
+  it("INV-8: ids that collide after normalization are an error, never numbered", async () => {
+    await fc.assert(
       fc.property(
         fc.array(word, { minLength: 1, maxLength: 4 }),
         fc.constantFrom("/", "-", ".", " ", "/-"),
@@ -370,8 +370,8 @@ describe("generator invariants", () => {
     form: fc.constantFrom("getatt", "ref", "join", "sub", "star"),
   });
 
-  it("INV-9: every edge has evidence and confidence and points principal → target", () => {
-    fc.assert(
+  it("INV-9: every edge has evidence and confidence and points principal → target", async () => {
+    await fc.assert(
       fc.property(fc.array(grantArb, { maxLength: 8 }), (grants) => {
         const resources: Record<string, TestResource> = {};
         targetTypes.forEach((t, i) => (resources[`T${i}`] = { type: t, path: `T${i}/Resource` }));
@@ -465,8 +465,8 @@ describe("generator invariants", () => {
     to: endArb,
   });
 
-  it("INV-13: event sources point emitter → receiver with trigger, high confidence and evidence", () => {
-    fc.assert(
+  it("INV-13: event sources point emitter → receiver with trigger, high confidence and evidence", async () => {
+    await fc.assert(
       fc.property(fc.array(sourceArb, { maxLength: 6 }), (sources) => {
         const resources: Record<string, TestResource> = {};
         for (const id of ELEMENTS)
@@ -562,8 +562,8 @@ describe("generator invariants", () => {
     account: fc.constantFrom(undefined, "123456789012"),
   });
 
-  it("INV-55: a rule on the default bus of the stack's own account and region whose EventPattern.source names GuardDuty or Security Hub starts at the stack's one element of that service's type, with trigger, medium confidence, evidence and no warning", () => {
-    fc.assert(
+  it("INV-55: a rule on the default bus of the stack's own account and region whose EventPattern.source names GuardDuty or Security Hub starts at the stack's one element of that service's type, with trigger, medium confidence, evidence and no warning", async () => {
+    await fc.assert(
       fc.property(
         fc.array(emitterArb, { maxLength: 3 }),
         fc.array(patternRuleArb, { minLength: 1, maxLength: 3 }),
@@ -662,8 +662,8 @@ describe("generator invariants", () => {
     );
   });
 
-  it("INV-13, INV-14: no two generated relationships share a direction between the same elements", () => {
-    fc.assert(
+  it("INV-13, INV-14: no two generated relationships share a direction between the same elements", async () => {
+    await fc.assert(
       fc.property(
         fc.array(fc.tuple(fc.nat(6), fc.nat(6)), { maxLength: 4 }),
         fc.array(grantArb, { maxLength: 4 }),
@@ -749,8 +749,8 @@ describe("generator invariants", () => {
     ),
   });
 
-  it("INV-13: a receiver's grants that only its event source mapping's poller uses become evidence of the trigger, never a relation back to the source", () => {
-    fc.assert(
+  it("INV-13: a receiver's grants that only its event source mapping's poller uses become evidence of the trigger, never a relation back to the source", async () => {
+    await fc.assert(
       fc.property(
         fc.constantFrom(...(Object.keys(pollSourceTypes) as (keyof typeof pollSourceTypes)[])),
         fc.array(receiverArb, { minLength: 1, maxLength: 3 }),
@@ -833,8 +833,8 @@ describe("generator invariants", () => {
     to: endArb,
   });
 
-  it("INV-14: integrations point the routing side → its target with route, high confidence and evidence", () => {
-    fc.assert(
+  it("INV-14: integrations point the routing side → its target with route, high confidence and evidence", async () => {
+    await fc.assert(
       fc.property(fc.array(integrationArb, { maxLength: 6 }), (integrations) => {
         const resources: Record<string, TestResource> = {};
         for (const id of ELEMENTS)
@@ -1008,8 +1008,8 @@ describe("generator invariants", () => {
     held: fc.subarray([0, 1, 2], { minLength: 1 }),
   });
 
-  it("INV-20: listed property references point the owner of the relation → the other end with the table's kind, high confidence and evidence; canary environment variables with medium; unlisted ones make nothing; one outside the stack warns once for each property that holds it, by that property's name", () => {
-    fc.assert(
+  it("INV-20: listed property references point the owner of the relation → the other end with the table's kind, high confidence and evidence; canary environment variables with medium; unlisted ones make nothing; one outside the stack warns once for each property that holds it, by that property's name", async () => {
+    await fc.assert(
       fc.property(fc.array(referrerArb, { maxLength: 6 }), (referrers) => {
         const resources: Record<string, TestResource> = {};
         for (const id of REF_TARGETS)
@@ -1072,8 +1072,8 @@ describe("generator invariants", () => {
   });
   const alarmArb = fc.record({ metric: metricArb, math: fc.boolean() });
 
-  it("INV-30: a metric filter starts at the one trail that writes its log group and publishes to every alarm on a literal metric it puts; nothing else, and no warnings", () => {
-    fc.assert(
+  it("INV-30: a metric filter starts at the one trail that writes its log group and publishes to every alarm on a literal metric it puts; nothing else, and no warnings", async () => {
+    await fc.assert(
       fc.property(
         fc.array(filterArb, { maxLength: 4 }),
         fc.array(alarmArb, { maxLength: 4 }),
@@ -1184,9 +1184,9 @@ describe("generator invariants", () => {
     );
   });
 
-  it("INV-53: a pull through cache rule writes to each repository that only its literal namespace holds; nothing else, and no warnings", () => {
+  it("INV-53: a pull through cache rule writes to each repository that only its literal namespace holds; nothing else, and no warnings", async () => {
     const intrinsic: Json = { "Fn::Join": ["", ["a/", "x"]] };
-    fc.assert(
+    await fc.assert(
       fc.property(
         fc.array(fc.constantFrom("a", "a/", "a/b", "ab", "ROOT", undefined), { maxLength: 3 }),
         fc.array(fc.constantFrom("a/x", "a/b/x", "a/b", "a", "ab/x", "b/x", undefined), {
@@ -1250,9 +1250,9 @@ describe("generator invariants", () => {
    * INV-16 with `Outputs` exports and `Fn::ImportValue`; INV-23 with the same specs written as
    * `crossRegionReferences` writer exports and reader attributes, named by SSM parameter path.
    */
-  function checkImports(crossRegion: boolean) {
+  async function checkImports(crossRegion: boolean) {
     const nameOf = (name: string) => (crossRegion ? `/cdk/exports/Edge/${name}` : name);
-    fc.assert(
+    await fc.assert(
       fc.property(
         fc.uniqueArray(fc.constantFrom(...STACK_NAMES), { minLength: 2, maxLength: 3 }),
         fc.array(exportArb, { maxLength: 5 }),
@@ -1398,12 +1398,12 @@ describe("generator invariants", () => {
     );
   }
 
-  it("INV-16: one module per stack holding only its own elements; an import resolves only to the one element exactly one export names", () => {
-    checkImports(false);
+  it("INV-16: one module per stack holding only its own elements; an import resolves only to the one element exactly one export names", async () => {
+    await checkImports(false);
   });
 
-  it("INV-23: a cross-region reader attribute resolves, as an import, only to the one element exactly one writer export of its SSM path names", () => {
-    checkImports(true);
+  it("INV-23: a cross-region reader attribute resolves, as an import, only to the one element exactly one writer export of its SSM path names", async () => {
+    await checkImports(true);
   });
 
   it("INV-9: every relationship in the fixture goldens carries via, confidence and evidence", async () => {
@@ -1437,7 +1437,7 @@ describe("generator invariants", () => {
     }
   });
 
-  it("INV-18: handlers CDK adds directly under a stack, policies attached only to their roles, layers only they load, and a user's references to them change neither warnings nor model.c4 apart from its internals", () => {
+  it("INV-18: handlers CDK adds directly under a stack, policies attached only to their roles, layers only they load, and a user's references to them change neither warnings nor model.c4 apart from its internals", async () => {
     const hex = fc.stringMatching(/^[0-9a-f]{32}$/);
     const internalId = fc.oneof(
       fc
@@ -1515,7 +1515,7 @@ describe("generator invariants", () => {
           return [];
         }),
       );
-    fc.assert(
+    await fc.assert(
       fc.property(
         fc.uniqueArray(handlerArb, { selector: (handler) => handler.id, maxLength: 4 }),
         fc.option(target, { nil: undefined }),
@@ -1722,8 +1722,8 @@ describe("generator invariants", () => {
       );
     }
 
-    it("INV-42: one internal element per construct CDK adds for itself and per outermost free construct of the custom resources no element absorbs, and a ServiceToken relation only with an internal end", () => {
-      fc.assert(
+    it("INV-42: one internal element per construct CDK adds for itself and per outermost free construct of the custom resources no element absorbs, and a ServiceToken relation only with an internal end", async () => {
+      await fc.assert(
         fc.property(casesArb, fc.integer(), (cases, seed) => {
           const { resources, internals, relations: expected } = stackOf(cases);
           const input = assembly(resources, "S", HANDLER_FQNS);
@@ -1759,76 +1759,72 @@ describe("generator invariants", () => {
     it("INV-42: the internals view draws the internal elements framed by their stack and their ServiceToken relations, and every other view draws what it draws without them", async () => {
       const numRuns = Math.ceil((fc.readConfigureGlobal().numRuns ?? 100) / 10);
       await fc.assert(
-        fc.asyncProperty(
-          casesArb,
-          fc.option(casesArb, { nil: undefined }),
-          async (first, second) => {
-            const stacks = [["S", first] as const, ...(second ? [["T", second] as const] : [])];
-            const { model: text } = generate(
-              multiStackAssembly(
-                Object.fromEntries(
-                  stacks.map(([name, cases]) => [
-                    name,
-                    { resources: stackOf(cases).resources, fqns: HANDLER_FQNS },
-                  ]),
-                ),
+        fc.property(casesArb, fc.option(casesArb, { nil: undefined }), async (first, second) => {
+          const stacks = [["S", first] as const, ...(second ? [["T", second] as const] : [])];
+          const { model: text } = generate(
+            multiStackAssembly(
+              Object.fromEntries(
+                stacks.map(([name, cases]) => [
+                  name,
+                  { resources: stackOf(cases).resources, fqns: HANDLER_FQNS },
+                ]),
               ),
-            );
-            const internal = new Map<string, string>(
-              stacks.flatMap(([name]) =>
-                [...elementsOf(text, name)]
-                  .filter(([, { kind }]) => kind === "internal")
-                  .map(([id]) => [`${toId(name)}.${id}`, name] as const),
-              ),
-            );
-            const likec4 = await LikeC4.fromSource(text);
-            const plain = await LikeC4.fromSource(withoutInternals(text));
-            try {
-              expect(likec4.getErrors()).toEqual([]);
-              const model = await likec4.computedModel();
-              // In the order LikeC4 lays them out, which a relation the view excludes can change.
-              const drawing = (view: NonNullable<ReturnType<typeof model.findView>>) => ({
-                nodes: [...view.nodes()].map((node) => `${node.id} in ${node.parent?.id ?? ""}`),
-                edges: [...view.edges()].map((edge) => `${edge.source.id}->${edge.target.id}`),
-              });
-              const before = [...(await plain.computedModel()).views()];
-              expect(
-                [...model.views()].map(({ id }) => id).filter((id) => id !== "internals"),
-              ).toEqual(before.map(({ id }) => id));
-              for (const view of before)
-                expect(drawing(model.findView(view.id) as typeof view)).toEqual(drawing(view));
-              const tokens = [...model.relationships()]
-                .filter((relation) => relation.getMetadata().via === "service-token")
-                .map((relation) => [relation.source.id, relation.target.id] as const);
-              const drawn = (view: NonNullable<ReturnType<typeof model.findView>>) =>
-                [...view.edges()]
-                  .flatMap((edge) => [...edge.relationships()])
-                  .map((relation) => `${relation.source.id}->${relation.target.id}`)
-                  .sort();
-              const tokenText = tokens.map(([from, to]) => `${from}->${to}`).sort();
-              for (const view of model.views()) {
-                if (view.id === "internals") continue;
-                for (const node of view.nodes()) expect(internal.has(node.id)).toBe(false);
-                for (const relation of drawn(view)) expect(tokenText).not.toContain(relation);
-              }
-              const view = model.findView("internals");
-              expect(view !== null).toBe(internal.size > 0);
-              if (view === null) return;
-              const elements = [...view.nodes()].filter((node) => !node.isGroup());
-              expect(elements.map((node) => node.id).sort()).toEqual(
-                [...new Set([...internal.keys(), ...tokens.flat()])].sort(),
-              );
-              for (const node of elements)
-                expect(node.parent?.isGroup() === true ? node.parent.title : undefined).toBe(
-                  stacks.find(([name]) => node.id.startsWith(`${toId(name)}.`))?.[0],
-                );
-              expect(drawn(view)).toEqual(tokenText);
-            } finally {
-              await likec4.dispose();
-              await plain.dispose();
+            ),
+          );
+          const internal = new Map<string, string>(
+            stacks.flatMap(([name]) =>
+              [...elementsOf(text, name)]
+                .filter(([, { kind }]) => kind === "internal")
+                .map(([id]) => [`${toId(name)}.${id}`, name] as const),
+            ),
+          );
+          const likec4 = await LikeC4.fromSource(text);
+          const plain = await LikeC4.fromSource(withoutInternals(text));
+          try {
+            expect(likec4.getErrors()).toEqual([]);
+            const model = await likec4.computedModel();
+            // In the order LikeC4 lays them out, which a relation the view excludes can change.
+            const drawing = (view: NonNullable<ReturnType<typeof model.findView>>) => ({
+              nodes: [...view.nodes()].map((node) => `${node.id} in ${node.parent?.id ?? ""}`),
+              edges: [...view.edges()].map((edge) => `${edge.source.id}->${edge.target.id}`),
+            });
+            const before = [...(await plain.computedModel()).views()];
+            expect(
+              [...model.views()].map(({ id }) => id).filter((id) => id !== "internals"),
+            ).toEqual(before.map(({ id }) => id));
+            for (const view of before)
+              expect(drawing(model.findView(view.id) as typeof view)).toEqual(drawing(view));
+            const tokens = [...model.relationships()]
+              .filter((relation) => relation.getMetadata().via === "service-token")
+              .map((relation) => [relation.source.id, relation.target.id] as const);
+            const drawn = (view: NonNullable<ReturnType<typeof model.findView>>) =>
+              [...view.edges()]
+                .flatMap((edge) => [...edge.relationships()])
+                .map((relation) => `${relation.source.id}->${relation.target.id}`)
+                .sort();
+            const tokenText = tokens.map(([from, to]) => `${from}->${to}`).sort();
+            for (const view of model.views()) {
+              if (view.id === "internals") continue;
+              for (const node of view.nodes()) expect(internal.has(node.id)).toBe(false);
+              for (const relation of drawn(view)) expect(tokenText).not.toContain(relation);
             }
-          },
-        ),
+            const view = model.findView("internals");
+            expect(view !== null).toBe(internal.size > 0);
+            if (view === null) return;
+            const elements = [...view.nodes()].filter((node) => !node.isGroup());
+            expect(elements.map((node) => node.id).sort()).toEqual(
+              [...new Set([...internal.keys(), ...tokens.flat()])].sort(),
+            );
+            for (const node of elements)
+              expect(node.parent?.isGroup() === true ? node.parent.title : undefined).toBe(
+                stacks.find(([name]) => node.id.startsWith(`${toId(name)}.`))?.[0],
+              );
+            expect(drawn(view)).toEqual(tokenText);
+          } finally {
+            await likec4.dispose();
+            await plain.dispose();
+          }
+        }),
         { numRuns },
       );
     });
@@ -1866,7 +1862,7 @@ describe("generator invariants", () => {
       ],
     ];
     await fc.assert(
-      fc.asyncProperty(listArb, async (list) => {
+      fc.property(listArb, async (list) => {
         const stacks = [...new Set(list.map(({ stack }) => stack))].sort();
         const stackOf = (name: string) => list.find((other) => other.name === name)?.stack;
         const watches = (type: string) =>
@@ -2045,7 +2041,7 @@ describe("generator invariants", () => {
       [{ from: "A", to: "B", kind: "write" }],
     ];
     await fc.assert(
-      fc.asyncProperty(elementArb, relationArb, async (elements, candidates) => {
+      fc.property(elementArb, relationArb, async (elements, candidates) => {
         const byName = new Map(elements.map((element) => [element.name, element]));
         const stacks = [...new Set(elements.map(({ stack }) => stack))].sort();
         const listed = candidates.filter(
@@ -2175,7 +2171,7 @@ describe("generator invariants", () => {
       ],
     ];
     await fc.assert(
-      fc.asyncProperty(listArb, async (list) => {
+      fc.property(listArb, async (list) => {
         const stacks = [...new Set(list.map(({ stack }) => stack))].sort();
         const byName = (name: string) => list.find((other) => other.name === name);
         const isKey = (name: string) =>
@@ -2394,7 +2390,7 @@ describe("generator invariants", () => {
     ];
     const digitFirst: [List] = [[bucket("A", ["2G"]), bucket("B", ["H"]), bucket("C", ["H"])]];
     await fc.assert(
-      fc.asyncProperty(listArb, async (list) => {
+      fc.property(listArb, async (list) => {
         const stacks = [...new Set(list.map(({ stack }) => stack))].sort();
         const byName = (name: string) => list.find((other) => other.name === name);
         const property = (resource: List[number]): Record<string, Json> | undefined => {
@@ -2735,8 +2731,8 @@ describe("generator invariants", () => {
     return resources;
   };
 
-  it("INV-19, INV-27 and INV-35: each accessory folds into its one owner or where that owner folds, never splitting or dropping an element; an ECS target's settings count as used by the task definition it runs; a security group or launch template that stays is used by each user's element", () => {
-    fc.assert(
+  it("INV-19, INV-27 and INV-35: each accessory folds into its one owner or where that owner folds, never splitting or dropping an element; an ECS target's settings count as used by the task definition it runs; a security group or launch template that stays is used by each user's element", async () => {
+    await fc.assert(
       fc.property(attachStackArb, (specs) => {
         const resources = attachResources(specs);
         const { template, before, after, uses } = attachOnly(assembly(resources));
@@ -2919,7 +2915,7 @@ describe("generator invariants", () => {
     rules: fc.array(sgRuleArb, { maxLength: 6 }),
   });
 
-  it("INV-50: an accessory folds only where every Stage folds it into the same element, so no element is drawn both as its own box and folded into another", () => {
+  it("INV-50: an accessory folds only where every Stage folds it into the same element, so no element is drawn both as its own box and folded into another", async () => {
     const masksArb = fc.array(
       fc.array(fc.array(fc.boolean(), { minLength: 4, maxLength: 4 }), {
         minLength: 10,
@@ -2946,7 +2942,7 @@ describe("generator invariants", () => {
         [[true], [true], [true]],
       ],
     ];
-    fc.assert(
+    await fc.assert(
       fc.property(attachStackArb, masksArb, (specs, masks) => {
         const stages = Object.fromEntries(
           masks.map((mask, stage): [string, Record<string, TestStack>] => [
@@ -2978,7 +2974,7 @@ describe("generator invariants", () => {
     );
   });
 
-  it("INV-40: parts beside their parent or in a nested stack, naming it by its required id property, draw byte for byte the same as parts inside the parent's construct", () => {
+  it("INV-40: parts beside their parent or in a nested stack, naming it by its required id property, draw byte for byte the same as parts inside the parent's construct", async () => {
     const specArb = fc.constantFrom(...PART_RULES).chain((rule) =>
       fc.record({
         rule: fc.constant(rule),
@@ -2996,7 +2992,7 @@ describe("generator invariants", () => {
         ),
       }),
     );
-    fc.assert(
+    await fc.assert(
       fc.property(specArb, ({ rule, parent, parts }) => {
         const draw = (spread: boolean) => {
           const resources: Record<string, TestResource> = {
@@ -3056,7 +3052,7 @@ describe("generator invariants", () => {
     );
   });
 
-  it("INV-44: a target group, a database's parameter or option group, or a CloudFront or WAF setting that exactly one owner names draws byte for byte as inside the owner's construct, and one that two owners, another stack's owner or a traffic swap name stays its own element", () => {
+  it("INV-44: a target group, a database's parameter or option group, or a CloudFront or WAF setting that exactly one owner names draws byte for byte as inside the owner's construct, and one that two owners, another stack's owner or a traffic swap name stays its own element", async () => {
     const ref = (id: string): Json => ({ Ref: id });
     const families = [
       {
@@ -3179,7 +3175,7 @@ describe("generator invariants", () => {
       // outside the Stage of S and T (INV-21, the import still names S's export).
       rival: fc.constantFrom("none" as const, "beside" as const, "outside" as const),
     });
-    fc.assert(
+    await fc.assert(
       fc.property(specArb, ({ family, users, swap, elsewhere, rival }) => {
         const draw = (inside: boolean) => {
           const resources: Record<string, TestResource> = {
@@ -3218,8 +3214,8 @@ describe("generator invariants", () => {
     );
   });
 
-  it("INV-24: SG-to-SG rules connect the source group's element → the opened group's element with medium confidence; CIDR, prefix list and non-SG peers make nothing", () => {
-    fc.assert(
+  it("INV-24: SG-to-SG rules connect the source group's element → the opened group's element with medium confidence; CIDR, prefix list and non-SG peers make nothing", async () => {
+    await fc.assert(
       fc.property(sgStackArb, ({ serviceGroups, rules }) => {
         const groupId = (i: number): Json => ({ "Fn::GetAtt": [`Sg${i}`, "GroupId"] });
         const inline: Record<string, Json[]>[] = [{}, {}, {}];
@@ -3343,8 +3339,8 @@ describe("generator invariants", () => {
     staged: fc.boolean(),
   });
 
-  it("INV-31: a module whose construct id holds an account ID takes its stack name as its title when that name holds none and the stack is outside a Stage; ids and the rest of the output stay as without the name", () => {
-    fc.assert(
+  it("INV-31: a module whose construct id holds an account ID takes its stack name as its title when that name holds none and the stack is outside a Stage; ids and the rest of the output stay as without the name", async () => {
+    await fc.assert(
       fc.property(
         fc.uniqueArray(titleStackArb, {
           minLength: 1,
@@ -3396,7 +3392,7 @@ describe("generator invariants", () => {
     by: fc.constantFrom("queue", "bucket", "policy"),
   });
 
-  it("INV-32: a value naming a KMS alias of the template, alone or in an alias ARN of literals and pseudo parameters, gives the same model and warnings as a reference to the alias's key", () => {
+  it("INV-32: a value naming a KMS alias of the template, alone or in an alias ARN of literals and pseudo parameters, gives the same model and warnings as a reference to the alias's key", async () => {
     const aliasValue = (form: string, name: string): Json =>
       form === "bare"
         ? name
@@ -3418,7 +3414,7 @@ describe("generator invariants", () => {
             : {
                 "Fn::Sub": `arn:\${AWS::Partition}:kms:\${AWS::Region}:\${AWS::AccountId}:${name}`,
               };
-    fc.assert(
+    await fc.assert(
       fc.property(fc.array(aliasUseArb, { minLength: 1, maxLength: 5 }), (uses) => {
         const stackOf = (direct: boolean) => {
           const resources: Record<string, TestResource> = {

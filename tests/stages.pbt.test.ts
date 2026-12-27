@@ -1,4 +1,4 @@
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 import { joinKinds, kindFor } from "../src/core/infer-iam.js";
 import { generate } from "./output-contract.js";
@@ -111,7 +111,7 @@ const covers = (outer: Place, inner: Place) =>
   outer === "" || inner === outer || inner.startsWith(`${outer}/`);
 
 describe("Stage and nested stack invariants", () => {
-  it("INV-21: Stages merge into one logical model whose elements are the union over the Stages, with the Stage left out of ids and cdkPath", () => {
+  it("INV-21: Stages merge into one logical model whose elements are the union over the Stages, with the Stage left out of ids and cdkPath", async () => {
     const stagesArb = fc.uniqueArray(fc.constantFrom("Dev", "Prod", "Test"), {
       minLength: 1,
       maxLength: 3,
@@ -126,7 +126,7 @@ describe("Stage and nested stack invariants", () => {
       // Data has a Service Catalog product whose only version is a URL, which is not drawn.
       product: fc.boolean(),
     });
-    fc.assert(
+    await fc.assert(
       fc.property(
         stagesArb.chain((stages) =>
           fc.tuple(
@@ -193,7 +193,7 @@ describe("Stage and nested stack invariants", () => {
     );
   });
 
-  it("INV-21: IAM relations of one direction from two Stages join into the kind of all their actions", () => {
+  it("INV-21: IAM relations of one direction from two Stages join into the kind of all their actions", async () => {
     const actions = fc.subarray([
       "lambda:InvokeFunction",
       "lambda:GetFunction",
@@ -203,14 +203,14 @@ describe("Stage and nested stack invariants", () => {
       "s3:PutObject",
       "kms:Decrypt",
     ]);
-    fc.assert(
+    await fc.assert(
       fc.property(actions, actions, (a, b) => {
         expect(joinKinds(kindFor(a), kindFor(b))).toBe(kindFor([...a, ...b]));
       }),
     );
   });
 
-  it("INV-22: a nested stack's resources, a NestedStack subclass's too, fold into its parent's module as if its construct were plain, and references through Parameters and Outputs resolve like direct ones, a custom resource named by Ref included", () => {
+  it("INV-22: a nested stack's resources, a NestedStack subclass's too, fold into its parent's module as if its construct were plain, and references through Parameters and Outputs resolve like direct ones, a custom resource named by Ref included", async () => {
     const placesArb = fc.record({
       fn: fc.constantFrom(...PLACES),
       queue: fc.constantFrom(...PLACES),
@@ -222,7 +222,7 @@ describe("Stage and nested stack invariants", () => {
       subclass: fc.boolean(),
       sub: fc.boolean(),
     });
-    fc.assert(
+    await fc.assert(
       fc.property(placesArb, (places) => {
         const prefix = (place: Place) => (place === "" ? "" : `${place}/`);
         /** Resources, outputs and parameters per place, filled while routing references. */
@@ -378,7 +378,7 @@ describe("Stage and nested stack invariants", () => {
     );
   });
 
-  it("INV-56: references through nested stack Parameters and Outputs and through exports stop with an InputError exactly when they name each other in a cycle, even one whose values never change", () => {
+  it("INV-56: references through nested stack Parameters and Outputs and through exports stop with an InputError exactly when they name each other in a cycle, even one whose values never change", async () => {
     /**
      * The values that reference across templates, each a key naming what its value may name:
      * `N1.P` (a parameter of nested stack N1, written in S), `N1.O` (an output of N1), `S.x` and
@@ -397,7 +397,7 @@ describe("Stage and nested stack invariants", () => {
         Object.entries(NAMES).map(([key, names]) => [key, fc.subarray([...names])]),
       ) as Record<string, fc.Arbitrary<string[]>>,
     );
-    fc.assert(
+    await fc.assert(
       fc.property(valuesArb, (values) => {
         const write = (name: string): Json => {
           const [stack, key] = name.split(".") as [string, string | undefined];
@@ -437,7 +437,7 @@ describe("Stage and nested stack invariants", () => {
     );
   });
 
-  it("INV-43: each Stage, and the app outside Stages, is one environment whose cfnStack nodes hold an instanceOf for exactly the elements of that Stage's stack, under a region node exactly when the manifest names the region; the account is masked and the rest of the output is as without environments", () => {
+  it("INV-43: each Stage, and the app outside Stages, is one environment whose cfnStack nodes hold an instanceOf for exactly the elements of that Stage's stack, under a region node exactly when the manifest names the region; the account is masked and the rest of the output is as without environments", async () => {
     const ELEMENTS: Readonly<Record<string, readonly string[]>> = {
       fn: ["fn"],
       queue: ["q"],
@@ -455,7 +455,7 @@ describe("Stage and nested stack invariants", () => {
       fc.dictionary(fc.constantFrom(...STACKS), stackArb, { minKeys: 1 }),
       { minKeys: 1 },
     );
-    fc.assert(
+    await fc.assert(
       fc.property(appArb, (app) => {
         const build = (withEnvironment: boolean) =>
           stagedAssembly(

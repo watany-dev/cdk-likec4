@@ -1,4 +1,4 @@
-import fc from "fast-check";
+import * as fc from "fast-check";
 
 const numRuns = Number(process.env.FC_RUNS ?? 100);
 if (!Number.isSafeInteger(numRuns) || numRuns < 1)
