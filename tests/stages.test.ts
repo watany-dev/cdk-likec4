@@ -7,6 +7,7 @@ import { explainAssembly, generate } from "../src/core/index.js";
 import type { Json } from "../src/core/ir.js";
 import { multiStackAssembly, nestedStackId, stagedAssembly, logicalPart } from "./helpers.js";
 import type { TestNestedStack, TestResource, TestStack } from "./helpers.js";
+import { att, out, ref, res } from "./drawn.js";
 import { relations } from "./relations.js";
 
 const queue = (path = "Q/Resource"): TestStack["resources"] => ({
@@ -989,5 +990,132 @@ describe("accessories whose Stages disagree (INV-50)", () => {
     const plain = generate(multiStackAssembly({ App: { resources: web(false) } }));
     expect(logicalPart(staged.model)).toBe(logicalPart(plain.model));
     expect(staged.model).not.toContain("    blue = ");
+  });
+});
+
+/** The ids of the security groups that `input` draws as boxes. */
+const groupBoxes = (input: Parameters<typeof generate>[0]) =>
+  [...generate(input).model.matchAll(/^ {4}(\w+) = security /gm)].map(([, id]) => id);
+
+describe("a parameter that names more than one element", () => {
+  it("names no security group for the accessory rules, whatever the nested stack is called (issue #372)", () => {
+    const sg = res("AWS::EC2::SecurityGroup", "Sg/Resource");
+    const app = (consumer: string) =>
+      multiStackAssembly({
+        S: {
+          resources: { Sg1: sg },
+          nested: {
+            B: { resources: { Sg2: sg }, outputs: { O: { Value: att("Sg2", "GroupId") } } },
+            [consumer]: {
+              resources: {
+                Fn: res("AWS::Lambda::Function", "Fn/Resource", {
+                  VpcConfig: { SecurityGroupIds: { "Fn::Split": [",", ref("P")] } },
+                }),
+              },
+              parameters: { P: { "Fn::Join": [",", [att("Sg1", "GroupId"), out("B", "O")]] } },
+            },
+          },
+        },
+      });
+    expect(groupBoxes(app("Z"))).toEqual(["bSg", "sg"]);
+    expect(groupBoxes(app("A"))).toEqual(["bSg", "sg"]);
+  });
+
+  it("names nothing when one of its references names two topics (issue #373)", () => {
+    const topic = (path: string) => res("AWS::SNS::Topic", path);
+    const alarmOn = (topics: Record<string, TestResource>) =>
+      generate(
+        multiStackAssembly({
+          S: {
+            resources: { T1: topic("T1/Resource") },
+            nested: {
+              A: {
+                resources: {
+                  Alarm: res("AWS::CloudWatch::Alarm", "Alarm/Resource", {
+                    AlarmActions: { "Fn::Split": [",", ref("P")] },
+                  }),
+                },
+                parameters: { P: { "Fn::Join": [",", [ref("T1"), out("B", "O")]] } },
+              },
+              B: {
+                resources: topics,
+                outputs: { O: { Value: { "Fn::Join": [",", Object.keys(topics).map(ref)] } } },
+              },
+            },
+          },
+        }),
+      );
+    for (const topics of [
+      { T2: topic("T2/Resource") },
+      { T2: topic("T2/Resource"), T3: topic("T3/Resource") },
+    ]) {
+      const { model, warnings } = alarmOn(topics);
+      expect(relations(model)).toEqual([]);
+      expect(warnings).toEqual([
+        "Reference Alarm (AWS::CloudWatch::Alarm): AlarmActions is not in this stack; no relation inferred.",
+      ]);
+    }
+  });
+});
+
+describe("Stages whose order or construct names differ", () => {
+  it("gives a relation the kind that one stack with both properties gives it (issue #374)", () => {
+    const app = (alarm: TestResource["properties"]) => ({
+      S: {
+        resources: {
+          Topic: res("AWS::SNS::Topic", "Topic/Resource"),
+          Alarm: res("AWS::CloudWatch::Alarm", "Alarm/Resource", alarm),
+        },
+      },
+    });
+    const notify = { AlarmActions: [ref("Topic")] };
+    const watch = { Dimensions: [{ Name: "TopicName", Value: att("Topic", "TopicName") }] };
+    const kinds = (input: Parameters<typeof generate>[0]) =>
+      relations(generate(input).model).map(({ kind }) => kind);
+    expect(kinds(multiStackAssembly(app({ ...notify, ...watch })))).toEqual(["trigger"]);
+    expect(kinds(stagedAssembly({ Dev: app(notify), Prod: app(watch) }))).toEqual(["trigger"]);
+    expect(kinds(stagedAssembly({ Dev: app(watch), Prod: app(notify) }))).toEqual(["trigger"]);
+  });
+
+  it("folds each security group that every Stage folds alike, whatever the constructs are called (issue #375)", () => {
+    const stage = (
+      ids: readonly string[],
+      uses: readonly (readonly number[])[],
+      byFunction: readonly number[],
+    ) => {
+      const groups = (used: readonly number[]) => used.map((i) => att(`G${i}`, "GroupId"));
+      return {
+        S: {
+          resources: {
+            ...Object.fromEntries(
+              ids.flatMap((id, i) => [
+                [`G${i}`, res("AWS::EC2::SecurityGroup", `${id}/Resource`)],
+                [
+                  `E${i}`,
+                  res("AWS::EC2::NetworkInterface", `${id}/Eni`, {
+                    GroupSet: groups(uses[i] as readonly number[]),
+                  }),
+                ],
+              ]),
+            ),
+            Fn: res("AWS::Lambda::Function", "Fn/Resource", {
+              VpcConfig: { SecurityGroupIds: groups(byFunction) },
+            }),
+          },
+        },
+      };
+    };
+    for (const ids of [
+      ["A", "B", "C"],
+      ["C", "B", "A"],
+    ])
+      expect(
+        groupBoxes(
+          stagedAssembly({
+            Dev: stage(ids, [[], [0], [1]], []),
+            Prod: stage(ids, [[], [], [0, 1]], [2]),
+          }),
+        ),
+      ).toEqual([ids[2]?.toLowerCase()]);
   });
 });

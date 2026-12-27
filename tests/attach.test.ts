@@ -13,6 +13,7 @@ import {
   stagedAssembly,
 } from "./helpers.js";
 import type { TestResource } from "./helpers.js";
+import { att, res } from "./drawn.js";
 import { relations } from "./relations.js";
 
 const ref = (id: string): Json => ({ Ref: id });
@@ -1895,5 +1896,25 @@ describe("PART_RULES", () => {
         requiring.filter((type) => !parts.includes(type) && !domainMappings.includes(type)),
       ).toEqual([]);
     }
+  });
+});
+
+describe("attach: accessories that use each other in a cycle", () => {
+  /** A security group per id, and in the construct of each id an interface that uses the groups listed. */
+  const groupsUsedBy = (uses: Record<string, string>) =>
+    Object.fromEntries(
+      Object.entries(uses).flatMap(([id, groups]) => [
+        [`${id}Sg`, res("AWS::EC2::SecurityGroup", `${id}/Resource`)],
+        [
+          `${id}Eni`,
+          res("AWS::EC2::NetworkInterface", `${id}/Eni`, {
+            GroupSet: [...groups].map((group) => att(`${group}Sg`, "GroupId")),
+          }),
+        ],
+      ]),
+    );
+
+  it("keeps four security groups whose owners never settle as elements (issue #371)", () => {
+    expect(paths(groupsUsedBy({ A: "D", B: "AD", C: "B", D: "BC" }))).toEqual(["A", "B", "C", "D"]);
   });
 });
