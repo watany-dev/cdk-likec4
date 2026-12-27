@@ -9,7 +9,7 @@ updates:
         patterns: ["vite-plus", "vite", "vitest", "@vitest/*"]
     open-pull-requests-limit: 5
     ignore:
-      # Stryker 10 が TS 7 の API で起動時に落ちる（mutation は PR CI の対象外）
+      # Stryker 10 が TS 7 の API で起動時に落ちる（ci.yml の mutation-smoke が落ちる）
       - dependency-name: typescript
         update-types: ["version-update:semver-major"]
       # Node は .nvmrc で 24 に固定。型だけ先に上げない

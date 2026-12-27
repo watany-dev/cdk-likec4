@@ -31,7 +31,7 @@ Node 24 / npm / strict TypeScript / Vite+。単一 npm パッケージで始め�
 - `docs/invariants.md` の INV 番号は再採番・再利用しない。変更・追加は実装・テストと同じ PR で行う。
 - formal は抽象モデル。証明の範囲を明記し、`formal/src/` に生成される `.tla/.cfg` を手編集しない。`formal/specs/*.tla` は手書きで、写した `src/` の処理を変えるときは一緒に直す。
 - カバレッジ95%、mutation95%の閾値を、単に通す目的で下げない。
-- PR 前の mutation は変更した `src/` のファイルに絞ってよい（95%の閾値は絞った範囲にもかかる）。src 全体の mutation は週次の workflow とリリース前に確認する。
+- PR 前の mutation は変更した `src/` のファイルに絞ってよい（95%の閾値は絞った範囲にもかかる）。src 全体の mutation は週次の workflow とリリース前に確認する。PR の CI は Stryker が動くことだけを小さなファイル1つで確かめ、変更したファイルのスコアは測らない。
 - Vite+ を更新するときは overrides の core alias / Vitest / coverage も公式 bundled version と揃える。
 
 ## 必要環境とコマンド

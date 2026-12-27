@@ -94,3 +94,28 @@ jobs:
       - run: npm exec -- vp test run
       - run: npm run synth
       - run: npm run pack:smoke
+
+  # 依存の更新などで Stryker が動かなくなったことを PR で見つける。いちばん小さいファイルの1つだけを測る。
+  # src 全体は mutation.yml が週次で測る
+  mutation-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      FC_RUNS: "100"
+      FC_SEED: "42"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Prepare temporary storage
+        run: |
+          echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
+          echo "npm_config_cache=$RUNNER_TEMP/npm-cache" >> "$GITHUB_ENV"
+      - run: npm ci
+      - run: npm run mutation -- --force --concurrency 4 --mutate src/core/compare.ts
