@@ -249,6 +249,52 @@ describe("outputs of a stack that is not in the assembly", () => {
       warnings: [],
     });
   });
+
+  it("keep an accessory that a parameter may name instead as a box", () => {
+    const model = (group: Json) =>
+      generate(
+        multiStackAssembly({
+          S: {
+            resources: {
+              Ext: res("AWS::CloudFormation::Stack", "Ext/Resource", {
+                TemplateURL: "https://example.com/t.json",
+              }),
+              Group: res("AWS::EC2::SecurityGroup", "Group/Resource"),
+            },
+            nested: {
+              N1: {
+                parameters: { GroupId: group },
+                resources: {
+                  Fn: res("AWS::Lambda::Function", "Fn/Resource", {
+                    VpcConfig: { SecurityGroupIds: [ref("GroupId")] },
+                  }),
+                },
+              },
+            },
+          },
+        }),
+      ).model;
+    expect(model(att("Group", "GroupId"))).not.toMatch(/ group = /);
+    expect(
+      model({ "Fn::If": ["C", att("Group", "GroupId"), att("Ext", "Outputs.GroupId")] }),
+    ).toMatch(/ group = /);
+  });
+});
+
+it("a log group of either function that shares a role gives no warning", () => {
+  const fn = (path: string) => res("AWS::Lambda::Function", path, { Role: att("Role") });
+  const logs = { "Fn::Sub": "arn:aws:logs:${AWS::Region}:1:log-group:/aws/lambda/${A}:*" };
+  expect(
+    drawn(
+      assembly({
+        Role: res("AWS::IAM::Role", "Role/Resource", {
+          Policies: [{ PolicyName: "in", PolicyDocument: allow("logs:PutLogEvents", logs) }],
+        }),
+        A: fn("A/Resource"),
+        B: fn("B/Resource"),
+      }),
+    ),
+  ).toEqual({ relations: [], warnings: [] });
 });
 
 describe("Fn::If around an object that a rule reads into", () => {
