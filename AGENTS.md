@@ -46,7 +46,7 @@ npm ci
 npm run formal:install
 npm run check        # typecheck/lint/format/trace/unit+PBT/verify:fold/synth/validate/formal/build/build:cli
 npm run pack:smoke   # npm pack の tarball を別ディレクトリに入れて型検査と gen/check（check の synth の後）
-npm run perf         # 1,000リソース超の合成 assembly で gen を測り、中央値が5秒を超えるか、3倍の大きさで4倍を超えて伸びたら失敗
+npm run perf         # 1,000リソース超の合成 assembly で gen を測り、中央値が5秒を超えるか、3倍の大きさで3.5倍を超えて伸びたら失敗
 npm run diagram:export
 npm run diagram:png    # AWS アイコン付き PNG（初回は npx playwright install chromium）
 FC_RUNS=1000 FC_SEED=42 npm run test:pbt
@@ -107,7 +107,7 @@ CLAUDE.md                     Claude Code 用。AGENTS.md の import と pstack 
 | `npm run cli -- <gen\|check> --root <dir>`              | `<dir>` の下の cloud assembly をすべて見つけ、アプリのフォルダごとに `gen`・`check` を回す（`explain` は1つだけのとき）                                   |
 | `npm run cli -- init [--out <dir>]`                     | `cdk-likec4 init`。`cdk-likec4.config.ts` と、`--out` の親に `context.c4`・`views.c4` の雛形を書く。あるファイルは残す                                    |
 | `npm run golden:update`                                 | 全 fixture を in-process synth し、CLI で `expected/model.c4` を再生成                                                                                    |
-| `npm run perf`                                          | build:cli の後、1,000リソース超の合成アプリと3倍の版を synth し、`gen` を5回ずつ測る。中央値が5秒超か、伸びが4倍超で終了コード 1（`-- <回数>`）           |
+| `npm run perf`                                          | build:cli の後、1,000リソース超の合成アプリと3倍の版を synth し、`gen` を順に5巡測る。中央値が5秒超か、伸びが3.5倍超で終了コード 1（`-- <回数>`）         |
 | `npm run iam-actions:update`                            | AWS の Service Authorization Reference から `src/core/iam-actions.ts`（リソースタイプのない IAM アクションと ARN 形式）を再生成。要ネットワーク           |
 | `npm run typecheck`                                     | strict tsc、生成器/fixture/test/web/config                                                                                                                |
 | `npm run lint`                                          | `vp lint`、Oxlint + type-aware/typecheck                                                                                                                  |

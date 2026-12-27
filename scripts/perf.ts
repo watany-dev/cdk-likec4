@@ -26,10 +26,11 @@ const TARGET_MS = 5_000;
 const SCALE = 3;
 /**
  * Most that scaling one dimension by SCALE may multiply gen's time beyond the shared stack only.
- * Linear work measured 2.1 to 2.9 and quadratic work gives about 9, so this fails once the
- * quadratic part is about a quarter of the base's time beyond the shared stack only.
+ * Linear work measured 2.0 to 2.8, also with bursts of other load, and quadratic work gives about
+ * 9, so this fails once the quadratic part is about a sixth of the base's time beyond the shared
+ * stack only.
  */
-const MAX_GROWTH = 4;
+const MAX_GROWTH = 3.5;
 /**
  * Exports that each stack has beyond those CDK makes for its references. Half of CloudFormation's
  * 200 outputs per stack.
@@ -124,68 +125,88 @@ function synthScaleApp(outdir: string, { stacks, servicesPerStack }: Size): void
   app.synth();
 }
 
-/** Synthesizes the app at `size`, runs gen RUNS times on it, and returns the median wall time. */
-function measure(size: Size): { median: number; resources: number } {
-  const assembly = mkdtempSync(join(tmpdir(), "cdk-likec4-perf-assembly-"));
-  const out = mkdtempSync(join(tmpdir(), "cdk-likec4-perf-out-"));
-  try {
-    synthScaleApp(assembly, size);
-    const templates = readdirSync(assembly).filter((file) => file.endsWith(".template.json"));
-    const resources = templates.reduce(
-      (sum, file) =>
-        sum +
-        Object.keys(
-          (JSON.parse(readFileSync(join(assembly, file), "utf8")) as { Resources: object })
-            .Resources,
-        ).length,
-      0,
-    );
-    const times: number[] = [];
-    for (let run = 0; run < RUNS; run++) {
-      const start = performance.now();
-      const result = spawnSync(
-        process.execPath,
-        ["lib/bin/cdk-likec4.js", "gen", "--assembly", assembly, "--out", out],
-        { encoding: "utf8" },
-      );
-      times.push(performance.now() - start);
-      if (result.status !== 0)
-        throw new Error(`gen exited with ${result.status ?? result.signal}:\n${result.stderr}`);
-    }
-    times.sort((a, b) => a - b);
-    const median = times[Math.floor(times.length / 2)]!;
-    console.log(
-      `${size.name}: ${templates.length} stacks, ${resources} resources, gen median ${median.toFixed(0)} ms (min ${times[0]!.toFixed(0)}, max ${times.at(-1)!.toFixed(0)}, ${RUNS} runs), model.c4 ${statSync(join(out, "model.c4")).size} bytes`,
-    );
-    return { median, resources };
-  } finally {
-    rmSync(assembly, { recursive: true, force: true });
-    rmSync(out, { recursive: true, force: true });
-  }
+interface Sample {
+  readonly size: Size;
+  readonly assembly: string;
+  readonly out: string;
+  readonly stacks: number;
+  readonly resources: number;
+  /** Wall time of each gen run, in ms. */
+  readonly times: number[];
 }
 
-const base = measure(BASE);
-if (base.resources < MIN_RESOURCES)
-  throw new Error(
-    `The synthetic app has ${base.resources} resources; raise BASE to reach ${MIN_RESOURCES}.`,
+/** Synthesizes the app at `size` under `root`. */
+function prepare(root: string, size: Size, index: number): Sample {
+  const assembly = join(root, `assembly-${index}`);
+  synthScaleApp(assembly, size);
+  const templates = readdirSync(assembly).filter((file) => file.endsWith(".template.json"));
+  const resources = templates.reduce(
+    (sum, file) =>
+      sum +
+      Object.keys(
+        (JSON.parse(readFileSync(join(assembly, file), "utf8")) as { Resources: object }).Resources,
+      ).length,
+    0,
   );
-if (base.median > TARGET_MS) {
-  console.error(
-    `gen median ${base.median.toFixed(0)} ms exceeds the ${TARGET_MS} ms target (docs/spec.md, 性能)`,
-  );
-  process.exitCode = 1;
+  const out = join(root, `out-${index}`);
+  return { size, assembly, out, stacks: templates.length, resources, times: [] };
 }
-const fixed = measure(SHARED_ONLY).median;
-const medians = new Map([[BASE, base.median]]);
-for (const { base: from, scaled } of SCALED) {
-  const before = medians.get(from) ?? measure(from).median;
-  medians.set(from, before);
-  const growth = (measure(scaled).median - fixed) / (before - fixed);
-  console.log(`${scaled.name}: gen time, less the shared stack only, grew ${growth.toFixed(2)}x`);
-  if (growth > MAX_GROWTH) {
+
+function runGen({ assembly, out, times }: Sample): void {
+  const start = performance.now();
+  const result = spawnSync(
+    process.execPath,
+    ["lib/bin/cdk-likec4.js", "gen", "--assembly", assembly, "--out", out],
+    { encoding: "utf8" },
+  );
+  times.push(performance.now() - start);
+  if (result.status !== 0)
+    throw new Error(`gen exited with ${result.status ?? result.signal}:\n${result.stderr}`);
+}
+
+function median(times: readonly number[]): number {
+  return times.toSorted((a, b) => a - b)[Math.floor(times.length / 2)]!;
+}
+
+const root = mkdtempSync(join(tmpdir(), "cdk-likec4-perf-"));
+try {
+  const sizes = new Set([SHARED_ONLY, ...SCALED.flatMap(({ base, scaled }) => [base, scaled])]);
+  const samples = new Map([...sizes].map((size, index) => [size, prepare(root, size, index)]));
+  const base = samples.get(BASE)!;
+  if (base.resources < MIN_RESOURCES)
+    throw new Error(
+      `The synthetic app has ${base.resources} resources; raise BASE to reach ${MIN_RESOURCES}.`,
+    );
+
+  // One run of every size per round, so a burst of other load does not land on one size only.
+  for (let round = 0; round < RUNS; round++) for (const sample of samples.values()) runGen(sample);
+
+  for (const { size, stacks, resources, out, times } of samples.values())
+    console.log(
+      `${size.name}: ${stacks} stacks, ${resources} resources, gen min ${Math.min(...times).toFixed(0)} ms (median ${median(times).toFixed(0)}, max ${Math.max(...times).toFixed(0)}, ${RUNS} runs), model.c4 ${statSync(join(out, "model.c4")).size} bytes`,
+    );
+
+  const baseMedian = median(base.times);
+  if (baseMedian > TARGET_MS) {
     console.error(
-      `${scaled.name}: gen time grew more than ${MAX_GROWTH}x; part of gen grows faster than linearly with the app.`,
+      `gen median ${baseMedian.toFixed(0)} ms exceeds the ${TARGET_MS} ms target (docs/spec.md, 性能)`,
     );
     process.exitCode = 1;
   }
+
+  // Other load only ever adds time, so the fastest run is the closest to gen's own time.
+  const fastest = (size: Size): number => Math.min(...samples.get(size)!.times);
+  const fixed = fastest(SHARED_ONLY);
+  for (const { base: from, scaled } of SCALED) {
+    const growth = (fastest(scaled) - fixed) / (fastest(from) - fixed);
+    console.log(`${scaled.name}: gen time, less the shared stack only, grew ${growth.toFixed(2)}x`);
+    if (growth > MAX_GROWTH) {
+      console.error(
+        `${scaled.name}: gen time grew more than ${MAX_GROWTH}x; part of gen grows faster than linearly with the app.`,
+      );
+      process.exitCode = 1;
+    }
+  }
+} finally {
+  rmSync(root, { recursive: true, force: true });
 }
