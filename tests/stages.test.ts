@@ -7,6 +7,7 @@ import { explainAssembly, generate } from "../src/core/index.js";
 import type { Json } from "../src/core/ir.js";
 import { multiStackAssembly, nestedStackId, stagedAssembly, logicalPart } from "./helpers.js";
 import type { TestNestedStack, TestResource, TestStack } from "./helpers.js";
+import { relations } from "./relations.js";
 
 const queue = (path = "Q/Resource"): TestStack["resources"] => ({
   Q: { type: "AWS::SQS::Queue", path },
@@ -745,7 +746,7 @@ describe("joining relations of one direction from Stages", () => {
     },
   });
 
-  it("keeps an IAM relation of higher confidence as it is when another Stage grants other actions by name", () => {
+  it("joins the actions of an IAM relation by name to those of the one by reference in another Stage", () => {
     const prod: TestStack = {
       resources: {
         Fn: fn,
@@ -771,12 +772,20 @@ describe("joining relations of one direction from Stages", () => {
         Prod: { S: prod },
       }),
     );
-    expect(model).toContain("    fn -[read]-> bucket {");
-    expect(model).not.toContain("s3:PutObject");
-    // The medium relation by name does exist; it only loses to the one by reference.
-    expect(generate(stagedAssembly({ Prod: { S: prod } })).model).toContain(
-      "    fn -[write]-> bucket {",
-    );
+    expect(relations(model)).toEqual([
+      {
+        from: "fn",
+        to: "bucket",
+        kind: "readwrite",
+        via: "iam",
+        confidence: "high",
+        evidence: [
+          "Bucket: AWS::S3::Bucket BucketName site-bucket",
+          "ByName: s3:PutObject",
+          "ByRef: s3:GetObject",
+        ],
+      },
+    ]);
   });
 
   it("keeps a pipeline's deploy when another Stage's pipeline only builds the target", () => {

@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
 import { BUILD_THE_ARN, NAME_THE_RESOURCE } from "../src/core/infer-iam.js";
-import { classify, inferIam, kindFor } from "../src/core/infer-iam.js";
+import { classify, kindFor } from "../src/core/infer-iam.js";
 import { generate } from "../src/core/index.js";
 import type { Json } from "../src/core/ir.js";
-import { assembly, foldOnly } from "./helpers.js";
+import { assembly, foldOnly, inferAlone } from "./helpers.js";
 import type { TestResource } from "./helpers.js";
 
 const arn = (id: string): Json => ({ "Fn::GetAtt": [id, "Arn"] });
@@ -37,7 +37,7 @@ function base(statements: Json): Record<string, TestResource> {
 
 function infer(resources: Record<string, TestResource>) {
   const { template, absorbedBy } = foldOnly(assembly(resources));
-  return inferIam(template, absorbedBy);
+  return inferAlone(template, absorbedBy);
 }
 
 describe("IAM action classification", () => {
@@ -307,13 +307,13 @@ describe("IAM policy inference", () => {
       bootstrapWarnings: [],
     });
   });
-  it("skips null statements and actions that are not text", () => {
+  it("skips null statements and actions that are not text, and reads both branches of Fn::If", () => {
     const writes = { "Fn::If": ["Writes", "dynamodb:PutItem", { Ref: "AWS::NoValue" }] };
     const { edges, warnings } = infer(
-      base([null, allow(["dynamodb:GetItem", writes], arn("Table"))]),
+      base([null, allow(["dynamodb:GetItem", writes, { Ref: "Action" }], arn("Table"))]),
     );
     expect(edges.map((e) => [e.from, e.to, e.kind, e.evidence])).toEqual([
-      ["Fn", "Table", "read", ["FnPolicy: dynamodb:GetItem"]],
+      ["Fn", "Table", "readwrite", ["FnPolicy: dynamodb:GetItem, dynamodb:PutItem"]],
     ]);
     expect(warnings).toEqual([]);
   });
@@ -497,7 +497,7 @@ describe("IAM policy inference", () => {
     const file = exported.files["S.template.json"] as Record<string, Json>;
     file.Outputs = { RoleArn: { Value: arn("LooseRole") } };
     const { template, absorbedBy } = foldOnly(exported);
-    expect(inferIam(template, absorbedBy)).toEqual(result([warning]));
+    expect(inferAlone(template, absorbedBy)).toEqual(result([warning]));
     const noDocument = loose([{ Ref: "LooseRole" }]);
     noDocument.User = fn("User/Resource", "LooseRole");
     noDocument.LoosePolicy = {

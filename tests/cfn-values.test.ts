@@ -2,12 +2,11 @@ import { describe, expect, it } from "vite-plus/test";
 import { importKey, literalText, outputKey, referencedIds } from "../src/core/cfn-values.js";
 
 describe("referencedIds", () => {
-  it("adds the outputKey of a stack output read with either Fn::GetAtt form", () => {
+  it("names a stack output read with either Fn::GetAtt form by its outputKey alone", () => {
     expect(referencedIds({ "Fn::GetAtt": ["N", "Outputs.QArn"] })).toEqual([
-      "N",
       outputKey("N", "QArn"),
     ]);
-    expect(referencedIds({ "Fn::GetAtt": "N.Outputs.QArn" })).toEqual(["N", "N.Outputs.QArn"]);
+    expect(referencedIds({ "Fn::GetAtt": "N.Outputs.QArn" })).toEqual([outputKey("N", "QArn")]);
     expect(referencedIds({ "Fn::GetAtt": ["N", "OutputsX"] })).toEqual(["N"]);
   });
   it("reads Ref, both Fn::GetAtt forms, Fn::Join and Fn::Sub", () => {
@@ -68,7 +67,10 @@ describe("literalText", () => {
     ).toBe("arn:*:s3");
     expect(literalText({ Ref: "Bucket" })).toBeUndefined();
     expect(literalText({ "Fn::Sub": "arn:${Bucket}" })).toBeUndefined();
-    expect(literalText({ "Fn::Sub": ["arn:${AWS::Region}", {}] })).toBeUndefined();
+    expect(literalText({ "Fn::Sub": ["${X}:${AWS::Region}", { X: "arn" }] }, region)).toBe(
+      "arn:us-east-1",
+    );
+    expect(literalText({ "Fn::Sub": ["arn:${X}", { X: { Ref: "Bucket" } }] })).toBeUndefined();
     expect(literalText({ "Fn::Join": [":", ["a", { Ref: "Bucket" }]] })).toBeUndefined();
     expect(literalText({ "Fn::Join": [1, ["a"]] })).toBeUndefined();
     expect(literalText({ "Fn::Join": [":", "a"] })).toBeUndefined();

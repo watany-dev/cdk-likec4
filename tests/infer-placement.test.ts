@@ -71,22 +71,19 @@ function stack(
   { prefix = "S", owners = {} }: { prefix?: string; owners?: Record<string, string> } = {},
 ): PlacedTemplate {
   const inVpc = new Set(network.map(([id]) => id));
+  const ids = [...network, ...resources].map(([id]) => id);
   return {
     template: template(...network, ...resources),
     elements: map(
       Object.fromEntries(
-        [...network, ...resources].map(([id]) => [
-          id,
-          `${prefix}/${inVpc.has(id) ? "Vpc" : (owners[id] ?? id)}`,
-        ]),
+        ids.map((id) => [id, `${prefix}/${inVpc.has(id) ? "Vpc" : (owners[id] ?? id)}`]),
       ),
     ),
-    network: map({
-      Vpc: `${prefix}/Vpc/Resource`,
-      Pub: `${prefix}/Vpc/Pub/Subnet`,
-      Priv: `${prefix}/Vpc/Priv/Subnet`,
-      Iso: `${prefix}/Vpc/Iso/Subnet`,
-    }),
+    resources: map(
+      Object.fromEntries(
+        ids.map((id) => [id, `${prefix}/${inVpc.has(id) ? "Vpc/" : ""}${id}/Resource`]),
+      ),
+    ),
   };
 }
 
@@ -110,17 +107,18 @@ describe("subnetTiers", () => {
     "AWS::EC2::Route",
     { RouteTableId: ref(table), DestinationCidrBlock: cidr, ...target },
   ];
-  const tiers = (...resources: readonly Resource[]) =>
-    Object.fromEntries(
-      subnetTiers(
-        template(
-          ["Igw", "AWS::EC2::InternetGateway"],
-          ["Vgw", "AWS::EC2::VPNGateway"],
-          ["Nat", "AWS::EC2::NatGateway"],
-          ...resources,
-        ),
-      ),
-    );
+  const tiers = (...rest: readonly Resource[]) => {
+    const resources: readonly Resource[] = [
+      ["Igw", "AWS::EC2::InternetGateway"],
+      ["Vgw", "AWS::EC2::VPNGateway"],
+      ["Nat", "AWS::EC2::NatGateway"],
+      ["Ta", "AWS::EC2::RouteTable"],
+      ["Tb", "AWS::EC2::RouteTable"],
+      ...rest,
+    ];
+    const ids = map(Object.fromEntries(resources.map(([id]) => [id, id])));
+    return Object.fromEntries(subnetTiers([{ template: template(...resources), resources: ids }]));
+  };
 
   it("tells public, private and isolated subnets apart by the default routes of their tables", () => {
     expect(
@@ -204,16 +202,16 @@ describe("networkTable", () => {
 
   it("puts a VPC across all its tiers, and a subnet in the VPC its VpcId names, in its own tier", () => {
     expect(Object.fromEntries(networkTable([stack([])], same))).toEqual({
-      "S/Vpc/Resource": spot("S/Vpc", "public", "private", "isolated"),
-      "S/Vpc/Pub/Subnet": spot("S/Vpc", "public"),
-      "S/Vpc/Priv/Subnet": spot("S/Vpc", "private"),
-      "S/Vpc/Iso/Subnet": spot("S/Vpc", "isolated"),
+      "S/Vpc/Vpc/Resource": spot("S/Vpc", "public", "private", "isolated"),
+      "S/Vpc/Pub/Resource": spot("S/Vpc", "public"),
+      "S/Vpc/Priv/Resource": spot("S/Vpc", "private"),
+      "S/Vpc/Iso/Resource": spot("S/Vpc", "isolated"),
     });
   });
 
   it("names the VPC by the logical path of its element", () => {
     const table = networkTable([stack([])], (path) => constructPath(path.replace("S/", "L/")));
-    expect(table.get(constructPath("S/Vpc/Pub/Subnet"))).toEqual(spot("L/Vpc", "public"));
+    expect(table.get(constructPath("S/Vpc/Pub/Resource"))).toEqual(spot("L/Vpc", "public"));
   });
 
   it("follows a subnet's VpcId into another template, and leaves out a subnet in no VPC of the assembly", () => {
@@ -225,11 +223,11 @@ describe("networkTable", () => {
         ["OfSubnet", "AWS::EC2::Subnet", { VpcId: { "Fn::GetAtt": ["Imported", "VpcId"] } }],
       ),
       elements: map({ Imported: "T/Imported", Literal: "T/Literal", OfSubnet: "T/OfSubnet" }),
-      network: map({
+      resources: map({
         Imported: "T/Imported/Subnet",
         Literal: "T/Literal/Subnet",
         OfSubnet: "T/OfSubnet/Subnet",
-        "Fn::ImportValue:vpc": "S/Vpc/Resource",
+        "Fn::ImportValue:vpc": "S/Vpc/Vpc/Resource",
       }),
     };
     const table = networkTable([subnets, network], same);
@@ -319,7 +317,10 @@ describe("placeInVpcs", () => {
     const named: PlacedTemplate = {
       template: template(fn("Two", [ref("Priv"), { "Fn::ImportValue": "other" }])),
       elements: map({ Two: "S/Two" }),
-      network: map({ Priv: "S/Vpc/Priv/Subnet", "Fn::ImportValue:other": "O/Vpc/Priv/Subnet" }),
+      resources: map({
+        Priv: "S/Vpc/Priv/Resource",
+        "Fn::ImportValue:other": "O/Vpc/Priv/Resource",
+      }),
     };
     expect(Object.keys(placed([stack([]), other, named]))).toEqual(["S/Vpc", "O/Vpc"]);
   });
@@ -328,7 +329,7 @@ describe("placeInVpcs", () => {
     const app: PlacedTemplate = {
       template: template(fn("App", [{ "Fn::ImportValue": "private" }])),
       elements: map({ App: "A/App" }),
-      network: map({ "Fn::ImportValue:private": "S/Vpc/Priv/Subnet" }),
+      resources: map({ "Fn::ImportValue:private": "S/Vpc/Priv/Resource" }),
     };
     expect(placed([app, stack([])])["A/App"]).toEqual({ vpc: "S/Vpc", tier: "private" });
   });

@@ -1,6 +1,5 @@
 import type { CfnResource, StackProduct, Template } from "./assembly.js";
-import { dig } from "./infer-ends.js";
-import { referencedIds } from "./cfn-values.js";
+import { dig, referencedIds } from "./cfn-values.js";
 import { isJsonObject } from "./ir.js";
 import type { ConstructPath, Edge, Json, JsonObject } from "./ir.js";
 import { must } from "./must.js";
@@ -43,22 +42,53 @@ interface Target {
   readonly evidence: readonly string[];
 }
 
+export interface DeployTemplate {
+  readonly template: Template;
+  /** Reference → full construct path of the element that holds the resource it names. */
+  readonly refs: ReadonlyMap<string, ConstructPath>;
+  /** Reference → full construct path of the resource it names. */
+  readonly resources: ReadonlyMap<string, ConstructPath>;
+}
+
+/** What an action can deploy or deploy through, in any template of the assembly. */
+export interface Deployables {
+  /** Each resource by its construct path, with what the references of its template resolve to. */
+  readonly declaredAt: ReadonlyMap<
+    ConstructPath,
+    { readonly resource: CfnResource; readonly refs: DeployTemplate["refs"] }
+  >;
+  readonly stackOfTemplate: ReadonlyMap<string, ConstructPath>;
+}
+
+export function deployables(
+  templates: readonly DeployTemplate[],
+  stackOfTemplate: Deployables["stackOfTemplate"],
+): Deployables {
+  return {
+    declaredAt: new Map(
+      templates.flatMap(({ template, refs, resources }) =>
+        template.resources.flatMap((resource) => {
+          const path = resources.get(resource.logicalId);
+          return path === undefined ? [] : [[path, { resource, refs }] as const];
+        }),
+      ),
+    ),
+    stackOfTemplate,
+  };
+}
+
+const elements = (value: Json | undefined, refs: DeployTemplate["refs"]) => [
+  ...new Set(referencedIds(value).flatMap((id) => refs.get(id) ?? [])),
+];
+
 function targetsOf(
   pipeline: CfnResource,
   category: string,
   provider: string,
   configuration: JsonObject,
-  template: Template,
-  absorbedBy: ReadonlyMap<string, ConstructPath>,
-  stackOfTemplate: ReadonlyMap<string, ConstructPath>,
+  { refs, resources }: DeployTemplate,
+  { declaredAt, stackOfTemplate }: Deployables,
 ): Target[] {
-  const elements = (value: Json | undefined) => [
-    ...new Set(
-      referencedIds(value)
-        .map((id) => absorbedBy.get(id))
-        .filter((element) => element !== undefined),
-    ),
-  ];
   if (category === "Deploy" && provider === "CloudFormation") {
     const path = configuration.TemplatePath;
     const file = typeof path === "string" ? path.split("::")[1] : undefined;
@@ -78,17 +108,16 @@ function targetsOf(
   const { key, kind, through } = target;
   const named = `${pipeline.logicalId}: ${pipeline.type} ${provider} ${key}`;
   if (through === undefined)
-    return elements(configuration[key]).map((to) => ({ to, kind, evidence: [named] }));
-  const ids = new Set(referencedIds(configuration[key]));
-  return template.resources
-    .filter((resource) => ids.has(resource.logicalId) && resource.type === through.type)
-    .flatMap((resource) =>
-      elements(dig(resource.properties, through.path.split("."))).map((to) => ({
-        to,
-        kind,
-        evidence: [named, `${resource.logicalId}: ${resource.type} ${through.path}`],
-      })),
-    );
+    return elements(configuration[key], refs).map((to) => ({ to, kind, evidence: [named] }));
+  return elements(configuration[key], resources).flatMap((path) => {
+    const { resource, refs: theirs } = must(declaredAt.get(path));
+    if (resource.type !== through.type) return [];
+    return elements(dig(resource.properties, through.path.split(".")), theirs).map((to) => ({
+      to,
+      kind,
+      evidence: [named, `${resource.logicalId}: ${resource.type} ${through.path}`],
+    }));
+  });
 }
 
 /**
@@ -96,15 +125,11 @@ function targetsOf(
  * CloudFormation's `TemplatePath` name them: one per pipeline, target and kind, with the evidence
  * of every action of that kind that names it. `onePerDirection` keeps the `deploy` one.
  */
-export function inferPipelineActions(
-  template: Template,
-  absorbedBy: ReadonlyMap<string, ConstructPath>,
-  stackOfTemplate: ReadonlyMap<string, ConstructPath>,
-): Edge[] {
+export function inferPipelineActions(template: DeployTemplate, deployables: Deployables): Edge[] {
   const edges = new Map<string, Edge>();
-  for (const resource of template.resources) {
+  for (const resource of template.template.resources) {
     if (resource.type !== "AWS::CodePipeline::Pipeline") continue;
-    const from = must(absorbedBy.get(resource.logicalId));
+    const from = must(template.refs.get(resource.logicalId));
     for (const action of dig(resource.properties, ["Stages", "Actions"]).filter(isJsonObject)) {
       if (!isJsonObject(action.ActionTypeId) || !isJsonObject(action.Configuration)) continue;
       const { Category, Provider } = action.ActionTypeId;
@@ -115,8 +140,7 @@ export function inferPipelineActions(
         Provider,
         action.Configuration,
         template,
-        absorbedBy,
-        stackOfTemplate,
+        deployables,
       );
       for (const { to, kind, evidence } of targets) {
         const key = JSON.stringify([from, to, kind]);

@@ -516,16 +516,35 @@ describe("explain", () => {
     ]);
   });
 
-  it("takes a relation only from one argument that is the whole arrow, and keeps two arguments as the two ends", () => {
-    expect(failure(input, ["\nfn -> t"])).toMatch(
-      /^No element, module or resource matches "\\nfn -> t"\./,
-    );
-    expect(failure(input, ["fn -> t\n"])).toMatch(
-      /^No element, module or resource matches "fn -> t\\n"\./,
-    );
+  it("names the end of a one-argument relation that matches nothing, and keeps two arguments as the two ends", () => {
+    expect(failure(input, ["\nfn -> t"])).toMatch(/^No element or module matches "\\nfn"\./);
+    expect(failure(input, ["fn -> t\n"])).toMatch(/^No element or module matches "t\\n"\./);
+    for (const query of ["fn ->", "-> t"])
+      expect(failure(input, [query])).toMatch(
+        new RegExp(`^No element, module or resource matches "${query}"\\.`),
+      );
     expect(failure(input, ["fn -> t", "s.fn"])).toMatch(
       /^No element or module matches "fn -> t"\./,
     );
+  });
+
+  it("takes an argument that is a whole path as that path, and splits at the arrow whose ends exist", () => {
+    const grant = assembly(
+      {
+        Q: { type: "AWS::SQS::Queue", path: "Orders->Queue/Resource" },
+        Fn: { type: "AWS::Lambda::Function", path: "Fn/Resource", properties: { Role: arn("R") } },
+        R: { type: "AWS::IAM::Role", path: "Fn/ServiceRole/Resource" },
+        P: policy("Fn/ServiceRole/DefaultPolicy/Resource", "R", "sqs:SendMessage", "Q"),
+      },
+      "S",
+    );
+    expect(explainAssembly(grant, ["S/Orders->Queue"])).toEqual(
+      explainAssembly(grant, ["s.ordersQueue"]),
+    );
+    const relation = explainAssembly(grant, ["s.fn", "s.ordersQueue"]);
+    expect(relation[0]).toBe("relation s.fn -[write]-> s.ordersQueue");
+    expect(explainAssembly(grant, ["S/Fn -> S/Orders->Queue"])).toEqual(relation);
+    expect(failure(grant, ["S/Orders->Queue -> S/Fn"])).toMatch(/^No relation/);
   });
 
   it("finds a construct path under the query by its raw or its masked account ID", () => {

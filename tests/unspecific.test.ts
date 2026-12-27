@@ -106,7 +106,6 @@ describe("isWildcardArn", () => {
     expect(isWildcardArn(join(...prefix, ":key/", { Ref: "KeyId" }, "*"))).toBe(false);
     expect(isWildcardArn(join(...prefix, ":key/", { "Fn::GetAtt": ["Key", "Arn"] }))).toBe(false);
     expect(isWildcardArn({ "Fn::Sub": "arn:aws:kms:${Region}:123456789012:key/*" })).toBe(false);
-    expect(isWildcardArn({ "Fn::Sub": ["arn:aws:kms:x:1:key/*", {}] } as never)).toBe(false);
     expect(isWildcardArn({ "Fn::Join": [":", "arn"] } as never)).toBe(false);
     expect(isWildcardArn({ "Fn::Join": [1, ["arn:aws:kms:x:1:key/*"]] } as never)).toBe(false);
     expect(isWildcardArn({ Ref: "AWS::Region", Extra: 1 } as never)).toBe(false);

@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { registerHooks } from "node:module";
 import type { LoadHookSync } from "node:module";
 import { resolve, sep } from "node:path";
@@ -32,8 +32,10 @@ export async function loadConfig(cwd: string, file: string | undefined): Promise
       `Pass an existing file with --config, or leave --config out to read ${CONFIG_FILE} if it exists.`,
     );
   }
-  const url = pathToFileURL(path).href;
-  const dir = pathToFileURL(cwd);
+  // Node.js loads a module by its path without symbolic links, and names it so to the load hook.
+  const url = pathToFileURL(realpathSync(path)).href;
+  const realCwd = realpathSync(cwd);
+  const dir = pathToFileURL(realCwd);
   const hooks = registerHooks({ load: asEsModule(url, `${dir.href}/`) });
   let module: { readonly default?: unknown };
   try {
@@ -45,7 +47,7 @@ export async function loadConfig(cwd: string, file: string | undefined): Promise
       `Cannot load ${shown}: ${message
         .replaceAll(`${dir.href}/`, "")
         .replaceAll(`${dir.pathname}/`, "")
-        .replaceAll(`${cwd}${sep}`, "")}`,
+        .replaceAll(`${realCwd}${sep}`, "")}`,
       "Fix the config file so that Node.js runs it; Node.js strips the TypeScript types of the " +
         "config file and of the .ts files it imports from the working directory, and runs them as " +
         "ES modules.",

@@ -88,7 +88,7 @@ export interface ExplainIndex {
   readonly resources: readonly ExplainResource[];
 }
 
-const RELATION = /^(.+?)\s*(?:-\[[^\]]*\]->|->)\s*(.+)$/;
+const ARROW = /\s*(?:-\[[^\]]*\]->|->)\s*/g;
 const EVIDENCE_ID = /^([A-Za-z0-9]+)[/:]/;
 const USAGE_FIX =
   "Pass an id from model.c4 (<module>.<element>, or the element alone when one module has it), a " +
@@ -325,7 +325,7 @@ export function explain(index: ExplainIndex, args: readonly string[]): string[] 
     ...fateLines(resource),
   ];
 
-  const explainOne = (query: string): string[] => {
+  const explainOne = (query: string): string[] | undefined => {
     const end = findEnd(query);
     if (end !== undefined)
       return "module" in end ? explainModule(end.module) : explainElement(end.element);
@@ -334,29 +334,44 @@ export function explain(index: ExplainIndex, args: readonly string[]): string[] 
     );
     const byLogicalId = index.resources.filter(({ logicalId }) => isRawOrMasked(logicalId, query));
     const resources = byPath.length > 0 ? byPath : byLogicalId;
-    if (resources.length === 0)
-      throw missing(query, "No element, module or resource matches", [
-        ...endNames,
-        ...index.resources.flatMap(({ logicalId, path }) => [
-          maskAccountIds(logicalId),
-          maskAccountIds(path),
-        ]),
-      ]);
-    return resources.flatMap((resource, i) => [
-      ...(i === 0 ? [] : [""]),
-      ...explainResource(resource),
-    ]);
+    return resources.length === 0
+      ? undefined
+      : resources.flatMap((resource, i) => [
+          ...(i === 0 ? [] : [""]),
+          ...explainResource(resource),
+        ]);
   };
 
-  const pair = args.length === 1 ? RELATION.exec(must(args[0])) : null;
-  const [from, to] = pair === null ? args : [must(pair[1]), must(pair[2])];
-  if (to === undefined) return explainOne(must(from)).map(maskAccountIds);
-  const ends = [must(from), to].map((query) => {
-    const end = findEnd(query);
-    if (end === undefined) throw missing(query, "No element or module matches", endNames);
-    return end;
-  });
-  return explainRelation(must(ends[0]), must(ends[1])).map(maskAccountIds);
+  const explainPair = (pair: readonly [from: string, to: string]): string[] => {
+    const [from, to] = pair.map((query) => {
+      const end = findEnd(query);
+      if (end === undefined) throw missing(query, "No element or module matches", endNames);
+      return end;
+    });
+    return explainRelation(must(from), must(to));
+  };
+
+  const [first, second] = args;
+  const query = must(first);
+  if (second !== undefined) return explainPair([query, second]).map(maskAccountIds);
+  // A construct path may hold `->` itself, so an argument is a relation only when it names nothing
+  // whole, and splits at the arrow that leaves an end on both sides.
+  const whole = explainOne(query);
+  if (whole !== undefined) return whole.map(maskAccountIds);
+  const pairs = [...query.matchAll(ARROW)]
+    .map(
+      (arrow) => [query.slice(0, arrow.index), query.slice(arrow.index + arrow[0].length)] as const,
+    )
+    .filter(([from, to]) => from !== "" && to !== "");
+  const pair = pairs.find((ends) => ends.every((end) => findEnd(end) !== undefined)) ?? pairs[0];
+  if (pair !== undefined) return explainPair(pair).map(maskAccountIds);
+  throw missing(query, "No element, module or resource matches", [
+    ...endNames,
+    ...index.resources.flatMap(({ logicalId, path }) => [
+      maskAccountIds(logicalId),
+      maskAccountIds(path),
+    ]),
+  ]);
 }
 
 function hiddenText(reason: HideReason): string {

@@ -179,7 +179,7 @@ describe("CodePipeline actions", () => {
       "repo -[trigger]-> pipeline {",
     ]);
     expect(model).toMatch(
-      /evidence 'Pipeline\w+: AWS::CodePipeline::Pipeline CodeDeployToECS DeploymentGroupName'\n +evidence 'EcsGroup\w+: AWS::CodeDeploy::DeploymentGroup ECSServices\.ServiceName'/,
+      /evidence 'EcsGroup\w+: AWS::CodeDeploy::DeploymentGroup ECSServices\.ServiceName'\n +evidence 'Pipeline\w+: AWS::CodePipeline::Pipeline CodeDeployToECS DeploymentGroupName'/,
     );
     expect(model).toMatch(
       /evidence 'Pipeline\w+: AWS::CodePipeline::Pipeline CodeDeploy DeploymentGroupName'\n +evidence 'ServerGroup\w+: AWS::CodeDeploy::DeploymentGroup AutoScalingGroups'/,

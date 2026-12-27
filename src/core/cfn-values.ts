@@ -1,6 +1,5 @@
 import { isJsonObject } from "./ir.js";
 import type { Json } from "./ir.js";
-import { must } from "./must.js";
 
 /**
  * Reference to an export by name: `{"Fn::ImportValue": name}`, or a `crossRegionReferences` reader
@@ -18,88 +17,169 @@ export function outputKey(logicalId: string, output: string): string {
   return `${logicalId}.Outputs.${output}`;
 }
 
-/**
- * The logical id of `Fn::GetAtt`, and the `outputKey` too for an `Outputs.<output>` attribute. A
- * cross-region reader attribute is its SSM parameter path, read as the `importKey` of that path.
- */
-function getAttIds(logicalId: string, attribute: Json | undefined): string[] {
-  if (typeof attribute !== "string") return [logicalId];
-  if (attribute.startsWith(CROSS_REGION_EXPORT_PREFIX)) return [importKey(attribute)];
-  return attribute.startsWith("Outputs.") ? [logicalId, `${logicalId}.${attribute}`] : [logicalId];
-}
+/** What a `Ref`, `Fn::GetAtt`, `${...}` of `Fn::Sub` or literal `Fn::ImportValue` names, as written. */
+export type Reference =
+  | { readonly ref: string }
+  | { readonly resource: string; readonly attribute: string | undefined }
+  | { readonly importName: string };
 
-/** `getAttIds` of `<logicalId>.<attribute>`, the string form of `Fn::GetAtt` and of `${...}` in `Fn::Sub`. */
-function dottedIds(text: string): string[] {
+/** `Fn::GetAtt` of an attribute. A cross-region reader's attribute is the path of the export it reads. */
+const attributeOf = (resource: string, attribute: string | undefined): Reference =>
+  attribute?.startsWith(CROSS_REGION_EXPORT_PREFIX) === true
+    ? { importName: attribute }
+    : { resource, attribute };
+
+/** The reference that `<logicalId>.<attribute>` spells. */
+function dotted(text: string): Reference {
   const dot = text.indexOf(".");
-  return dot === -1 ? [text] : getAttIds(text.slice(0, dot), text.slice(dot + 1));
+  return dot === -1
+    ? attributeOf(text, undefined)
+    : attributeOf(text.slice(0, dot), text.slice(dot + 1));
+}
+
+/** The reference of `Fn::GetAtt`, whose value is `[<logicalId>, <attribute>]` or `<logicalId>.<attribute>`. */
+function getAtt(value: Json | undefined): Reference | undefined {
+  if (typeof value === "string") return dotted(value);
+  if (!Array.isArray(value) || typeof value[0] !== "string") return undefined;
+  const [resource, attribute] = value;
+  return attributeOf(resource, typeof attribute === "string" ? attribute : undefined);
 }
 
 /**
- * The `${...}` of `Fn::Sub`'s text that name a logical id or `<logicalId>.<attribute>`, leaving out
- * `${!...}` literals and the names of its own variable map, and that map.
+ * `Fn::Sub`'s text as its literal pieces and the names of its `${...}`, with `${!...}` as the
+ * `${...}` it stands for, and its variable map. A variable stands only for the `${...}` of its own
+ * whole name: `Queue` leaves `${Queue.Arn}` a reference.
  */
-export function subParts(sub: Json): { placeholders: string[]; variables: Json | undefined } {
+function parseSub(sub: Json): {
+  readonly pieces: readonly (string | { readonly name: string })[];
+  readonly variables: ReadonlyMap<string, Json>;
+} {
   const [text, variables] = Array.isArray(sub) ? sub : [sub];
-  const local = new Set(isJsonObject(variables) ? Object.keys(variables) : []);
-  const matches = typeof text === "string" ? [...text.matchAll(/\$\{([^!}][^}]*)/g)] : [];
-  return {
-    placeholders: matches
-      .map((match) => must(match[1]))
-      .filter((name) => !local.has(must(name.split(".")[0]))),
-    variables,
-  };
+  // `split` puts what each `${...}` holds at the odd indices.
+  const pieces = (typeof text === "string" ? text : "")
+    .split(/\$\{([^}]+)\}/)
+    .map((piece, i) =>
+      i % 2 === 0 ? piece : piece.startsWith("!") ? `\${${piece.slice(1)}}` : { name: piece },
+    );
+  return { pieces, variables: new Map(isJsonObject(variables) ? Object.entries(variables) : []) };
+}
+
+const referenceNamed = (name: string): Reference =>
+  name.includes(".") ? dotted(name) : { ref: name };
+
+/** Every reference anywhere inside a value, pseudo parameters such as `AWS::Region` included. */
+export function references(value: Json | undefined): Reference[] {
+  if (Array.isArray(value)) return value.flatMap(references);
+  if (!isJsonObject(value)) return [];
+  return Object.entries(value).flatMap(([key, inner]): Reference[] => {
+    if (key === "Ref" && typeof inner === "string") return [{ ref: inner }];
+    if (key === "Fn::ImportValue" && typeof inner === "string") return [{ importName: inner }];
+    const attribute = key === "Fn::GetAtt" ? getAtt(inner) : undefined;
+    if (attribute !== undefined) return [attribute];
+    if (key !== "Fn::Sub") return references(inner);
+    const { pieces, variables } = parseSub(inner);
+    return [
+      ...pieces.flatMap((piece) =>
+        typeof piece === "string" || variables.has(piece.name) ? [] : [referenceNamed(piece.name)],
+      ),
+      ...references([...variables.values()]),
+    ];
+  });
+}
+
+/** The nested stack's output that a reference reads, if it reads one. */
+export function outputOf(reference: Reference): { stack: string; output: string } | undefined {
+  return "attribute" in reference && reference.attribute?.startsWith("Outputs.") === true
+    ? { stack: reference.resource, output: reference.attribute.slice("Outputs.".length) }
+    : undefined;
+}
+
+function idOf(reference: Reference): string {
+  if ("ref" in reference) return reference.ref;
+  if ("importName" in reference) return importKey(reference.importName);
+  const output = outputOf(reference);
+  return output === undefined ? reference.resource : outputKey(output.stack, output.output);
 }
 
 /**
- * Logical ids named by `Ref`, `Fn::GetAtt` and `${...}` in `Fn::Sub`, the `importKey` of each
- * literal `Fn::ImportValue` and each cross-region reader attribute, and the `outputKey` of each
- * `Fn::GetAtt` or `${...}` of a stack output, anywhere inside a value. `AWS::Region` and other
- * pseudo parameters are not logical ids, so they are left out.
+ * One key for each reference anywhere inside a value: the logical id that `Ref` or `Fn::GetAtt`
+ * names, the `outputKey` of a nested stack's output, or the `importKey` of a literal
+ * `Fn::ImportValue` or a cross-region reader attribute. Pseudo parameters are left out.
  */
 export const referencedIds = (value: Json | undefined): string[] =>
-  namedIds(value).filter((id) => !id.startsWith("AWS::"));
+  references(value)
+    .map(idOf)
+    .filter((id) => !id.startsWith("AWS::"));
 
-function namedIds(value: Json | undefined): string[] {
-  if (Array.isArray(value)) return value.flatMap(namedIds);
-  if (!isJsonObject(value)) return [];
-  return Object.entries(value).flatMap(([key, inner]): string[] => {
-    if (key === "Ref" && typeof inner === "string") return [inner];
-    if (key === "Fn::ImportValue" && typeof inner === "string") return [importKey(inner)];
-    if (key === "Fn::GetAtt") {
-      if (typeof inner === "string") return dottedIds(inner);
-      if (Array.isArray(inner) && typeof inner[0] === "string")
-        return getAttIds(inner[0], inner[1]);
-    }
-    if (key === "Fn::Sub") {
-      const { placeholders, variables } = subParts(inner);
-      return [...placeholders.flatMap(dottedIds), ...namedIds(variables)];
-    }
-    return namedIds(inner);
-  });
+/** A piece of the string that a value makes: its text, or the value that CloudFormation resolves. */
+export type TextPart = { readonly text: string } | { readonly value: Json };
+
+/**
+ * The string that `value` makes, in order, reading through `Fn::Join` and `Fn::Sub`. A pseudo
+ * parameter is the text that `pseudo` gives for its name, such as `AWS::Region`.
+ */
+export function textParts(value: Json, pseudo: (name: string) => string): TextPart[] {
+  if (typeof value === "string") return [{ text: value }];
+  if (!isJsonObject(value)) return [{ value }];
+  const [entry, ...others] = Object.entries(value);
+  if (entry === undefined || others.length > 0) return [{ value }];
+  const [key, inner] = entry;
+  if (key === "Ref" && typeof inner === "string" && inner.startsWith("AWS::"))
+    return [{ text: pseudo(inner) }];
+  if (key === "Fn::Sub") {
+    const { pieces, variables } = parseSub(inner);
+    return pieces.flatMap((piece) => {
+      if (typeof piece === "string") return [{ text: piece }];
+      const variable = variables.get(piece.name);
+      return variable === undefined
+        ? piece.name.includes(".")
+          ? [{ value: { "Fn::GetAtt": piece.name } }]
+          : textParts({ Ref: piece.name }, pseudo)
+        : textParts(variable, pseudo);
+    });
+  }
+  if (key === "Fn::Join" && Array.isArray(inner)) {
+    const [separator, parts] = inner;
+    if (typeof separator === "string" && Array.isArray(parts))
+      return parts.flatMap((part, i) => [
+        ...(i === 0 ? [] : [{ text: separator }]),
+        ...textParts(part, pseudo),
+      ]);
+  }
+  return [{ value }];
 }
 
 /**
  * The text of a value built only from literals and pseudo parameters, each pseudo parameter as
- * what `pseudo` gives for its name, such as `AWS::Region`, else undefined.
+ * what `pseudo` gives for its name, else undefined.
  */
 export function literalText(
   value: Json,
   pseudo: (name: string) => string = () => "*",
 ): string | undefined {
-  if (typeof value === "string") return value;
-  if (!isJsonObject(value)) return undefined;
-  const [entry, ...others] = Object.entries(value);
-  if (entry === undefined || others.length > 0) return undefined;
-  const [key, inner] = entry;
-  if (key === "Ref")
-    return typeof inner === "string" && inner.startsWith("AWS::") ? pseudo(inner) : undefined;
-  if (key === "Fn::Sub")
-    return typeof inner === "string" && /^(?:[^$]|\$\{AWS::[^}]*\})*$/.test(inner)
-      ? inner.replaceAll(/\$\{(AWS::[^}]*)\}/g, (_, name: string) => pseudo(name))
-      : undefined;
-  if (key !== "Fn::Join" || !Array.isArray(inner)) return undefined;
-  const [separator, parts] = inner;
-  if (typeof separator !== "string" || !Array.isArray(parts)) return undefined;
-  const texts = parts.map((part) => literalText(part, pseudo));
-  return texts.every((text) => text !== undefined) ? texts.join(separator) : undefined;
+  const parts = textParts(value, pseudo);
+  return parts.every((part) => "text" in part)
+    ? parts.map((part) => part.text).join("")
+    : undefined;
+}
+
+const isNoValue = (value: Json) => isJsonObject(value) && value.Ref === "AWS::NoValue";
+
+/**
+ * Every value that `value` can be in some deployment: each item of a list and each branch of
+ * `Fn::If`, however they nest, without `AWS::NoValue`, which stands for no value at all.
+ */
+export function possibleValues(value: Json | undefined): Json[] {
+  if (value === undefined) return [];
+  if (Array.isArray(value)) return value.flatMap(possibleValues);
+  const branches = isJsonObject(value) ? value["Fn::If"] : undefined;
+  if (Array.isArray(branches)) return possibleValues(branches.slice(1));
+  return isNoValue(value) ? [] : [value];
+}
+
+/** Each possible value at the property path `keys` below `value`. */
+export function dig(value: Json | undefined, keys: readonly string[]): Json[] {
+  const [key, ...rest] = keys;
+  if (key === undefined) return possibleValues(value);
+  return possibleValues(value).flatMap((each) => (isJsonObject(each) ? dig(each[key], rest) : []));
 }

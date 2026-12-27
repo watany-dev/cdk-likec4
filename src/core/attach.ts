@@ -1,8 +1,8 @@
 import type { StackTemplate, Template } from "./assembly.js";
 import type { Element, Folded } from "./fold.js";
-import { importKey, outputKey, referencedIds } from "./cfn-values.js";
-import { exportLookup } from "./cross-stack.js";
-import type { StagedTemplate } from "./cross-stack.js";
+import { outputKey, referencedIds } from "./cfn-values.js";
+import { resourceLookup } from "./cross-stack.js";
+import type { Located, StagedTemplate } from "./cross-stack.js";
 import type { Internals } from "./internals.js";
 import { isJsonObject } from "./ir.js";
 import { constructPath } from "./ir.js";
@@ -23,24 +23,34 @@ const LEAF_INTRINSICS = new Set(["Ref", "Fn::GetAtt", "Fn::Sub", "Fn::ImportValu
 const RUNS_TASK = "EcsParameters";
 const TASK = "TaskDefinitionArn";
 
+interface KeyedReference {
+  /** The nearest property name above the reference. */
+  readonly key: string;
+  /** The intrinsic that names the resource. */
+  readonly value: Json;
+  /** The one task definition that uses the resource, for a setting of the task that a target runs. */
+  readonly task?: string | undefined;
+}
+
 /**
- * Each logical id that `value` names, with the nearest property name above it. Other intrinsics
- * (`Fn::Join`, `Fn::If`, ...) keep the name of the property that holds them. Inside `EcsParameters`
- * the other settings belong to the task, so their references come from its one task definition.
+ * Each reference in `value`. Other intrinsics (`Fn::Join`, `Fn::If`, ...) keep the name of the
+ * property that holds them. Inside `EcsParameters` the other settings belong to the task, so their
+ * references come from its one task definition.
  */
-function keyedIds(value: Json | undefined, key: string, found: Reference[], from: string): void {
-  if (Array.isArray(value)) for (const item of value) keyedIds(item, key, found, from);
-  else if (isJsonObject(value))
-    for (const [name, inner] of Object.entries(value)) {
-      if (LEAF_INTRINSICS.has(name))
-        for (const to of referencedIds({ [name]: inner })) found.push({ from, key, to });
-      else if (name === RUNS_TASK && isJsonObject(inner)) {
-        const [task, ...more] = referencedIds(inner[TASK]);
-        const runner = task !== undefined && more.length === 0 ? task : from;
-        for (const [setting, part] of Object.entries(inner))
-          keyedIds(part, setting, found, setting === TASK ? from : runner);
-      } else keyedIds(inner, name.startsWith("Fn::") ? key : name, found, from);
+function keyedReferences(value: Json | undefined, key = "", task?: string): KeyedReference[] {
+  if (Array.isArray(value)) return value.flatMap((item) => keyedReferences(item, key, task));
+  if (!isJsonObject(value)) return [];
+  return Object.entries(value).flatMap(([name, inner]): KeyedReference[] => {
+    if (LEAF_INTRINSICS.has(name)) return [{ key, value: { [name]: inner }, task }];
+    if (name === RUNS_TASK && isJsonObject(inner)) {
+      const [only, ...more] = referencedIds(inner[TASK]);
+      const runs = more.length === 0 ? only : undefined;
+      return Object.entries(inner).flatMap(([setting, part]) =>
+        keyedReferences(part, setting, setting === TASK ? task : (runs ?? task)),
+      );
     }
+    return keyedReferences(inner, name.startsWith("Fn::") ? key : name, task);
+  });
 }
 
 function push<K, V>(map: Map<K, V[]>, key: K, value: V): void {
@@ -99,44 +109,37 @@ type EvidenceByUser = Map<ConstructPath, Set<string>>;
 const resourceKey = (file: string | undefined, logicalId: string) =>
   JSON.stringify([file ?? "", logicalId]);
 
+/** A template with where it is deployed. */
+export interface DeployedTemplate extends StagedTemplate, Pick<StackTemplate, "parent"> {
+  readonly stackPath: ConstructPath;
+}
+
 /**
- * The resources, by `resourceKey`, that another stack names through `Fn::ImportValue` in a
- * `TRAFFIC_SWAPS` setting or in a property a `soleOwner` rule counts. `attach` sees one stack, so
- * it would miss that owner and fold the resource into the one in its own stack. An import names
- * the resources of the one export it resolves to by INV-16 and INV-21, and an import that resolves
- * to none names nothing.
+ * The resources, by `resourceKey`, that another stack names in a `TRAFFIC_SWAPS` setting or in a
+ * property a `soleOwner` rule counts. `attach` sees one stack, so it would miss that owner and fold
+ * the resource into the one in its own stack.
  */
-export function sharedAcrossStacks(templates: readonly StagedTemplate[]): Set<string> {
-  const lookup = exportLookup(templates);
-  const typeOf = new Map(
-    templates.flatMap(({ file, template }) =>
-      template.resources.map(({ logicalId, type }) => [resourceKey(file, logicalId), type]),
-    ),
-  );
+export function sharedAcrossStacks(templates: readonly DeployedTemplate[]): Set<string> {
+  const locate = resourceLookup(templates);
+  const stackOf = new Map(templates.map(({ file, stackPath }) => [file, stackPath]));
   const shared = new Set<string>();
-  for (const { stage, template } of templates) {
-    const exported = (id: string) => {
-      const found = id.startsWith(importKey(""))
-        ? lookup(stage, id.slice(importKey("").length))
-        : undefined;
-      return found === undefined
-        ? []
-        : referencedIds(found.value).map((each) => resourceKey(found.file, each));
-    };
-    for (const resource of template.resources) {
-      for (const value of TRAFFIC_SWAPS[resource.type]?.(resource.properties) ?? [])
-        for (const target of referencedIds(value).flatMap(exported)) shared.add(target);
-      const found: Reference[] = [];
-      keyedIds(resource.properties, "", found, resource.logicalId);
-      for (const { key, to } of found)
-        for (const target of exported(to)) {
-          const rule = attachRuleOf(typeOf.get(target) ?? "");
+  for (const { file, stackPath, template } of templates) {
+    const inOtherStacks = (value: Json) =>
+      locate(file, value).filter((located) => stackOf.get(located.file) !== stackPath);
+    const share = (located: Located) =>
+      shared.add(resourceKey(located.file, located.resource.logicalId));
+    for (const { type, properties } of template.resources) {
+      for (const value of TRAFFIC_SWAPS[type]?.(properties) ?? [])
+        inOtherStacks(value).forEach(share);
+      for (const { key, value } of keyedReferences(properties))
+        for (const located of inOtherStacks(value)) {
+          const rule = attachRuleOf(located.resource.type);
           if (
             rule?.soleOwner === true &&
             rule.incoming?.includes(key) === true &&
-            (rule.incomingFrom?.some((pattern) => matches(pattern, resource.type)) ?? true)
+            (rule.incomingFrom?.some((pattern) => matches(pattern, type)) ?? true)
           )
-            shared.add(target);
+            share(located);
         }
     }
   }
@@ -179,15 +182,14 @@ export function attach(
   for (const [i, { template }] of templates.entries()) {
     const paths = must(linked[i]);
     for (const resource of template.resources) {
-      const found: Reference[] = [];
-      keyedIds(resource.properties, "", found, resource.logicalId);
-      for (const { from, key, to } of found) {
-        const [fromPath, toPath] = [paths.get(from), paths.get(to)];
-        if (fromPath !== undefined && toPath !== undefined)
+      for (const { key, value, task } of keyedReferences(resource.properties)) {
+        const from = paths.get(task ?? resource.logicalId);
+        if (from === undefined) continue;
+        for (const to of referencedIds(value).flatMap((id) => paths.get(id) ?? []))
           references.push({
-            from: fromPath,
+            from,
             key,
-            to: toPath,
+            to,
             fromType: resource.type,
             evidence: `${resource.logicalId}: ${resource.type}`,
           });

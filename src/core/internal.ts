@@ -6,6 +6,7 @@ import type { LibraryIam } from "./infer-iam.js";
 import { NESTED_STACK_FQN, PRODUCT_STACK_FQN, STACK_FQN } from "./extract.js";
 import { constructPath } from "./ir.js";
 import type { ConstructPath } from "./ir.js";
+import { must } from "./must.js";
 import {
   BUCKET_DEPLOYMENT_FQNS,
   CDK_PIPELINES_FQN,
@@ -193,23 +194,22 @@ export function libraryIam({ root: stack, paths }: TemplateScope, template: Temp
     node?.fqn !== undefined && !APP_SCOPE_FQNS.includes(node.fqn);
   const libraryRole = (node: TreeNode | undefined) =>
     node?.fqn === ROLE_FQN && isLibrary(parentOf.get(node.path));
-  const constructOf = (logicalId: string) => {
-    const path = paths.get(logicalId);
-    return path === undefined ? undefined : parentOf.get(path);
-  };
-  const roles = new Set<string>();
-  const passed = new Set<string>();
+  const roles = new Set<ConstructPath>();
+  const passed = new Set<ConstructPath>();
   for (const resource of template.resources) {
-    const construct = constructOf(resource.logicalId);
-    if (libraryRole(construct)) roles.add(resource.logicalId);
+    const path = must(paths.get(resource.logicalId));
+    const construct = parentOf.get(path);
+    if (libraryRole(construct)) roles.add(path);
     else if (isLibrary(construct))
-      for (const id of roleReferences(resource))
-        if (constructOf(id)?.fqn === ROLE_FQN && !libraryRole(constructOf(id))) passed.add(id);
+      for (const role of roleReferences(resource).flatMap((id) => paths.get(id) ?? [])) {
+        const owner = parentOf.get(role);
+        if (owner?.fqn === ROLE_FQN && !libraryRole(owner)) passed.add(role);
+      }
   }
-  const passedRoles = new Set([...passed].map((id) => constructOf(id)));
+  const passedRoles = new Set([...passed].map((path) => parentOf.get(path)));
   const policies = new Set<string>();
   for (const { logicalId } of template.resources) {
-    const construct = constructOf(logicalId);
+    const construct = parentOf.get(must(paths.get(logicalId)));
     if (construct?.fqn === undefined || !POLICY_FQNS.includes(construct.fqn)) continue;
     const owner = parentOf.get(construct.path);
     if (owner?.fqn === ROLE_FQN ? libraryRole(owner) || passedRoles.has(owner) : isLibrary(owner))

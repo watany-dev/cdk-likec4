@@ -10,6 +10,8 @@ import type { Folded } from "../src/core/fold.js";
 import type { GenerateInput } from "../src/core/index.js";
 import { constructPath } from "../src/core/ir.js";
 import type { ConstructPath, Edge, Json, Model } from "../src/core/ir.js";
+import { appIam, inferIam, stackIam } from "../src/core/infer-iam.js";
+import type { IamResult, PolicyTemplate } from "../src/core/infer-iam.js";
 
 export interface TestResource {
   readonly type: string;
@@ -439,3 +441,27 @@ export function fixCommand(stderr: string): string[] {
 
 /** A path as the CLI prints it, with `/` on every OS. */
 export const slashed = (path: string) => path.replaceAll(sep, "/");
+
+/** `inferIam` on the only template of an assembly, whose resource paths are its logical ids. */
+export function inferAlone(
+  template: Template,
+  refs: ReadonlyMap<string, ConstructPath>,
+  overrides: Partial<Pick<PolicyTemplate, "library">> = {},
+): IamResult {
+  const alone = {
+    template,
+    nested: false,
+    refs,
+    resources: new Map(template.resources.map(({ logicalId: id }) => [id, constructPath(id)])),
+  };
+  return inferIam({
+    ...alone,
+    hidden: new Set(),
+    pipelinePolicies: new Map(),
+    library: { roles: new Set(), passed: new Set(), policies: new Set() },
+    named: () => undefined,
+    stack: stackIam([alone]),
+    app: appIam([alone]),
+    ...overrides,
+  });
+}

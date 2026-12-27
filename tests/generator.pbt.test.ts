@@ -13,7 +13,7 @@ import { inferEventPatterns, inferEvents } from "../src/core/infer-events.js";
 import { inferIntegrations } from "../src/core/infer-integrations.js";
 import { inferNetwork } from "../src/core/infer-network.js";
 import { referencedIds } from "../src/core/cfn-values.js";
-import { inferIam, kindFor, POLLERS } from "../src/core/infer-iam.js";
+import { kindFor, POLLERS } from "../src/core/infer-iam.js";
 import { inferRefs } from "../src/core/infer-refs.js";
 import { explainIndexOf, maskAccountIds } from "../src/core/index.js";
 import { generate } from "./output-contract.js";
@@ -40,6 +40,7 @@ import {
   emitText,
   logicalPart,
   withoutInternals,
+  inferAlone,
 } from "./helpers.js";
 import { relations } from "./relations.js";
 import type { TestResource, TestStack } from "./helpers.js";
@@ -417,7 +418,7 @@ describe("generator invariants", () => {
           };
         });
         const { template, folded, absorbedBy } = foldOnly(assembly(resources));
-        const { edges } = inferIam(template, absorbedBy);
+        const { edges } = inferAlone(template, absorbedBy);
         const expected = new Map<string, Set<string>>();
         grants.forEach((grant, g) => {
           if (grant.form === "star") return;
@@ -1318,13 +1319,15 @@ describe("generator invariants", () => {
             const exporters = exportSpecs.filter((each) => each.name === spec.name);
             const [only] = exporters.length === 1 ? exporters : [];
             const element = only && EXPORT_VALUES[only.value]?.[1];
+            // A stack's own role is in it, though no element holds the role.
+            const producer = only && stackOf(only.stack);
+            if (only?.value === "loose" && producer === consumer) return;
             if (only === undefined || element === undefined) {
               expectedWarnings.push(
                 `IAM policy P${g}: resource ${JSON.stringify(resource)} is not in this stack; no relation inferred. ${BUILD_THE_ARN}`,
               );
               return;
             }
-            const producer = stackOf(only.stack);
             if (producer !== consumer || element !== "Fn")
               expected.add(`${consumer}/Fn -> ${producer}/${element}`);
           });

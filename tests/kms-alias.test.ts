@@ -86,8 +86,7 @@ describe("refAliases", () => {
       "arn:${AWS::Partition}:kms:r:1:alias/${Name}",
     ])
       expect(rewritten({ "Fn::Sub": sub })).toEqual({ "Fn::Sub": sub });
-    const withVariables = { "Fn::Sub": ["alias/app", { X: "y" }] };
-    expect(rewritten(withVariables)).toEqual(withVariables);
+    expect(rewritten({ "Fn::Sub": ["alias/${X}", { X: "app" }] })).toEqual({ Ref: "A" });
   });
 
   it("leaves values that need another resource or function to read", () => {
@@ -117,9 +116,8 @@ describe("refAliases", () => {
     expect(rewritten({ "Fn::Join": ["", ["alias/app", { Ref: "Param" }]] })).toEqual({
       "Fn::Join": ["", ["alias/app", { Ref: "Param" }]],
     });
-    expect(rewritten({ "Fn::Sub": ["${X}", { X: "alias/app" }] })).toEqual({
-      "Fn::Sub": ["${X}", { X: "alias/app" }],
-    });
+    const variable = { "Fn::Sub": ["alias/app${X}", { X: { Ref: "Param" } }] };
+    expect(rewritten(variable)).toEqual(variable);
     expect(rewritten([piece, "alias/app"])).toEqual([piece, { Ref: "A" }]);
   });
 

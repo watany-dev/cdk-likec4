@@ -267,4 +267,14 @@ describe("generate with several stacks", () => {
       /^Stack Data contains the nested stack Data\/Inner, but no template names its template file in aws:asset:path metadata\.\nFix: .*enable-asset-metadata/,
     );
   });
+
+  it("draws a stack without Resources, as cdk synth writes one without analytics, as an empty module", () => {
+    const input = multiStackAssembly({ S: { resources: { Q: queue("Q/Resource") } }, Empty: data });
+    const template = (content: Json) =>
+      generate({ ...input, files: { ...input.files, "Empty.template.json": content } }).model;
+    const empty = template({ Parameters: { BootstrapVersion: { Type: "String" } } });
+    expect(empty).toContain("q = queue 'Q'");
+    expect(empty).toContain("empty = module 'Empty'");
+    expect(empty).toBe(template({ Resources: {} }));
+  });
 });

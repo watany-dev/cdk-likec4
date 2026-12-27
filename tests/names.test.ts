@@ -110,7 +110,7 @@ describe("references by name", () => {
       expect.objectContaining({
         from: "fn",
         to: "db",
-        evidence: ["Policy: glue:GetTable", "Db: AWS::Glue::Database DatabaseInput.Name sales"],
+        evidence: ["Db: AWS::Glue::Database DatabaseInput.Name sales", "Policy: glue:GetTable"],
       }),
     ]);
     expect(notInStack(warnings)).toEqual([
@@ -586,7 +586,7 @@ describe("references by name", () => {
           kind: "read",
           to: "main.config",
           confidence: "medium",
-          evidence: ["Policy: ssm:GetParameter", `Config: AWS::SSM::Parameter Name ${name}`],
+          evidence: [`Config: AWS::SSM::Parameter Name ${name}`, "Policy: ssm:GetParameter"],
         },
       ]);
       expect(notInStack(warnings)).toEqual([]);
