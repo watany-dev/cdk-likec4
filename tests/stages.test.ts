@@ -1021,6 +1021,29 @@ describe("a parameter that names more than one element", () => {
     expect(groupBoxes(app("A"))).toEqual(["bSg", "sg"]);
   });
 
+  it("names one element when it names two security groups of one construct", () => {
+    const groups = {
+      One: res("AWS::EC2::SecurityGroup", "Groups/Resource"),
+      Two: res("AWS::EC2::SecurityGroup", "Groups/Second"),
+    };
+    const fn = (ids: Json) => ({
+      Fn: res("AWS::Lambda::Function", "Fn/Resource", {
+        VpcConfig: { SecurityGroupIds: { "Fn::Split": [",", ids] } },
+      }),
+    });
+    const both = { "Fn::Join": [",", [att("One", "GroupId"), att("Two", "GroupId")]] };
+    expect(
+      groupBoxes(
+        multiStackAssembly({
+          S: {
+            resources: groups,
+            nested: { N: { resources: fn(ref("P")), parameters: { P: both } } },
+          },
+        }),
+      ),
+    ).toEqual([]);
+  });
+
   it("names nothing when one of its references names two topics (issue #373)", () => {
     const topic = (path: string) => res("AWS::SNS::Topic", path);
     const alarmOn = (topics: Record<string, TestResource>) =>

@@ -12,18 +12,19 @@ import { relations } from "./relations.js";
 
 const groupIds = (ids: readonly string[]): Json => ids.map((id) => att(id, "GroupId"));
 
+const GROUPS = 4;
+const CONSTRUCTS = GROUPS + 2;
 /**
  * Constructs 0 to `GROUPS - 1` each hold a security group and a network interface, the rest a
  * function. `uses[user]` lists the groups that a construct's interface or function uses.
  */
-const GROUPS = 4;
-const CONSTRUCTS = GROUPS + 2;
 interface StageSpec {
   readonly here: readonly boolean[];
   readonly uses: readonly (readonly number[])[];
 }
 const stageArb: fc.Arbitrary<StageSpec> = fc.record({
   here: fc.array(
+    // Shrinks towards a construct that is there.
     fc.boolean().map((absent) => !absent),
     { minLength: GROUPS, maxLength: GROUPS },
   ),
@@ -84,10 +85,10 @@ function owners(input: GenerateInput, names: readonly string[]): Map<number, num
 }
 
 describe("names and order", () => {
-  it("INV-19 and INV-50: security groups fold alike whatever the constructs are called and whichever Stage comes first, each exactly when every Stage gives it one owner, even where they use each other in a cycle", async () => {
+  it("INV-19 and INV-50: security groups fold alike whatever the constructs are called and whichever Stage comes first, each exactly when every Stage gives it one owner, except that one that leads into a cycle may stay", async () => {
     const names = ["A", "B", "C", "D", "E", "F"];
     const neverSettles: StageSpec = { here: everywhere, uses: [[3], [0, 3], [1], [1, 2], [], []] };
-    // Issue #375: with group 0 folded last, a pass over the groups in path order left it a box.
+    // Issue #375: one pass in path order tried group 0 before group 1 folded, so group 0 stayed a box.
     const foldsInSteps: StageSpec[] = [
       { here: everywhere, uses: [[], [0], [1], [], [], []] },
       { here: everywhere, uses: [[], [], [0, 1], [], [2], []] },
@@ -161,14 +162,17 @@ describe("names and order", () => {
       Object.keys(values).every((key) => reach(values, key) !== "cycle"),
     );
     const draw = (values: Values, type: string, names: readonly [string, string]) => {
-      const write = (key: string): Json =>
-        key.startsWith("o")
-          ? out(must(names[Number(key.slice(1)) - 1]), "O")
-          : key.startsWith("p")
-            ? ref("P")
-            : key.startsWith("g")
-              ? ref("G")
-              : ref(`G${key}`);
+      const written: Readonly<Record<string, Json>> = {
+        1: ref("G1"),
+        2: ref("G2"),
+        g1: ref("G"),
+        g2: ref("G"),
+        p1: ref("P"),
+        p2: ref("P"),
+        o1: out(names[0], "O"),
+        o2: out(names[1], "O"),
+      };
+      const write = (key: string): Json => must(written[key]);
       const join = (keys: readonly string[]): Json => ({ "Fn::Join": [",", keys.map(write)] });
       const target = (path: string) => res(type, `${path}/Resource`);
       const nested = (i: 1 | 2) => ({
@@ -238,26 +242,33 @@ describe("names and order", () => {
   });
 
   it("INV-21: relations of one direction from several properties draw the same whichever Stage holds each property, and as one stack with all of them", async () => {
-    const PROPERTIES: Readonly<Record<string, Readonly<Record<string, Json>>>> = {
+    // One topic stands for every target, so that each resource has two relations of one direction.
+    const RESOURCES: Readonly<
+      Record<string, { readonly type: string; readonly properties: Readonly<Record<string, Json>> }>
+    > = {
       Alarm: {
-        AlarmActions: [ref("Topic")],
-        Dimensions: [{ Name: "TopicName", Value: att("Topic", "TopicName") }],
+        type: "AWS::CloudWatch::Alarm",
+        properties: {
+          AlarmActions: [ref("Topic")],
+          Dimensions: [{ Name: "TopicName", Value: att("Topic", "TopicName") }],
+        },
       },
       Queue: {
-        KmsMasterKeyId: att("Topic"),
-        RedrivePolicy: { deadLetterTargetArn: att("Topic") },
+        type: "AWS::SQS::Queue",
+        properties: {
+          KmsMasterKeyId: att("Topic"),
+          RedrivePolicy: { deadLetterTargetArn: att("Topic") },
+        },
       },
       Group: {
-        ECSServices: [{ ServiceName: ref("Topic") }],
-        LoadBalancerInfo: { TargetGroupInfoList: [{ Name: ref("Topic") }] },
+        type: "AWS::CodeDeploy::DeploymentGroup",
+        properties: {
+          ECSServices: [{ ServiceName: ref("Topic") }],
+          LoadBalancerInfo: { TargetGroupInfoList: [{ Name: ref("Topic") }] },
+        },
       },
     };
-    const TYPES: Readonly<Record<string, string>> = {
-      Alarm: "AWS::CloudWatch::Alarm",
-      Queue: "AWS::SQS::Queue",
-      Group: "AWS::CodeDeploy::DeploymentGroup",
-    };
-    const all = Object.entries(PROPERTIES).flatMap(([id, properties]) =>
+    const all = Object.entries(RESOURCES).flatMap(([id, { properties }]) =>
       Object.keys(properties).map((key) => `${id}.${key}`),
     );
     const app = (held: readonly string[]): Record<string, TestStack> => ({
@@ -265,10 +276,10 @@ describe("names and order", () => {
         resources: {
           Topic: res("AWS::SNS::Topic", "Topic/Resource"),
           ...Object.fromEntries(
-            Object.entries(PROPERTIES).map(([id, properties]) => [
+            Object.entries(RESOURCES).map(([id, { type, properties }]) => [
               id,
               res(
-                must(TYPES[id]),
+                type,
                 `${id}/Resource`,
                 Object.fromEntries(
                   Object.entries(properties).filter(([key]) => held.includes(`${id}.${key}`)),

@@ -43,7 +43,8 @@ const toElement: Target = (_node, element) => element;
 
 type Refs = ReadonlyMap<string, ConstructPath>;
 
-const referenceKey = (file: string, id: string) => JSON.stringify([file, id]);
+/** Key of a logical id, or another reference, of the template `file`. */
+export const referenceKey = (file: string, id: string) => JSON.stringify([file, id]);
 
 /** A reference of the template `file` that passes a value on, and the `referenceKey`s in the value. */
 interface Passed {
@@ -171,20 +172,19 @@ export interface LinkedTemplate {
   readonly resources: ReadonlyMap<string, ConstructPath>;
 }
 
+const referencesIn = ({ resources, outputs }: Template): Reference[] =>
+  references([
+    ...resources.map(({ properties }) => properties),
+    ...outputs.map(([, value]) => value),
+  ]);
+
 /**
  * The `outputKey`s that a template reads of stacks the assembly has no template of, such as one of
  * a `TemplateURL`, each with the logical id of its stack: such an output names the stack itself.
  */
-function outsideOutputs({
-  resources,
-  outputs,
-  nestedStacks,
-}: Template): readonly (readonly [key: string, stack: string])[] {
-  const nested = new Set(nestedStacks.map(([logicalId]) => logicalId));
-  return references([
-    ...resources.map(({ properties }) => properties),
-    ...outputs.map(([, value]) => value),
-  ]).flatMap((reference) => {
+function outsideOutputs(template: Template): readonly (readonly [key: string, stack: string])[] {
+  const nested = new Set(template.nestedStacks.map(([logicalId]) => logicalId));
+  return referencesIn(template).flatMap((reference) => {
     const read = outputOf(reference);
     return read === undefined || nested.has(read.stack)
       ? []
@@ -278,20 +278,16 @@ export function resolveStacks(stacks: readonly FoldedStack[]): Resolver {
       ...each,
       model,
       folded,
-      importNames: new Set(
-        references([
-          ...each.template.resources.map(({ properties }) => properties),
-          ...each.template.outputs.map(([, value]) => value),
-        ]).flatMap((reference) => ("importName" in reference ? [reference.importName] : [])),
-      ),
       stage: layout.stagePath ?? "",
     })),
   );
   const lookup = exportLookup(shared);
   const passedOn = new Map([
     ...passedInStack(shared),
-    ...shared.flatMap(({ file, stage, importNames }) =>
-      [...importNames].flatMap((name) => {
+    ...shared.flatMap(({ file, stage, template }) =>
+      referencesIn(template).flatMap((reference) => {
+        if (!("importName" in reference)) return [];
+        const name = reference.importName;
         const found = lookup(stage, name);
         return found === undefined ? [] : [passed(file, importKey(name), found.file, found.value)];
       }),

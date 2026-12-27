@@ -1,7 +1,7 @@
 import type { StackTemplate } from "./assembly.js";
 import type { Element, Folded } from "./fold.js";
 import { possibleValues, referencedIds, resolved } from "./cfn-values.js";
-import { followPassed, passedInStack, resourceLookup } from "./cross-stack.js";
+import { followPassed, passedInStack, referenceKey, resourceLookup } from "./cross-stack.js";
 import type { Located, StagedTemplate } from "./cross-stack.js";
 import type { Internals } from "./internals.js";
 import { isJsonObject } from "./ir.js";
@@ -66,10 +66,8 @@ export interface TemplatePaths extends Pick<StackTemplate, "file" | "template" |
 
 type EvidenceByUser = Map<ConstructPath, Set<string>>;
 
-const resourceKey = (file: string, logicalId: string) => JSON.stringify([file, logicalId]);
-
 /**
- * The resources, by `resourceKey`, that a `TRAFFIC_SWAPS` setting or a property a `soleOwner` rule
+ * The resources, by `referenceKey`, that a `TRAFFIC_SWAPS` setting or a property a `soleOwner` rule
  * counts names through an import, mostly from another stack. `attach` sees one stack and follows no
  * import, so it would miss that owner and fold the resource into the one it sees.
  */
@@ -81,7 +79,7 @@ export function sharedAcrossStacks(
   for (const { file, template } of templates) {
     const imports = (value: Json) => locate(file, value).filter(({ imported }) => imported);
     const share = (located: Located) =>
-      shared.add(resourceKey(located.file, located.resource.logicalId));
+      shared.add(referenceKey(located.file, located.resource.logicalId));
     for (const { type, properties } of template.resources) {
       for (const value of TRAFFIC_SWAPS[type]?.(properties) ?? []) imports(value).forEach(share);
       for (const { key, value } of keyedReferences(properties))
@@ -122,24 +120,30 @@ function accessoriesOf(
   { folded, templates }: StageStack,
   shared: ReadonlySet<string>,
 ): readonly Accessory[] {
-  const elementOf = folded.absorbedBy;
+  // Each logical id as the path of its element, so that a value naming two resources of one element
+  // names one.
+  const elementPaths = (paths: TemplatePaths["paths"]) =>
+    new Map(
+      [...paths].flatMap(([id, path]) => {
+        const element = folded.absorbedBy.get(path);
+        return element === undefined ? [] : [[id, element] as const];
+      }),
+    );
   const linked = followPassed(
     passedInStack(templates),
-    new Map(templates.map(({ file, paths }) => [file, paths])),
+    new Map(templates.map(({ file, paths }) => [file, elementPaths(paths)])),
   );
   const sharedPaths = new Set(
     templates.flatMap(({ file, template }) => {
       const paths = must(linked.get(file));
       return template.resources.flatMap(({ logicalId, type, properties }) => [
-        ...(shared.has(resourceKey(file, logicalId)) ? [paths.get(logicalId)] : []),
+        ...(shared.has(referenceKey(file, logicalId)) ? [paths.get(logicalId)] : []),
         ...(TRAFFIC_SWAPS[type]?.(properties) ?? [])
           .flatMap(referencedIds)
           .map((id) => paths.get(id)),
       ]);
     }),
   );
-  const stays = (accessory: Element) =>
-    [...sharedPaths].some((path) => path !== undefined && elementOf.get(path) === accessory.path);
   const references: {
     readonly from: ConstructPath;
     readonly key: string;
@@ -168,7 +172,6 @@ function accessoriesOf(
   const byPath = new Map<ConstructPath | undefined, Element>(
     folded.elements.map((element) => [element.path, element]),
   );
-  const elementAt = (path: ConstructPath) => byPath.get(elementOf.get(path));
   type Placed = (typeof references)[number] & {
     readonly user: Element | undefined;
     readonly target: Element | undefined;
@@ -178,8 +181,8 @@ function accessoriesOf(
   for (const reference of references) {
     const placed = {
       ...reference,
-      user: elementAt(reference.from),
-      target: elementAt(reference.to),
+      user: byPath.get(reference.from),
+      target: byPath.get(reference.to),
     };
     push(into, placed.target, placed);
     push(outOf, placed.user, placed);
@@ -215,7 +218,7 @@ function accessoriesOf(
     accessories.push({
       path: accessory.path,
       rule,
-      stays: rule.soleOwner === true && stays(accessory),
+      stays: rule.soleOwner === true && sharedPaths.has(accessory.path),
       users: [...users].map((user) => user.path),
       evidence,
       targets,
@@ -251,7 +254,8 @@ interface Stage<S> {
 
 /**
  * One round for the stacks of one logical module: the owner that every stack which draws an
- * accessory gives it.
+ * accessory gives it. An accessory whose owner folds away itself waits for the round that counts
+ * that owner where it folds.
  */
 function agreedOwners<S extends StageStack>(
   stages: readonly Stage<S>[],
@@ -264,11 +268,12 @@ function agreedOwners<S extends StageStack>(
   for (const { stack, accessories } of stages) {
     const owners = ownersIn(stack, accessories, settled);
     for (const { path } of stack.folded.elements) give(path, owners.get(path) ?? path);
+    // In its own stack no internal element is at an accessory's path: `fold` would have absorbed it.
     if (stages.length > 1)
       for (const { path } of internalsOf(stack, foldInto(stack.folded, settled)).elements)
         give(path, path);
   }
-  return new Map(
+  const agreed = new Map(
     [...given].flatMap(([path, owners]) => {
       const [owner, ...others] = owners;
       return owner === undefined || owner === path || others.length > 0
@@ -276,34 +281,28 @@ function agreedOwners<S extends StageStack>(
         : [[path, owner] as const];
     }),
   );
+  return new Map([...agreed].filter(([, owner]) => !agreed.has(owner)));
 }
 
 /**
- * Repeats `round`, from no accessory folding, until its answer does not change. Accessories that
- * use each other in a cycle can bring back an earlier answer instead; those whose owner changes
- * between the answers that would repeat (`cyclic`) then stay, and the rounds start over. In the
- * answer no owner folds away itself, as its accessories would count it where it folds.
+ * Repeats `round`, from no accessory folding, until its answer does not change. An accessory whose
+ * users lead into no cycle has its answer after as many rounds as there are accessories. One that
+ * still changes then (`cyclic`) may never settle, so it stays, and the rounds start over.
  */
 function settle(
   round: (settled: Owners) => Owners,
+  accessories: number,
   cyclic: ReadonlySet<ConstructPath> = new Set(),
 ): Owners {
-  const answers: Owners[] = [new Map()];
-  const seen = new Map([["[]", 0]]);
-  for (;;) {
-    const next = new Map([...round(must(answers.at(-1)))].filter(([path]) => !cyclic.has(path)));
-    const text = JSON.stringify([...next]);
-    const back = seen.get(text);
-    if (back === answers.length - 1) return next;
-    if (back !== undefined) {
-      const repeating = answers.slice(back);
-      const changing = repeating
-        .flatMap((owners) => [...owners.keys()])
-        .filter((path) => repeating.some((owners) => owners.get(path) !== next.get(path)));
-      return settle(round, new Set([...cyclic, ...changing]));
-    }
-    seen.set(text, answers.length);
-    answers.push(next);
+  let settled: Owners = new Map();
+  for (let rounds = 0; ; rounds++) {
+    const next = new Map([...round(settled)].filter(([path]) => !cyclic.has(path)));
+    const changed = [...settled.keys(), ...next.keys()].filter(
+      (path) => settled.get(path) !== next.get(path),
+    );
+    if (changed.length === 0) return next;
+    if (rounds > accessories) return settle(round, accessories, new Set([...cyclic, ...changed]));
+    settled = next;
   }
 }
 
@@ -386,7 +385,10 @@ export function attach<S extends StageStack>(
   const ownersOf = new Map(
     [...modules].map(([logicalModule, stages]) => [
       logicalModule,
-      settle((settled) => agreedOwners(stages, internalsOf, settled)),
+      settle(
+        (settled) => agreedOwners(stages, internalsOf, settled),
+        stages.reduce((sum, { accessories }) => sum + accessories.length, 0),
+      ),
     ]),
   );
   return each.map(({ stack, accessories }) => {

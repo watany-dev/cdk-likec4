@@ -7,56 +7,57 @@ import { join, resolve } from "node:path";
 interface Case {
   readonly module: string;
   readonly constants?: Readonly<Record<string, number | boolean>>;
-  readonly check: string;
-  /** A temporal property instead of an invariant. */
+  readonly checks: readonly string[];
+  /** Temporal properties instead of invariants. */
   readonly temporal?: true;
-  /** One change that breaks the rule, as a negative control: the check must then fail. */
+  /** One change that breaks the rule, as a negative control: the one check must then fail. */
   readonly broken?: readonly [find: string, replace: string];
 }
 
-const ONE_STAGE = { Stages: 1, A: 3, O: 1, AnyOwner: false, Ordered: false, MaxRound: 6 };
-const TWO_STAGES = { Stages: 2, A: 3, O: 1, AnyOwner: true, Ordered: true, MaxRound: 4 };
-const FOUR_IN_CYCLES = { Stages: 1, A: 4, O: 0, AnyOwner: true, Ordered: false, MaxRound: 20 };
+const ONE_STAGE = { Stages: 1, A: 3, O: 1, AnyOwner: false, Ordered: false, MaxTotal: 5 };
+const FOUR_IN_CYCLES = { Stages: 1, A: 4, O: 0, AnyOwner: true, Ordered: false, MaxTotal: 20 };
+const TWO_STAGES = { Stages: 2, A: 3, O: 1, AnyOwner: true, Ordered: true, MaxTotal: 5 };
 const TWO_STAGES_IN_CYCLES = { ...TWO_STAGES, A: 2, O: 2, Ordered: false };
+const ANY_INPUT = ["Terminates", "OwnersStay", "Agree"];
 const CASES: readonly Case[] = [
-  { module: "Attach", constants: ONE_STAGE, check: "Terminates" },
-  { module: "Attach", constants: ONE_STAGE, check: "OwnersStay" },
-  {
-    module: "Attach",
-    constants: ONE_STAGE,
-    check: "OwnersStay",
-    broken: ["Final(u) == IF u \\in Acc /\\ owner[u] # 0 THEN owner[u] ELSE u", "Final(u) == u"],
-  },
-  { module: "Attach", constants: FOUR_IN_CYCLES, check: "Terminates" },
-  {
-    module: "Attach",
-    constants: FOUR_IN_CYCLES,
-    check: "Terminates",
-    broken: ["cyclic' = cyclic \\cup", "cyclic' = cyclic \\cap"],
-  },
-  { module: "Attach", constants: TWO_STAGES, check: "Terminates" },
-  { module: "Attach", constants: TWO_STAGES, check: "NeverCyclic" },
-  { module: "Attach", constants: TWO_STAGES, check: "Agree" },
-  { module: "Attach", constants: TWO_STAGES, check: "Maximal" },
+  { module: "Attach", constants: ONE_STAGE, checks: ANY_INPUT },
+  { module: "Attach", constants: FOUR_IN_CYCLES, checks: ANY_INPUT },
+  { module: "Attach", constants: TWO_STAGES_IN_CYCLES, checks: ANY_INPUT },
   {
     module: "Attach",
     constants: TWO_STAGES,
-    check: "Agree",
+    checks: [...ANY_INPUT, "Maximal", "NeverCyclic"],
+  },
+  {
+    module: "Attach",
+    constants: TWO_STAGES,
+    checks: ["Maximal"],
+    broken: ["Final(u) == IF u \\in Acc /\\ owner[u] # 0 THEN owner[u] ELSE u", "Final(u) == u"],
+  },
+  {
+    module: "Attach",
+    constants: FOUR_IN_CYCLES,
+    checks: ["Terminates"],
+    broken: ["cyclic' = cyclic \\cup changed", "cyclic' = cyclic"],
+  },
+  {
+    module: "Attach",
+    constants: TWO_STAGES_IN_CYCLES,
+    checks: ["Agree"],
     broken: ["IF Cardinality(g) = 1 /\\ a \\notin g THEN", "IF a \\notin g /\\ g # {} THEN"],
   },
-  { module: "Attach", constants: TWO_STAGES_IN_CYCLES, check: "Agree" },
-  { module: "Links", check: "Ends", temporal: true },
-  { module: "Links", check: "ExactlyOne" },
+  { module: "Links", checks: ["Ends"], temporal: true },
+  { module: "Links", checks: ["ExactlyOne"] },
   {
     module: "Links",
-    check: "ExactlyOne",
+    checks: ["ExactlyOne"],
     broken: ["ELSE names[x]", "ELSE IF Cardinality(names[x]) = 1 THEN names[x] ELSE {}"],
   },
 ];
 
 const cli = resolve("node_modules/tla-ts/dist/cli.js");
 
-async function run({ module, constants = {}, check, temporal, broken }: Case) {
+async function run({ module, constants = {}, checks, temporal, broken }: Case) {
   const dir = mkdtempSync(join(tmpdir(), "cdk-likec4-specs-"));
   try {
     let spec = readFileSync(`specs/${module}.tla`, "utf8");
@@ -73,7 +74,7 @@ async function run({ module, constants = {}, check, temporal, broken }: Case) {
         ...Object.entries(constants).map(
           ([name, value]) => `CONSTANT ${name} = ${String(value).toUpperCase()}`,
         ),
-        `${temporal ? "PROPERTY" : "INVARIANT"} ${check}`,
+        ...checks.map((check) => `${temporal ? "PROPERTY" : "INVARIANT"} ${check}`),
         "",
       ].join("\n"),
     );
@@ -90,14 +91,16 @@ async function run({ module, constants = {}, check, temporal, broken }: Case) {
 
 /** The line to print, or an error when the result is not the expected one. */
 async function verify(each: Case): Promise<string> {
-  const { module, constants, check, broken } = each;
+  const { module, constants, checks, broken } = each;
   const { status, output } = await run(each);
-  const violated =
-    output.includes(`Invariant ${check} is violated`) ||
-    output.includes(`Temporal property ${check} was violated`);
+  const violated = checks.some(
+    (check) =>
+      output.includes(`Invariant ${check} is violated`) ||
+      output.includes(`Temporal property ${check} was violated`),
+  );
   const holds = status === 0 && output.includes("No error has been found");
   const expected = broken !== undefined ? violated : holds;
-  const name = `${module} ${JSON.stringify(constants ?? {})} ${check}`;
+  const name = `${module} ${JSON.stringify(constants ?? {})} ${checks.join(", ")}`;
   if (!expected)
     throw new Error(
       `${name}${broken === undefined ? "" : " (broken on purpose)"}: unexpected result, status ${status}:\n${output}`,
