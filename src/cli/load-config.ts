@@ -37,6 +37,17 @@ export async function loadConfig(cwd: string, file: string | undefined): Promise
   const url = pathToFileURL(realPath).href;
   const realCwd = realpathSync(cwd);
   const dir = pathToFileURL(realCwd);
+  const slashed = (text: string) => text.replaceAll(sep, "/");
+  /** How an error names the config file and the working directory, and what the message shows. */
+  const names: readonly (readonly [name: string, short: string])[] = [
+    [url, shown],
+    [realPath, shown],
+    [slashed(realPath), shown],
+    [`${dir.href}/`, ""],
+    [`${dir.pathname}/`, ""],
+    [`${realCwd}${sep}`, ""],
+    [`${slashed(realCwd)}/`, ""],
+  ];
   const hooks = registerHooks({ load: asEsModule(url, `${dir.href}/`) });
   let module: { readonly default?: unknown };
   try {
@@ -45,12 +56,7 @@ export async function loadConfig(cwd: string, file: string | undefined): Promise
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     throw new InputError(
-      `Cannot load ${shown}: ${message
-        .replaceAll(url, shown)
-        .replaceAll(realPath, shown)
-        .replaceAll(`${dir.href}/`, "")
-        .replaceAll(`${dir.pathname}/`, "")
-        .replaceAll(`${realCwd}${sep}`, "")}`,
+      `Cannot load ${shown}: ${names.reduce((text, [name, short]) => text.replaceAll(name, () => short), message)}`,
       "Fix the config file so that Node.js runs it; Node.js strips the TypeScript types of the " +
         "config file and of the .ts files it imports from the working directory, and runs them as " +
         "ES modules.",
