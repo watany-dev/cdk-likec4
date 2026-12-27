@@ -46,6 +46,7 @@ cdk-likec4 <gen|check> [--assembly <dir>] [--out <dir>] [--config <file>] [--ver
 cdk-likec4 <gen|check> --root <dir> [--out <dir>] [--verbose]
 cdk-likec4 explain <id> [<to>] [--assembly <dir>] [--config <file>]
 cdk-likec4 explain <id> [<to>] --root <dir>
+cdk-likec4 init [--out <dir>]
 
   --assembly <dir>  読み込む cloud assembly（既定: cdk.out）
   -r, --root <dir>  <dir> の下の cloud assembly をすべて、アプリごとに gen・check する（explain は 1 つだけのとき）
@@ -70,7 +71,10 @@ architecture/
   generated/
     model.c4      gen が生成する。編集しない
   views.c4        手書き: チームのビューなど
+  context.c4      手書き: 外部システムと利用者
 ```
+
+手書きのファイルの雛形は [`init`](#init-設定ファイルと手書きファイルの雛形を作る) で作れます。
 
 LikeC4 の CLI でそのまま描画できます（例: `npx likec4 start architecture`）。他の形式への変換は「[他の形式に変換する](#他の形式に変換する)」を参照してください。
 
@@ -152,6 +156,23 @@ resource DeployWebsiteAwsCliLayer17DBC421 (AWS::Lambda::LayerVersion)
 ID は `model.c4` のビューで使う `<module>.<要素>` のほか、1 つの module にしかなく、module の ID とも重ならない要素なら要素の ID だけでも、`cdkPath` の construct path（Stage の中のスタックなら Stage から始まる path も）でも指定できます。
 どれにも一致しなければ、近い候補を添えて終了コード 2 で止まります。
 根拠として出すのは生成器が持っている情報だけです。プロパティの参照から推論した関係の根拠は、参照を持つリソースの logicalId と型で、どのプロパティかは出ません。
+
+### `init`: 設定ファイルと手書きファイルの雛形を作る
+
+```sh
+cdk-likec4 init
+# Wrote cdk-likec4.config.ts
+# Wrote architecture/context.c4
+# Wrote architecture/views.c4
+```
+
+設定ファイル `cdk-likec4.config.ts` をカレントディレクトリに、外部システムと利用者を書く `context.c4` とビューを書く `views.c4` を `--out` の親ディレクトリに作ります。
+`cdk.out` は読まないので、`cdk synth` の前でも後でも実行できます。
+
+- 例はすべてコメントにしてあるので、作っただけでは図も `check` の結果も変わりません。使う行のコメントを外し、ID を自分の `model.c4` のものに書き換えてください。
+- すでにあるファイルは上書きせずに残し、足りないファイルだけを作ります（`Kept <ファイル>, which already exists` と表示し、終了コードは 0）。
+- 設定ファイルは `cdk-likec4` を import するので、先に `npm i -D cdk-likec4` で入れてください。入れずに `npx` で取得しただけだと、設定ファイルを読む `gen`・`check`・`explain` が終了コード 2 で止まります。
+- `--assembly`・`--root`・`--config` とは同時に使えません。
 
 ### 設定ファイル `cdk-likec4.config.ts`
 

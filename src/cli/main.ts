@@ -11,6 +11,7 @@ import {
 import type { FoundAssembly } from "../core/index.js";
 import { must } from "../core/must.js";
 import { discoverAssemblies } from "./discover.js";
+import { writeScaffold } from "./init.js";
 import { loadAssembly } from "./load.js";
 import { loadConfig } from "./load-config.js";
 import { readModel } from "./read-model.js";
@@ -23,6 +24,7 @@ export const USAGE = [
   "       cdk-likec4 <gen|check> --root <dir> [--out <dir>] [--verbose]",
   "       cdk-likec4 explain <id> [<to>] [--assembly <dir>] [--config <file>]",
   "       cdk-likec4 explain <id> [<to>] --root <dir>",
+  "       cdk-likec4 init [--out <dir>]",
   "",
   "  gen               write model.c4 from the cloud assembly",
   "  check             exit 1 if model.c4 differs from what gen would write, or if a .c4 file",
@@ -32,6 +34,8 @@ export const USAGE = [
   "  explain <from> <to>",
   "                    print the kind, via, confidence and evidence of the relation from <from>",
   "                    to <to>; '<from> -> <to>' as one argument works too",
+  "  init              write a cdk-likec4.config.ts here, and context.c4 and views.c4 in the",
+  "                    parent of --out, all examples commented out; keeps files that exist",
   "  --assembly <dir>  cloud assembly to read (default: cdk.out)",
   "  -r, --root <dir>  run gen or check for each cloud assembly under <dir>, in the folder of its",
   "                    app (the nearest folder above it that holds cdk.json, else the assembly),",
@@ -53,7 +57,7 @@ const processIo: Io = {
   stderr: (line) => process.stderr.write(`${line}\n`),
 };
 
-const COMMANDS = ["gen", "check", "explain"] as const;
+const COMMANDS = ["gen", "check", "explain", "init"] as const;
 type Command = (typeof COMMANDS)[number];
 
 function usageError(io: Io, message: string): number {
@@ -128,7 +132,7 @@ async function check(
 }
 
 interface Run {
-  readonly command: Command;
+  readonly command: Exclude<Command, "init">;
   /** The ids that explain takes. */
   readonly args: readonly string[];
   readonly assembly: string;
@@ -281,7 +285,7 @@ export async function main(
   if (!isCommand(command) || (command !== "explain" && args.length > 0))
     return usageError(
       io,
-      `expected the command gen, check or explain, got ${JSON.stringify(positionals.join(" "))}`,
+      `expected the command gen, check, explain or init, got ${JSON.stringify(positionals.join(" "))}`,
     );
   if (command === "explain" && (args.length === 0 || args.length > 2))
     return usageError(
@@ -290,6 +294,15 @@ export async function main(
     );
   const out = values.out ?? DEFAULT_OUT;
   const { root, config, verbose } = values;
+  if (command === "init") {
+    for (const name of ["assembly", "root", "config"] as const)
+      if (values[name] !== undefined)
+        return usageError(io, `init and --${name} cannot be used together`);
+    return exitOnInputError(io, async () => {
+      writeScaffold(cwd, out, io.stdout);
+      return 0;
+    });
+  }
   if (root === undefined) {
     const assembly = values.assembly ?? DEFAULT_ASSEMBLY;
     const fix = `gen ${option("assembly", assembly)} ${option("out", out)}${config === undefined ? "" : ` ${option("config", config)}`}`;

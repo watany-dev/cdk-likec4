@@ -82,6 +82,7 @@ try {
     if (!readFileSync(join(app, "node_modules", "cdk-likec4", path), "utf8").includes("/**"))
       throw new Error(`${path} in the tarball has no JSDoc`);
 
+  run(npx, ["--no-install", "cdk-likec4", "init"], app, 0);
   run(npx, ["--no-install", "cdk-likec4", "gen"], app, 0);
   const model = join(app, "architecture", "generated", "model.c4");
   const expected = join("fixtures", fixture, "expected", "model.c4");
@@ -89,21 +90,6 @@ try {
     throw new Error(`${model} differs from ${expected}`);
   run(npx, ["--no-install", "cdk-likec4", "check"], app, 0);
 
-  mkdirSync(join(app, "lib"), { recursive: true });
-  writeFileSync(join(app, "lib", "names.ts"), "export const title: string = 'Artifact store';\n");
-  writeFileSync(
-    join(app, "cdk-likec4.config.ts"),
-    [
-      'import { defineConfig } from "cdk-likec4";',
-      'import { title } from "./lib/names.ts";',
-      "",
-      "export default defineConfig({",
-      '  rename: { "CdkLikec4Sample/Artifacts/Bucket": "store" },',
-      '  title: { "cdkLikec4Sample.store": title },',
-      "});",
-      "",
-    ].join("\n"),
-  );
   const resolutions = ["nodenext", "bundler"];
   for (const moduleResolution of resolutions)
     writeFileSync(
@@ -126,13 +112,33 @@ try {
         2,
       )}\n`,
     );
+  const typecheck = () => {
+    for (const moduleResolution of resolutions)
+      run([process.execPath], [tsc, "-p", `tsconfig.${moduleResolution}.json`], app, 0);
+  };
+  typecheck();
+
+  mkdirSync(join(app, "lib"), { recursive: true });
+  writeFileSync(join(app, "lib", "names.ts"), "export const title: string = 'Artifact store';\n");
+  writeFileSync(
+    join(app, "cdk-likec4.config.ts"),
+    [
+      'import { defineConfig } from "cdk-likec4";',
+      'import { title } from "./lib/names.ts";',
+      "",
+      "export default defineConfig({",
+      '  rename: { "CdkLikec4Sample/Artifacts/Bucket": "store" },',
+      '  title: { "cdkLikec4Sample.store": title },',
+      "});",
+      "",
+    ].join("\n"),
+  );
   for (const type of [undefined, "commonjs", "module"]) {
     writeFileSync(
       join(app, "package.json"),
       `${JSON.stringify({ private: true, ...(type === undefined ? {} : { type }) }, null, 2)}\n`,
     );
-    for (const moduleResolution of resolutions)
-      run([process.execPath], [tsc, "-p", `tsconfig.${moduleResolution}.json`], app, 0);
+    typecheck();
     const { stderr } = run(npx, ["--no-install", "cdk-likec4", "gen"], app, 0);
     if (stderr !== "") throw new Error(`gen with a config file wrote to stderr: ${stderr}`);
     if (!readFileSync(model, "utf8").includes("    store = bucket 'Artifact store' {\n"))

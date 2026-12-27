@@ -75,7 +75,7 @@ lib/                          build:cli の出力 (npm に載せる CLI、コミ
 tsconfig.build.json           build:cli 用。bin と src だけを lib/ に出力
 src/core/                     I/O なしの生成器 (assembly 解析、親フォルダの下で cloud assembly とみなすディレクトリの判定、CDK 内部リソースの除去と internals ビュー用の要素、IR、extract、fold、付属物の畳み込み、スタック間参照（crossRegionReferences を含む）の解決、IAM・イベントソース・統合設定・プロパティ参照・SG 規則・Canary の環境変数・メトリクスフィルタ・CodePipeline のデプロイ先の推論、設定ファイルのデータの検査と ID・タイトル・説明文の決定、論理モデル・デプロイモデル・ビューの emit)
 src/index.ts                  パッケージの入口。設定ファイル用の defineConfig
-src/cli/                      Loader (cdk.out と設定ファイルの読み込み、親フォルダの下の cloud assembly の探索)、model.c4 の読み書き、LikeC4 ワークスペースの検証、gen と check コマンド
+src/cli/                      Loader (cdk.out と設定ファイルの読み込み、親フォルダの下の cloud assembly の探索)、model.c4 の読み書き、LikeC4 ワークスペースの検証、設定ファイルと手書きファイルの雛形、gen・check・explain・init コマンド
 fixtures/<name>/app.ts        環境に依存しないサンプル CDK app (インラインコード、lookup なし)
 fixtures/<name>/expected/     生成済み期待図 model.c4 (1 fixture = 1 LikeC4 workspace)
 fixtures/fixtures.ts          fixture 一覧と in-process synth
@@ -96,33 +96,34 @@ CLAUDE.md                     Claude Code 用。AGENTS.md の import と pstack 
 
 ## 全コマンド
 
-| コマンド                                                | 内容                                                                                                                                            |
-| ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `npm run dev`                                           | `vp dev`、説明ページの dev server                                                                                                               |
-| `npm run build` / `npm run preview`                     | `vp build` / `vp preview`、説明ページを dist に生成/表示                                                                                        |
-| `npm run build:cli`                                     | 公開用の CLI を `lib/` に出力（`tsc -p tsconfig.build.json`、前回の `lib/` は消す）                                                             |
-| `npm run pack:smoke`                                    | `npm pack` の tarball を repo 外の空アプリに入れ、設定の型検査と `gen`/`check`（`--root` も）を実行（先に `npm run synth`、要ネットワーク）     |
-| `npm run cli -- gen [--assembly <dir>] [--out <dir>]`   | `cdk-likec4 gen`。既定は `cdk.out` → `architecture/generated/model.c4`                                                                          |
-| `npm run cli -- check [--assembly <dir>] [--out <dir>]` | `cdk-likec4 check`。再生成して `model.c4` と比べ、一致したら `--out` の親を LikeC4 で検証する。差分かエラーがあれば終了コード 1（書き込まない） |
-| `npm run cli -- <gen\|check> --root <dir>`              | `<dir>` の下の cloud assembly をすべて見つけ、アプリのフォルダごとに `gen`・`check` を回す（`explain` は1つだけのとき）                         |
-| `npm run golden:update`                                 | 全 fixture を in-process synth し、CLI で `expected/model.c4` を再生成                                                                          |
-| `npm run perf`                                          | build:cli の後、1,000リソース超の合成アプリと3倍の版を synth し、`gen` を5回ずつ測る。中央値が5秒超か、伸びが4倍超で終了コード 1（`-- <回数>`） |
-| `npm run iam-actions:update`                            | AWS の Service Authorization Reference から `src/core/iam-actions.ts`（リソースタイプのない IAM アクションと ARN 形式）を再生成。要ネットワーク |
-| `npm run typecheck`                                     | strict tsc、生成器/fixture/test/web/config                                                                                                      |
-| `npm run lint`                                          | `vp lint`、Oxlint + type-aware/typecheck                                                                                                        |
-| `npm run format` / `npm run format:check`               | Oxfmt の書き込み / チェック                                                                                                                     |
-| `npm run trace`                                         | docs の INV の番号（重複・抜け）と PBT テスト名の対応                                                                                           |
-| `npm run verify:fold`                                   | fold の有界全探索 (5ノードまでの全 construct ツリーで INV-7/INV-10/INV-26) + negative control                                                   |
-| `npm test`                                              | unit + ゴールデン + PBT + coverage (src 全体95%以上)                                                                                            |
-| `npm run test:watch` / `npm run test:pbt`               | watch / PBT のみ                                                                                                                                |
-| `npm run synth`                                         | `cdk synth --no-lookups --quiet`、既定 fixture を cdk.out に生成（`FIXTURE=<name>` で切替）                                                     |
-| `npm run diagram:validate`                              | 各 `fixtures/*/expected` を `likec4 validate`                                                                                                   |
-| `npm run diagram:export`                                | 各 fixture の LikeC4 DOT + SVG を `diagrams/<name>/` に生成（WASM Graphviz 表現）                                                               |
-| `npm run diagram:png`                                   | 各 fixture の view を LikeC4 の UI で描画し、AWS アイコン付き PNG を `diagrams/<name>/` に生成（初回は `npx playwright install chromium`）      |
-| `npm run formal:install`                                | 独立 formal の `npm ci`                                                                                                                         |
-| `npm run formal:check`                                  | formal の型検査 + 全状態モデル検査 + negative control                                                                                           |
-| `npm run mutation`                                      | Stryker（既定は src 全体、incremental）、90%以上、reports/mutation に HTML/JSON。`--mutate <files>` で絞り、`--force` で全 mutant を測り直す    |
-| `npm run check`                                         | typecheck → lint → format → trace → test → verify:fold → synth → validate → formal → build → build:cli                                          |
+| コマンド                                                | 内容                                                                                                                                                      |
+| ------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `npm run dev`                                           | `vp dev`、説明ページの dev server                                                                                                                         |
+| `npm run build` / `npm run preview`                     | `vp build` / `vp preview`、説明ページを dist に生成/表示                                                                                                  |
+| `npm run build:cli`                                     | 公開用の CLI を `lib/` に出力（`tsc -p tsconfig.build.json`、前回の `lib/` は消す）                                                                       |
+| `npm run pack:smoke`                                    | `npm pack` の tarball を repo 外の空アプリに入れ、`init` の雛形と設定の型検査、`gen`/`check`（`--root` も）を実行（先に `npm run synth`、要ネットワーク） |
+| `npm run cli -- gen [--assembly <dir>] [--out <dir>]`   | `cdk-likec4 gen`。既定は `cdk.out` → `architecture/generated/model.c4`                                                                                    |
+| `npm run cli -- check [--assembly <dir>] [--out <dir>]` | `cdk-likec4 check`。再生成して `model.c4` と比べ、一致したら `--out` の親を LikeC4 で検証する。差分かエラーがあれば終了コード 1（書き込まない）           |
+| `npm run cli -- <gen\|check> --root <dir>`              | `<dir>` の下の cloud assembly をすべて見つけ、アプリのフォルダごとに `gen`・`check` を回す（`explain` は1つだけのとき）                                   |
+| `npm run cli -- init [--out <dir>]`                     | `cdk-likec4 init`。`cdk-likec4.config.ts` と、`--out` の親に `context.c4`・`views.c4` の雛形を書く。あるファイルは残す                                    |
+| `npm run golden:update`                                 | 全 fixture を in-process synth し、CLI で `expected/model.c4` を再生成                                                                                    |
+| `npm run perf`                                          | build:cli の後、1,000リソース超の合成アプリと3倍の版を synth し、`gen` を5回ずつ測る。中央値が5秒超か、伸びが4倍超で終了コード 1（`-- <回数>`）           |
+| `npm run iam-actions:update`                            | AWS の Service Authorization Reference から `src/core/iam-actions.ts`（リソースタイプのない IAM アクションと ARN 形式）を再生成。要ネットワーク           |
+| `npm run typecheck`                                     | strict tsc、生成器/fixture/test/web/config                                                                                                                |
+| `npm run lint`                                          | `vp lint`、Oxlint + type-aware/typecheck                                                                                                                  |
+| `npm run format` / `npm run format:check`               | Oxfmt の書き込み / チェック                                                                                                                               |
+| `npm run trace`                                         | docs の INV の番号（重複・抜け）と PBT テスト名の対応                                                                                                     |
+| `npm run verify:fold`                                   | fold の有界全探索 (5ノードまでの全 construct ツリーで INV-7/INV-10/INV-26) + negative control                                                             |
+| `npm test`                                              | unit + ゴールデン + PBT + coverage (src 全体95%以上)                                                                                                      |
+| `npm run test:watch` / `npm run test:pbt`               | watch / PBT のみ                                                                                                                                          |
+| `npm run synth`                                         | `cdk synth --no-lookups --quiet`、既定 fixture を cdk.out に生成（`FIXTURE=<name>` で切替）                                                               |
+| `npm run diagram:validate`                              | 各 `fixtures/*/expected` を `likec4 validate`                                                                                                             |
+| `npm run diagram:export`                                | 各 fixture の LikeC4 DOT + SVG を `diagrams/<name>/` に生成（WASM Graphviz 表現）                                                                         |
+| `npm run diagram:png`                                   | 各 fixture の view を LikeC4 の UI で描画し、AWS アイコン付き PNG を `diagrams/<name>/` に生成（初回は `npx playwright install chromium`）                |
+| `npm run formal:install`                                | 独立 formal の `npm ci`                                                                                                                                   |
+| `npm run formal:check`                                  | formal の型検査 + 全状態モデル検査 + negative control                                                                                                     |
+| `npm run mutation`                                      | Stryker（既定は src 全体、incremental）、90%以上、reports/mutation に HTML/JSON。`--mutate <files>` で絞り、`--force` で全 mutant を測り直す              |
+| `npm run check`                                         | typecheck → lint → format → trace → test → verify:fold → synth → validate → formal → build → build:cli                                                    |
 
 formal だけを独立で回すときは `cd formal && npm ci && npm test`。
 開発中は `npm run cli` が `bin/cdk-likec4.ts` を `tsx` でそのまま実行する。npm に載せる CLI は `npm run build:cli` が `tsc -p tsconfig.build.json` で `lib/` に出力する JS で、`package.json` の `bin` と `files` はそこを指す。
