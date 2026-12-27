@@ -1908,7 +1908,7 @@ describe("attach: accessories that use each other in a cycle", () => {
         [
           `${id}Eni`,
           res("AWS::EC2::NetworkInterface", `${id}/Eni`, {
-            GroupSet: [...groups].map((group) => att(`${group}Sg`, "GroupId")),
+            GroupSet: groups.split("").map((group) => att(`${group}Sg`, "GroupId")),
           }),
         ],
       ]),

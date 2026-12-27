@@ -223,7 +223,7 @@ describe("names and order", () => {
           expect([...model.matchAll(/^ {4}(\w+) = security /gm)].map(([, id]) => id)).toEqual(
             Object.keys(element)
               .filter((key) => usersOf(key) !== 1)
-              .map((key) => element[key])
+              .map((key) => must(element[key]))
               .sort(),
           );
           expect(relations(model).map(({ from, to }) => `${from} ${to}`)).toEqual(
