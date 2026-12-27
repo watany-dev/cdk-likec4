@@ -24,6 +24,7 @@ npm i -D cdk-likec4
 cdk-likec4 自身は実行時の依存を持たず、`aws-cdk-lib` も読み込みません。
 
 ```sh
+npx cdk-likec4 init    # 任意。設定ファイルと手書きファイルの雛形を作る
 npx cdk synth
 npx cdk-likec4 gen     # cdk.out → architecture/generated/model.c4
 npx cdk-likec4 check   # CI 向け。差分か LikeC4 のエラーがあれば終了コード 1
@@ -172,7 +173,7 @@ cdk-likec4 init
 - 例はすべてコメントにしてあるので、作っただけでは図も `check` の結果も変わりません。使う行のコメントを外し、ID を自分の `model.c4` のものに書き換えてください。
 - すでにあるファイルは上書きせずに残し、足りないファイルだけを作ります（`Kept <ファイル>, which already exists` と表示し、終了コードは 0）。
 - 設定ファイルは `cdk-likec4` を import するので、先に `npm i -D cdk-likec4` で入れてください。入れずに `npx` で取得しただけだと、設定ファイルを読む `gen`・`check`・`explain` が終了コード 2 で止まります。
-- `--assembly`・`--root`・`--config` とは同時に使えません。
+- `--assembly`・`--root`・`--config`・`--verbose` とは同時に使えません。
 
 ### 設定ファイル `cdk-likec4.config.ts`
 

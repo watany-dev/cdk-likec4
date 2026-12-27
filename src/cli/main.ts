@@ -269,7 +269,7 @@ export async function main(
         root: { type: "string", short: "r" },
         out: { type: "string" },
         config: { type: "string" },
-        verbose: { type: "boolean", default: false },
+        verbose: { type: "boolean" },
         help: { type: "boolean", short: "h", default: false },
       },
     });
@@ -293,9 +293,9 @@ export async function main(
       `explain takes an id, or the two ends of a relation, got ${args.length} arguments`,
     );
   const out = values.out ?? DEFAULT_OUT;
-  const { root, config, verbose } = values;
+  const { root, config, verbose = false } = values;
   if (command === "init") {
-    for (const name of ["assembly", "root", "config"] as const)
+    for (const name of ["assembly", "root", "config", "verbose"] as const)
       if (values[name] !== undefined)
         return usageError(io, `init and --${name} cannot be used together`);
     return exitOnInputError(io, async () => {

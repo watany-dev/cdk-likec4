@@ -125,10 +125,10 @@ describe("cdk-likec4 init", () => {
     ]);
   });
 
-  it.each(["assembly", "root", "config"])(
+  it.each([["assembly", "x"], ["root", "x"], ["config", "x"], ["verbose"]])(
     "rejects --%s, which it would not follow, and writes nothing",
-    async (name) => {
-      expect(await run("init", `--${name}`, "x")).toBe(2);
+    async (name, ...value) => {
+      expect(await run("init", `--${name}`, ...value)).toBe(2);
       expect(err).toEqual([
         `cdk-likec4: error: init and --${name} cannot be used together\n${USAGE}`,
       ]);

@@ -712,7 +712,7 @@ views {
 - 例はすべてコメントで書く。何も指さない `rename`・`title` のキーは設定のエラーになり、要素のkindやビューの名前は、すでにある手書きファイルかスタックのIDと重なりうるため。雛形を足しても `gen` の出力と `check` の結果は変わらない
 - 既存のファイルは上書きしない。あるファイルは `Kept <ファイル>, which already exists` と出して残し、ないファイルだけを書いて(`Wrote <ファイル>`)終了コード0にする。終了コード2で止める案は、`views.c4` だけを先に手で書いたアプリが残りの雛形を得られず、途中で失敗した後の再実行もできないのでとらない
 - 書けないとき(`--out` の親がファイルであるなど)は、原因と直し方を示して終了コード2
-- `--assembly`・`--root`・`--config` とは同時に使えない(終了コード2)
+- `--assembly`・`--root`・`--config`・`--verbose` とは同時に使えない(終了コード2)
 - 雛形の設定ファイルは `cdk-likec4` から `defineConfig` をimportするので、読むには `cdk-likec4` がアプリの依存に入っている必要がある
 
 共通オプションは `--assembly <dir>`(既定 `cdk.out`)、`--out <dir>`(既定 `architecture/generated`)、`--config <file>`(既定は作業ディレクトリの `cdk-likec4.config.ts` があればそれ)、`--verbose`(まとめの行が数えた警告を1件ずつ出す。`gen` と `check`)、`--root <dir>`(短い形 `-r`。`explain` ではassemblyが1つのときだけ。`--assembly`・`--config` とは同時に使えない)。終了コードは 0 = 成功、1 = 差分あり、2 = 入力または設定のエラー。synthを実行するオプションとIRを書き出すオプションは持たない(2章、4章)。
