@@ -156,6 +156,95 @@ describe("attach: accessories", () => {
     ]);
   });
 
+  describe("a VPC endpoint beside its VPC", () => {
+    const vpc = { Vpc: at("AWS::EC2::VPC", "Vpc/Resource") };
+    const groupId = (id: string): Json => ({ "Fn::GetAtt": [id, "GroupId"] });
+    const endpoint = (path: string, properties: Record<string, Json> = {}) =>
+      at("AWS::EC2::VPCEndpoint", `${path}/Resource`, { VpcId: ref("Vpc"), ...properties });
+
+    it("folds into the VPC, with the security group that CDK makes in its construct", () => {
+      expect(
+        run({
+          ...vpc,
+          S3: endpoint("S3", { VpcEndpointType: "Gateway" }),
+          Logs: endpoint("Logs", { SecurityGroupIds: [groupId("LogsSg")] }),
+          LogsSg: at("AWS::EC2::SecurityGroup", "Logs/SecurityGroup/Resource", {
+            VpcId: ref("Vpc"),
+          }),
+          LogsIn: at("AWS::EC2::SecurityGroupIngress", "Logs/SecurityGroup/from App", {
+            GroupId: groupId("LogsSg"),
+          }),
+          LogsOut: at("AWS::EC2::SecurityGroupEgress", "Logs/SecurityGroup/to App", {
+            GroupId: groupId("LogsSg"),
+          }),
+        }),
+      ).toEqual({
+        elements: [
+          {
+            path: "Vpc",
+            kind: "network",
+            cfnTypes: [
+              "AWS::EC2::SecurityGroup",
+              "AWS::EC2::SecurityGroupEgress",
+              "AWS::EC2::SecurityGroupIngress",
+              "AWS::EC2::VPC",
+              "AWS::EC2::VPCEndpoint",
+            ],
+          },
+        ],
+        absorbedBy: {
+          Vpc: "Vpc",
+          S3: "Vpc",
+          Logs: "Vpc",
+          LogsSg: "Vpc",
+          LogsIn: "Vpc",
+          LogsOut: "Vpc",
+        },
+      });
+    });
+
+    it("brings a security group that only endpoints use, and uses one that a function uses too", () => {
+      const sg = { SecurityGroupIds: [groupId("Sg")] };
+      const shared = {
+        ...vpc,
+        Sg: at("AWS::EC2::SecurityGroup", "Sg/Resource", { VpcId: ref("Vpc") }),
+        Logs: endpoint("Logs", sg),
+        Ecr: endpoint("Ecr", sg),
+      };
+      const alone = attachOnly(assembly(shared));
+      expect(Object.fromEntries(alone.after.absorbedBy)).toEqual({
+        Vpc: "Vpc",
+        Sg: "Vpc",
+        Logs: "Vpc",
+        Ecr: "Vpc",
+      });
+      expect(alone.uses).toEqual([]);
+
+      const withFunction = attachOnly(
+        assembly({ ...shared, Fn: at("AWS::Lambda::Function", "Fn/Resource", { VpcConfig: sg }) }),
+      );
+      expect(withFunction.after.elements.map(({ path }) => path)).toEqual(["Fn", "Sg", "Vpc"]);
+      expect(withFunction.uses.map(({ from, to, evidence }) => ({ from, to, evidence }))).toEqual([
+        { from: "Fn", to: "Sg", evidence: ["Fn: AWS::Lambda::Function"] },
+        {
+          from: "Vpc",
+          to: "Sg",
+          evidence: ["Ecr: AWS::EC2::VPCEndpoint", "Logs: AWS::EC2::VPCEndpoint"],
+        },
+      ]);
+    });
+
+    it("stays when its construct also holds another resource, or its VpcId names no VPC of the stack", () => {
+      const beside = (own: TestResource, other: Record<string, TestResource> = {}) =>
+        paths({ ...vpc, Logs: own, ...other });
+      expect(
+        beside(endpoint("Logs"), { Fn: at("AWS::Lambda::Function", "Logs/Extra/Handler") }),
+      ).toEqual(["Logs", "Vpc"]);
+      for (const vpcId of ["vpc-1", { "Fn::ImportValue": "vpc" }])
+        expect(beside(endpoint("Logs", { VpcId: vpcId }))).toEqual(["Logs", "Vpc"]);
+    });
+  });
+
   it("folds a WAF association into the resource it protects, never into the web ACL", () => {
     const association = (resourceArn: Json) =>
       paths({

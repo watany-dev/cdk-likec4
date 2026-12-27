@@ -44,6 +44,7 @@ import {
 } from "./helpers.js";
 import { relations } from "./relations.js";
 import type { TestResource, TestStack } from "./helpers.js";
+import { ref, TIER_NAMES, vpcResources } from "./vpcs.js";
 
 const BUCKET_DEPLOYMENT_HANDLER = "Custom::CDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C";
 
@@ -2578,6 +2579,7 @@ describe("generator invariants", () => {
     "AWS::EC2::SecurityGroup",
     "AWS::EC2::VPC",
     "AWS::EC2::NetworkAcl",
+    "AWS::EC2::VPCEndpoint",
     "AWS::ECS::Service",
     "AWS::ECS::Cluster",
     "AWS::ECS::TaskDefinition",
@@ -3049,6 +3051,126 @@ describe("generator invariants", () => {
         };
         expect(draw(true)).toEqual(draw(false));
       }),
+    );
+  });
+
+  it("INV-19: VPC endpoints beside their VPC or in a nested stack, with their own security group, a shared one or none, draw byte for byte the same as endpoints inside the VPC's construct", async () => {
+    const endpointArb = fc.record({
+      place: fc.constantFrom("inside", "beside", "nested"),
+      type: fc.oneof(
+        fc.constant({ form: "Gateway" as const }),
+        fc.record({
+          form: fc.constant("Interface" as const),
+          group: fc.constantFrom("own", "shared", "none"),
+          fromFunction: fc.boolean(),
+          subnets: fc.subarray([...TIER_NAMES]),
+        }),
+      ),
+    });
+    const groupId = (id: string): Json => ({ "Fn::GetAtt": [id, "GroupId"] });
+    await fc.assert(
+      fc.property(
+        fc.array(endpointArb, { minLength: 1, maxLength: 5 }),
+        fc.boolean(),
+        (endpoints, functionShares) => {
+          const parameters: Record<string, Json> = {
+            VpcRef: ref("Vpc"),
+            SharedSgId: groupId("SharedSg"),
+            FnSgId: groupId("FnSg"),
+            ...Object.fromEntries(
+              TIER_NAMES.flatMap((tier) => [
+                [`${tier}SubnetRef`, ref(`${tier}Subnet`)],
+                [`${tier}TableRef`, ref(`${tier}Table`)],
+              ]),
+            ),
+          };
+          const draw = (spread: boolean) => {
+            const resources: Record<string, TestResource> = {
+              ...vpcResources(),
+              SharedSg: {
+                type: "AWS::EC2::SecurityGroup",
+                path: "SharedSg/Resource",
+                properties: { VpcId: ref("Vpc") },
+              },
+              FnSg: {
+                type: "AWS::EC2::SecurityGroup",
+                path: "Fn/SecurityGroup/Resource",
+                properties: { VpcId: ref("Vpc") },
+              },
+              Fn: {
+                type: "AWS::Lambda::Function",
+                path: "Fn/Resource",
+                properties: {
+                  VpcConfig: {
+                    SubnetIds: [ref("privateSubnet")],
+                    SecurityGroupIds: [
+                      groupId("FnSg"),
+                      ...(functionShares ? [groupId("SharedSg")] : []),
+                    ],
+                  },
+                },
+              },
+            };
+            const nested: Record<string, TestResource> = {};
+            endpoints.forEach(({ place, type }, i) => {
+              const inNested = spread && place === "nested";
+              const at = !spread || place === "inside" ? `Vpc/Endpoint${i}` : `Endpoint${i}`;
+              const outer = (parameter: string) =>
+                inNested ? ref(parameter) : (parameters[parameter] as Json);
+              const into = inNested ? nested : resources;
+              into[`E${i}`] = {
+                type: "AWS::EC2::VPCEndpoint",
+                path: `${at}/Resource`,
+                properties: {
+                  VpcId: outer("VpcRef"),
+                  VpcEndpointType: type.form,
+                  ...(type.form === "Gateway"
+                    ? { RouteTableIds: TIER_NAMES.map((tier) => outer(`${tier}TableRef`)) }
+                    : {
+                        SubnetIds: type.subnets.map((tier) => outer(`${tier}SubnetRef`)),
+                        ...(type.group === "none"
+                          ? {}
+                          : {
+                              SecurityGroupIds: [
+                                type.group === "own" ? groupId(`Sg${i}`) : outer("SharedSgId"),
+                              ],
+                            }),
+                      }),
+                },
+              };
+              if (type.form !== "Interface" || type.group !== "own") return;
+              into[`Sg${i}`] = {
+                type: "AWS::EC2::SecurityGroup",
+                path: `${at}/SecurityGroup/Resource`,
+                properties: { VpcId: outer("VpcRef") },
+              };
+              if (type.fromFunction)
+                into[`In${i}`] = {
+                  type: "AWS::EC2::SecurityGroupIngress",
+                  path: `${at}/SecurityGroup/from Fn`,
+                  properties: {
+                    GroupId: groupId(`Sg${i}`),
+                    SourceSecurityGroupId: outer("FnSgId"),
+                    IpProtocol: "tcp",
+                    FromPort: 443,
+                    ToPort: 443,
+                  },
+                };
+            });
+            return generate(
+              multiStackAssembly({
+                S: {
+                  resources,
+                  ...(Object.keys(nested).length === 0
+                    ? {}
+                    : { nested: { Endpoints: { parameters, resources: nested } } }),
+                },
+              }),
+            );
+          };
+          expect(draw(true)).toEqual(draw(false));
+        },
+      ),
     );
   });
 

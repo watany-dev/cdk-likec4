@@ -538,6 +538,17 @@ export const ATTACH_RULES: readonly AttachRule[] = [
   { accessory: "AWS::SNS::Subscription", owners: ["AWS::SNS::Topic"], outgoing: ["TopicArn"] },
   { accessory: "AWS::EC2::NetworkAcl", owners: ["AWS::EC2::VPC"], outgoing: ["VpcId"] },
   {
+    accessory: "AWS::EC2::VPCEndpoint",
+    owners: ["AWS::EC2::VPC"],
+    outgoing: ["VpcId"],
+    foldsOnlyWith: [
+      "AWS::EC2::VPCEndpoint",
+      "AWS::EC2::SecurityGroup",
+      "AWS::EC2::SecurityGroupIngress",
+      "AWS::EC2::SecurityGroupEgress",
+    ],
+  },
+  {
     accessory: "AWS::ApplicationAutoScaling::ScalableTarget",
     owners: ["AWS::ECS::Service", "AWS::DynamoDB::*", "AWS::Lambda::*", "AWS::RDS::*"],
     outgoing: ["ResourceId"],
