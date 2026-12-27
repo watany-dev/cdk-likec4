@@ -73,9 +73,9 @@ CI は `docs/ci.md` を参照。ローカル成功と GitHub Actions 実行を�
 bin/cdk-likec4.ts             CLI の薄い入口
 lib/                          build:cli の出力 (npm に載せる CLI、コミットしない)
 tsconfig.build.json           build:cli 用。bin と src だけを lib/ に出力
-src/core/                     I/O なしの生成器 (assembly 解析、親フォルダの下で cloud assembly とみなすディレクトリの判定、CDK 内部リソースの除去と internals ビュー用の要素、IR、extract、fold、付属物の畳み込み、スタック間参照（crossRegionReferences を含む）の解決、IAM・イベントソース・統合設定・プロパティ参照・SG 規則・Canary の環境変数・メトリクスフィルタ・CodePipeline のデプロイ先の推論、設定ファイルのデータの検査と ID・タイトル・説明文の決定、論理モデル・デプロイモデル・ビューの emit)
+src/core/                     I/O なしの生成器 (assembly 解析、親フォルダの下で cloud assembly とみなすディレクトリの判定、CDK 内部リソースの除去と internals ビュー用の要素、IR、extract、fold、付属物の畳み込み、スタック間参照（crossRegionReferences を含む）の解決、IAM・イベントソース・統合設定・プロパティ参照・SG 規則・Canary の環境変数・メトリクスフィルタ・CodePipeline のデプロイ先の推論、設定ファイルのデータの検査と ID・タイトル・説明文の決定、論理モデル・デプロイモデル・ビューの emit、init が書く雛形)
 src/index.ts                  パッケージの入口。設定ファイル用の defineConfig
-src/cli/                      Loader (cdk.out と設定ファイルの読み込み、親フォルダの下の cloud assembly の探索)、model.c4 の読み書き、LikeC4 ワークスペースの検証、gen と check コマンド
+src/cli/                      Loader (cdk.out と設定ファイルの読み込み、親フォルダの下の cloud assembly の探索)、model.c4 の読み書き、LikeC4 ワークスペースの検証、gen と check、init コマンド
 fixtures/<name>/app.ts        環境に依存しないサンプル CDK app (インラインコード、lookup なし)
 fixtures/<name>/expected/     生成済み期待図 model.c4 (1 fixture = 1 LikeC4 workspace)
 fixtures/fixtures.ts          fixture 一覧と in-process synth
@@ -101,9 +101,10 @@ CLAUDE.md                     Claude Code 用。AGENTS.md の import と pstack 
 | `npm run dev`                                           | `vp dev`、説明ページの dev server                                                                                                               |
 | `npm run build` / `npm run preview`                     | `vp build` / `vp preview`、説明ページを dist に生成/表示                                                                                        |
 | `npm run build:cli`                                     | 公開用の CLI を `lib/` に出力（`tsc -p tsconfig.build.json`、前回の `lib/` は消す）                                                             |
-| `npm run pack:smoke`                                    | `npm pack` の tarball を repo 外の空アプリに入れ、設定の型検査と `gen`/`check`（`--root` も）を実行（先に `npm run synth`、要ネットワーク）     |
+| `npm run pack:smoke`                                    | `npm pack` の tarball を空アプリに入れ、設定の型検査と `init`/`gen`/`check`（`--root` も）を実行（先に `npm run synth`、要ネットワーク）        |
 | `npm run cli -- gen [--assembly <dir>] [--out <dir>]`   | `cdk-likec4 gen`。既定は `cdk.out` → `architecture/generated/model.c4`                                                                          |
 | `npm run cli -- check [--assembly <dir>] [--out <dir>]` | `cdk-likec4 check`。再生成して `model.c4` と比べ、一致したら `--out` の親を LikeC4 で検証する。差分かエラーがあれば終了コード 1（書き込まない） |
+| `npm run cli -- init`                                   | `cdk-likec4 init`。設定ファイルと `views.c4`・`context.c4` の雛形を作る（`--out`・`--config` も取る）。すでにあるファイルは残す                 |
 | `npm run cli -- <gen\|check> --root <dir>`              | `<dir>` の下の cloud assembly をすべて見つけ、アプリのフォルダごとに `gen`・`check` を回す（`explain` は1つだけのとき）                         |
 | `npm run golden:update`                                 | 全 fixture を in-process synth し、CLI で `expected/model.c4` を再生成                                                                          |
 | `npm run perf`                                          | build:cli の後、1,000リソース超の合成アプリと3倍の版を synth し、`gen` を5回ずつ測る。中央値が5秒超か、伸びが4倍超で終了コード 1（`-- <回数>`） |

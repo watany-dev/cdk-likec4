@@ -152,7 +152,7 @@ describe("cdk-likec4 gen", () => {
     expect(await main(["gen", "--out"], io)).toBe(2);
     expect(err).toHaveLength(5);
     expect(err[0]).toBe(
-      `cdk-likec4: error: expected the command gen, check or explain, got ""\n${USAGE}`,
+      `cdk-likec4: error: expected the command gen, check, init or explain, got ""\n${USAGE}`,
     );
     expect(err[1]).toMatch(/got "lint"/);
     expect(err[2]).toMatch(/got "gen extra"/);
@@ -190,16 +190,19 @@ describe("cdk-likec4 gen", () => {
     );
     expect(out).toEqual([]);
   });
-  it("documents both commands and all options in the usage text", async () => {
+  it("documents every command and all options in the usage text", async () => {
     expect(USAGE.split("\n")).toEqual([
       "Usage: cdk-likec4 <gen|check> [--assembly <dir>] [--out <dir>] [--config <file>] [--verbose]",
       "       cdk-likec4 <gen|check> --root <dir> [--out <dir>] [--verbose]",
+      "       cdk-likec4 init [--out <dir>] [--config <file>]",
       "       cdk-likec4 explain <id> [<to>] [--assembly <dir>] [--config <file>]",
       "       cdk-likec4 explain <id> [<to>] --root <dir>",
       "",
       "  gen               write model.c4 from the cloud assembly",
       "  check             exit 1 if model.c4 differs from what gen would write, or if a .c4 file",
       "                    in the parent of --out has LikeC4 errors; writes nothing",
+      "  init              write a starter config file, and starter views.c4 and context.c4 in the",
+      "                    parent of --out; keeps each file that already exists",
       "  explain <id>      print why an element, module or template resource is drawn, folded or",
       "                    hidden; <id> is a LikeC4 id, a construct path or a logical id",
       "  explain <from> <to>",
@@ -212,7 +215,8 @@ describe("cdk-likec4 gen", () => {
       "                    the app's folder; exits with the highest exit code. explain takes the",
       "                    one cloud assembly under <dir>, and prefixes no line",
       "  --out <dir>       directory for model.c4 (default: architecture/generated)",
-      "  --config <file>   config file to read (default: cdk-likec4.config.ts if it exists)",
+      "  --config <file>   config file to read (default: cdk-likec4.config.ts if it exists);",
+      "                    init writes it",
       "  --verbose         also list each warning that a summary line counts",
     ]);
   });
@@ -230,7 +234,9 @@ describe("cdk-likec4 gen", () => {
       expect(await main(["deploy"])).toBe(2);
       expect(stdout.mock.calls).toEqual([[`${USAGE}\n`]]);
       expect(stderr.mock.calls).toEqual([
-        [`cdk-likec4: error: expected the command gen, check or explain, got "deploy"\n${USAGE}\n`],
+        [
+          `cdk-likec4: error: expected the command gen, check, init or explain, got "deploy"\n${USAGE}\n`,
+        ],
       ]);
     } finally {
       stdout.mockRestore();

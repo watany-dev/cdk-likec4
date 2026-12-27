@@ -82,12 +82,14 @@ try {
     if (!readFileSync(join(app, "node_modules", "cdk-likec4", path), "utf8").includes("/**"))
       throw new Error(`${path} in the tarball has no JSDoc`);
 
+  run(npx, ["--no-install", "cdk-likec4", "init"], app, 0);
   run(npx, ["--no-install", "cdk-likec4", "gen"], app, 0);
   const model = join(app, "architecture", "generated", "model.c4");
   const expected = join("fixtures", fixture, "expected", "model.c4");
   if (!readFileSync(model).equals(readFileSync(expected)))
     throw new Error(`${model} differs from ${expected}`);
   run(npx, ["--no-install", "cdk-likec4", "check"], app, 0);
+  const starter = readFileSync(join(app, "cdk-likec4.config.ts"));
 
   mkdirSync(join(app, "lib"), { recursive: true });
   writeFileSync(join(app, "lib", "names.ts"), "export const title: string = 'Artifact store';\n");
@@ -104,6 +106,7 @@ try {
       "",
     ].join("\n"),
   );
+  writeFileSync(join(app, "starter.config.ts"), starter);
   const resolutions = ["nodenext", "bundler"];
   for (const moduleResolution of resolutions)
     writeFileSync(
@@ -120,7 +123,7 @@ try {
             allowImportingTsExtensions: true,
             noEmit: true,
           },
-          files: ["cdk-likec4.config.ts"],
+          files: ["cdk-likec4.config.ts", "starter.config.ts"],
         },
         null,
         2,

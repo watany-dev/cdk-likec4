@@ -24,6 +24,7 @@ npm i -D cdk-likec4
 cdk-likec4 自身は実行時の依存を持たず、`aws-cdk-lib` も読み込みません。
 
 ```sh
+npx cdk-likec4 init    # 任意。設定ファイルと手書きファイルの雛形を作る
 npx cdk synth
 npx cdk-likec4 gen     # cdk.out → architecture/generated/model.c4
 npx cdk-likec4 check   # CI 向け。差分か LikeC4 のエラーがあれば終了コード 1
@@ -44,6 +45,7 @@ npx cdk-likec4 check   # CI 向け。差分か LikeC4 のエラーがあれば�
 ```text
 cdk-likec4 <gen|check> [--assembly <dir>] [--out <dir>] [--config <file>] [--verbose]
 cdk-likec4 <gen|check> --root <dir> [--out <dir>] [--verbose]
+cdk-likec4 init [--out <dir>] [--config <file>]
 cdk-likec4 explain <id> [<to>] [--assembly <dir>] [--config <file>]
 cdk-likec4 explain <id> [<to>] --root <dir>
 
@@ -54,6 +56,22 @@ cdk-likec4 explain <id> [<to>] --root <dir>
   --verbose         まとめの行が数えた警告も 1 件ずつ出す
   -h, --help        使い方を表示
 ```
+
+### `init`: 雛形を作る
+
+```sh
+cdk-likec4 init
+# Wrote cdk-likec4.config.ts
+# Wrote architecture/views.c4
+# Wrote architecture/context.c4
+```
+
+[設定ファイル](#設定ファイル-cdk-likec4configts)と、手書きのビュー（`views.c4`）、利用者と外部システム（`context.c4`）の雛形を作ります。`cdk.out` は要りません。
+
+- 雛形の例はすべてコメントなので、書き換えるまで `gen` の出力は変わらず、`check` も通ります。コメントを外し、ID を自分の `model.c4` のものに直して使ってください。
+- すでにあるファイルは上書きせず、`Kept …` と表示して残りのファイルだけを作ります。
+- `views.c4` と `context.c4` は `--out` の親ディレクトリに、設定ファイルは `--config` のパスに作ります。
+- 設定ファイルは `cdk-likec4` を import するので、アプリに `npm i -D cdk-likec4` で入れていないと、次の `gen` が設定ファイルを読み込めず終了コード 2 で止まります。
 
 ### `gen`: 図のモデルを生成する
 
@@ -70,6 +88,7 @@ architecture/
   generated/
     model.c4      gen が生成する。編集しない
   views.c4        手書き: チームのビューなど
+  context.c4      手書き: 利用者、外部システムなど
 ```
 
 LikeC4 の CLI でそのまま描画できます（例: `npx likec4 start architecture`）。他の形式への変換は「[他の形式に変換する](#他の形式に変換する)」を参照してください。

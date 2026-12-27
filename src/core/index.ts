@@ -46,6 +46,7 @@ export { asError, InputError } from "./errors.js";
 export { maskAccountIds } from "./mask.js";
 export type { ExplainIndex } from "./explain.js";
 export { oneLine } from "./one-line.js";
+export { CONFIG_STARTER, CONTEXT_STARTER, VIEWS_STARTER } from "./starters.js";
 
 export interface GenerateInput {
   /** At least every file that `missingFiles` asks for. */

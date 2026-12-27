@@ -686,9 +686,25 @@ views {
 | ------------------------- | ---------------------------------------------------------- | -------- |
 | `cdk-likec4 gen`          | cloud assemblyを読み、`generated/model.c4` を書き出す      | P1(済み) |
 | `cdk-likec4 check`        | 再生成し、コミット済みの生成物と差分があれば失敗する(CI用) | P1(済み) |
-| `cdk-likec4 init`         | 設定ファイルと手書きファイルの雛形を作る                   | P2       |
+| `cdk-likec4 init`         | 設定ファイルと手書きファイルの雛形を作る                   | P2(済み) |
 | `cdk-likec4 explain <id>` | 要素や関係がそうなった根拠を表示する                       | P2(済み) |
 | `cdk-likec4 watch`        | `cdk.out` の変更を監視して再生成する                       | P3       |
+
+**`init` の雛形**
+
+`cdk-likec4 init [--out <dir>] [--config <file>]` は次の3つを書き出す。cloud assemblyは読まない。
+
+- `cdk-likec4.config.ts`(`--config` があればそのパス): `defineConfig` をimportし、読めるキー(`rename`・`title`・`describe`・`relations.minConfidence`)だけを例に書く
+- `views.c4` と `context.c4`: `--out` の親ディレクトリ(`check` が読むワークスペース)に置く手書きファイル(7章)
+
+規則は次のとおり。
+
+- 例はすべてコメントにする。`init` の時点では `model.c4` のIDが分からず、有効な例を書くと、ないIDへの参照や、moduleのID・ほかの手書きファイルの `specification` との重複で `gen` か `check` が失敗しうるため。書き換えるまで `gen` の出力は雛形がないときと同じで、`check` も通る。3つの例はコメントを外せば互いに噛み合う
+- 内容は固定で、オプションにもアプリにもよらない
+- すでにあるファイルは上書きせず飛ばし、残りだけを作って終了コード0。stdoutにファイルごとに `Wrote <パス>` か `Kept <パス>, which already exists` を出す。もう一度実行しても何も変わらず、消したファイルだけを作り直せるようにするため
+- 書き込めなければ、原因と直し方を示して終了コード2。それまでに作ったファイルは残る
+- `--assembly`・`--root`・`--verbose` は使わないので、渡すと終了コード2
+- 設定ファイルの雛形は `cdk-likec4` をimportするので、`gen` の前にアプリの `node_modules` に入れておく必要がある
 
 **`explain` の引数と出力**
 
@@ -833,7 +849,7 @@ v1.0まで準備 + 5フェーズ、合計約21週を見込みます。期間は1
 **P2(約4週)**
 
 - 複数Stageとデプロイモデル(`instanceOf`)。Stage・リージョン・スタックのデプロイノードとStageごとのデプロイビュー(7章「デプロイモデルの形」、完了)
-- 設定ファイルと `init`、`explain`。`explain` は完了(8章「`explain` の引数と出力」)。設定ファイルは `rename`・`title`・`describe`・`relations.minConfidence` と `--config` が済み(8章「設定ファイル」)。残りは `assembly`・`out`・`stages`・`fold`・`kinds`・`maskAccountId` と `init`
+- 設定ファイルと `init`、`explain`。`explain` は完了(8章「`explain` の引数と出力」)。設定ファイルは `rename`・`title`・`describe`・`relations.minConfidence` と `--config` が済み(8章「設定ファイル」)。残りは `assembly`・`out`・`stages`・`fold`・`kinds`・`maskAccountId`。`init` は完了(8章「`init` の雛形」)
 - 完了条件: DevとProdの2 Stageを持つアプリで、デプロイビューの配置が正しい
 
 **P3(約4週)**

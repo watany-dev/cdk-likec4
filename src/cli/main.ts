@@ -11,8 +11,9 @@ import {
 import type { FoundAssembly } from "../core/index.js";
 import { must } from "../core/must.js";
 import { discoverAssemblies } from "./discover.js";
+import { writeStarters } from "./init.js";
 import { loadAssembly } from "./load.js";
-import { loadConfig } from "./load-config.js";
+import { CONFIG_FILE, loadConfig } from "./load-config.js";
 import { readModel } from "./read-model.js";
 import { showPath, slashed } from "./show-path.js";
 import { validateWorkspace } from "./validate-workspace.js";
@@ -21,12 +22,15 @@ import { writeModel } from "./write.js";
 export const USAGE = [
   "Usage: cdk-likec4 <gen|check> [--assembly <dir>] [--out <dir>] [--config <file>] [--verbose]",
   "       cdk-likec4 <gen|check> --root <dir> [--out <dir>] [--verbose]",
+  "       cdk-likec4 init [--out <dir>] [--config <file>]",
   "       cdk-likec4 explain <id> [<to>] [--assembly <dir>] [--config <file>]",
   "       cdk-likec4 explain <id> [<to>] --root <dir>",
   "",
   "  gen               write model.c4 from the cloud assembly",
   "  check             exit 1 if model.c4 differs from what gen would write, or if a .c4 file",
   "                    in the parent of --out has LikeC4 errors; writes nothing",
+  "  init              write a starter config file, and starter views.c4 and context.c4 in the",
+  "                    parent of --out; keeps each file that already exists",
   "  explain <id>      print why an element, module or template resource is drawn, folded or",
   "                    hidden; <id> is a LikeC4 id, a construct path or a logical id",
   "  explain <from> <to>",
@@ -39,7 +43,8 @@ export const USAGE = [
   "                    the app's folder; exits with the highest exit code. explain takes the",
   "                    one cloud assembly under <dir>, and prefixes no line",
   "  --out <dir>       directory for model.c4 (default: architecture/generated)",
-  "  --config <file>   config file to read (default: cdk-likec4.config.ts if it exists)",
+  "  --config <file>   config file to read (default: cdk-likec4.config.ts if it exists);",
+  "                    init writes it",
   "  --verbose         also list each warning that a summary line counts",
 ].join("\n");
 
@@ -53,7 +58,7 @@ const processIo: Io = {
   stderr: (line) => process.stderr.write(`${line}\n`),
 };
 
-const COMMANDS = ["gen", "check", "explain"] as const;
+const COMMANDS = ["gen", "check", "init", "explain"] as const;
 type Command = (typeof COMMANDS)[number];
 
 function usageError(io: Io, message: string): number {
@@ -128,7 +133,7 @@ async function check(
 }
 
 interface Run {
-  readonly command: Command;
+  readonly command: Exclude<Command, "init">;
   /** The ids that explain takes. */
   readonly args: readonly string[];
   readonly assembly: string;
@@ -281,7 +286,7 @@ export async function main(
   if (!isCommand(command) || (command !== "explain" && args.length > 0))
     return usageError(
       io,
-      `expected the command gen, check or explain, got ${JSON.stringify(positionals.join(" "))}`,
+      `expected the command gen, check, init or explain, got ${JSON.stringify(positionals.join(" "))}`,
     );
   if (command === "explain" && (args.length === 0 || args.length > 2))
     return usageError(
@@ -290,6 +295,16 @@ export async function main(
     );
   const out = values.out ?? DEFAULT_OUT;
   const { root, config, verbose } = values;
+  if (command === "init") {
+    const unused = (["assembly", "root", "verbose"] as const).find(
+      (name) => values[name] !== undefined && values[name] !== false,
+    );
+    if (unused !== undefined) return usageError(io, `init does not take --${unused}`);
+    return exitOnInputError(io, async () => {
+      for (const line of writeStarters(cwd, out, config ?? CONFIG_FILE)) io.stdout(line);
+      return 0;
+    });
+  }
   if (root === undefined) {
     const assembly = values.assembly ?? DEFAULT_ASSEMBLY;
     const fix = `gen ${option("assembly", assembly)} ${option("out", out)}${config === undefined ? "" : ` ${option("config", config)}`}`;
