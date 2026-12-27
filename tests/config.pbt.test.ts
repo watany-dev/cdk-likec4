@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { LikeC4 } from "likec4";
 import { describe, expect, inject, it } from "vite-plus/test";
 import { FIXTURE_NAMES } from "../fixtures/fixtures.js";
@@ -199,14 +199,14 @@ const renameArb = (input: GenerateInput) => {
 };
 
 describe("config invariants", () => {
-  it("INV-41: with rename, explain lists each module's elements in the order of model.c4 and points an old id to its new one", () => {
+  it("INV-41: with rename, explain lists each module's elements in the order of model.c4 and points an old id to its new one", async () => {
     const inputs = fixtures();
     const arb = fc
       .constantFrom(...FIXTURE_NAMES)
       .chain((name) =>
         renameArb(inputs.get(name) as GenerateInput).map(({ rename }) => ({ name, rename })),
       );
-    fc.assert(
+    await fc.assert(
       fc.property(arb, ({ name, rename }) => {
         const input = inputs.get(name) as GenerateInput;
         const config = parseConfig({ rename }, FILE);
@@ -230,7 +230,7 @@ describe("config invariants", () => {
       .chain((name) =>
         renameArb(inputs.get(name) as GenerateInput).map((rename) => ({ name, ...rename })),
       );
-    fc.assert(
+    await fc.assert(
       fc.property(arb, ({ name, rename, expected }) => {
         const input = inputs.get(name) as GenerateInput;
         const before = parse(generate(input).model);
@@ -330,7 +330,7 @@ describe("config invariants", () => {
     }
   }, 120000);
 
-  it("INV-47: title and describe change only the title and the description line of the modules and elements they name, wherever model.c4 writes them", () => {
+  it("INV-47: title and describe change only the title and the description line of the modules and elements they name, wherever model.c4 writes them", async () => {
     const inputs = fixtures();
     const text = fc
       .array(
@@ -361,7 +361,7 @@ describe("config invariants", () => {
         describe: fc.dictionary(fc.constantFrom(...ids), text),
       });
     });
-    fc.assert(
+    await fc.assert(
       fc.property(arb, ({ name, title, describe }) => {
         const input = inputs.get(name) as GenerateInput;
         const lines = generate(input).model.split("\n");
@@ -486,7 +486,7 @@ describe("config invariants", () => {
           [`T${n}`]: { type: "AWS::DynamoDB::Table", path: `T${n}/Resource` },
         };
 
-  it("INV-48: relations.minConfidence keeps exactly the relations whose confidence ranks at or above it, changes no element, and explain shows the rest as not drawn", () => {
+  it("INV-48: relations.minConfidence keeps exactly the relations whose confidence ranks at or above it, changes no element, and explain shows the rest as not drawn", async () => {
     const check = (input: GenerateInput) => {
       const all = generate(input, parseConfig({ relations: { minConfidence: "low" } }, FILE));
       const lows = explainIndexOf(
@@ -538,7 +538,7 @@ describe("config invariants", () => {
       }
     };
     for (const input of fixtures().values()) check(input);
-    fc.assert(
+    await fc.assert(
       fc.property(
         fc.array(fc.constantFrom("connect" as const, "write" as const), {
           minLength: 1,
@@ -554,7 +554,7 @@ describe("config invariants", () => {
     );
   });
 
-  it("INV-49: the config's key order changes no output or error, and a config without settings gives the output of no config", () => {
+  it("INV-49: the config's key order changes no output or error, and a config without settings gives the output of no config", async () => {
     const inputs = fixtures();
     for (const input of inputs.values()) {
       const plain = generate(input);
@@ -576,7 +576,7 @@ describe("config invariants", () => {
         });
       }),
     );
-    fc.assert(
+    await fc.assert(
       fc.property(arb, ({ name, rename, title, describe, minConfidence, seed }) => {
         const input = inputs.get(name) as GenerateInput;
         const value: UserConfig = { rename, title, describe, relations: { minConfidence } };
@@ -603,7 +603,7 @@ describe("config invariants", () => {
       `Support-123456789012${tail}`,
       `Support-************${tail}`,
     ]);
-    fc.assert(
+    await fc.assert(
       fc.property(
         fc.dictionary(fc.constantFrom(...keys), fc.constantFrom("b1", "b2", "s1", "1b", "and")),
         fc.integer(),
@@ -626,7 +626,7 @@ describe("config invariants", () => {
         elements: ["B", "Q"].map((path) => ({ path: constructPath(path) })),
       },
     ];
-    fc.assert(
+    await fc.assert(
       fc.property(
         fc.dictionary(fc.constantFrom(...keys), fc.constantFrom("b1", "b2", "s1")),
         fc.integer(),
@@ -649,7 +649,7 @@ describe("config invariants", () => {
     );
   });
 
-  it("INV-46: every rename the config accepts generates, with the warnings of no rename and an instanceOf for the renamed module and element", () => {
+  it("INV-46: every rename the config accepts generates, with the warnings of no rename and an instanceOf for the renamed module and element", async () => {
     const arn = (id: string): Json => ({ "Fn::GetAtt": [id, "Arn"] });
     // Api/Fn sends to Data/Q through an import, a relation between modules.
     const input = multiStackAssembly({
@@ -686,7 +686,7 @@ describe("config invariants", () => {
     });
     const plain = generate(input);
     const id = fc.stringMatching(/^_{0,2}[A-Za-z0-9][A-Za-z0-9_]{0,3}$/);
-    fc.assert(
+    await fc.assert(
       fc.property(id, id, fc.boolean(), (module, element, dotted) => {
         fc.pre(!["api", "index"].includes(module));
         let config;
@@ -707,7 +707,7 @@ describe("config invariants", () => {
     );
   });
 
-  it("INV-46: constructs that differ only in an account ID, renamed apart, draw what the same app with plain names draws", () => {
+  it("INV-46: constructs that differ only in an account ID, renamed apart, draw what the same app with plain names draws", async () => {
     const esm = (queue: string): TestResource => ({
       type: "AWS::Lambda::EventSourceMapping",
       path: "Fn/Esm/Resource",
@@ -754,7 +754,7 @@ describe("config invariants", () => {
             .replace(/^( +(?:cdkPath|stackName|description) ).*$/, "$1"),
         );
     const account = fc.stringMatching(/^[1-9][0-9]{11}$/);
-    fc.assert(
+    await fc.assert(
       fc.property(
         account,
         account,

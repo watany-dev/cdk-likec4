@@ -1,4 +1,4 @@
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { generate } from "./output-contract.js";
 import type { Json } from "../src/core/ir.js";
@@ -117,8 +117,8 @@ const relationsTo = (model: string) =>
   [...model.matchAll(/^\s+(\S+) -\[\w+\]-> (\S+) \{$/gm)].map(([, from, to]) => `${from} -> ${to}`);
 
 describe("references by name", () => {
-  it("INV-45: an IAM resource ARN of literals and pseudo parameters that names a repository resolves to it exactly when one repository of the assembly has that name where the ARN points, with confidence medium and the name as evidence; otherwise the output is as if no resource had that name", () => {
-    fc.assert(
+  it("INV-45: an IAM resource ARN of literals and pseudo parameters that names a repository resolves to it exactly when one repository of the assembly has that name where the ARN points, with confidence medium and the name as evidence; otherwise the output is as if no resource had that name", async () => {
+    await fc.assert(
       fc.property(caseArb, (c: CaseValue) => {
         const value = arn(c.region, c.account, c.sub);
         const named = generate(multiStackAssembly(stacks(c, value, c.shared ? NAME : "other")));
@@ -155,7 +155,7 @@ describe("references by name", () => {
     );
   });
 
-  it("INV-45, INV-38: naming a bucket next to a pipeline by ARN draws what its Fn::GetAtt does, apart from confidence and the name evidence; only the artifact store itself is never a target", () => {
+  it("INV-45, INV-38: naming a bucket next to a pipeline by ARN draws what its Fn::GetAtt does, apart from confidence and the name evidence; only the artifact store itself is never a target", async () => {
     // Each bucket sits inside the pipeline's construct (folding into its element) or beside it,
     // and either one may be the pipeline's artifact store.
     const caseArb = fc.record({
@@ -164,7 +164,7 @@ describe("references by name", () => {
       otherInside: fc.boolean(),
       action: fc.constantFrom("s3:GetObject", "s3:PutObject"),
     });
-    fc.assert(
+    await fc.assert(
       fc.property(caseArb, ({ target, storeInside, otherInside, action }) => {
         const bucket = (id: string, inside: boolean): TestResource => ({
           type: "AWS::S3::Bucket",
@@ -218,7 +218,7 @@ describe("references by name", () => {
     );
   });
 
-  it("INV-45: a name matches only as a whole, whatever characters a Glue database's name holds", () => {
+  it("INV-45: a name matches only as a whole, whatever characters a Glue database's name holds", async () => {
     // CloudFormation lets a Glue database's name hold any character, `$` included.
     const nameArb = fc.string({
       unit: fc.constantFrom("a", "$", "&", "'", "`", "{", "}"),
@@ -230,7 +230,7 @@ describe("references by name", () => {
       other: fc.option(nameArb, { nil: undefined }),
       table: fc.boolean(),
     });
-    fc.assert(
+    await fc.assert(
       fc.property(caseArb, ({ name, other, table }) => {
         const named = other ?? name;
         const resource = table ? `table/${named}/t` : `database/${named}`;

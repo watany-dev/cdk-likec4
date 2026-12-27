@@ -1,4 +1,4 @@
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 import { generate } from "./output-contract.js";
 import type { Json } from "../src/core/ir.js";
@@ -67,8 +67,8 @@ function expectedPlace({ tiers, literal, group }: Placed): readonly string[] {
 const beforeViews = (model: string) => model.slice(0, model.indexOf("views {"));
 
 describe("VPC frames", () => {
-  it("INV-51: VPC frames change only the views; an element whose placing references all name subnets of one VPC is in that VPC's frame, in its tier's frame when they share one", () => {
-    fc.assert(
+  it("INV-51: VPC frames change only the views; an element whose placing references all name subnets of one VPC is in that VPC's frame, in its tier's frame when they share one", async () => {
+    await fc.assert(
       fc.property(
         fc.array(placedArbitrary, { minLength: 1, maxLength: 5 }),
         fc.boolean(),
