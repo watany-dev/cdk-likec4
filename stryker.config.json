@@ -8,7 +8,7 @@
   "concurrency": 2,
   "incremental": true,
   "incrementalFile": ".cache/stryker-incremental.json",
-  "thresholds": { "high": 95, "low": 90, "break": 90 },
+  "thresholds": { "high": 95, "low": 95, "break": 95 },
   "reporters": ["clear-text", "html", "json"],
   "htmlReporter": { "fileName": "reports/mutation/index.html" },
   "jsonReporter": { "fileName": "reports/mutation/mutation.json" },
