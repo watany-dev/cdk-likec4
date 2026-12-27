@@ -73,6 +73,7 @@ describe("literalText", () => {
     expect(literalText({ "Fn::Sub": ["arn:${X}", { X: { Ref: "Bucket" } }] })).toBeUndefined();
     expect(literalText({ "Fn::Join": [":", ["a", { Ref: "Bucket" }]] })).toBeUndefined();
     expect(literalText({ "Fn::Join": [1, ["a"]] })).toBeUndefined();
+    expect(literalText({ "Fn::Sub": "key/${!aws:username}/*" })).toBe("key/${aws:username}/*");
     expect(literalText({ "Fn::Join": [":", "a"] })).toBeUndefined();
     expect(literalText({ "Fn::Join": ":" })).toBeUndefined();
     expect(literalText({ Ref: "AWS::Region", Other: "x" })).toBeUndefined();
