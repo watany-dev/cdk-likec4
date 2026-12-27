@@ -1,7 +1,7 @@
-import type { StackTemplate, Template } from "./assembly.js";
+import type { StackTemplate } from "./assembly.js";
 import type { Element, Folded } from "./fold.js";
-import { outputKey, possibleValues, referencedIds, resolved } from "./cfn-values.js";
-import { outsideOutputs, resourceLookup } from "./cross-stack.js";
+import { possibleValues, referencedIds, resolved } from "./cfn-values.js";
+import { followPassed, passedInStack, resourceLookup } from "./cross-stack.js";
 import type { Located, StagedTemplate } from "./cross-stack.js";
 import type { Internals } from "./internals.js";
 import { isJsonObject } from "./ir.js";
@@ -59,60 +59,14 @@ function push<K, V>(map: Map<K, V[]>, key: K, value: V): void {
 const ownsFor = (rule: AttachRule, element: Element) =>
   rule.owners.some((pattern) => matches(pattern, element.primaryType));
 
-export interface TemplatePaths {
-  readonly file?: string;
-  readonly template: Template;
+export interface TemplatePaths extends Pick<StackTemplate, "file" | "template" | "parent"> {
   /** Construct path of each resource node of the template, by logical id. */
   readonly paths: ReadonlyMap<string, ConstructPath>;
-  readonly parent?: StackTemplate["parent"];
-}
-
-/** The one path that `value` names through `paths`, if it names exactly one. */
-function onlyPath(value: Json, paths: ReadonlyMap<string, ConstructPath>) {
-  const named = new Set(resolved(value, paths));
-  return named.size === 1 ? [...named][0] : undefined;
-}
-
-/**
- * Each template's paths, plus a nested stack's parameters (by name) and a parent's `outputKey` of
- * a nested stack's output, when the value passed names exactly one path. Chains through several
- * nested stacks resolve by repeating until nothing is added. An output of a stack that the assembly
- * has no template of is the path of that stack.
- */
-function linkedPaths(templates: readonly TemplatePaths[]): Map<string, ConstructPath>[] {
-  const linked = templates.map(({ template, paths }) => {
-    const mine = new Map(paths);
-    for (const [key, stack] of outsideOutputs(template)) {
-      const path = paths.get(stack);
-      if (path !== undefined) mine.set(key, path);
-    }
-    return mine;
-  });
-  const index = new Map(templates.map(({ file }, i) => [file, i]));
-  for (let added = true; added;) {
-    added = false;
-    const add = (paths: Map<string, ConstructPath>, key: string, path?: ConstructPath) => {
-      if (path === undefined || paths.has(key)) return;
-      paths.set(key, path);
-      added = true;
-    };
-    templates.forEach(({ template, parent }, i) => {
-      if (parent === undefined) return;
-      const theirs = must(linked[must(index.get(parent.file))]);
-      const mine = must(linked[i]);
-      for (const [name, value] of Object.entries(parent.parameters))
-        add(mine, name, onlyPath(value, theirs));
-      for (const [name, value] of template.outputs)
-        add(theirs, outputKey(parent.logicalId, name), onlyPath(value, mine));
-    });
-  }
-  return linked;
 }
 
 type EvidenceByUser = Map<ConstructPath, Set<string>>;
 
-const resourceKey = (file: string | undefined, logicalId: string) =>
-  JSON.stringify([file ?? "", logicalId]);
+const resourceKey = (file: string, logicalId: string) => JSON.stringify([file, logicalId]);
 
 /**
  * The resources, by `resourceKey`, that a `TRAFFIC_SWAPS` setting or a property a `soleOwner` rule
@@ -145,28 +99,37 @@ export function sharedAcrossStacks(
   return shared;
 }
 
-export interface Attached {
-  readonly folded: Folded;
-  readonly uses: readonly Edge[];
-  readonly foldedInto: ReadonlyMap<ConstructPath, ConstructPath>;
+/** The element that each accessory that folds away ends up in, both by stack-relative path. */
+type Owners = ReadonlyMap<ConstructPath, ConstructPath>;
+
+interface Accessory {
+  readonly path: ConstructPath;
+  readonly rule: AttachRule;
+  /** Whether it stays whatever uses it. */
+  readonly stays: boolean;
+  /** Paths of the elements that use it, before any accessory folds. */
+  readonly users: readonly ConstructPath[];
+  readonly evidence: EvidenceByUser;
+  /** Owner-typed elements that the accessory names through `outgoing`, with the evidence. */
+  readonly targets: EvidenceByUser;
 }
 
 /**
- * Folds each accessory element into its one owner by `ATTACH_RULES`. Every decision reads the
- * folded elements as they came in, so the result does not depend on resource order. A reference
- * through a nested stack's `Parameters` or `Outputs` counts as the reference it passes on.
+ * The accessory elements of a stack by `ATTACH_RULES`, with what uses each. A reference through a
+ * nested stack's `Parameters` or `Outputs` counts as the reference it passes on.
  */
-export function attach(
-  folded: Folded,
-  templates: readonly TemplatePaths[],
-  shared: ReadonlySet<string> = new Set(),
-  kept: ReadonlySet<ConstructPath> = new Set(),
-): Attached {
+function accessoriesOf(
+  { folded, templates }: StageStack,
+  shared: ReadonlySet<string>,
+): readonly Accessory[] {
   const elementOf = folded.absorbedBy;
-  const linked = linkedPaths(templates);
+  const linked = followPassed(
+    passedInStack(templates),
+    new Map(templates.map(({ file, paths }) => [file, paths])),
+  );
   const sharedPaths = new Set(
-    templates.flatMap(({ file, template }, i) => {
-      const paths = must(linked[i]);
+    templates.flatMap(({ file, template }) => {
+      const paths = must(linked.get(file));
       return template.resources.flatMap(({ logicalId, type, properties }) => [
         ...(shared.has(resourceKey(file, logicalId)) ? [paths.get(logicalId)] : []),
         ...(TRAFFIC_SWAPS[type]?.(properties) ?? [])
@@ -184,8 +147,8 @@ export function attach(
     readonly fromType: string;
     readonly evidence: string;
   }[] = [];
-  for (const [i, { template }] of templates.entries()) {
-    const paths = must(linked[i]);
+  for (const { file, template } of templates) {
+    const paths = must(linked.get(file));
     for (const resource of template.resources) {
       for (const { key, value, task } of keyedReferences(resource.properties)) {
         const from = paths.get(task ?? resource.logicalId);
@@ -221,15 +184,7 @@ export function attach(
     push(into, placed.target, placed);
     push(outOf, placed.user, placed);
   }
-  const accessories: {
-    readonly path: ConstructPath;
-    readonly rule: AttachRule;
-    readonly stays: boolean;
-    readonly users: readonly ConstructPath[];
-    readonly evidence: EvidenceByUser;
-    /** Owner-typed elements that the accessory names through `outgoing`, with the evidence. */
-    readonly targets: EvidenceByUser;
-  }[] = [];
+  const accessories: Accessory[] = [];
   for (const accessory of folded.elements) {
     const rule = attachRuleOf(accessory.primaryType);
     if (rule === undefined) continue;
@@ -260,48 +215,130 @@ export function attach(
     accessories.push({
       path: accessory.path,
       rule,
-      stays: kept.has(accessory.path) || (rule.soleOwner === true && stays(accessory)),
+      stays: rule.soleOwner === true && stays(accessory),
       users: [...users].map((user) => user.path),
       evidence,
       targets,
     });
   }
 
-  // Users count at the element they fold into, so decisions repeat until none changes. An
-  // accessory whose owner folds away itself waits for the next round; on a cycle it stays.
-  let ownerOf = new Map<ConstructPath, ConstructPath>();
-  for (let changed = true; changed;) {
-    const settled = ownerOf;
-    const chosen = new Map<ConstructPath, ConstructPath>();
-    for (const { path, rule, stays, users } of accessories) {
-      const [owner, ...others] = new Set(users.map((user) => settled.get(user) ?? user));
-      if (!stays && others.length === 0 && owner !== undefined && owner !== path)
-        if (ownsFor(rule, must(byPath.get(owner)))) chosen.set(path, owner);
-    }
-    ownerOf = new Map([...chosen].filter(([, owner]) => !chosen.has(owner)));
-    changed = JSON.stringify([...ownerOf]) !== JSON.stringify([...settled]);
-  }
+  return accessories;
+}
 
-  const absorbedBy = new Map<ConstructPath, ConstructPath>();
-  for (const [id, path] of elementOf) absorbedBy.set(id, ownerOf.get(path) ?? path);
-  const elements = folded.elements
-    .filter((element) => !ownerOf.has(element.path))
-    .map((owner): Element => {
-      const absorbed = folded.elements.filter(
-        (element) => ownerOf.get(element.path) === owner.path,
-      );
-      const types = [owner, ...absorbed].flatMap((element) => element.cfnTypes);
-      return { ...owner, cfnTypes: [...new Set(types)].sort() };
-    });
-  const full = (path: ConstructPath) => constructPath(`${folded.stackPath}/${path}`);
-  // An accessory that stays is drawn: each user that names it → it, and it → each owner it names.
-  const uses = accessories
-    .filter(({ path, rule }) => rule.drawUsers === true && !ownerOf.has(path))
+/**
+ * The owner of each accessory whose users are all one element of an owner's type, with each user
+ * counted where `settled` folds it.
+ */
+function ownersIn(
+  { folded }: StageStack,
+  accessories: readonly Accessory[],
+  settled: Owners,
+): Owners {
+  const byPath = new Map(folded.elements.map((element) => [element.path, element]));
+  return new Map(
+    accessories.flatMap(({ path, rule, stays, users }) => {
+      const [owner, ...others] = new Set(users.map((user) => settled.get(user) ?? user));
+      if (stays || owner === undefined || others.length > 0 || owner === path) return [];
+      return ownsFor(rule, must(byPath.get(owner))) ? [[path, owner] as const] : [];
+    }),
+  );
+}
+
+interface Stage<S> {
+  readonly stack: S;
+  readonly accessories: readonly Accessory[];
+}
+
+/**
+ * One round for the stacks of one logical module: the owner that every stack which draws an
+ * accessory gives it.
+ */
+function agreedOwners<S extends StageStack>(
+  stages: readonly Stage<S>[],
+  internalsOf: InternalsOf<S>,
+  settled: Owners,
+): Owners {
+  const given = new Map<ConstructPath, Set<ConstructPath>>();
+  const give = (path: ConstructPath, owner: ConstructPath) =>
+    given.set(path, (given.get(path) ?? new Set()).add(owner));
+  for (const { stack, accessories } of stages) {
+    const owners = ownersIn(stack, accessories, settled);
+    for (const { path } of stack.folded.elements) give(path, owners.get(path) ?? path);
+    if (stages.length > 1)
+      for (const { path } of internalsOf(stack, foldInto(stack.folded, settled)).elements)
+        give(path, path);
+  }
+  return new Map(
+    [...given].flatMap(([path, owners]) => {
+      const [owner, ...others] = owners;
+      return owner === undefined || owner === path || others.length > 0
+        ? []
+        : [[path, owner] as const];
+    }),
+  );
+}
+
+/**
+ * Repeats `round`, from no accessory folding, until its answer does not change. Accessories that
+ * use each other in a cycle can bring back an earlier answer instead; those whose owner changes
+ * between the answers that would repeat (`cyclic`) then stay, and the rounds start over. In the
+ * answer no owner folds away itself, as its accessories would count it where it folds.
+ */
+function settle(
+  round: (settled: Owners) => Owners,
+  cyclic: ReadonlySet<ConstructPath> = new Set(),
+): Owners {
+  const answers: Owners[] = [new Map()];
+  const seen = new Map([["[]", 0]]);
+  for (;;) {
+    const next = new Map([...round(must(answers.at(-1)))].filter(([path]) => !cyclic.has(path)));
+    const text = JSON.stringify([...next]);
+    const back = seen.get(text);
+    if (back === answers.length - 1) return next;
+    if (back !== undefined) {
+      const repeating = answers.slice(back);
+      const changing = repeating
+        .flatMap((owners) => [...owners.keys()])
+        .filter((path) => repeating.some((owners) => owners.get(path) !== next.get(path)));
+      return settle(round, new Set([...cyclic, ...changing]));
+    }
+    seen.set(text, answers.length);
+    answers.push(next);
+  }
+}
+
+function foldInto(folded: Folded, owners: Owners): Folded {
+  return {
+    stackPath: folded.stackPath,
+    elements: folded.elements
+      .filter((element) => !owners.has(element.path))
+      .map((owner): Element => {
+        const absorbed = folded.elements.filter(
+          (element) => owners.get(element.path) === owner.path,
+        );
+        const types = [owner, ...absorbed].flatMap((element) => element.cfnTypes);
+        return { ...owner, cfnTypes: [...new Set(types)].sort() };
+      }),
+    absorbedBy: new Map(
+      [...folded.absorbedBy].map(([id, path]) => [id, owners.get(path) ?? path] as const),
+    ),
+  };
+}
+
+/** Each accessory that stays is drawn: each user that names it → it, and it → each owner it names. */
+function usesOf(
+  stackPath: ConstructPath,
+  accessories: readonly Accessory[],
+  owners: Owners,
+): Edge[] {
+  const full = (path: ConstructPath) => constructPath(`${stackPath}/${path}`);
+  return accessories
+    .filter(({ path, rule }) => rule.drawUsers === true && !owners.has(path))
     .flatMap(({ path: accessory, evidence: byUser, targets }) => {
       const grouped = (from: Map<ConstructPath, Set<string>>) => {
         const evidence = new Map<ConstructPath, Set<string>>();
         for (const [end, sources] of from) {
-          const at = ownerOf.get(end) ?? end;
+          const at = owners.get(end) ?? end;
           if (at !== accessory)
             evidence.set(at, new Set([...(evidence.get(at) ?? []), ...sources]));
         }
@@ -320,11 +357,6 @@ export function attach(
         ...grouped(targets).map(([owner, sources]) => edge(accessory, owner, sources)),
       ];
     });
-  return {
-    folded: { stackPath: folded.stackPath, elements, absorbedBy },
-    uses,
-    foldedInto: ownerOf,
-  };
 }
 
 export interface StageStack {
@@ -333,59 +365,38 @@ export interface StageStack {
   readonly templates: readonly TemplatePaths[];
 }
 
+/** CDK's internals that a stack draws besides its folded elements, which stay at their own path. */
+type InternalsOf<S> = (stack: S, folded: Folded) => Internals;
+
 /**
- * `attach` for each stack, where the stacks of one logical module agree: an accessory folds only
- * when every stack that has it folds it into the same element, and otherwise stays in each.
- * Keeping one accessory can change where others fold, so this keeps every accessory that disagrees
- * until all agree, then lets each one fold again where the rest still agree without it (an SG that
- * disagrees only because its launch template does). `internalsOf` gives CDK's internals that a stack
- * draws besides its folded elements, which stay at their own path; each stack comes back with those
- * of the fold it ends up with.
+ * Folds each accessory element of each stack into its one owner by `ATTACH_RULES`. The stacks of
+ * one logical module, its Stages, decide together: an accessory folds only when every stack that
+ * has it gives it the same owner, and otherwise stays in each. Every decision reads the elements as
+ * they came in, so the result depends neither on resource order nor on the order of the stacks or
+ * the names of constructs. Each stack comes back with the internals of the fold it ends up with.
  */
-export function attachAcrossStages<S extends StageStack>(
+export function attach<S extends StageStack>(
   stacks: readonly S[],
   shared: ReadonlySet<string>,
-  internalsOf: (stack: S, folded: Folded) => Internals,
-): (S & { readonly attached: Attached; readonly internals: Internals })[] {
-  const keyOf = (logicalModule: ConstructPath, path: ConstructPath) =>
-    JSON.stringify([logicalModule, path]);
-  const run = (kept: ReadonlySet<string>) => {
-    const attached = stacks.map((stack) => {
-      const each = attach(
-        stack.folded,
-        stack.templates,
-        shared,
-        new Set(
-          stack.folded.elements
-            .map(({ path }) => path)
-            .filter((path) => kept.has(keyOf(stack.logicalModule, path))),
-        ),
-      );
-      return { ...stack, attached: each, internals: internalsOf(stack, each.folded) };
-    });
-    const fates = new Map<string, Set<ConstructPath>>();
-    const fate = (logicalModule: ConstructPath, path: ConstructPath, into: ConstructPath) => {
-      const key = keyOf(logicalModule, path);
-      fates.set(key, (fates.get(key) ?? new Set()).add(into));
+  internalsOf: InternalsOf<S>,
+): (S & { readonly uses: readonly Edge[]; readonly internals: Internals })[] {
+  const each = stacks.map((stack) => ({ stack, accessories: accessoriesOf(stack, shared) }));
+  const modules = new Map<ConstructPath, Stage<S>[]>();
+  for (const stage of each) push(modules, stage.stack.logicalModule, stage);
+  const ownersOf = new Map(
+    [...modules].map(([logicalModule, stages]) => [
+      logicalModule,
+      settle((settled) => agreedOwners(stages, internalsOf, settled)),
+    ]),
+  );
+  return each.map(({ stack, accessories }) => {
+    const owners = must(ownersOf.get(stack.logicalModule));
+    const folded = foldInto(stack.folded, owners);
+    return {
+      ...stack,
+      folded,
+      uses: usesOf(folded.stackPath, accessories, owners),
+      internals: internalsOf(stack, folded),
     };
-    for (const { logicalModule, folded, attached: each, internals } of attached) {
-      for (const { path } of folded.elements)
-        fate(logicalModule, path, each.foldedInto.get(path) ?? path);
-      for (const { path } of internals.elements) fate(logicalModule, path, path);
-    }
-    const disagree = [...fates].flatMap(([key, seen]) => (seen.size > 1 ? [key] : []));
-    return { attached, disagree };
-  };
-  let kept = new Set<string>();
-  let result = run(kept);
-  while (result.disagree.length > 0) {
-    kept = new Set([...kept, ...result.disagree]);
-    result = run(kept);
-  }
-  for (const key of kept) {
-    const fewer = new Set([...kept].filter((each) => each !== key));
-    const tried = run(fewer);
-    if (tried.disagree.length === 0) [kept, result] = [fewer, tried];
-  }
-  return result.attached;
+  });
 }

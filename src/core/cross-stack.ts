@@ -1,15 +1,7 @@
 import type { CfnResource, StackLayout, StackTemplate, Template } from "./assembly.js";
 import { InputError } from "./errors.js";
-import { compare } from "./compare.js";
 import type { Folded } from "./fold.js";
-import {
-  importKey,
-  outputKey,
-  outputOf,
-  referencedIds,
-  references,
-  resolved,
-} from "./cfn-values.js";
+import { importKey, outputKey, outputOf, referencedIds, references } from "./cfn-values.js";
 import type { Reference } from "./cfn-values.js";
 import { constructPath } from "./ir.js";
 import type { ConstructPath, Json, Model, Node } from "./ir.js";
@@ -51,18 +43,83 @@ const toElement: Target = (_node, element) => element;
 
 type Refs = ReadonlyMap<string, ConstructPath>;
 
-/** The element that `value` names through `refs`, when it names exactly one. */
-function only(value: Json | undefined, refs: Refs): ConstructPath | undefined {
-  const elements = new Set(resolved(value, refs));
-  return elements.size === 1 ? [...elements][0] : undefined;
+const referenceKey = (file: string, id: string) => JSON.stringify([file, id]);
+
+/** A reference of the template `file` that passes a value on, and the `referenceKey`s in the value. */
+interface Passed {
+  readonly file: string;
+  readonly id: string;
+  readonly names: readonly string[];
 }
 
-function sameRefs(a: ReadonlyMap<string, Refs>, b: ReadonlyMap<string, Refs>): boolean {
-  const text = (refs: ReadonlyMap<string, Refs>) =>
-    JSON.stringify(
-      [...refs].map(([file, each]) => [file, [...each].sort(([x], [y]) => compare(x, y))]),
-    );
-  return text(a) === text(b);
+/** By `referenceKey`. */
+type PassedOn = ReadonlyMap<string, Passed>;
+
+const passed = (file: string, id: string, from: string, value: Json) =>
+  [
+    referenceKey(file, id),
+    { file, id, names: referencedIds(value).map((each) => referenceKey(from, each)) },
+  ] as const;
+
+/**
+ * The references that pass a value on between the templates of one stack: a nested stack's
+ * parameter passes the value its parent gives, and a parent's `outputKey` the value of the nested
+ * stack's output, or the stack itself when the assembly has no template of it.
+ */
+export function passedInStack(
+  templates: readonly Pick<StackTemplate, "file" | "template" | "parent">[],
+): PassedOn {
+  return new Map(
+    templates.flatMap(({ file, template, parent }) => [
+      ...outsideOutputs(template).map(([key, stack]) => passed(file, key, file, { Ref: stack })),
+      ...(parent === undefined
+        ? []
+        : [
+            ...Object.entries(parent.parameters).map(([name, value]) =>
+              passed(file, name, parent.file, value),
+            ),
+            ...template.outputs.map(([name, value]) =>
+              passed(parent.file, outputKey(parent.logicalId, name), file, value),
+            ),
+          ]),
+    ]),
+  );
+}
+
+/**
+ * `own`, what each template's logical ids name, by template file, plus each reference of `passedOn`
+ * that names exactly one path. A reference names all that the references in its value name, so one
+ * that names several leaves every value that holds it unresolved too, and the order of the
+ * templates does not matter. References that name each other in a cycle are left to
+ * `resolveStacks`, which stops on them.
+ */
+export function followPassed(
+  passedOn: PassedOn,
+  own: ReadonlyMap<string, Refs>,
+): ReadonlyMap<string, Refs> {
+  const resources = new Map(
+    [...own].flatMap(([file, refs]) =>
+      [...refs].map(([id, path]) => [referenceKey(file, id), path] as const),
+    ),
+  );
+  const named = new Map<string, ReadonlySet<ConstructPath>>();
+  const follow = (key: string): ReadonlySet<ConstructPath> => {
+    const known = named.get(key);
+    if (known !== undefined) return known;
+    const paths = new Set<ConstructPath>();
+    named.set(key, paths);
+    const resource = resources.get(key);
+    if (resource !== undefined) return paths.add(resource);
+    for (const name of passedOn.get(key)?.names ?? [])
+      for (const path of follow(name)) paths.add(path);
+    return paths;
+  };
+  const refs = new Map([...own].map(([file, each]) => [file, new Map(each)]));
+  for (const [key, { file, id }] of passedOn) {
+    const [path, ...others] = follow(key);
+    if (path !== undefined && others.length === 0) must(refs.get(file)).set(id, path);
+  }
+  return refs;
 }
 
 export interface StagedTemplate {
@@ -118,7 +175,7 @@ export interface LinkedTemplate {
  * The `outputKey`s that a template reads of stacks the assembly has no template of, such as one of
  * a `TemplateURL`, each with the logical id of its stack: such an output names the stack itself.
  */
-export function outsideOutputs({
+function outsideOutputs({
   resources,
   outputs,
   nestedStacks,
@@ -202,15 +259,14 @@ export function resourceLookup(
 
 /**
  * Each template resolves its own logical ids. A reference that crosses templates resolves when its
- * value names exactly one element through what is resolved so far (`AWS::Region` and other pseudo
+ * value, followed through every template, names exactly one element (`AWS::Region` and other pseudo
  * parameters name none):
  * - the `importKey` of an export name, to its value, when exactly one export in the importing
  *   template's Stage has that name, or, when its Stage has none, exactly one in the assembly;
  * - a nested stack's parameter, to the value its parent passes in `Parameters`;
  * - the `outputKey` of a parent's `Fn::GetAtt` of a nested stack's output, to the output's value.
- * Chains, such as one nested stack's output passed to a sibling's parameter, resolve by repeating
- * until nothing changes, so references that name each other in a cycle, even through values that
- * never change, are an `InputError`. Every other reference stays unresolved.
+ * References that name each other in a cycle, even through values that never change, are an
+ * `InputError`. Every other reference stays unresolved.
  *
  * `resolve(target)` gives each template's references, by template file, resolved to what `target`
  * gives for the resource each names; the work that does not depend on `target`, such as finding
@@ -228,35 +284,19 @@ export function resolveStacks(stacks: readonly FoldedStack[]): Resolver {
           ...each.template.outputs.map(([, value]) => value),
         ]).flatMap((reference) => ("importName" in reference ? [reference.importName] : [])),
       ),
-      outside: outsideOutputs(each.template),
       stage: layout.stagePath ?? "",
     })),
   );
   const lookup = exportLookup(shared);
-  /**
-   * The references that each resolved reference's value names, both as `[file, id]` keys: a nested
-   * stack's parameter names its parent's, a parent's `outputKey` names the nested stack's, and an
-   * import names those of the one export it resolves to.
-   */
-  const passed = new Map<string, { file: string; id: string; names: readonly string[] }>();
-  const link = (file: string, id: string, from: string, value: Json) =>
-    passed.set(JSON.stringify([file, id]), {
-      file,
-      id,
-      names: referencedIds(value).map((each) => JSON.stringify([from, each])),
-    });
-  for (const { file, template, parent } of shared) {
-    if (parent === undefined) continue;
-    for (const [name, value] of Object.entries(parent.parameters))
-      link(file, name, parent.file, value);
-    for (const [key, value] of template.outputs)
-      link(parent.file, outputKey(parent.logicalId, key), file, value);
-  }
-  for (const { file, stage, importNames } of shared)
-    for (const name of importNames) {
-      const found = lookup(stage, name);
-      if (found !== undefined) link(file, importKey(name), found.file, found.value);
-    }
+  const passedOn = new Map([
+    ...passedInStack(shared),
+    ...shared.flatMap(({ file, stage, importNames }) =>
+      [...importNames].flatMap((name) => {
+        const found = lookup(stage, name);
+        return found === undefined ? [] : [passed(file, importKey(name), found.file, found.value)];
+      }),
+    ),
+  ]);
   const done = new Set<string>();
   const path = new Set<string>();
   const visit = (key: string): void => {
@@ -267,78 +307,39 @@ export function resolveStacks(stacks: readonly FoldedStack[]): Resolver {
       );
     if (done.has(key)) return;
     path.add(key);
-    for (const next of passed.get(key)?.names ?? []) visit(next);
+    for (const next of passedOn.get(key)?.names ?? []) visit(next);
     path.delete(key);
     done.add(key);
   };
-  for (const key of passed.keys()) visit(key);
+  for (const key of passedOn.keys()) visit(key);
 
   const resolve = (target: Target = toElement): ((file: string) => Refs) => {
-    const templates = shared.map(({ model, folded, outside, ...each }) => {
-      const local = new Map(
-        model.nodes.flatMap((node) => {
-          if (node.templateFile !== each.file) return [];
-          const element = folded.absorbedBy.get(node.id);
-          const named = target(
-            node,
-            element === undefined ? undefined : constructPath(`${folded.stackPath}/${element}`),
-          );
-          return named === undefined ? [] : [[must(node.logicalId), named] as const];
-        }),
-      );
-      for (const [key, stack] of outside) {
-        const named = local.get(stack);
-        if (named !== undefined) local.set(key, named);
-      }
-      return { ...each, local };
-    });
-    let derived = new Map<string, Refs>();
-    // Merged once per round: an import reads all of its exporting template's references.
-    const merged = () =>
-      new Map(
-        templates.map(({ file, local }) => [
-          file,
-          new Map([...local, ...(derived.get(file) ?? [])]),
-        ]),
-      );
-    let current = merged();
-    const refsOf = (file: string) => must(current.get(file));
-    for (;;) {
-      const next = new Map(templates.map(({ file }) => [file, new Map<string, ConstructPath>()]));
-      const into = (file: string) => must(next.get(file));
-      for (const { file, template, parent } of templates) {
-        const refs = refsOf(file);
-        if (parent === undefined) continue;
-        const parentRefs = refsOf(parent.file);
-        for (const [name, value] of Object.entries(parent.parameters)) {
-          const element = only(value, parentRefs);
-          if (element !== undefined) into(file).set(name, element);
-        }
-        for (const [key, value] of template.outputs) {
-          const element = only(value, refs);
-          if (element !== undefined)
-            into(parent.file).set(outputKey(parent.logicalId, key), element);
-        }
-      }
-      for (const { file, stage, importNames } of templates)
-        for (const name of importNames) {
-          const found = lookup(stage, name);
-          const element = found === undefined ? undefined : only(found.value, refsOf(found.file));
-          if (element !== undefined) into(file).set(importKey(name), element);
-        }
-      if (sameRefs(next, derived)) break;
-      derived = next;
-      current = merged();
-    }
-    return refsOf;
+    const own = new Map(
+      shared.map(({ file, model, folded }) => [
+        file,
+        new Map(
+          model.nodes.flatMap((node) => {
+            if (node.templateFile !== file) return [];
+            const element = folded.absorbedBy.get(node.id);
+            const named = target(
+              node,
+              element === undefined ? undefined : constructPath(`${folded.stackPath}/${element}`),
+            );
+            return named === undefined ? [] : [[must(node.logicalId), named] as const];
+          }),
+        ),
+      ]),
+    );
+    const refs = followPassed(passedOn, own);
+    return (file) => must(refs.get(file));
   };
   const hidden = new Map(shared.map(({ file, hidden: own }) => [file, new Set(own)]));
   const hiddenKeys = new Set(
-    shared.flatMap(({ file, hidden: own }) => [...own].map((id) => JSON.stringify([file, id]))),
+    shared.flatMap(({ file, hidden: own }) => [...own].map((id) => referenceKey(file, id))),
   );
   // `done` holds what a value names before the reference that passes the value on.
   for (const key of done) {
-    const reference = passed.get(key);
+    const reference = passedOn.get(key);
     if (reference === undefined || reference.names.length === 0) continue;
     if (!reference.names.every((name) => hiddenKeys.has(name))) continue;
     hiddenKeys.add(key);

@@ -1,8 +1,9 @@
-import type { CfnResource, Template } from "./assembly.js";
+import type { CfnResource } from "./assembly.js";
+import type { ResolvedTemplate } from "./cross-stack.js";
 import { at, each, inferFromEnds, namesStackResource, quiet, self } from "./infer-ends.js";
 import type { End, Ends } from "./infer-ends.js";
 import { isJsonObject } from "./ir.js";
-import type { ConstructPath, EdgeKind, InferResult } from "./ir.js";
+import type { EdgeKind, InferResult } from "./ir.js";
 import type { NameLookup } from "./names.js";
 
 const alarmActions: Ends = (r) => [
@@ -175,29 +176,37 @@ const ENV: Readonly<Record<string, Ends>> = {
   ],
 };
 
-export function inferRefs(
-  template: Template,
-  absorbedBy: ReadonlyMap<string, ConstructPath>,
-  hidden: ReadonlySet<string> = new Set(),
-  named?: NameLookup,
-): InferResult {
+interface RefsTemplate extends Pick<ResolvedTemplate, "template" | "refs" | "hidden"> {
+  readonly named?: NameLookup;
+}
+
+/**
+ * The relations of every template, by row of the tables and then by template, so that of two kinds
+ * that tie, which one `onePerDirection` keeps does not tell how the resources are split into
+ * templates and Stages.
+ */
+export function inferRefs(templates: readonly RefsTemplate[]): InferResult {
   const results = [
-    ...REFS.map(([kind, table]) =>
-      inferFromEnds(
-        table,
-        { kind, via: "ref", confidence: "high", warningSubject: "Reference" },
-        template,
-        absorbedBy,
-        hidden,
-        named,
+    ...REFS.flatMap(([kind, table]) =>
+      templates.map(({ template, refs, hidden, named }) =>
+        inferFromEnds(
+          table,
+          { kind, via: "ref", confidence: "high", warningSubject: "Reference" },
+          template,
+          refs,
+          hidden,
+          named,
+        ),
       ),
     ),
-    inferFromEnds(
-      ENV,
-      { kind: "uses", via: "env", confidence: "medium", warningSubject: "Environment variable" },
-      template,
-      absorbedBy,
-      hidden,
+    ...templates.map(({ template, refs, hidden }) =>
+      inferFromEnds(
+        ENV,
+        { kind: "uses", via: "env", confidence: "medium", warningSubject: "Environment variable" },
+        template,
+        refs,
+        hidden,
+      ),
     ),
   ];
   return {

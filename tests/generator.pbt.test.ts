@@ -1046,7 +1046,7 @@ describe("generator invariants", () => {
           expected.set(`${from}->${to}`, { kind, via, confidence, evidence: [`${id}: ${type}`] });
         });
         const { template, absorbedBy } = foldOnly(assembly(resources));
-        const { edges, warnings } = inferRefs(template, absorbedBy);
+        const { edges, warnings } = inferRefs([{ template, refs: absorbedBy, hidden: new Set() }]);
         expect(
           new Map(
             edges.map((e) => [
@@ -2791,44 +2791,37 @@ describe("generator invariants", () => {
             return [];
           return [{ accessory, rule, users: usersOf(accessory, rule) }];
         });
-        // Users count at the element they end up in; repeat until nothing more folds. An
-        // accessory whose owners lead into a cycle stays.
-        let finalOwners = new Map<string, string>();
-        for (;;) {
-          const current = finalOwners;
-          const direct = new Map<string, string>();
-          for (const { accessory, rule, users } of ruled) {
-            const ends = new Set(users.map((user) => current.get(user.path) ?? user.path));
-            ends.delete(accessory.path);
-            const [only, ...more] = ends;
-            if (
-              only !== undefined &&
-              more.length === 0 &&
-              isOwner(rule, elementAt.get(only) as Original)
-            )
-              direct.set(accessory.path, only);
-          }
-          const next = new Map<string, string>();
-          for (const start of direct.keys()) {
-            const path: string[] = [start];
-            let at = direct.get(start) as string;
-            while (direct.has(at) && !path.includes(at)) {
-              path.push(at);
-              at = direct.get(at) as string;
-            }
-            if (!direct.has(at)) next.set(start, at);
-          }
-          finalOwners = next;
-          if (JSON.stringify([...next]) === JSON.stringify([...current])) break;
+        const finalOwners = new Map(
+          before.elements.map(({ path }) => [
+            path,
+            after.absorbedBy.get(idsOf(path)[0] as string) as string,
+          ]),
+        );
+        const ownerAfterAttach = (element: Original) => finalOwners.get(element.path) as string;
+        const usersAt = new Map(ruled.map(({ accessory, users }) => [accessory, users]));
+        const leadsToCycle = (element: Original, path: readonly Original[] = []): boolean =>
+          path.includes(element) ||
+          (usersAt.get(element) ?? []).some((user) => leadsToCycle(user, [...path, element]));
+        // Users count at the element they end up in. An accessory whose owners lead into a cycle
+        // may stay whatever its users are.
+        for (const element of before.elements) {
+          const rule = ruled.find(({ accessory }) => accessory === element);
+          const [only, ...more] = new Set((rule?.users ?? []).map(ownerAfterAttach));
+          const owner =
+            rule !== undefined &&
+            only !== undefined &&
+            more.length === 0 &&
+            only !== element.path &&
+            isOwner(rule.rule, elementAt.get(only) as Original)
+              ? only
+              : element.path;
+          if (ownerAfterAttach(element) !== element.path || !leadsToCycle(element))
+            expect(ownerAfterAttach(element)).toBe(owner);
         }
-        const ownerAfterAttach = (element: Original) =>
-          finalOwners.get(element.path) ?? element.path;
 
         for (const element of before.elements) {
           const targets = new Set(idsOf(element.path).map((id) => after.absorbedBy.get(id)));
           expect(targets.size).toBe(1);
-          const [target] = [...targets];
-          expect(target).toBe(ownerAfterAttach(element));
         }
         for (const element of after.elements) {
           const original = before.elements.find((each) => each.path === element.path);

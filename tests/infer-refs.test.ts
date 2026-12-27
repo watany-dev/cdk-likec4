@@ -16,7 +16,7 @@ const bucket = (path: string, properties?: Record<string, Json>): TestResource =
 
 function infer(resources: Record<string, TestResource>) {
   const { template, absorbedBy } = foldOnly(assembly(resources));
-  return inferRefs(template, absorbedBy);
+  return inferRefs([{ template, refs: absorbedBy, hidden: new Set() }]);
 }
 
 const ref = (kind: string, from: string, to: string, ...evidence: string[]) => ({
@@ -646,7 +646,9 @@ describe("property reference inference", () => {
         },
       }),
     );
-    expect(inferRefs(template, absorbedBy, new Set(["Handler"])).warnings).toEqual([
+    expect(
+      inferRefs([{ template, refs: absorbedBy, hidden: new Set(["Handler"]) }]).warnings,
+    ).toEqual([
       "Reference Alarm (AWS::CloudWatch::Alarm): OKActions is not in this stack; no relation inferred.",
     ]);
   });

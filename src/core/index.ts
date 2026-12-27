@@ -1,6 +1,6 @@
 import { manifestWarnings, parseTree, readAssembly } from "./assembly.js";
 import type { AssemblyFiles, StackInput, StackLayout, TreeNode } from "./assembly.js";
-import { attachAcrossStages, sharedAcrossStacks } from "./attach.js";
+import { attach, sharedAcrossStacks } from "./attach.js";
 import { resolveStacks } from "./cross-stack.js";
 import { byKey, compare } from "./compare.js";
 import { CONFIDENCES, DEFAULT_CONFIG } from "./config.js";
@@ -368,9 +368,7 @@ function inferRelations(stacks: readonly Stack[]) {
     ...iam.map(({ triggers }) => ({ edges: triggers, warnings: [] })),
     ...templates.map(({ template, refs, hidden: ids }) => inferIntegrations(template, refs, ids)),
     ...iam,
-    ...templates.map(({ template, refs, hidden: ids, place }) =>
-      inferRefs(template, refs, ids, lookup(place)),
-    ),
+    inferRefs(templates.map((each) => ({ ...each, named: lookup(each.place) }))),
     ...stacks.map(({ uses }) => ({ edges: uses, warnings: [] })),
     ...logged.map(inferMetrics),
     ...logged.map(inferPullThroughCache),
@@ -414,7 +412,7 @@ function build(
     );
   // An internal element counts as drawn at its path, so an accessory at that path in another Stage
   // stays and meets it in `mergeStages` (INV-50).
-  const stacks: Stack[] = attachAcrossStages(
+  const stacks: Stack[] = attach(
     prepared.map((stack) => ({
       ...stack,
       logicalModule: logicalStackPath(stack.layout),
@@ -422,7 +420,7 @@ function build(
     })),
     shared,
     internalsOf,
-  ).map(({ attached: { folded, uses }, ...stack }) => ({ ...stack, folded, uses }));
+  );
   const { results, iam, templates } = inferRelations(stacks);
   // Only the model gets CDK's internals; inference above sees none of them.
   const merged = mergeStages(

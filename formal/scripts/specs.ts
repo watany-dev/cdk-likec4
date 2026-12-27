@@ -12,45 +12,46 @@ interface Case {
   readonly temporal?: true;
   /** One change that breaks the rule, as a negative control: the check must then fail. */
   readonly broken?: readonly [find: string, replace: string];
-  /** The issue of a known bug that the model reproduces: the check must fail until the fix changes the model. */
-  readonly issue?: number;
 }
 
-const UP_TO_THREE = { A: 3, O: 1, AnyOwner: false, MaxRound: 4 };
-const TWO_STAGES = { A: 3, O: 1, Ordered: true };
+const ONE_STAGE = { Stages: 1, A: 3, O: 1, AnyOwner: false, Ordered: false, MaxRound: 6 };
+const TWO_STAGES = { Stages: 2, A: 3, O: 1, AnyOwner: true, Ordered: true, MaxRound: 4 };
+const FOUR_IN_CYCLES = { Stages: 1, A: 4, O: 0, AnyOwner: true, Ordered: false, MaxRound: 20 };
+const TWO_STAGES_IN_CYCLES = { ...TWO_STAGES, A: 2, O: 2, Ordered: false };
 const CASES: readonly Case[] = [
-  { module: "Attach", constants: UP_TO_THREE, check: "Terminates" },
-  { module: "Attach", constants: UP_TO_THREE, check: "OwnersStay" },
+  { module: "Attach", constants: ONE_STAGE, check: "Terminates" },
+  { module: "Attach", constants: ONE_STAGE, check: "OwnersStay" },
   {
     module: "Attach",
-    constants: UP_TO_THREE,
-    check: "Terminates",
-    broken: ["LET next == Settle(Chosen(owner))", "LET next == Chosen(owner)"],
+    constants: ONE_STAGE,
+    check: "OwnersStay",
+    broken: ["Final(u) == IF u \\in Acc /\\ owner[u] # 0 THEN owner[u] ELSE u", "Final(u) == u"],
   },
+  { module: "Attach", constants: FOUR_IN_CYCLES, check: "Terminates" },
   {
     module: "Attach",
-    constants: { A: 4, O: 0, AnyOwner: true, MaxRound: 20 },
+    constants: FOUR_IN_CYCLES,
     check: "Terminates",
-    issue: 371,
+    broken: ["cyclic' = cyclic \\cup", "cyclic' = cyclic \\cap"],
   },
-  { module: "Stages", constants: TWO_STAGES, check: "Agree" },
-  { module: "Stages", constants: { A: 2, O: 2, Ordered: false }, check: "Maximal" },
+  { module: "Attach", constants: TWO_STAGES, check: "Terminates" },
+  { module: "Attach", constants: TWO_STAGES, check: "NeverCyclic" },
+  { module: "Attach", constants: TWO_STAGES, check: "Agree" },
+  { module: "Attach", constants: TWO_STAGES, check: "Maximal" },
   {
-    module: "Stages",
+    module: "Attach",
     constants: TWO_STAGES,
     check: "Agree",
-    broken: ["kept' = IF Disagree(kept \\ {a}) = {} THEN", "kept' = IF TRUE THEN"],
+    broken: ["IF Cardinality(g) = 1 /\\ a \\notin g THEN", "IF a \\notin g /\\ g # {} THEN"],
   },
-  { module: "Stages", constants: TWO_STAGES, check: "Maximal", issue: 375 },
+  { module: "Attach", constants: TWO_STAGES_IN_CYCLES, check: "Agree" },
   { module: "Links", check: "Ends", temporal: true },
-  { module: "Links", check: "Sound" },
+  { module: "Links", check: "ExactlyOne" },
   {
     module: "Links",
-    check: "Sound",
-    broken: ["IF Cardinality(s) = 1 THEN CHOOSE x \\in s : TRUE ELSE 0\n\nResolve", "1\n\nResolve"],
+    check: "ExactlyOne",
+    broken: ["ELSE names[x]", "ELSE IF Cardinality(names[x]) = 1 THEN names[x] ELSE {}"],
   },
-  { module: "Links", check: "SameAnswer", issue: 372 },
-  { module: "Links", check: "ExactlyOne", issue: 373 },
 ];
 
 const cli = resolve("node_modules/tla-ts/dist/cli.js");
@@ -89,26 +90,22 @@ async function run({ module, constants = {}, check, temporal, broken }: Case) {
 
 /** The line to print, or an error when the result is not the expected one. */
 async function verify(each: Case): Promise<string> {
-  const { module, constants, check, broken, issue } = each;
+  const { module, constants, check, broken } = each;
   const { status, output } = await run(each);
   const violated =
     output.includes(`Invariant ${check} is violated`) ||
     output.includes(`Temporal property ${check} was violated`);
   const holds = status === 0 && output.includes("No error has been found");
-  const expected = broken !== undefined || issue !== undefined ? violated : holds;
+  const expected = broken !== undefined ? violated : holds;
   const name = `${module} ${JSON.stringify(constants ?? {})} ${check}`;
   if (!expected)
     throw new Error(
-      issue !== undefined && holds
-        ? `${name} holds now: drop its \`issue\` (#${issue}) in scripts/specs.ts.`
-        : `${name}${broken === undefined ? "" : " (broken on purpose)"}: unexpected result, status ${status}:\n${output}`,
+      `${name}${broken === undefined ? "" : " (broken on purpose)"}: unexpected result, status ${status}:\n${output}`,
     );
   const why =
-    issue !== undefined
-      ? `fails as #${issue} describes`
-      : broken !== undefined
-        ? "fails when broken on purpose"
-        : `holds, ${/([\d,]+) distinct states found, 0 states/.exec(output)?.[1]} states`;
+    broken !== undefined
+      ? "fails when broken on purpose"
+      : `holds, ${/([\d,]+) distinct states found, 0 states/.exec(output)?.[1]} states`;
   return `${name}: ${why}`;
 }
 
