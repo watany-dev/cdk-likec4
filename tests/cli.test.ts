@@ -14,7 +14,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, sep } from "node:path";
 import { afterEach, beforeEach, describe, expect, inject, it, vi } from "vite-plus/test";
-import { asEsModule, loadConfig } from "../src/cli/load-config.js";
+import { asEsModule, loadConfig, shortenPaths } from "../src/cli/load-config.js";
 import { main, USAGE } from "../src/cli/main.js";
 import { assembly, fixCommand, multiStackAssembly, slashed } from "./helpers.js";
 
@@ -797,6 +797,66 @@ describe("cdk-likec4 with a config file", () => {
       ).toEqual({ format: "loaded" });
     expect(loaded).toEqual(urls.map((each, i) => [each, i < 4 ? "module-typescript" : "commonjs"]));
   });
+
+  it("has Node.js load as ES modules the .ts files under the working directory, not beside it, while the config file runs", async () => {
+    writeConfig("package.json", '{ "type": "commonjs" }\n');
+    writeConfig("app/names.ts", 'export const name: string = "B";\n');
+    writeConfig("beside/names.ts", 'export const name: string = "B";\n');
+    // Vitest runs the config file itself, so only a require of Node.js reaches the load hook here.
+    const requiring = (file: string) =>
+      [
+        'const { createRequire } = process.getBuiltinModule("node:module");',
+        `const { name } = createRequire(import.meta.url)(${JSON.stringify(file)});`,
+        'export default { title: { "s.b": name } };',
+        "",
+      ].join("\n");
+    writeConfig("app/under.config.ts", requiring("./names.ts"));
+    writeConfig("app/beside.config.ts", requiring("../beside/names.ts"));
+    const app = join(dir, "app");
+    expect((await loadConfig(app, "under.config.ts")).title).toEqual(new Map([["s.b", "B"]]));
+    await expect(loadConfig(app, "beside.config.ts")).rejects.toThrow(
+      /^Cannot load beside\.config\.ts: /,
+    );
+  });
+
+  it.each([
+    {
+      system: "POSIX",
+      separator: "/",
+      cwd: "/my app",
+      outside: "/my conf/$&.config.ts",
+      forms: ["file:///my%20app/", "/my%20app/", "/my app/"],
+      outsideForms: [
+        "file:///my%20conf/$&.config.ts",
+        "/my%20conf/$&.config.ts",
+        "/my conf/$&.config.ts",
+      ],
+    },
+    {
+      system: "Windows",
+      separator: "\\",
+      cwd: "C:\\my app",
+      outside: "C:\\my conf\\$&.config.ts",
+      forms: ["file:///C:/my%20app/", "/C:/my%20app/", "C:\\my app\\", "C:/my app/"],
+      outsideForms: [
+        "file:///C:/my%20conf/$&.config.ts",
+        "/C:/my%20conf/$&.config.ts",
+        "C:\\my conf\\$&.config.ts",
+        "C:/my conf/$&.config.ts",
+      ],
+    },
+  ])(
+    "names the config file as given and the working directory's files relative to it, in every form of a $system path",
+    ({ separator, cwd, outside, forms, outsideForms }) => {
+      const shorten = (message: string) =>
+        shortenPaths(message, outside, cwd, "../$&.config.ts", separator);
+      for (const form of outsideForms)
+        expect(shorten(`at ${form}, ${form}`)).toBe("at ../$&.config.ts, ../$&.config.ts");
+      for (const form of forms)
+        expect(shorten(`at ${form}a.ts, ${form}b.ts`)).toBe("at a.ts, b.ts");
+      expect(shorten("x is undefined")).toBe("x is undefined");
+    },
+  );
 
   it("leaves Node.js loading the config file as before once it has read it", async () => {
     writeConfig("package.json", '{ "type": "commonjs" }\n');

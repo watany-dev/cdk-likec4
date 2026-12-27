@@ -30,8 +30,8 @@ Node 24 / npm / strict TypeScript / Vite+。単一 npm パッケージで始め�
 - 推論した関係はすべて根拠（evidence）と確度を持つ。根拠なしの矢印を出さない。
 - `docs/invariants.md` の INV 番号は再採番・再利用しない。変更・追加は実装・テストと同じ PR で行う。
 - formal は抽象モデル。証明の範囲を明記し、生成 `.tla/.cfg` を手編集しない。
-- カバレッジ95%、mutation90%の閾値を、単に通す目的で下げない。
-- PR 前の mutation は変更した `src/` のファイルに絞ってよい（90%の閾値は絞った範囲にもかかる）。src 全体の mutation は週次の workflow とリリース前に確認する。
+- カバレッジ95%、mutation95%の閾値を、単に通す目的で下げない。
+- PR 前の mutation は変更した `src/` のファイルに絞ってよい（95%の閾値は絞った範囲にもかかる）。src 全体の mutation は週次の workflow とリリース前に確認する。
 - Vite+ を更新するときは overrides の core alias / Vitest / coverage も公式 bundled version と揃える。
 
 ## 必要環境とコマンド
@@ -122,7 +122,7 @@ CLAUDE.md                     Claude Code 用。AGENTS.md の import と pstack 
 | `npm run diagram:png`                                   | 各 fixture の view を LikeC4 の UI で描画し、AWS アイコン付き PNG を `diagrams/<name>/` に生成（初回は `npx playwright install chromium`）                |
 | `npm run formal:install`                                | 独立 formal の `npm ci`                                                                                                                                   |
 | `npm run formal:check`                                  | formal の型検査 + 全状態モデル検査 + negative control                                                                                                     |
-| `npm run mutation`                                      | Stryker（既定は src 全体、incremental）、90%以上、reports/mutation に HTML/JSON。`--mutate <files>` で絞り、`--force` で全 mutant を測り直す              |
+| `npm run mutation`                                      | Stryker（既定は src 全体、incremental）、95%以上、reports/mutation に HTML/JSON。`--mutate <files>` で絞り、`--force` で全 mutant を測り直す              |
 | `npm run check`                                         | typecheck → lint → format → trace → test → verify:fold → synth → validate → formal → build → build:cli                                                    |
 
 formal だけを独立で回すときは `cd formal && npm ci && npm test`。

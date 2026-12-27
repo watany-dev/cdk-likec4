@@ -38,7 +38,7 @@ export function discoverAssemblies(root: string, shown = root): Discovery {
           kind: kind(full, entry),
         })),
       ),
-    read: (file) => readable(file, (full) => readFileSync(full, "utf8")),
+    read: (file) => readable(file, (full) => readFileSync(full).toString()),
     shown: (path) => showPath(shown, path),
   });
 }
