@@ -1899,6 +1899,18 @@ describe("PART_RULES", () => {
   });
 });
 
+it("folds a security group into its one user when a custom resource outside every element names it too", () => {
+  expect(
+    paths({
+      Sg: res("AWS::EC2::SecurityGroup", "Sg/Resource"),
+      Custom: res("Custom::Thing", "Custom/Default", { SecurityGroupIds: [att("Sg", "GroupId")] }),
+      Fn: res("AWS::Lambda::Function", "Fn/Resource", {
+        VpcConfig: { SecurityGroupIds: [att("Sg", "GroupId")] },
+      }),
+    }),
+  ).toEqual(["Fn"]);
+});
+
 describe("attach: accessories that use each other in a cycle", () => {
   /** A security group per id, and in the construct of each id an interface that uses the groups listed. */
   const groupsUsedBy = (uses: Record<string, string>) =>

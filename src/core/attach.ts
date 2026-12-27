@@ -144,48 +144,30 @@ function accessoriesOf(
       ]);
     }),
   );
-  const references: {
-    readonly from: ConstructPath;
-    readonly key: string;
-    readonly to: ConstructPath;
-    readonly fromType: string;
-    readonly evidence: string;
-  }[] = [];
-  for (const { file, template } of templates) {
-    const paths = must(linked.get(file));
-    for (const resource of template.resources) {
-      for (const { key, value, task } of keyedReferences(resource.properties)) {
-        const from = paths.get(task ?? resource.logicalId);
-        if (from === undefined) continue;
-        for (const to of resolved(value, paths))
-          references.push({
-            from,
-            key,
-            to,
-            fromType: resource.type,
-            evidence: `${resource.logicalId}: ${resource.type}`,
-          });
-      }
-    }
-  }
-
   const byPath = new Map<ConstructPath | undefined, Element>(
     folded.elements.map((element) => [element.path, element]),
   );
-  type Placed = (typeof references)[number] & {
+  interface Placed {
+    readonly key: string;
+    readonly fromType: string;
+    readonly evidence: string;
     readonly user: Element | undefined;
     readonly target: Element | undefined;
-  };
+  }
   const into = new Map<Element | undefined, Placed[]>();
   const outOf = new Map<Element | undefined, Placed[]>();
-  for (const reference of references) {
-    const placed = {
-      ...reference,
-      user: byPath.get(reference.from),
-      target: byPath.get(reference.to),
-    };
-    push(into, placed.target, placed);
-    push(outOf, placed.user, placed);
+  for (const { file, template } of templates) {
+    const paths = must(linked.get(file));
+    for (const { logicalId, type, properties } of template.resources)
+      for (const { key, value, task } of keyedReferences(properties)) {
+        const user = byPath.get(paths.get(task ?? logicalId));
+        for (const to of resolved(value, paths)) {
+          const target = byPath.get(to);
+          const placed = { key, fromType: type, evidence: `${logicalId}: ${type}`, user, target };
+          push(into, target, placed);
+          push(outOf, user, placed);
+        }
+      }
   }
   const accessories: Accessory[] = [];
   for (const accessory of folded.elements) {
@@ -349,7 +331,7 @@ function usesOf(
         kind: "uses",
         via: "ref",
         confidence: "high",
-        evidence: [...sources].sort(),
+        evidence: [...sources],
       });
       return [
         ...grouped(byUser).map(([user, sources]) => edge(user, accessory, sources)),
