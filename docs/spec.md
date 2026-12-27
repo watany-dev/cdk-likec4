@@ -147,7 +147,7 @@ L2/L3 constructを論理モデルの要素に、StageとStackをデプロイモ�
 | ------------------------- | ---------------------------------------------------------------------------- | ------------------------------------------- |
 | Stage                     | デプロイノード(kind `environment`)                                           | Stageの外のスタックは `default` に入れる    |
 | Stack                     | デプロイノード(kind `cfnStack`)と、論理モデルの最上位グループ(kind `module`) | regionは `region` ノード、accountはmetadata |
-| L3・ユーザー定義construct | 論理モデルのコンテナ要素                                                     | 子の葉要素を含む                            |
+| L3・ユーザー定義construct | moduleのビューの枠(`group`)                                                  | 要素にしない。IDにも入らない(7章)           |
 | L2 construct              | 論理モデルの葉要素                                                           | kindは主リソースの種別から決める            |
 | L1(Cfn)リソース           | 親要素のmetadata                                                             | 既定では要素にしない                        |
 | 推論した関係              | relationship(`-[kind]->`)                                                    | 論理モデル側にだけ出力する                  |
@@ -166,9 +166,9 @@ L2/L3 constructを論理モデルの要素に、StageとStackをデプロイモ�
 **畳み込みの既定規則**
 
 1. 主リソース(子IDが `Resource` または `Default` のL1)を持つconstructを葉要素にする。その配下のリソースはすべて葉要素に吸収する
-2. 主リソースを持たず、葉要素を2つ以上含むconstructをコンテナ要素にする。1つしか含まない場合は葉要素と統合する
+2. 欠番。主リソースを持たないconstructを、葉要素を含むコンテナ要素にする案だった。要素のIDが変わって手書きの `extend` が壊れ、moduleのビューの `include *` は葉を描かなくなるので、代わりにmoduleのビューの枠でまとめる(7章)
 3. 補助リソース(`AWS::IAM::*`、`AWS::Logs::LogGroup`、`AWS::Lambda::Permission`、`AWS::LakeFormation::PrincipalPermissions`、`AWS::LakeFormation::Permissions`、`AWS::LakeFormation::TagAssociation`、`AWS::CDK::Metadata`、`Custom::*`、`AWS::CloudFormation::CustomResource`、Service Catalog の関連付け `AWS::ServiceCatalog::PortfolioProductAssociation`・`PortfolioPrincipalAssociation`・`TagOptionAssociation`)は単独では要素にしない。Lake FormationのPermissions・PrincipalPermissionsはIAMのポリシーと同じく「誰に何を許すか」の設定で、TagAssociationはLF-Tagを付けるだけなので、箱にしない。権限から関係も作らない。主体はIAMロールで、Lake Formationで読むにはそのロールのIAMポリシーも同じデータベース・テーブル・S3の場所(Glueのカタログ、`lakeformation:GetDataAccess`)を許す必要があり、関係はIAMの推論(6章)に任せるため。`AWS::LakeFormation::Resource`(データの場所の登録)・`DataLakeSettings`・`Tag`・`DataCellsFilter` は補助型にせず、kind `security` の要素のまま。CustomResourceは `resourceType` を付けると `Custom::*`、付けないと `AWS::CloudFormation::CustomResource` になるが、どちらも同じく隠す。`ServiceToken` は既定のビューでは推論の根拠にしないので、残すと矢印のない箱になるため。どの要素にも吸収されないものは、`internals` ビューにだけkind `internal` の要素として描く(下の「CDKの内部を描く規則」)。providerのLambdaや `custom_resources.Provider` の要素、利用者のハンドラは残る。ただし、補助型でないリソースがプロパティの中で `Ref` で指すカスタムリソースは、補助型でないリソースと同じく要素にする(INV-39)。カスタムリソースの `Ref` は物理IDで、ほかのリソースがそれを名前として使うなら、カスタムリソースは作ったもの(aws-eks v1の `Custom::AWSCDK-EKS-Cluster` が作るEKSクラスタなど)を表すため。`Ref` はネストしたスタックの `Parameters`・`Outputs` を通ってもよく、渡す値が `Fn::Join` などで包んでいてもたどる。`Fn::GetAtt` で属性を読むだけ(`CfnJson` の `Value`、`AwsCustomResource` の応答、`Custom::CrossRegionExportReader` の値など)、指すのが補助型か別のカスタムリソースだけ、別スタックからの `Fn::ImportValue` だけなら隠したまま。kindは `resource`、アイコンは `ICON_RULES` に型があれば付く(`Custom::AWSCDK-EKS-Cluster` はEKS)
-4. 階層が `maxDepth`(既定3)を超えたら、超えた部分を親に畳む
+4. 欠番。階層が `maxDepth` を超えたら親に畳む案だった。葉要素は入れ子にしないので、畳む階層がない
 5. 畳んだリソースに付く関係は、吸収先の要素に付け替える。自分自身への関係は捨てる
 
 **kindの既定対応**(設定で上書き可)
@@ -223,7 +223,7 @@ kind はサービス(`AWS::<サービス>::*`)ごとに1つ決め、サービス
 - fqnが `aws-cdk-lib.custom_resources.Provider` のconstructは、主リソースを持つconstructと同じく分割しない(表は `src/core/registry.ts` の `UNSPLIT_CONSTRUCT_FQNS`)。framework-onEvent・framework-isComplete・framework-onTimeoutのLambda、waiterのステートマシン、それらのロールをまとめて1つの葉要素にし、kindとアイコンは配下でパス順に最初の補助型でないリソース(実際はframeworkのLambda)から決める。frameworkのロールの `lambda:InvokeFunction` から、Providerの要素 → 利用者のonEvent・isCompleteハンドラの `invoke` が残る。配下が補助型だけなら葉要素にしない。fqnで照合するので、`Provider` を使わずに利用者が自作したproviderのconstructは分割される。`Provider` を継承したクラスはfqnを受け継ぐので畳まれる(INV-26)
 - CDK Pipelines(fqnが `aws-cdk-lib.pipelines.CodePipeline` のconstruct)の子 `Assets` も、Providerと同じく分割しない(表は `src/core/registry.ts` の `UNSPLIT_CHILDREN`)。CDK PipelinesはアセットごとにCodeBuildのプロジェクト(`Assets/FileAsset1`〜、`Assets/DockerAsset1`〜)を足すので、分割すると箱の数がアセットの数に比例するため。FileAsset・DockerAssetのプロジェクトとそのロールをまとめて1つの葉要素 `Assets` にし、kindとアイコンは配下でパス順に最初の補助型でないリソース(CodeBuildのプロジェクト)から決める。Pipeline → 各プロジェクトの `uses` は Pipeline → `Assets` の1本になる。セルフミューテーションの `UpdatePipeline/SelfMutation` は利用者が図で確かめたいので、分割しないのは `Assets` だけにする。Synthのプロジェクトはもとから `Pipeline/Pipeline` の配下にあり、Pipelineの要素に入る。配下が補助型だけなら葉要素にしない(INV-54)
 - 規則1の葉要素の外にある補助リソース以外のリソースは、それ自体を葉要素にし、配下のリソースを吸収する。葉要素は入れ子にしない
-- 規則2(コンテナ要素)を入れるまでは、葉要素はスタックの `module` の直下に平らに並ぶ
+- 葉要素はスタックの `module` の直下に平らに並ぶ。`ProductStack` の中の葉要素だけは、製品テンプレートの箱の直下に並ぶ(7章)
 
 **CDK内部リソースを隠す規則**
 
@@ -619,7 +619,7 @@ views {
 - kind `internal` の要素(5章「CDKの内部を描く規則」)があれば、`internals` ビューに分ける。moduleのビュー(スタックが1つなら `index`)からは、`include *` を `include * where kind is not internal` にして外す。`include *` の後の `exclude` で外すと、LikeC4は外した要素との関係も使ってほかの要素を並べ、今までの図の配置が変わるため(`alarm`・`key` は今までどおり `exclude` で外す)。スタックが2つ以上なら、各moduleのビューと `index` に `exclude * -> * where source.kind is internal` と `exclude * -> * where target.kind is internal` も足す。スタックが1つなら `view internals of <module>`、2つ以上なら `view internals`。moduleごとに、moduleのタイトルの `group` の中に `include <module>.* where kind is internal`、`include <module>.* -> * where source.kind is internal`、`include * -> <module>.* where target.kind is internal` を書き、スタックごとの枠で囲む。スタックが2つ以上なら `exclude * where kind is module` も足す。LikeC4は、別のmoduleの要素も取るビューで要素を2つ以上取ったmoduleの箱を描き、それが同じタイトルの枠と重なるため。分けるビューの表で最初に置くので、`alarms` と `encryption` は `internal` を端点とする関係を `exclude * -> * where source.kind is internal` と `exclude * -> * where target.kind is internal` で外し、`alarms` のフィード元への `include` も `internal` からの関係では足さない。デプロイ時だけ動くものは主経路を読むときには要らないので、モデルに残したままビューを分ける。`internal` の要素がなければ `internals` ビューは出さない。スタックが2つ以上でmoduleのIDが `internals` になる場合も、生成時に終了コード2で止める
 - kind `alarm` の要素があれば、moduleのビュー(スタックが1つなら `index`)からは `exclude <module>.* where kind is alarm` で外し、Alarmだけを集めた `alarms` ビューを出す。スタックが2つ以上でどこかのmoduleにAlarmがあれば、各moduleのビューと `index` に `exclude * -> * where source.kind is alarm` も足し、他のmoduleのAlarmから入る関係と、それだけでできたmodule間の矢印も既定ビューに出さない。スタックが1つなら `view alarms of <module>`、2つ以上なら全moduleのAlarmを `include` する `view alarms`。`alarms` ビューはmoduleごとに `include <module>.* -> * where source.kind is alarm` と `include * -> <module>.* where target.kind is alarm` も持ち、Alarmから出る関係の先(通知先のトピックや監視先、他のmoduleの要素を含む)と、Alarmに向かう関係の元(メトリクスを出すメトリクスフィルタ)も描く。さらに、Alarmに向かう関係の元のうちAlarmでもキーでもない要素(フィード元)へ向かう関係も描き、CloudTrail → メトリクスフィルタ → Alarm → トピックを1つのビューで通して読めるようにする。LikeC4の述語は2ホップを書けないので、フィード元ごと、その関係の元のmoduleごとに `include <元のmodule>.* -> <module>.<フィード元>` を1行ずつ、フィード元のID、元のmoduleのIDの辞書順に足す。`include * -> <フィード元>` と書くと、他のmoduleから入る関係の元が要素ではなくmoduleの箱になるため、元のmoduleで絞る。広げるのはAlarmに向かう関係の元の1段上流だけで、Alarmから出る先の上流・下流、フィード元の上流のさらに上流は描かない。既定ビュー・`index`・`encryption` は変えない(フィード元へ向かう関係はもともと既定ビューに出る)。フィード元のIDが `_` と数字で始まるとLikeC4がドットの後で解決できないため、生成時に終了コード2で止める。スタックが2つ以上なら、各moduleのビューと `index` に `exclude * -> * where target.kind is alarm` も足す。`alarms` は module の箱を各スタックの Alarm を囲む枠として描く(`encryption` と違い `exclude * where kind is module` を足さない)。Alarmは監視対象の数だけ増えて既定ビューを埋めるため、モデルには残したままビューを分ける。CloudWatchのDashboardもkind `alarm` にして同じ `alarms` ビューに置く。Dashboardはグラフに載せたリソースの数だけ `monitor` の矢印を持ち(BLEAのECSでは58個のメトリクスがおよそ20要素を指す)、既定ビューに置くと主経路が読めなくなる一方、矢印を出さないと孤立した箱になるため(#107)。Alarmがなければ `alarms` ビューは出さない。スタックが2つ以上でmoduleのIDが `index` か `alarms` になる場合は、ビュー名と重なるため生成時に終了コード2で止める
 - kind `key`(KMSキー)の要素があれば、同じ形で `encryption` ビューに分ける。moduleのビューからは `exclude <module>.* where kind is key` で外し、スタックが2つ以上でどこかのmoduleにキーがあれば、各moduleのビューと `index` に `exclude * -> * where target.kind is key` と `exclude * -> * where source.kind is key` も足して、他のmoduleのキーとの関係と、それだけでできたmodule間の矢印も既定ビューに出さない。スタックが1つなら `view encryption of <module>`、2つ以上なら `view encryption`。moduleごとに `include <module>.* where kind is key`、`include * -> <module>.* where target.kind is key`、`include <module>.* -> * where source.kind is key` を持ち、キーへ向かう関係(他のmoduleから入るものを含む)とその使う側を描く。Alarmから出る関係とAlarmに向かう関係は、キーとのものも `alarms` だけに描くため、Alarmがあれば `exclude * -> * where source.kind is alarm` と `exclude * -> * where target.kind is alarm` を足す。スタックが2つ以上なら `exclude * where kind is module` も足す。LikeC4は、2つの `include` に当てはまるmodule間の関係(別スタックのキーどうしなど)があると、両端のmoduleの箱も描くため。キーが起点の関係は、キーの construct に畳まれたリソース(キーと同じ construct のキューなど)の参照からだけ生じ、まれだが、キーの箱を既定ビューから外すとどのビューにも出なくなるので `encryption` に描く。暗号鍵への依存は主経路を読むときに二次的な情報で、使う側の数だけ点線が増えて既定ビューを埋めるため、関係・根拠・確度はモデルに残したままビューを分ける。キーの箱は、キーへ向かう関係を外すと矢印のない孤立した箱になるので既定ビューに残さない。キーだけのスタックは、Alarmだけのスタックと同じく、moduleのビューが空になる。キーがなければ `encryption` ビューは出さない。スタックが2つ以上でmoduleのIDが `encryption` になる場合も、キーの有無によらず生成時に終了コード2で止める。手書きのビューに `index`・`internals`・`alarms`・`encryption` の名前は使えない(LikeC4がビュー名の重複として `check` で止める)
-- moduleのビュー(スタックが1つなら `index`、2つ以上ならmoduleごとのビュー)では、そのビューに出す要素(kind `internal`・`alarm`・`key` を除く)を、スタック相対のconstruct pathの親でLikeC4の `group` にまとめる。BLEAなら `EcsApp`・`Datastore`・`Monitoring`・`Networking`、`Api` の中の `LambdaNodejs`・`LambdaPython` の枠になる。枠はビューにだけ書き、要素のID・`model` の中身・関係は変えない(要素を入れ子にすると点区切りのIDが変わり、手書きの関係が解決できなくなるため。LikeC4 1.61では `customer -> api.handler` が `Could not resolve reference` になる)
+- moduleのビュー(スタックが1つなら `index`、2つ以上ならmoduleごとのビュー)では、そのビューに出す要素(kind `internal`・`alarm`・`key` を除く)を、スタック相対のconstruct pathの親でLikeC4の `group` にまとめる。BLEAなら `EcsApp`・`Datastore`・`Monitoring`・`Networking`、`Api` の中の `LambdaNodejs`・`LambdaPython` の枠になる。枠はビューにだけ書き、要素のID・`model` の中身・関係は変えない(要素を入れ子にすると点区切りのIDが変わるため。LikeC4 1.61では、`handler` を箱 `orders` に入れると、手書きの `extend api.handler` が `Could not resolve reference` になる。`customer -> api.handler` は、`handler` という名前がmoduleの中で1つだけなら解決し、2つ以上あると解決しない。moduleのビューの `include *` も箱だけを描き、中の葉を描かない)
   - constructの配下に出す要素が2つ以上あれば、そのconstructに枠を作る。1つだけなら枠を作らず、その要素は外側の枠に入る。箱1つの枠は、要素の `description` に出ている親のパスを繰り返すだけで場所を取るため
   - 枠の中身が外側の枠と同じになる場合(constructの配下に枠が1つだけで、ほかの要素がない)は外側を作らず、内側の枠のタイトルを `Api/LambdaNodejs` のように外側の名前からつなぐ。スタックの要素すべてを含む枠も同じ扱いで、スタックの枠に吸収する
   - 枠が1つでもあれば、スタック自身も `group '<スタック名>'` の枠にし、スタック直下の要素と、1つだけで枠にならない要素(BLEAのserverless-apiの `Datastore/Table` など)をその中に直接置く。LikeC4は要素の箱の中に `group` を描かないため、moduleの箱をビューから `exclude <module>` で外し、同じタイトルの枠で置き換える。スタック直下の要素を「その他」の枠に入れないのは、名前のない枠が意味を持たないため
@@ -764,7 +764,6 @@ export default defineConfig({
   out: "architecture/generated",
   stages: { include: ["Dev", "Prod"] },
   fold: {
-    maxDepth: 3,
     hide: [type("AWS::IAM::*"), type("AWS::Logs::*"), type("Custom::*")],
     collapse: [fqn("aws-cdk-lib.aws_ecs_patterns.*")],
   },
@@ -830,7 +829,7 @@ v1.0まで準備 + 5フェーズ、合計約21週を見込みます。期間は1
 **P1 MVP(約4週、進行中)**
 
 - `gen` と `check`、決定的な出力、ゴールデンテスト(済み)
-- 畳み込みの既定規則すべて(規則1・3・5は済み。規則2・4は実装するか外すかを #95 で決める)
+- 畳み込みの既定規則すべて(済み。規則2・4は実装せずに外した。理由は5章「畳み込みの既定規則」)
 - IAM、イベントソース、統合設定、プロパティの参照(表)、セキュリティグループの規則、Canaryの環境変数からの推論。`crossRegionReferences` を含むスタック間参照の解決(済み)
 - CDKが足す内部のハンドラ(LogRetention、S3通知、`AwsCustomResource`、`BucketDeployment`、`CustomResourceProvider`)を図から隠し、`custom_resources.Provider` は1つの要素に畳む(5章「CDK内部リソースを隠す規則」「PoCで確定した畳み込みの挙動」)。CustomResource自体は型名の有無によらず隠す(5章「畳み込みの既定規則」の規則3)(済み)
 - 隠したハンドラと、どの要素にも吸収されないカスタムリソースを kind `internal` の要素として、`ServiceToken` の関係とともに確認用の `internals` ビューにだけ描く。ほかのビューは変えない(5章「CDKの内部を描く規則」、7章)(済み)
@@ -839,7 +838,7 @@ v1.0まで準備 + 5フェーズ、合計約21週を見込みます。期間は1
 - kindを決めたCloudFormationの種別からLikeC4同梱のAWSアイコン(`aws:` で始まるもの)を割り当てて出力する(5章「アイコンの既定対応」)。`diagram:export` はGraphviz経由のSVGでアイコンを描かないため、`diagram:png` でLikeC4のUIを描画して確かめる(済み)
 - 計画になかったがP1で入ったもの(済み): Stageごとのスタックを論理モデルに1つにまとめることとNestedStack(5章「論理要素の同一性」)、付属物と親IDの参照で畳む部品(5章)、`alarms`・`encryption` ビュー(7章)、CodePipelineのデプロイ先とアクションの推論とService CatalogのProductStack(3章・6章)、警告のまとめと `--verbose`(6章)
 - 完了条件: 実案件1件で、生成物を手で直さずに使える図になる
-- 判定(2026-12-15、満たした): BLEA `d74b0ca` の `guest-serverless-api-sample` を main `260d0f3` の `gen` に通し、出力を手で直さずに `check`(LikeC4の検証を含む)が終了コード0で通った。補助型でないリソースはすべて箱になり、孤立した箱と誤った矢印はなく、警告はライブラリが足すIAM文の件数をまとめた1行だけだった。BLEAのほかの8エントリも `gen`・`check` は通るが、孤立した箱や箱の数の課題が残る(#106・#107・#108・#145)。P1の項目では #95 の判断が残っている
+- 判定(2026-12-15、満たした): BLEA `d74b0ca` の `guest-serverless-api-sample` を main `260d0f3` の `gen` に通し、出力を手で直さずに `check`(LikeC4の検証を含む)が終了コード0で通った。補助型でないリソースはすべて箱になり、孤立した箱と誤った矢印はなく、警告はライブラリが足すIAM文の件数をまとめた1行だけだった。BLEAのほかの8エントリも `gen`・`check` は通るが、孤立した箱や箱の数の課題が残る(#106・#107・#108・#145)。P1の項目で最後に残っていた #95 は、規則2・4を外すと決めた
 
 **P2(約4週)**
 
@@ -870,7 +869,7 @@ v1.0まで準備 + 5フェーズ、合計約21週を見込みます。期間は1
 | cloud assemblyの形式変更                   | Loaderを薄い層に隔離する。スキーマバージョンを検査する。toolkit-libの読み込みAPIの利用を検討する                             |
 | LikeC4 DSLの破壊的変更                     | 対応バージョンの範囲を固定する。週次の互換テストで早期に検知する                                                             |
 | synthがCIで遅い・失敗する                  | synthを実行せず、既存の `cdk.out` だけを読む                                                                                 |
-| 大規模アプリで図が読めない                 | 既定ビューはStack単位に分ける。`maxDepth` で深さを抑える                                                                     |
+| 大規模アプリで図が読めない                 | 既定ビューはStack単位に分け、construct pathの枠でまとめる(7章)                                                               |
 
 **未決事項**
 
