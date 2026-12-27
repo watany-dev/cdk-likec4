@@ -34,13 +34,14 @@ export async function loadConfig(cwd: string, file: string | undefined): Promise
   }
   // Node.js loads a module by its path without symbolic links, and names it so to the load hook.
   const realPath = realpathSync(path);
-  const url = pathToFileURL(realPath).href;
+  const url = pathToFileURL(realPath);
   const realCwd = realpathSync(cwd);
   const dir = pathToFileURL(realCwd);
   const slashed = (text: string) => text.replaceAll(sep, "/");
   /** How an error names the config file and the working directory, and what the message shows. */
   const names: readonly (readonly [name: string, short: string])[] = [
-    [url, shown],
+    [url.href, shown],
+    [url.pathname, shown],
     [realPath, shown],
     [slashed(realPath), shown],
     [`${dir.href}/`, ""],
@@ -48,11 +49,11 @@ export async function loadConfig(cwd: string, file: string | undefined): Promise
     [`${realCwd}${sep}`, ""],
     [`${slashed(realCwd)}/`, ""],
   ];
-  const hooks = registerHooks({ load: asEsModule(url, `${dir.href}/`) });
+  const hooks = registerHooks({ load: asEsModule(url.href, `${dir.href}/`) });
   let module: { readonly default?: unknown };
   try {
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- an ES module namespace is an object, and default is unknown
-    module = (await import(url)) as typeof module;
+    module = (await import(url.href)) as typeof module;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     throw new InputError(

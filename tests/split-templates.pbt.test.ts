@@ -1,4 +1,4 @@
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 import { generate } from "../src/core/index.js";
 import type { GenerateInput } from "../src/core/index.js";
@@ -195,8 +195,8 @@ const homesArb = fc.record(
 const LEAVES = ["Policy", "ByName", "UnusedPolicy", "Sub", "Rule"];
 
 describe("resources split at random", () => {
-  it("INV-22: a stack draws and warns byte for byte the same however its resources are split into nested stacks", () => {
-    fc.assert(
+  it("INV-22: a stack draws and warns byte for byte the same however its resources are split into nested stacks", async () => {
+    await fc.assert(
       fc.property(homesArb, (homes) => {
         expect(generate(multiStackAssembly({ S: inNestedStacks(homes) }))).toEqual(
           generate(multiStackAssembly({ S: { resources: inOneTemplate(homes) } })),
@@ -205,10 +205,10 @@ describe("resources split at random", () => {
     );
   });
 
-  it("INV-21: Stages that each hold some of a stack's resources draw and warn byte for byte as one stack with all of them", () => {
+  it("INV-21: Stages that each hold some of a stack's resources draw and warn byte for byte as one stack with all of them", async () => {
     const without = (ids: readonly string[]) =>
       Object.fromEntries(Object.entries(APP).filter(([id]) => !ids.includes(id)));
-    fc.assert(
+    await fc.assert(
       fc.property(fc.subarray(LEAVES), fc.subarray(LEAVES), (one, other) => {
         const merged = (input: GenerateInput) => {
           const { model, warnings } = generate(input);
