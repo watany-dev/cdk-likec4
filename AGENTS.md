@@ -29,7 +29,7 @@ Node 24 / npm / strict TypeScript / Vite+。単一 npm パッケージで始め�
 - 環境変数の値・シークレットを出力しない。account ID は既定でマスクする。
 - 推論した関係はすべて根拠（evidence）と確度を持つ。根拠なしの矢印を出さない。
 - `docs/invariants.md` の INV 番号は再採番・再利用しない。変更・追加は実装・テストと同じ PR で行う。
-- formal は抽象モデル。証明の範囲を明記し、生成 `.tla/.cfg` を手編集しない。
+- formal は抽象モデル。証明の範囲を明記し、`formal/src/` に生成される `.tla/.cfg` を手編集しない。`formal/specs/*.tla` は手書きで、写した `src/` の処理を変えるときは一緒に直す。
 - カバレッジ95%、mutation95%の閾値を、単に通す目的で下げない。
 - PR 前の mutation は変更した `src/` のファイルに絞ってよい（95%の閾値は絞った範囲にもかかる）。src 全体の mutation は週次の workflow とリリース前に確認する。
 - Vite+ を更新するときは overrides の core alias / Vitest / coverage も公式 bundled version と揃える。
@@ -83,7 +83,7 @@ fixtures/cdk-app.ts           cdk.json 用の入口 (FIXTURE で選択、既定 
 tests/                        unit + ゴールデン + fast-check PBT
 scripts/                      IAM アクション表の再生成、INV trace、mutation の shard 分割と統合、fold の有界全探索、ゴールデン再生成、gen の性能計測、fixture ごとの LikeC4 validate/DOT、SVG/PNG export、npm pack の smoke test
 scripts/browser/              ブラウザで動くコードを含むスクリプト (DOM の型を使うので tsconfig を分ける)
-formal/                       別 npm/lock/tsconfig の tla-ts 仕様
+formal/                       別 npm/lock/tsconfig の tla-ts 仕様と、生成器の繰り返し処理の TLA+ モデル (specs/)
 web/                          Vite+ の最小説明ページ
 docs/spec.md                  CLI の仕様とロードマップ
 docs/invariants.md            INV の契約 (INV-1 は廃止)
@@ -121,7 +121,7 @@ CLAUDE.md                     Claude Code 用。AGENTS.md の import と pstack 
 | `npm run diagram:export`                                | 各 fixture の LikeC4 DOT + SVG を `diagrams/<name>/` に生成（WASM Graphviz 表現）                                                                         |
 | `npm run diagram:png`                                   | 各 fixture の view を LikeC4 の UI で描画し、AWS アイコン付き PNG を `diagrams/<name>/` に生成（初回は `npx playwright install chromium`）                |
 | `npm run formal:install`                                | 独立 formal の `npm ci`                                                                                                                                   |
-| `npm run formal:check`                                  | formal の型検査 + 全状態モデル検査 + negative control                                                                                                     |
+| `npm run formal:check`                                  | formal の型検査 + 全状態モデル検査（S3/SSM の順序と `formal/specs/`）+ negative control                                                                   |
 | `npm run mutation`                                      | Stryker（既定は src 全体、incremental）、95%以上、reports/mutation に HTML/JSON。`--mutate <files>` で絞り、`--force` で全 mutant を測り直す              |
 | `npm run check`                                         | typecheck → lint → format → trace → test → verify:fold → synth → validate → formal → build → build:cli                                                    |
 

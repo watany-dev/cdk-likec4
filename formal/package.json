@@ -7,7 +7,8 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "check": "tla src/deployment.ts",
-    "test": "npm run typecheck && npm run check && node scripts/negative-control.ts"
+    "specs": "node scripts/specs.ts",
+    "test": "npm run typecheck && npm run check && node scripts/negative-control.ts && npm run specs"
   },
   "devDependencies": {
     "@types/node": "24.19.5",
