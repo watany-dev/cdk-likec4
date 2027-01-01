@@ -11,7 +11,7 @@
   },
   "devDependencies": {
     "@types/node": "24.19.5",
-    "tla-ts": "0.0.24",
+    "tla-ts": "0.0.36",
     "typescript": "7.1.2"
   },
   "engines": {
