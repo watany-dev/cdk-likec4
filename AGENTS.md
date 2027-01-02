@@ -18,7 +18,7 @@ Node 24 / npm / strict TypeScript / Vite+。単一 npm パッケージで始め�
   無ければ内部エラーで止める。入力しだいで無くなる値には使わず、`InputError` か分岐で扱う。
 - `fixtures/<name>/` はゴールデンテスト用サンプル CDK アプリで、`expected/model.c4` はその生成済み期待図。
   期待図は手編集せず `npm run golden:update` で再生成し、差分をレビューする。
-- `tests/` unit/PBT、`formal/` 独立 npm プロジェクト（tla-ts）、`web/` 最小説明ページ。
+- `tests/` unit/PBT、`formal/` 独立 npm プロジェクト（tla-ts）。
 
 ## ハードルール
 
@@ -44,7 +44,7 @@ git clone https://github.com/watany-dev/cdk-likec4.git
 cd cdk-likec4
 npm ci
 npm run formal:install
-npm run check        # typecheck/lint/format/trace/unit+PBT/verify:fold/synth/validate/formal/build/build:cli
+npm run check        # typecheck/lint/format/trace/unit+PBT/verify:fold/synth/validate/formal/build:cli
 npm run pack:smoke   # npm pack の tarball を別ディレクトリに入れて型検査と gen/check（check の synth の後）
 npm run perf         # 1,000リソース超の合成 assembly で gen を測り、中央値が5秒を超えるか、3倍の大きさで3.5倍を超えて伸びたら失敗
 npm run diagram:export
@@ -84,7 +84,6 @@ tests/                        unit + ゴールデン + fast-check PBT
 scripts/                      IAM アクション表の再生成、INV trace、mutation の shard 分割と統合、fold の有界全探索、ゴールデン再生成、gen の性能計測、fixture ごとの LikeC4 validate/DOT、SVG/PNG export、npm pack の smoke test
 scripts/browser/              ブラウザで動くコードを含むスクリプト (DOM の型を使うので tsconfig を分ける)
 formal/                       別 npm/lock/tsconfig の tla-ts 仕様と、生成器の繰り返し処理の TLA+ モデル (specs/)
-web/                          Vite+ の最小説明ページ
 docs/spec.md                  CLI の仕様とロードマップ
 docs/invariants.md            INV の契約 (INV-1 は廃止)
 .claude/skills/                construct 変更用と fold 検査用の skill
@@ -98,8 +97,6 @@ CLAUDE.md                     Claude Code 用。AGENTS.md の import と pstack 
 
 | コマンド                                                | 内容                                                                                                                                                      |
 | ------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `npm run dev`                                           | `vp dev`、説明ページの dev server                                                                                                                         |
-| `npm run build` / `npm run preview`                     | `vp build` / `vp preview`、説明ページを dist に生成/表示                                                                                                  |
 | `npm run build:cli`                                     | 公開用の CLI を `lib/` に出力（`tsc -p tsconfig.build.json`、前回の `lib/` は消す）                                                                       |
 | `npm run pack:smoke`                                    | `npm pack` の tarball を repo 外の空アプリに入れ、`init` の雛形と設定の型検査、`gen`/`check`（`--root` も）を実行（先に `npm run synth`、要ネットワーク） |
 | `npm run cli -- gen [--assembly <dir>] [--out <dir>]`   | `cdk-likec4 gen`。既定は `cdk.out` → `architecture/generated/model.c4`                                                                                    |
@@ -109,7 +106,7 @@ CLAUDE.md                     Claude Code 用。AGENTS.md の import と pstack 
 | `npm run golden:update`                                 | 全 fixture を in-process synth し、CLI で `expected/model.c4` を再生成                                                                                    |
 | `npm run perf`                                          | build:cli の後、1,000リソース超の合成アプリと3倍の版を synth し、`gen` を順に5巡測る。中央値が5秒超か、伸びが3.5倍超で終了コード 1（`-- <回数>`）         |
 | `npm run iam-actions:update`                            | AWS の Service Authorization Reference から `src/core/iam-actions.ts`（リソースタイプのない IAM アクションと ARN 形式）を再生成。要ネットワーク           |
-| `npm run typecheck`                                     | strict tsc、生成器/fixture/test/web/config                                                                                                                |
+| `npm run typecheck`                                     | strict tsc、生成器/fixture/test/config                                                                                                                    |
 | `npm run lint`                                          | `vp lint`、Oxlint + type-aware/typecheck                                                                                                                  |
 | `npm run format` / `npm run format:check`               | Oxfmt の書き込み / チェック                                                                                                                               |
 | `npm run trace`                                         | docs の INV の番号（重複・抜け）と PBT テスト名の対応                                                                                                     |
@@ -123,7 +120,7 @@ CLAUDE.md                     Claude Code 用。AGENTS.md の import と pstack 
 | `npm run formal:install`                                | 独立 formal の `npm ci`                                                                                                                                   |
 | `npm run formal:check`                                  | formal の型検査 + 全状態モデル検査（S3/SSM の順序と `formal/specs/`）+ negative control                                                                   |
 | `npm run mutation`                                      | Stryker（既定は src 全体、incremental）、95%以上、reports/mutation に HTML/JSON。`--mutate <files>` で絞り、`--force` で全 mutant を測り直す              |
-| `npm run check`                                         | typecheck → lint → format → trace → test → verify:fold → synth → validate → formal → build → build:cli                                                    |
+| `npm run check`                                         | typecheck → lint → format → trace → test → verify:fold → synth → validate → formal → build:cli                                                            |
 
 formal だけを独立で回すときは `cd formal && npm ci && npm test`。
 開発中は `npm run cli` が `bin/cdk-likec4.ts` を `tsx` でそのまま実行する。npm に載せる CLI は `npm run build:cli` が `tsc -p tsconfig.build.json` で `lib/` に出力する JS で、`package.json` の `bin` と `files` はそこを指す。
