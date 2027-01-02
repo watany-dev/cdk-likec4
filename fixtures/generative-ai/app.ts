@@ -17,14 +17,18 @@ import type { IVpc } from "aws-cdk-lib/aws-ec2";
 import { Role, ServicePrincipal } from "aws-cdk-lib/aws-iam";
 import { CfnIndex } from "aws-cdk-lib/aws-kendra";
 import { Code, Function, Runtime } from "aws-cdk-lib/aws-lambda";
-import { CfnCollection } from "aws-cdk-lib/aws-opensearchserverless";
+import {
+  CfnAccessPolicy,
+  CfnCollection,
+  CfnSecurityPolicy,
+} from "aws-cdk-lib/aws-opensearchserverless";
 import { CfnResolverEndpoint } from "aws-cdk-lib/aws-route53resolver";
 import { Bucket } from "aws-cdk-lib/aws-s3";
 
 /**
- * A Bedrock agent with a guardrail, a tool and a knowledge base over OpenSearch Serverless, an
- * AgentCore runtime, a Kendra index, and a closed network: a resolver endpoint and a bastion with
- * its own key pair.
+ * A Bedrock agent with a guardrail, a tool and a knowledge base over OpenSearch Serverless with the
+ * policies its collection needs, an AgentCore runtime, a Kendra index, and a closed network: a
+ * resolver endpoint and a bastion with its own key pair.
  */
 export function defineApp(app: App): void {
   const stack = new Stack(app, "GenerativeAi");
@@ -33,9 +37,40 @@ export function defineApp(app: App): void {
 
   const documents = new Bucket(stack, "Documents");
   const vectors = new CfnCollection(stack, "Vectors", { name: "vectors", type: "VECTORSEARCH" });
+  const knowledgeRoleArn = roleFor("KnowledgeRole", "bedrock.amazonaws.com");
+  const collectionRule = { ResourceType: "collection", Resource: ["collection/vectors"] };
+  vectors.addResourceDependency(
+    new CfnSecurityPolicy(stack, "VectorsEncryption", {
+      name: "vectors",
+      type: "encryption",
+      policy: stack.toJsonString({ Rules: [collectionRule], AWSOwnedKey: true }),
+    }),
+  );
+  new CfnSecurityPolicy(stack, "VectorsNetwork", {
+    name: "vectors",
+    type: "network",
+    policy: stack.toJsonString([{ Rules: [collectionRule], AllowFromPublic: true }]),
+  });
+  new CfnAccessPolicy(stack, "VectorsAccess", {
+    name: "vectors",
+    type: "data",
+    policy: stack.toJsonString([
+      {
+        Rules: [
+          { ...collectionRule, Permission: ["aoss:DescribeCollectionItems"] },
+          {
+            ResourceType: "index",
+            Resource: ["index/vectors/*"],
+            Permission: ["aoss:DescribeIndex", "aoss:ReadDocument", "aoss:WriteDocument"],
+          },
+        ],
+        Principal: [knowledgeRoleArn],
+      },
+    ]),
+  });
   const knowledge = new CfnKnowledgeBase(stack, "Knowledge", {
     name: "knowledge",
-    roleArn: roleFor("KnowledgeRole", "bedrock.amazonaws.com"),
+    roleArn: knowledgeRoleArn,
     knowledgeBaseConfiguration: {
       type: "VECTOR",
       vectorKnowledgeBaseConfiguration: {
