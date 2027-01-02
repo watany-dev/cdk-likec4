@@ -34,7 +34,7 @@ import type { Names } from "./naming.js";
 import { nameLookup } from "./names.js";
 import { isInternalConstruct } from "./registry.js";
 
-export { missingFiles, parseJson } from "./assembly.js";
+export { collectFiles, parseJson } from "./assembly.js";
 export type { AssemblyFiles } from "./assembly.js";
 export { DEFAULT_CONFIG, parseConfig } from "./config.js";
 export type { Config } from "./config.js";
@@ -48,7 +48,7 @@ export type { ExplainIndex } from "./explain.js";
 export { oneLine } from "./one-line.js";
 
 export interface GenerateInput {
-  /** At least every file that `missingFiles` asks for. */
+  /** At least every file that `collectFiles` reads. */
   readonly files: AssemblyFiles;
 }
 

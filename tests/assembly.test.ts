@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
+  collectFiles,
   manifestWarnings,
   parseJson,
   parseTemplate,
-  missingFiles,
   parseTree,
   readAssembly,
 } from "../src/core/assembly.js";
@@ -42,19 +42,57 @@ describe("parseJson", () => {
 
 /** Adds an empty tree.json and an empty template for every other file the walk asks for. */
 function complete(files: Record<string, Json>): Record<string, Json> {
-  const all = { ...files };
-  for (let missing = missingFiles(all); missing.length > 0; missing = missingFiles(all))
-    for (const file of missing) {
-      if (file.endsWith("manifest.json")) throw new Error(`test lacks ${file}`);
-      all[file] = file === "tree.json" ? { tree: { id: "App", path: "" } } : { Resources: {} };
-    }
-  return all;
+  const read = (file: string): Json => {
+    const given = files[file];
+    if (given !== undefined) return given;
+    if (file.endsWith("manifest.json")) throw new Error(`test lacks ${file}`);
+    return file === "tree.json" ? { tree: { id: "App", path: "" } } : { Resources: {} };
+  };
+  return { ...files, ...collectFiles(read) };
 }
 
 const layouts = (manifest: Json, files: Record<string, Json> = {}) =>
   readAssembly(complete({ "manifest.json": manifest, ...files })).stacks.map(
     ({ layout }) => layout,
   );
+
+describe("collectFiles", () => {
+  const manifest = { artifacts: { Tree: tree, S: stack("S") } };
+  const template = {
+    Resources: {
+      N: {
+        Type: "AWS::CloudFormation::Stack",
+        Metadata: { "aws:asset:path": "constructor", "aws:asset:property": "TemplateURL" },
+      },
+    },
+  };
+  const files = new Map<string, Json>([
+    ["manifest.json", manifest],
+    ["tree.json", null],
+    ["S.template.json", template],
+    ["constructor", {}],
+  ]);
+  it("reads every file that the walk reaches once, in the order of the walk", () => {
+    const read: string[] = [];
+    const collected = collectFiles((file) => {
+      read.push(file);
+      return files.get(file) ?? null;
+    });
+    expect(read).toEqual([...files.keys()]);
+    expect(collected).toStrictEqual(Object.fromEntries(files));
+  });
+  it("stops at the first file that cannot be read", () => {
+    const read: string[] = [];
+    const collect = () =>
+      collectFiles((file) => {
+        read.push(file);
+        if (file === "manifest.json") return manifest;
+        throw new InputError(`no ${file}`, "fix");
+      });
+    expect(inputError(collect).message).toMatch(/^no tree\.json/);
+    expect(read).toEqual(["manifest.json", "tree.json"]);
+  });
+});
 
 describe("readAssembly", () => {
   it("finds the single stack and its template", () => {
@@ -112,11 +150,6 @@ describe("readAssembly", () => {
         templateFile: "assembly-Dev/assembly-Dev-Inner/S.template.json",
       },
       { artifactId: "Top", stackPath: "Top", templateFile: "S.template.json" },
-    ]);
-    expect(missingFiles({ "manifest.json": manifest })).toEqual([
-      "S.template.json",
-      "assembly-Dev/manifest.json",
-      "tree.json",
     ]);
   });
   it("follows nested stack templates beside their parent template, parents first", () => {
