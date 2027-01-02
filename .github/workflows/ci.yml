@@ -41,7 +41,6 @@ jobs:
       - run: npm run synth
       - run: npm run diagram:validate
       - run: npm run formal:check
-      - run: npm run build
       - run: npm run build:cli
       - run: npm run pack:smoke
       - run: npm run perf

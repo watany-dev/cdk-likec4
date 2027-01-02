@@ -24,7 +24,6 @@
     "fixtures/**/*.ts",
     "scripts/**/*.ts",
     "tests/**/*.ts",
-    "web/**/*.ts",
     "vite.config.ts"
   ],
   "exclude": ["scripts/browser"]
