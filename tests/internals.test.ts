@@ -316,7 +316,7 @@ describe("CDK internals", () => {
     ]);
   });
 
-  it("computes the internals of a stack once when no accessory has to be folded again", () => {
+  it("computes the internals of a stack once for a stack that is alone in its logical module", () => {
     vi.mocked(computeInternals).mockClear();
     const result = run(assembly({ ...handler("Lr", LOG_RETENTION), Bucket: bucket }, "S", FQNS));
     expect(result.internals).toHaveLength(1);

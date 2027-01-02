@@ -4,6 +4,7 @@ import { sep } from "node:path";
 import { parseTree, readAssembly } from "../src/core/assembly.js";
 import type { StackLayout, StackTemplate, Template, TreeNode } from "../src/core/assembly.js";
 import { attach } from "../src/core/attach.js";
+import { must } from "../src/core/must.js";
 import { extract, resourcePaths } from "../src/core/extract.js";
 import { fold } from "../src/core/fold.js";
 import type { Folded } from "../src/core/fold.js";
@@ -334,7 +335,18 @@ export function attachOnly(input: GenerateInput): {
   const model = extract(layout, tree, templates);
   const before = fold(model);
   const file = templates[0]?.file as string;
-  const { folded: after, uses } = attach(before, [{ template, paths: resourcePaths(model, file) }]);
+  const [attached] = attach(
+    [
+      {
+        logicalModule: before.stackPath,
+        folded: before,
+        templates: [{ file, template, paths: resourcePaths(model, file) }],
+      },
+    ],
+    new Set(),
+    () => ({ elements: [], edges: [], members: new Map() }),
+  );
+  const { folded: after, uses } = must(attached);
   const relative = (path: string) => constructPath(path.slice(before.stackPath.length + 1));
   return {
     template,

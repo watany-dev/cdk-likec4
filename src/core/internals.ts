@@ -29,7 +29,8 @@ export interface Internals {
 
 /**
  * What runs at deploy time that the other views leave out. `templates` are the stack's templates as
- * synthesized, parents first as `scopeTemplates` orders them; `folded` is the stack after `attach`.
+ * synthesized, parents first as `scopeTemplates` orders them; `folded` is the stack with the accessories folded
+ * that `attach` has folded so far.
  * - Each construct that `hideInternal` hides as a whole (a template root's child that
  *   `isInternalConstruct` accepts, such as an internal nested stack) and that holds a hidden
  *   resource is one element. Other hidden resources are not drawn.

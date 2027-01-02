@@ -13,6 +13,7 @@ import {
   stagedAssembly,
 } from "./helpers.js";
 import type { TestResource } from "./helpers.js";
+import { att, res } from "./drawn.js";
 import { relations } from "./relations.js";
 
 const ref = (id: string): Json => ({ Ref: id });
@@ -1895,5 +1896,67 @@ describe("PART_RULES", () => {
         requiring.filter((type) => !parts.includes(type) && !domainMappings.includes(type)),
       ).toEqual([]);
     }
+  });
+});
+
+it("folds a security group into its one user when a custom resource outside every element names it too", () => {
+  expect(
+    paths({
+      Sg: res("AWS::EC2::SecurityGroup", "Sg/Resource"),
+      Custom: res("Custom::Thing", "Custom/Default", { SecurityGroupIds: [att("Sg", "GroupId")] }),
+      Fn: res("AWS::Lambda::Function", "Fn/Resource", {
+        VpcConfig: { SecurityGroupIds: [att("Sg", "GroupId")] },
+      }),
+    }),
+  ).toEqual(["Fn"]);
+});
+
+describe("attach: accessories that use each other in a cycle", () => {
+  /** A security group per id, and in the construct of each id an interface that uses the groups listed. */
+  const groupsUsedBy = (uses: Record<string, string>) =>
+    Object.fromEntries(
+      Object.entries(uses).flatMap(([id, groups]) => [
+        [`${id}Sg`, res("AWS::EC2::SecurityGroup", `${id}/Resource`)],
+        [
+          `${id}Eni`,
+          res("AWS::EC2::NetworkInterface", `${id}/Eni`, {
+            GroupSet: groups.split("").map((group) => att(`${group}Sg`, "GroupId")),
+          }),
+        ],
+      ]),
+    );
+
+  it("keeps four security groups whose owners never settle as elements, and folds one beside them (issue #371)", () => {
+    expect(
+      paths({
+        ...groupsUsedBy({ A: "D", B: "AD", C: "B", D: "BC" }),
+        Alone: res("AWS::EC2::SecurityGroup", "Alone/Resource"),
+        Fn: res("AWS::Lambda::Function", "Fn/Resource", {
+          VpcConfig: { SecurityGroupIds: [att("Alone", "GroupId")] },
+        }),
+      }),
+    ).toEqual(["A", "B", "C", "D", "Fn"]);
+  });
+
+  it("folds into a member of a cycle that settles, as one stack always did", () => {
+    expect(paths(groupsUsedBy({ B: "C", C: "DE", D: "B", E: "B" }))).toEqual(["B"]);
+  });
+
+  it("settles rings of many lengths without waiting for all to come round together", () => {
+    const rings = [2, 3, 5, 7, 11, 13, 17].flatMap((size) =>
+      Array.from({ length: size }, (_, i) => [`R${size}N${i}`, `R${size}N${(i + 1) % size}`]),
+    );
+    const resources = Object.fromEntries(
+      rings.flatMap(([id, next]) => [
+        [`${id}Sg`, res("AWS::EC2::SecurityGroup", `${id}/Resource`)],
+        [
+          `${id}Eni`,
+          res("AWS::EC2::NetworkInterface", `${id}/Eni`, {
+            GroupSet: [att(`${next}Sg`, "GroupId")],
+          }),
+        ],
+      ]),
+    );
+    expect(paths(resources)).toHaveLength(rings.length);
   });
 });
