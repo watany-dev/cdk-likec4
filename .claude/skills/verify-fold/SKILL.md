@@ -27,7 +27,7 @@ description: 生成器の fold（src/core/fold.ts）やその入力（registry.t
 - `docs/spec.md` の「畳み込みの既定規則」「PoCで確定した畳み込みの挙動」
 - 検査そのもの: `tests/fold-contract.ts`、`tests/helpers.ts` の `assembly`、`scripts/verify-fold.ts`
 
-`emit.ts`・`infer-iam.ts` は fold の出力を使うだけなので対象外。ただしこの性質に依存している。
+`emit.ts`・`emit-*.ts`・`infer-iam.ts` は fold の出力を使うだけなので対象外。ただしこの性質に依存している。
 
 ## 実行
 

@@ -888,7 +888,7 @@ v1.0まで準備 + 5フェーズ、合計約21週を見込みます。期間は1
 - [ ] ライセンス(MITかApache-2.0か。リポは現在 MIT)
 - [x] Stackを論理モデルのグループにも使うか、平坦化するか。使う。スタックごとに `module` を1つ置く(7章の `model.c4` の形)
 - [x] `extend` で説明文を上書きできるか。できない。LikeC4 1.61では `extend` の中の `description` がパースエラーになる(7章「手書きファイルとの境界」)
-- [x] DSLテキストを直接出力するか、LikeC4のBuilder APIを経由するか。テキストを直接出力する(`src/core/emit.ts`。`likec4` は `check` の検証にだけ使う)
+- [x] DSLテキストを直接出力するか、LikeC4のBuilder APIを経由するか。テキストを直接出力する(`src/core/emit.ts` と `src/core/emit-*.ts`。`likec4` は `check` の検証にだけ使う)
 - [x] LikeC4同梱のAWSアイコンとkindの対応表。CloudFormationの種別からアイコンを決める表 `ICON_RULES` にした(5章「アイコンの既定対応」)
 - [x] `DescribeTable`、`GetQueueUrl`、`GetQueueAttributes` のようなメタデータ取得のアクションもreadに数えるか。数えない(6章のIAMアクションの分類)
 - [ ] ECSのサービス(子ID `Service`)を主リソースとして扱う慣例を足すか
