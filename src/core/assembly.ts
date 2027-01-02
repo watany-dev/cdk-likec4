@@ -195,7 +195,7 @@ interface Located {
  * default) and a path inside the assembly directory.
  */
 function fileAssets(
-  get: (file: string) => Json | undefined,
+  get: (file: string) => Json,
   { manifest, assetManifests }: Located,
 ): Map<string | undefined, string> {
   const files = new Map<string | undefined, string>();
@@ -208,9 +208,7 @@ function fileAssets(
         `${what} properties.file`,
       ),
     );
-    const json = get(file);
-    if (json === undefined) continue;
-    const entries = expectObject(json, file).files;
+    const entries = expectObject(get(file), file).files;
     for (const [hash, entry] of Object.entries(isJsonObject(entries) ? entries : {})) {
       const source = isJsonObject(entry) && isJsonObject(entry.source) ? entry.source : {};
       const path = optionalString(source.path);
@@ -227,7 +225,7 @@ function fileAssets(
  * that names an asset.
  */
 function readProducts(
-  get: (file: string) => Json | undefined,
+  get: (file: string) => Json,
   located: Located,
   templates: readonly StackTemplate[],
 ): StackProduct[] {
@@ -238,26 +236,23 @@ function readProducts(
   const assets = fileAssets(get, located);
   return versions.map((version) => {
     const file = assets.get(version.assetHash);
-    if (file === undefined) return version;
-    const json = get(file);
-    return json === undefined
+    return file === undefined
       ? version
-      : { ...version, loads: { file, template: parseTemplate(json, file) } };
+      : { ...version, loads: { file, template: parseTemplate(get(file), file) } };
   });
 }
 
 /**
  * Follows the root manifest into nested assemblies (Stages), each stack's template, each
  * nested stack's template (`aws:asset:path` of its AWS::CloudFormation::Stack), and the template
- * each Service Catalog product version loads from an asset. `get` returns undefined for a file it
- * does not have; the walk then skips what that file would lead to.
+ * each Service Catalog product version loads from an asset. `get` throws for a file it
+ * does not have.
  */
-function walk(get: (file: string) => Json | undefined): Assembly | undefined {
+function walk(get: (file: string) => Json): Assembly {
   const manifests: Json[] = [];
   const layouts: Located[] = [];
-  const readManifest = (file: string, stagePath?: ConstructPath): void => {
+  const readManifest = (file: string, stagePath?: ConstructPath) => {
     const manifest = get(file);
-    if (manifest === undefined) return;
     manifests.push(manifest);
     const listed = artifacts(manifest, file);
     for (const [id, artifact] of listed) {
@@ -298,13 +293,9 @@ function walk(get: (file: string) => Json | undefined): Assembly | undefined {
         );
       }
     }
+    return listed;
   };
-  readManifest("manifest.json");
-  const root = manifests[0];
-  if (root === undefined) return undefined;
-  const tree = artifacts(root, "manifest.json").find(
-    ([, artifact]) => artifact.type === "cdk:tree",
-  );
+  const tree = readManifest("manifest.json").find(([, artifact]) => artifact.type === "cdk:tree");
   if (tree === undefined)
     throw new InputError(
       "manifest.json has no cdk:tree artifact (tree.json).",
@@ -325,9 +316,7 @@ function walk(get: (file: string) => Json | undefined): Assembly | undefined {
         if (seen.has(file))
           throw new InputError(`${file} is used as the template of more than one stack.`, RESYNTH);
         seen.add(file);
-        const json = get(file);
-        if (json === undefined) return;
-        const template = parseTemplate(json, file);
+        const template = parseTemplate(get(file), file);
         templates.push({ file, template, ...(parent === undefined ? {} : { parent }) });
         for (const [logicalId, nested] of template.nestedStacks) {
           const { properties } = must(
@@ -340,27 +329,26 @@ function walk(get: (file: string) => Json | undefined): Assembly | undefined {
       readTemplate(layout.templateFile);
       return { layout, templates, products: readProducts(get, located, templates) };
     });
-  return treeJson === undefined ? undefined : { manifests, tree: treeJson, stacks };
+  return { manifests, tree: treeJson, stacks };
 }
 
-/** Files that `walk` reaches from what `files` already holds, but `files` lacks. Sorted. */
-export function missingFiles(files: AssemblyFiles): string[] {
-  const missing = new Set<string>();
+/** Every file that `walk` reaches, each read once with `read`, which throws when it cannot. */
+export function collectFiles(read: (file: string) => Json): AssemblyFiles {
+  const files = new Map<string, Json>();
   walk((file) => {
-    if (Object.hasOwn(files, file)) return files[file];
-    missing.add(file);
-    return undefined;
+    const json = files.get(file) ?? read(file);
+    files.set(file, json);
+    return json;
   });
-  return [...missing].sort();
+  return Object.fromEntries(files);
 }
 
 export function readAssembly(files: AssemblyFiles): Assembly {
-  const assembly = must(
-    walk((file) => {
-      if (Object.hasOwn(files, file)) return files[file];
-      throw new InputError(`The assembly has no ${file}.`, RESYNTH);
-    }),
-  );
+  const assembly = walk((file) => {
+    const json = Object.hasOwn(files, file) ? files[file] : undefined;
+    if (json === undefined) throw new InputError(`The assembly has no ${file}.`, RESYNTH);
+    return json;
+  });
   if (assembly.stacks.length === 0)
     throw new InputError(
       "manifest.json has no aws:cloudformation:stack artifact.",

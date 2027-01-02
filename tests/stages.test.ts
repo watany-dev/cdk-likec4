@@ -1,6 +1,6 @@
 import { BUILD_THE_ARN } from "../src/core/infer-iam.js";
 import { describe, expect, it } from "vite-plus/test";
-import { missingFiles } from "../src/core/assembly.js";
+import { collectFiles } from "../src/core/assembly.js";
 import { parseConfig } from "../src/core/config.js";
 import { InputError } from "../src/core/errors.js";
 import { explainAssembly, generate } from "../src/core/index.js";
@@ -211,8 +211,11 @@ describe("Stages", () => {
     expect(result).toEqual(generate(multiStackAssembly({ Api: api, Data: exported([]) })));
     expect(result.model).toContain("    q -[trigger]-> fn {");
   });
-  it("asks for nothing but manifest.json before it has it", () => {
-    expect(missingFiles({})).toEqual(["manifest.json"]);
+  it("reads manifest.json first", () => {
+    const read = (file: string): Json => {
+      throw new Error(`asked for ${file}`);
+    };
+    expect(() => collectFiles(read)).toThrow(/^asked for manifest\.json$/);
   });
 });
 

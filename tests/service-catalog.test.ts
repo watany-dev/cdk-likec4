@@ -14,7 +14,7 @@ import { Bucket } from "aws-cdk-lib/aws-s3";
 import { Topic } from "aws-cdk-lib/aws-sns";
 import { afterAll, describe, expect, it } from "vite-plus/test";
 import { loadAssembly } from "../src/cli/load.js";
-import { missingFiles, parseTree, readAssembly } from "../src/core/assembly.js";
+import { collectFiles, parseTree, readAssembly } from "../src/core/assembly.js";
 import type { StackInput } from "../src/core/assembly.js";
 import { InputError } from "../src/core/errors.js";
 import { LikeC4 } from "likec4";
@@ -538,7 +538,7 @@ describe("Service Catalog products", () => {
     ]);
   });
 
-  it("asks for the asset manifest and product templates only when a version names an asset", () => {
+  it("reads the asset manifest and product templates only when a version names an asset", () => {
     const input = multiStackAssembly({
       S: {
         resources: {},
@@ -547,11 +547,13 @@ describe("Service Catalog products", () => {
       },
     });
     const files = { ...input.files } as Record<string, Json>;
-    const productFile = "S.template.Baseline.product.template.json";
-    delete files[productFile];
-    expect(missingFiles(files)).toEqual([productFile]);
-    delete files["S.assets.json"];
-    expect(missingFiles(files)).toEqual(["S.assets.json"]);
+    const read = () => Object.keys(collectFiles((file) => files[file] ?? null));
+    const withoutAssets = ["manifest.json", "tree.json", "S.template.json"];
+    expect(read()).toEqual([
+      ...withoutAssets,
+      "S.assets.json",
+      "S.template.Baseline.product.template.json",
+    ]);
     const template = files["S.template.json"] as { Resources: Record<string, Json> };
     const withProduct = (product: Json) => ({
       Resources: { ...template.Resources, Product: product },
@@ -564,9 +566,9 @@ describe("Service Catalog products", () => {
         ],
       },
     });
-    expect(missingFiles(files)).toEqual([]);
+    expect(read()).toEqual(withoutAssets);
     files["S.template.json"] = withProduct({ Type: "AWS::SNS::Topic" });
-    expect(missingFiles(files)).toEqual([]);
+    expect(read()).toEqual(withoutAssets);
   });
 
   it("does not resolve the stack template's logical ids to constructs below a ProductStack", () => {
