@@ -33,16 +33,28 @@ export interface Placement {
 /** The environment of the stacks outside Stages. */
 const DEFAULT_ENVIRONMENT = "default";
 
+/** The deployment node of one Stage, or of the stacks outside Stages, with its stacks by region. */
+interface Environment {
+  readonly id: string;
+  /** Masked; absent outside Stages. */
+  readonly stagePath: ConstructPath | undefined;
+  /** In region order; the stacks without a resolved region first, under `undefined`. */
+  readonly regions: readonly (readonly [string | undefined, readonly Placement[]])[];
+}
+
+/** What the writer needs of a stack's module in the logical model. */
+type ModuleOf = ReadonlyMap<ConstructPath, { readonly id: string; readonly title: string }>;
+
 /**
- * The `deployment` block and one deployment view per environment: a Stage is a node of kind
- * `environment`, each of its stacks a node of kind `cfnStack` with an `instanceOf` per element.
+ * The environments of the placements, `default` (no Stage path) first, then the Stages in construct
+ * path order; throws when a node id names two Stages, a view of the logical model, or a region and
+ * a stack beside it.
  */
-export function deploymentLines(
+function resolveEnvironments(
   placements: readonly Placement[],
-  moduleOf: ReadonlyMap<ConstructPath, { readonly id: string; readonly title: string }>,
-  ends: ReadonlyMap<ConstructPath, End>,
+  moduleOf: ModuleOf,
   viewNames: ReadonlySet<string>,
-) {
+): Environment[] {
   const environments = new Map<
     string,
     { stagePath: ConstructPath | undefined; stacks: Placement[] }
@@ -69,15 +81,50 @@ export function deploymentLines(
     environment.stacks.push(placement);
     environments.set(id, environment);
   }
+  return [...environments]
+    .sort(([, a], [, b]) => compare(a.stagePath ?? "", b.stagePath ?? ""))
+    .map(([id, { stagePath, stacks }]) => ({
+      id,
+      stagePath,
+      regions: resolveRegions(stacks, moduleOf),
+    }));
+}
+
+/** The stacks of an environment by region; throws when a stack beside a region has the region's id. */
+function resolveRegions(stacks: readonly Placement[], moduleOf: ModuleOf): Environment["regions"] {
+  const byRegion = new Map<string | undefined, Placement[]>();
+  for (const stack of stacks)
+    byRegion.set(stack.region, [...(byRegion.get(stack.region) ?? []), stack]);
+  const regions = [...byRegion].sort(([a], [b]) => compare(a ?? "", b ?? ""));
+  for (const [region] of regions) {
+    const clash = (byRegion.get(undefined) ?? []).find(
+      (stack) => region !== undefined && must(moduleOf.get(stack.stackPath)).id === toId(region),
+    );
+    if (clash !== undefined)
+      throw new InputError(
+        `Stack ${mask(clash.cdkPath)} has the LikeC4 id ${toId(must(region))}, which names the ` +
+          `node of the region ${region} beside it.`,
+        "Rename the stack, or give it a region.",
+      );
+  }
+  return regions;
+}
+
+/**
+ * The `deployment` block and one deployment view per environment: a Stage is a node of kind
+ * `environment`, each of its stacks a node of kind `cfnStack` with an `instanceOf` per element.
+ */
+export function deploymentLines(
+  placements: readonly Placement[],
+  moduleOf: ModuleOf,
+  ends: ReadonlyMap<ConstructPath, End>,
+  viewNames: ReadonlySet<string>,
+) {
+  const environments = resolveEnvironments(placements, moduleOf, viewNames);
   const warnings = new Set<string>();
-  const regions = new Set<string>();
   const model: string[] = [];
   const views: string[] = [];
-  // `default` (no Stage path) first, then the Stages in construct path order.
-  const sorted = [...environments].sort(([, a], [, b]) =>
-    compare(a.stagePath ?? "", b.stagePath ?? ""),
-  );
-  for (const [id, { stagePath, stacks }] of sorted) {
+  for (const { id, stagePath, regions } of environments) {
     const title = stagePath?.split("/").at(-1) ?? DEFAULT_ENVIRONMENT;
     const placed = new Set<ElementKind>();
     const nodes = [id];
@@ -90,22 +137,9 @@ export function deploymentLines(
         : ["    metadata {", `      cdkPath ${quote(stagePath)}`, "    }"]),
     );
     // A region node holds the stacks of one resolved region; the rest sit in the environment.
-    const byRegion = new Map<string | undefined, Placement[]>();
-    for (const stack of stacks)
-      byRegion.set(stack.region, [...(byRegion.get(stack.region) ?? []), stack]);
-    for (const [region, inRegion] of [...byRegion].sort(([a], [b]) => compare(a ?? "", b ?? ""))) {
+    for (const [region, inRegion] of regions) {
       const indent = region === undefined ? "    " : "      ";
-      const clash = (byRegion.get(undefined) ?? []).find(
-        (stack) => region !== undefined && must(moduleOf.get(stack.stackPath)).id === toId(region),
-      );
-      if (clash !== undefined)
-        throw new InputError(
-          `Stack ${mask(clash.cdkPath)} has the LikeC4 id ${toId(must(region))}, which names the ` +
-            `node of the region ${region} beside it.`,
-          "Rename the stack, or give it a region.",
-        );
       if (region !== undefined) {
-        regions.add(region);
         nodes.push(`${id}.${toId(region)}`);
         model.push("", `    ${toId(region)} = region ${quote(region)} {`, "      #generated");
       }
@@ -174,11 +208,13 @@ export function deploymentLines(
     model: model.length === 0 ? [] : ["deployment {", ...model.slice(1), "}", ""],
     views,
     kinds:
-      environments.size === 0
+      environments.length === 0
         ? []
         : [
             "  deploymentNode environment",
-            ...(regions.size === 0 ? [] : ["  deploymentNode region"]),
+            ...(environments.some(({ regions }) => regions.some(([region]) => region !== undefined))
+              ? ["  deploymentNode region"]
+              : []),
             "  deploymentNode cfnStack",
           ],
     warnings: [...warnings],
