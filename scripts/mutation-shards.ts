@@ -7,7 +7,12 @@ import { join } from "node:path";
 // shard を足し引きしたら mutation.yml の matrix.shard も揃える（merge が数の違いを検出する）。
 export const SHARDS: readonly (readonly string[])[] = [
   ["src/core/registry.ts"],
-  ["src/core/emit.ts"],
+  [
+    "src/core/emit.ts",
+    "src/core/emit-deployment.ts",
+    "src/core/emit-shared.ts",
+    "src/core/emit-views.ts",
+  ],
   ["src/core/infer-iam.ts"],
   ["src/core/config.ts", "src/core/names.ts", "src/core/fold.ts", "src/core/infer-events.ts"],
   ["src/core/attach.ts", "src/core/infer-ends.ts", "src/core/infer-network.ts"],
